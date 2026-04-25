@@ -1,0 +1,79 @@
+import { useEffect, useState } from 'react';
+import { Slot, useRouter, useSegments } from 'expo-router';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
+import { View, ActivityIndicator, Platform, Text } from 'react-native';
+import Toast from 'react-native-toast-message';
+import { useAuthStore } from '../src/stores/authStore';
+import { COLORS } from '../src/constants/theme';
+
+function AuthGuard() {
+  const { isAuthenticated, user, loadStoredAuth } = useAuthStore();
+  const [booting, setBooting] = useState(true);
+  const router   = useRouter();
+  const segments = useSegments();
+
+  useEffect(() => {
+    loadStoredAuth().finally(() => setBooting(false));
+  }, []);
+
+  useEffect(() => {
+    if (booting) return;
+
+    const inAuth = segments[0] === '(auth)';
+
+    if (!isAuthenticated && !inAuth) {
+      router.replace('/(auth)/login');
+    } else if (isAuthenticated && inAuth) {
+  switch (user?.role) {
+    case 'tour_guide':
+      router.replace('/(guide)');
+      break;
+    case 'local_provider':
+      router.replace('/(provider)');
+      break;
+    case 'tourist':
+    default:
+      router.replace('/(tourist)');
+      break;
+  }
+}
+ }, [booting, isAuthenticated, user, segments]);
+
+  if (booting) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: COLORS.background }}>
+        <ActivityIndicator size="large" color={COLORS.primary} />
+      </View>
+    );
+  }
+
+  return <Slot />;
+}
+
+export default function RootLayout() {
+ if (Platform.OS === 'web') {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
+        <Text style={{ fontSize: 20, fontWeight: '500' }}>
+          This experienced is restricted on web.
+        </Text>
+        <Text style={{ color: 'gray', marginTop: 8, textAlign: 'center' }}>
+ Please open this app on a mobile device to explore the features of Opol Tourism!
+        </Text>
+      </View>
+    );
+  }
+
+  
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <StatusBar style="light" />
+        <AuthGuard />
+        <Toast />
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
+  );
+}

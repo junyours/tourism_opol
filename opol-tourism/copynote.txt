@@ -1,0 +1,2 @@
+FROM ZIP: resources/views/admin/spots/index.blade.php
+TO PROJECT: resources/views/admin/spots/index.blade.php

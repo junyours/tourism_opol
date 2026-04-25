@@ -1,0 +1,179 @@
+<?php
+
+use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\AuthController;
+use App\Http\Controllers\Admin\AdminSpotsController;
+use App\Http\Controllers\Admin\UserController as AdminUserController;
+use App\Http\Controllers\Admin\DashboardController as AdminDashboardController;
+use App\Http\Controllers\Admin\MapController as AdminMapController;
+use App\Http\Controllers\Admin\TourGuideController;
+use App\Http\Controllers\Admin\ReportController;
+use App\Http\Controllers\BarangayStaff\DashboardController as BarangayDashboardController;
+use App\Http\Controllers\BarangayStaff\ListingController;
+use App\Http\Controllers\BarangayStaff\ApprovalController;
+use App\Http\Controllers\BarangayStaff\MapController as BarangayMapController;
+use App\Http\Controllers\BarangayStaff\CategoryController;
+use App\Http\Controllers\Admin\SlideshowController;
+
+// ── Root ─────────────────────────────────────────────────────
+Route::get('/', fn() => redirect()->route('login'));
+
+// ── Auth (guests only) ────────────────────────────────────────
+Route::middleware('guest')->group(function () {
+    Route::get('/login',                  [AuthController::class, 'showLogin'])->name('login');
+    Route::post('/login',                 [AuthController::class, 'login']);
+    Route::get('/register',               [AuthController::class, 'showRegister'])->name('register');
+    Route::post('/register',              [AuthController::class, 'register']);
+    Route::get('/forgot-password',        [AuthController::class, 'showForgotPassword'])->name('password.request');
+    Route::post('/forgot-password',       [AuthController::class, 'sendResetLink'])->name('password.email');
+    Route::get('/reset-password/{token}', [AuthController::class, 'showResetPassword'])->name('password.reset');
+    Route::post('/reset-password',        [AuthController::class, 'resetPassword'])->name('password.update');
+});
+
+Route::post('/logout', [AuthController::class, 'logout'])->name('logout')->middleware('auth');
+
+// ── Debug (remove in production) ──────────────────────────────
+Route::get('/debug-role', function () {
+    return response()->json([
+        'user'      => auth()->user(),
+        'role'      => auth()->user()->role ?? 'NULL',
+        'is_active' => auth()->user()->is_active ?? 'NULL',
+    ]);
+})->middleware('auth');
+
+// ============================================================
+// ADMIN ROUTES  (/admin/*)
+// ============================================================
+
+Route::middleware(['auth', 'role:admin'])
+    ->prefix('admin')
+    ->name('admin.')
+    ->group(function () {
+
+    // Dashboard
+    Route::get('/dashboard', [AdminDashboardController::class, 'adminDashboard'])->name('dashboard');
+    Route::get('/settings',  [AdminDashboardController::class, 'settings'])->name('settings');
+    Route::put('/settings',  [AdminDashboardController::class, 'updateSettings'])->name('settings.update');
+    Route::get('/logs',      [AdminDashboardController::class, 'activityLogs'])->name('logs');
+    Route::get('/analytics', [AdminDashboardController::class, 'analytics'])->name('analytics');
+
+    // Map
+    Route::get('/map', [AdminMapController::class, 'index'])->name('map.index');
+
+    // ── Tourist Spots ─────────────────────────────────────────
+    Route::get('/spots',                      [AdminSpotsController::class, 'index'])->name('spots.index');
+    Route::get('/spots/archived',             [AdminSpotsController::class, 'archived'])->name('spots.archived');
+    Route::get('/spots/create',               [AdminSpotsController::class, 'create'])->name('spots.create');
+    Route::post('/spots',                     [AdminSpotsController::class, 'store'])->name('spots.store');
+    Route::get('/spots/{id}',                 [AdminSpotsController::class, 'show'])->name('spots.show');
+    Route::get('/spots/{id}/edit',            [AdminSpotsController::class, 'edit'])->name('spots.edit');
+    Route::put('/spots/{id}',                 [AdminSpotsController::class, 'update'])->name('spots.update');
+    Route::delete('/spots/{id}/archive',      [AdminSpotsController::class, 'archive'])->name('spots.archive');
+    Route::put('/spots/{id}/restore',         [AdminSpotsController::class, 'restore'])->name('spots.restore');
+    Route::delete('/spots/{id}/force-delete', [AdminSpotsController::class, 'forceDelete'])->name('spots.forceDelete');
+    Route::get('/spots/{id}/download-qr',     [AdminSpotsController::class, 'downloadQR'])->name('spots.downloadQR');
+    Route::post('/spots/{id}/regenerate-qr',  [AdminSpotsController::class, 'regenerateQR'])->name('spots.regenerateQR');
+    Route::post('/amenities',                 [AdminSpotsController::class, 'storeAmenity'])->name('amenities.store');
+    Route::post('/activities',                [AdminSpotsController::class, 'storeActivity'])->name('activities.store');
+
+    // ── User Management ───────────────────────────────────────
+    Route::prefix('users')->name('users.')->group(function () {
+        Route::get('/',                       [AdminUserController::class, 'index'])->name('index');
+        Route::post('/',                      [AdminUserController::class, 'store'])->name('store');
+        Route::get('/archived',               [AdminUserController::class, 'archived'])->name('archived');
+        Route::put('/{user}',                 [AdminUserController::class, 'update'])->name('update');
+        Route::post('/{user}/toggle',         [AdminUserController::class, 'toggle'])->name('toggle');
+        Route::post('/{user}/archive',        [AdminUserController::class, 'archive'])->name('archive');
+        Route::post('/{user}/restore',        [AdminUserController::class, 'restore'])->name('restore');
+        Route::delete('/{user}',              [AdminUserController::class, 'destroy'])->name('destroy');
+        Route::post('/{user}/reset-password', [AdminUserController::class, 'resetPassword'])->name('resetPassword');
+    });
+
+    // ── Tour Guides ───────────────────────────────────────────
+    Route::prefix('tour-guides')->name('tourguides.')->group(function () {
+        Route::get('/',                 [TourGuideController::class, 'index'])->name('index');
+        Route::get('/packages',         [TourGuideController::class, 'packages'])->name('packages');
+        Route::post('/packages',        [TourGuideController::class, 'storePackage'])->name('packages.store');
+        Route::put('/packages/{id}',    [TourGuideController::class, 'updatePackage'])->name('packages.update');
+        Route::delete('/packages/{id}', [TourGuideController::class, 'archivePackage'])->name('packages.archive');
+        Route::get('/{id}',             [TourGuideController::class, 'show'])->name('show');
+    });
+
+    // ── Reports ───────────────────────────────────────────────
+    Route::prefix('reports')->name('reports.')->group(function () {
+        Route::get('/',                        [ReportController::class, 'index'])->name('index');
+        Route::get('/saved',                   [ReportController::class, 'savedReports'])->name('saved');
+        Route::delete('/saved/{id}',           [ReportController::class, 'deleteReport'])->name('saved.delete');
+
+        Route::get('/visitors',                [ReportController::class, 'visitors'])->name('visitors');
+        Route::get('/visitors/export',         [ReportController::class, 'exportVisitors'])->name('visitors.export');
+
+        Route::get('/spots',                   [ReportController::class, 'spots'])->name('spots');
+        Route::get('/spots/export',            [ReportController::class, 'exportSpots'])->name('spots.export');
+
+        Route::get('/demographics',            [ReportController::class, 'demographics'])->name('demographics');
+        Route::get('/demographics/export',     [ReportController::class, 'exportDemographics'])->name('demographics.export');
+
+        Route::get('/bookings',                [ReportController::class, 'bookings'])->name('bookings');
+        Route::get('/bookings/export',         [ReportController::class, 'exportBookings'])->name('bookings.export');
+
+        Route::get('/salary',                  [ReportController::class, 'salary'])->name('salary');
+        Route::get('/salary/export',           [ReportController::class, 'exportSalary'])->name('salary.export');
+        Route::post('/salary/generate',        [ReportController::class, 'generateSalary'])->name('salary.generate');
+        Route::put('/salary/{id}/status',      [ReportController::class, 'updateSalaryStatus'])->name('salary.status');
+        Route::post('/salary/items/{id}/paid', [ReportController::class, 'markGuideAsPaid'])->name('salary.paid');
+    });
+
+    // ── Slideshow Manager ─────────────────────────────────────
+    Route::prefix('slideshow')->name('slideshow.')->group(function () {
+        Route::get('/',             [SlideshowController::class, 'index'])->name('index');
+        Route::post('/',            [SlideshowController::class, 'store'])->name('store');
+        Route::put('/{id}',         [SlideshowController::class, 'update'])->name('update');
+        Route::post('/{id}/toggle', [SlideshowController::class, 'toggle'])->name('toggle');
+        Route::post('/reorder',     [SlideshowController::class, 'reorder'])->name('reorder');
+        Route::delete('/{id}',      [SlideshowController::class, 'destroy'])->name('destroy');
+    });
+});
+
+// ============================================================
+// BARANGAY STAFF ROUTES  (/barangay/*)
+// ============================================================
+
+Route::middleware(['auth', 'role:barangay_staff'])
+    ->prefix('barangay')
+    ->name('barangay.')
+    ->group(function () {
+
+    // Dashboard
+    Route::get('/dashboard', [BarangayDashboardController::class, 'index'])->name('dashboard');
+
+    // Map
+    Route::get('/map', [BarangayMapController::class, 'index'])->name('map.index');
+
+    // ── Listings ──────────────────────────────────────────────
+    Route::get('/listings', [ListingController::class, 'index'])->name('listings.index');
+
+    // ── Services ──────────────────────────────────────────────
+    Route::post('/services',                     [ListingController::class, 'storeService'])->name('services.store');
+    Route::put('/services/{id}',                 [ListingController::class, 'updateService'])->name('services.update');
+    Route::delete('/services/{id}',              [ListingController::class, 'destroyService'])->name('services.destroy');
+    Route::post('/services/{id}/toggle',         [ListingController::class, 'toggleService'])->name('services.toggle');
+    Route::post('/services/{id}/restore',        [ListingController::class, 'restoreService'])->name('services.restore');
+    Route::delete('/services/{id}/force-delete', [ListingController::class, 'forceDeleteService'])->name('services.forceDelete');
+
+    // ── Products ──────────────────────────────────────────────
+    Route::post('/products',                     [ListingController::class, 'storeProduct'])->name('products.store');
+    Route::put('/products/{id}',                 [ListingController::class, 'updateProduct'])->name('products.update');
+    Route::delete('/products/{id}',              [ListingController::class, 'destroyProduct'])->name('products.destroy');
+    Route::post('/products/{id}/toggle',         [ListingController::class, 'toggleProduct'])->name('products.toggle');
+    Route::post('/products/{id}/restore',        [ListingController::class, 'restoreProduct'])->name('products.restore');
+    Route::delete('/products/{id}/force-delete', [ListingController::class, 'forceDeleteProduct'])->name('products.forceDelete');
+
+    // ── Approvals ─────────────────────────────────────────────
+    Route::get('/approvals',               [ApprovalController::class, 'index'])->name('approvals.index');
+    Route::post('/approvals/{id}/approve', [ApprovalController::class, 'approve'])->name('approvals.approve');
+    Route::post('/approvals/{id}/reject',  [ApprovalController::class, 'reject'])->name('approvals.reject');
+
+    // ── Categories ────────────────────────────────────────────
+    Route::post('/categories', [CategoryController::class, 'store'])->name('categories.store');
+});
