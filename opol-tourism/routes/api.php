@@ -44,7 +44,7 @@ Route::get('/events',         [EventApiController::class, 'index']);
 Route::get('/events/{id}',    [EventApiController::class, 'show']);
 Route::get('/services',       [ServiceApiController::class, 'index']);
 Route::get('/services/{id}',  [ServiceApiController::class, 'show']);
-Route::get('/config',         fn() => response()->json(['mapbox_token' => env('MAPBOX_TOKEN')])); 
+Route::get('/config',         fn() => response()->json(['mapbox_token' => env('MAPBOX_TOKEN')]));
 
 // ── Public Packages ───────────────────────────────────────────
 Route::get('/packages',             [TouristBookingApiController::class, 'packages']);
@@ -54,10 +54,15 @@ Route::get('/packages/{id}/guides', [TouristBookingApiController::class, 'packag
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/auth/logout',             [AuthApiController::class, 'logout']);
     Route::get('/auth/me',                  [AuthApiController::class, 'me']);
+
+    // ── Change Password (any authenticated role) ──────────────
+    Route::post('/auth/change-password/otp',     [AuthApiController::class, 'changePasswordWithOtp']);
+    Route::post('/auth/change-password/current', [AuthApiController::class, 'changePasswordWithCurrent']);
+
     Route::get('/notifications',            [NotificationApiController::class, 'index']);
     Route::post('/notifications/{id}/read', [NotificationApiController::class, 'markRead']);
     Route::post('/notifications/read-all',  [NotificationApiController::class, 'markAllRead']);
-     Route::delete('/notifications/{id}',    [NotificationApiController::class, 'destroy']);
+    Route::delete('/notifications/{id}',    [NotificationApiController::class, 'destroy']);
     Route::delete('/notifications',         [NotificationApiController::class, 'destroyAll']);
 });
 
@@ -65,12 +70,14 @@ Route::middleware('auth:sanctum')->group(function () {
 Route::middleware(['auth:sanctum', 'api.role:tourist'])->group(function () {
     Route::get('/profile',             [ProfileApiController::class, 'show']);
     Route::put('/profile',             [ProfileApiController::class, 'update']);
+    Route::post('/profile/avatar',     [ProfileApiController::class, 'uploadAvatar']);
     Route::post('/spots/{id}/checkin', [SpotApiController::class, 'checkIn']);
     Route::get('/visits',              [VisitApiController::class, 'index']);
     Route::get('/visits/stats',        [VisitApiController::class, 'stats']);
     Route::post('/reviews',            [ReviewApiController::class, 'store']);
     Route::put('/reviews/{id}',        [ReviewApiController::class, 'update']);
     Route::get('/reviews/mine',        [ReviewApiController::class, 'mine']);
+    Route::delete('/reviews/{id}',     [ReviewApiController::class, 'destroy']);
 
     // Bookings
     Route::post('/bookings',              [TouristBookingApiController::class, 'create']);

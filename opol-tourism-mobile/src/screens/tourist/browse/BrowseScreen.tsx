@@ -1,13 +1,13 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, FlatList, TextInput, TouchableOpacity,
   StyleSheet, ActivityIndicator, RefreshControl, Image,
-  Linking, Alert, Animated, Modal, ScrollView, Dimensions,
+  Linking, Alert, Modal, ScrollView, Dimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { productsApi, servicesApi } from '../../../services/api';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../../constants/theme';
 
@@ -40,7 +40,6 @@ function DetailModal({ item, type, visible, onClose }: {
       <View style={dm.sheet}>
         <View style={dm.handle} />
 
-        {/* Image */}
         {item.image_url
           ? <Image source={{ uri: item.image_url }} style={dm.heroImg} resizeMode="cover" />
           : <LinearGradient colors={COLORS.gradient} style={dm.heroFallback}>
@@ -49,7 +48,6 @@ function DetailModal({ item, type, visible, onClose }: {
         }
 
         <ScrollView style={dm.body} showsVerticalScrollIndicator={false}>
-          {/* Header */}
           <View style={dm.nameRow}>
             <View style={{ flex: 1 }}>
               <Text style={dm.name}>{item.name}</Text>
@@ -66,7 +64,6 @@ function DetailModal({ item, type, visible, onClose }: {
             )}
           </View>
 
-          {/* Price */}
           <Text style={dm.price}>
             {type === 'products'
               ? `₱${Number(item.price).toLocaleString()}${item.unit ? ' / ' + item.unit : ''}`
@@ -74,7 +71,6 @@ function DetailModal({ item, type, visible, onClose }: {
             }
           </Text>
 
-          {/* Location */}
           {item.barangay && (
             <View style={dm.metaRow}>
               <Ionicons name="location-outline" size={14} color={COLORS.textMuted} />
@@ -82,7 +78,6 @@ function DetailModal({ item, type, visible, onClose }: {
             </View>
           )}
 
-          {/* Stock (products only) */}
           {type === 'products' && item.stock_quantity != null && (
             <View style={dm.metaRow}>
               <Ionicons name="cube-outline" size={14} color={COLORS.textMuted} />
@@ -90,7 +85,6 @@ function DetailModal({ item, type, visible, onClose }: {
             </View>
           )}
 
-          {/* Description */}
           {item.description && (
             <View style={dm.section}>
               <Text style={dm.sectionTitle}>About</Text>
@@ -98,7 +92,6 @@ function DetailModal({ item, type, visible, onClose }: {
             </View>
           )}
 
-          {/* Action buttons */}
           <View style={dm.actions}>
             {item.latitude && item.longitude && (
               <TouchableOpacity style={dm.mapBtn} onPress={openMap} activeOpacity={0.85}>
@@ -122,7 +115,6 @@ function DetailModal({ item, type, visible, onClose }: {
             )}
           </View>
 
-          {/* Contact info */}
           {(item.contact_person || item.contact_email) && (
             <View style={dm.section}>
               <Text style={dm.sectionTitle}>Contact</Text>
@@ -152,15 +144,15 @@ function DetailModal({ item, type, visible, onClose }: {
 // Products Tab
 // ─────────────────────────────────────────────────────────────
 function ProductsTab() {
-  const [products, setProducts]     = useState<any[]>([]);
-  const [filtered, setFiltered]     = useState<any[]>([]);
-  const [categories, setCategories] = useState<string[]>([]);
+  const [products, setProducts]       = useState<any[]>([]);
+  const [filtered, setFiltered]       = useState<any[]>([]);
+  const [categories, setCategories]   = useState<string[]>([]);
   const [selectedCat, setSelectedCat] = useState('All');
-  const [search, setSearch]         = useState('');
-  const [loading, setLoading]       = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [search, setSearch]           = useState('');
+  const [loading, setLoading]         = useState(true);
+  const [refreshing, setRefreshing]   = useState(false);
   const [selectedItem, setSelectedItem] = useState<any>(null);
-  const [showModal, setShowModal]   = useState(false);
+  const [showModal, setShowModal]     = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -201,7 +193,6 @@ function ProductsTab() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={COLORS.primary} />}
         ListHeaderComponent={
           <View>
-            {/* Search */}
             <View style={b.tabSearch}>
               <Ionicons name="search-outline" size={15} color={COLORS.textMuted} />
               <TextInput
@@ -213,7 +204,6 @@ function ProductsTab() {
               />
               {search ? <TouchableOpacity onPress={() => setSearch('')}><Ionicons name="close-circle" size={15} color={COLORS.textMuted} /></TouchableOpacity> : null}
             </View>
-            {/* Category chips */}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={b.chipRow}>
               {categories.map(cat => (
                 <TouchableOpacity
@@ -262,7 +252,6 @@ function ProductsTab() {
                   <Ionicons name="location-outline" size={10} color={COLORS.textMuted} />
                   <Text style={b.metaTxt} numberOfLines={1}>{item.barangay ?? '—'}</Text>
                 </View>
-                {/* Buttons */}
                 <View style={b.cardBtns}>
                   <TouchableOpacity style={b.viewBtn} onPress={() => openItem(item)} activeOpacity={0.85}>
                     <Ionicons name="eye-outline" size={12} color={COLORS.primary} />
@@ -294,15 +283,15 @@ function ProductsTab() {
 // Services Tab
 // ─────────────────────────────────────────────────────────────
 function ServicesTab() {
-  const [services, setServices]     = useState<any[]>([]);
-  const [filtered, setFiltered]     = useState<any[]>([]);
-  const [categories, setCategories] = useState<string[]>([]);
+  const [services, setServices]       = useState<any[]>([]);
+  const [filtered, setFiltered]       = useState<any[]>([]);
+  const [categories, setCategories]   = useState<string[]>([]);
   const [selectedCat, setSelectedCat] = useState('All');
-  const [search, setSearch]         = useState('');
-  const [loading, setLoading]       = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [search, setSearch]           = useState('');
+  const [loading, setLoading]         = useState(true);
+  const [refreshing, setRefreshing]   = useState(false);
   const [selectedItem, setSelectedItem] = useState<any>(null);
-  const [showModal, setShowModal]   = useState(false);
+  const [showModal, setShowModal]     = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -341,7 +330,6 @@ function ServicesTab() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={COLORS.primary} />}
         ListHeaderComponent={
           <View>
-            {/* Search */}
             <View style={[b.tabSearch, { marginHorizontal: 0 }]}>
               <Ionicons name="search-outline" size={15} color={COLORS.textMuted} />
               <TextInput
@@ -353,7 +341,6 @@ function ServicesTab() {
               />
               {search ? <TouchableOpacity onPress={() => setSearch('')}><Ionicons name="close-circle" size={15} color={COLORS.textMuted} /></TouchableOpacity> : null}
             </View>
-            {/* Category chips */}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={b.chipRow}>
               {categories.map(cat => (
                 <TouchableOpacity
@@ -404,7 +391,6 @@ function ServicesTab() {
                 <Ionicons name="location-outline" size={10} color={COLORS.textMuted} />
                 <Text style={b.metaTxt} numberOfLines={1}>{item.barangay ?? '—'}</Text>
               </View>
-              {/* Buttons */}
               <View style={b.serviceCardBtns}>
                 <TouchableOpacity style={b.viewBtn} onPress={() => openItem(item)} activeOpacity={0.85}>
                   <Ionicons name="eye-outline" size={12} color={COLORS.primary} />
@@ -427,11 +413,22 @@ function ServicesTab() {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Main Screen
+// Main Screen — reads ?tab=products|services from URL
 // ─────────────────────────────────────────────────────────────
 export default function BrowseScreen() {
   const insets = useSafeAreaInsets();
-  const [activeTab, setActiveTab] = useState<Tab>('products');
+  const { tab } = useLocalSearchParams<{ tab?: string }>();
+
+  // If navigated with ?tab=services, open services. Default: products.
+  const [activeTab, setActiveTab] = useState<Tab>(
+    tab === 'services' ? 'services' : 'products'
+  );
+
+  // Also react if the param changes while the screen is mounted
+  useEffect(() => {
+    if (tab === 'services') setActiveTab('services');
+    else if (tab === 'products') setActiveTab('products');
+  }, [tab]);
 
   return (
     <View style={b.root}>
@@ -459,92 +456,80 @@ export default function BrowseScreen() {
 // Detail Modal Styles
 // ─────────────────────────────────────────────────────────────
 const dm = StyleSheet.create({
-  overlay:          { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)' },
-  sheet:            { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: '#fff', borderTopLeftRadius: RADIUS.xl, borderTopRightRadius: RADIUS.xl, maxHeight: SH * 0.88, overflow: 'hidden' },
-  handle:           { width: 40, height: 4, borderRadius: 2, backgroundColor: COLORS.border, alignSelf: 'center', marginTop: SPACING.sm },
-  heroImg:          { width: '100%', height: 200 },
-  heroFallback:     { width: '100%', height: 200, justifyContent: 'center', alignItems: 'center' },
-  body:             { padding: SPACING.md },
-  nameRow:          { flexDirection: 'row', alignItems: 'flex-start', gap: SPACING.sm, marginBottom: SPACING.xs },
-  name:             { fontSize: FONTS.sizes.xl, fontWeight: '800', color: COLORS.text, flex: 1 },
-  catChip:          { alignSelf: 'flex-start', backgroundColor: '#f59e0b18', borderRadius: RADIUS.full, paddingHorizontal: 8, paddingVertical: 3, marginTop: 4 },
-  catChipTxt:       { color: '#f59e0b', fontSize: FONTS.sizes.xs, fontWeight: '700' },
-  outOfStockBadge:  { backgroundColor: COLORS.danger + '15', borderRadius: RADIUS.full, paddingHorizontal: 8, paddingVertical: 3 },
+  overlay:            { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)' },
+  sheet:              { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: '#fff', borderTopLeftRadius: RADIUS.xl, borderTopRightRadius: RADIUS.xl, maxHeight: SH * 0.88, overflow: 'hidden' },
+  handle:             { width: 40, height: 4, borderRadius: 2, backgroundColor: COLORS.border, alignSelf: 'center', marginTop: SPACING.sm },
+  heroImg:            { width: '100%', height: 200 },
+  heroFallback:       { width: '100%', height: 200, justifyContent: 'center', alignItems: 'center' },
+  body:               { padding: SPACING.md },
+  nameRow:            { flexDirection: 'row', alignItems: 'flex-start', gap: SPACING.sm, marginBottom: SPACING.xs },
+  name:               { fontSize: FONTS.sizes.xl, fontWeight: '800', color: COLORS.text, flex: 1 },
+  catChip:            { alignSelf: 'flex-start', backgroundColor: '#f59e0b18', borderRadius: RADIUS.full, paddingHorizontal: 8, paddingVertical: 3, marginTop: 4 },
+  catChipTxt:         { color: '#f59e0b', fontSize: FONTS.sizes.xs, fontWeight: '700' },
+  outOfStockBadge:    { backgroundColor: COLORS.danger + '15', borderRadius: RADIUS.full, paddingHorizontal: 8, paddingVertical: 3 },
   outOfStockBadgeTxt: { color: COLORS.danger, fontSize: FONTS.sizes.xs, fontWeight: '700' },
-  price:            { fontSize: FONTS.sizes.lg, fontWeight: '800', color: COLORS.primary, marginBottom: SPACING.xs },
-  metaRow:          { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 4 },
-  metaTxt:          { color: COLORS.textMuted, fontSize: FONTS.sizes.sm },
-  section:          { marginTop: SPACING.md },
-  sectionTitle:     { fontSize: FONTS.sizes.md, fontWeight: '700', color: COLORS.text, marginBottom: SPACING.xs },
-  desc:             { color: COLORS.text, fontSize: FONTS.sizes.sm, lineHeight: 20 },
-  actions:          { flexDirection: 'row', gap: SPACING.sm, marginTop: SPACING.md, flexWrap: 'wrap' },
-  mapBtn:           { flex: 1, borderRadius: RADIUS.lg, overflow: 'hidden', minWidth: 120 },
-  mapBtnGrad:       { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 11 },
-  mapBtnTxt:        { color: '#fff', fontWeight: '700', fontSize: FONTS.sizes.sm },
-  callBtn:          { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: SPACING.md, paddingVertical: 11, borderRadius: RADIUS.lg, borderWidth: 1.5, borderColor: COLORS.primary + '50' },
-  callBtnTxt:       { color: COLORS.primary, fontWeight: '700', fontSize: FONTS.sizes.sm },
-  waBtn:            { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: SPACING.md, paddingVertical: 11, borderRadius: RADIUS.lg, borderWidth: 1.5, borderColor: '#25D36650' },
+  price:              { fontSize: FONTS.sizes.lg, fontWeight: '800', color: COLORS.primary, marginBottom: SPACING.xs },
+  metaRow:            { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 4 },
+  metaTxt:            { color: COLORS.textMuted, fontSize: FONTS.sizes.sm },
+  section:            { marginTop: SPACING.md },
+  sectionTitle:       { fontSize: FONTS.sizes.md, fontWeight: '700', color: COLORS.text, marginBottom: SPACING.xs },
+  desc:               { color: COLORS.text, fontSize: FONTS.sizes.sm, lineHeight: 20 },
+  actions:            { flexDirection: 'row', gap: SPACING.sm, marginTop: SPACING.md, flexWrap: 'wrap' },
+  mapBtn:             { flex: 1, borderRadius: RADIUS.lg, overflow: 'hidden', minWidth: 120 },
+  mapBtnGrad:         { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 11 },
+  mapBtnTxt:          { color: '#fff', fontWeight: '700', fontSize: FONTS.sizes.sm },
+  callBtn:            { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: SPACING.md, paddingVertical: 11, borderRadius: RADIUS.lg, borderWidth: 1.5, borderColor: COLORS.primary + '50' },
+  callBtnTxt:         { color: COLORS.primary, fontWeight: '700', fontSize: FONTS.sizes.sm },
+  waBtn:              { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: SPACING.md, paddingVertical: 11, borderRadius: RADIUS.lg, borderWidth: 1.5, borderColor: '#25D36650' },
 });
 
 // ─────────────────────────────────────────────────────────────
 // Main Styles
 // ─────────────────────────────────────────────────────────────
 const b = StyleSheet.create({
-  root:           { flex: 1, backgroundColor: COLORS.background },
-  center:         { flex: 1, justifyContent: 'center', alignItems: 'center', paddingTop: 60 },
-  header:         { paddingHorizontal: SPACING.md, paddingBottom: 0 },
-  headerTitle:    { color: '#fff', fontWeight: '800', fontSize: FONTS.sizes.xl },
-  headerSub:      { color: 'rgba(255,255,255,0.72)', fontSize: FONTS.sizes.xs, marginTop: 2, marginBottom: SPACING.sm },
-  tabBar:         { flexDirection: 'row' },
-  tabBtn:         { flex: 1, alignItems: 'center', paddingVertical: SPACING.sm, position: 'relative' },
-  tabTxt:         { color: 'rgba(255,255,255,0.65)', fontWeight: '600', fontSize: FONTS.sizes.sm },
-  tabTxtActive:   { color: '#fff', fontWeight: '800' },
-  tabIndicator:   { position: 'absolute', bottom: 0, left: '20%', right: '20%', height: 3, backgroundColor: '#fff', borderRadius: 2 },
-
-  // Search
-  tabSearch:      { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.white, borderRadius: RADIUS.lg, paddingHorizontal: SPACING.md, paddingVertical: 8, gap: SPACING.sm, margin: SPACING.md, marginBottom: SPACING.sm, ...SHADOW },
-  tabSearchInput: { flex: 1, fontSize: FONTS.sizes.sm, color: COLORS.text, paddingVertical: 0 },
-
-  // Category chips
-  chipRow:        { paddingHorizontal: SPACING.md, gap: 8, paddingBottom: SPACING.sm },
-  chip:           { paddingHorizontal: 14, paddingVertical: 6, borderRadius: RADIUS.full, backgroundColor: COLORS.white, borderWidth: 1.5, borderColor: COLORS.border },
-  chipActive:     { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
-  chipTxt:        { fontSize: FONTS.sizes.xs, color: COLORS.textMuted, fontWeight: '600' },
-  chipTxtActive:  { color: '#fff', fontWeight: '700' },
-
-  list:           { paddingBottom: 100 },
-
-  // Product card
-  card:           { flex: 1, backgroundColor: COLORS.white, borderRadius: RADIUS.lg, overflow: 'hidden', marginBottom: SPACING.sm, marginHorizontal: SPACING.xs, ...SHADOW },
-  cardImg:        { height: 115, backgroundColor: COLORS.primary + '10', justifyContent: 'center', alignItems: 'center' },
-  outOfStock:     { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center' },
-  outOfStockTxt:  { color: '#fff', fontWeight: '700', fontSize: FONTS.sizes.xs },
-  imgCatBadge:    { position: 'absolute', bottom: 6, left: 6, backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: RADIUS.full, paddingHorizontal: 6, paddingVertical: 2 },
-  imgCatTxt:      { color: '#fff', fontSize: 9, fontWeight: '700' },
-  cardBody:       { padding: SPACING.sm },
-  itemName:       { fontWeight: '700', fontSize: FONTS.sizes.sm, color: COLORS.text, marginBottom: 2 },
-  price:          { fontSize: FONTS.sizes.md, fontWeight: '800', color: COLORS.primary, marginBottom: 2 },
-  unit:           { fontSize: FONTS.sizes.xs, color: COLORS.textMuted, fontWeight: '400' },
-  metaRow:        { flexDirection: 'row', alignItems: 'center', gap: 3, marginBottom: SPACING.xs },
-  metaTxt:        { color: COLORS.textMuted, fontSize: 10, flex: 1 },
-
-  // Card buttons
-  cardBtns:       { flexDirection: 'row', gap: SPACING.xs, marginTop: SPACING.xs },
-  serviceCardBtns:{ flexDirection: 'row', gap: SPACING.xs, marginTop: SPACING.xs },
-  viewBtn:        { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, borderRadius: RADIUS.md, paddingVertical: 7, borderWidth: 1.5, borderColor: COLORS.primary + '50' },
-  viewBtnTxt:     { color: COLORS.primary, fontSize: FONTS.sizes.xs, fontWeight: '700' },
-  callBtn:        { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, backgroundColor: COLORS.primary, borderRadius: RADIUS.md, paddingVertical: 7 },
-  callBtnDisabled:{ backgroundColor: COLORS.textMuted },
-  callBtnTxt:     { color: '#fff', fontSize: FONTS.sizes.xs, fontWeight: '700' },
-
-  // Service card
-  serviceCard:    { flexDirection: 'row', backgroundColor: COLORS.white, borderRadius: RADIUS.lg, overflow: 'hidden', marginBottom: SPACING.sm, ...SHADOW },
-  serviceImgBox:  { width: 100, height: 120, backgroundColor: COLORS.primary + '10', justifyContent: 'center', alignItems: 'center' },
-  serviceBody:    { flex: 1, padding: SPACING.sm },
-  catBadge:       { alignSelf: 'flex-start', backgroundColor: '#f59e0b18', borderRadius: RADIUS.full, paddingHorizontal: 6, paddingVertical: 2, marginBottom: 3 },
-  catBadgeTxt:    { color: '#f59e0b', fontSize: 10, fontWeight: '700' },
-
-  empty:          { alignItems: 'center', paddingTop: 60, gap: SPACING.sm },
-  emptyTitle:     { fontSize: FONTS.sizes.lg, fontWeight: '700', color: COLORS.text },
-  emptySub:       { color: COLORS.textMuted, fontSize: FONTS.sizes.sm },
+  root:            { flex: 1, backgroundColor: COLORS.background },
+  center:          { flex: 1, justifyContent: 'center', alignItems: 'center', paddingTop: 60 },
+  header:          { paddingHorizontal: SPACING.md, paddingBottom: 0 },
+  headerTitle:     { color: '#fff', fontWeight: '800', fontSize: FONTS.sizes.xl },
+  headerSub:       { color: 'rgba(255,255,255,0.72)', fontSize: FONTS.sizes.xs, marginTop: 2, marginBottom: SPACING.sm },
+  tabBar:          { flexDirection: 'row' },
+  tabBtn:          { flex: 1, alignItems: 'center', paddingVertical: SPACING.sm, position: 'relative' },
+  tabTxt:          { color: 'rgba(255,255,255,0.65)', fontWeight: '600', fontSize: FONTS.sizes.sm },
+  tabTxtActive:    { color: '#fff', fontWeight: '800' },
+  tabIndicator:    { position: 'absolute', bottom: 0, left: '20%', right: '20%', height: 3, backgroundColor: '#fff', borderRadius: 2 },
+  tabSearch:       { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.white, borderRadius: RADIUS.lg, paddingHorizontal: SPACING.md, paddingVertical: 8, gap: SPACING.sm, margin: SPACING.md, marginBottom: SPACING.sm, ...SHADOW },
+  tabSearchInput:  { flex: 1, fontSize: FONTS.sizes.sm, color: COLORS.text, paddingVertical: 0 },
+  chipRow:         { paddingHorizontal: SPACING.md, gap: 8, paddingBottom: SPACING.sm },
+  chip:            { paddingHorizontal: 14, paddingVertical: 6, borderRadius: RADIUS.full, backgroundColor: COLORS.white, borderWidth: 1.5, borderColor: COLORS.border },
+  chipActive:      { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
+  chipTxt:         { fontSize: FONTS.sizes.xs, color: COLORS.textMuted, fontWeight: '600' },
+  chipTxtActive:   { color: '#fff', fontWeight: '700' },
+  list:            { paddingBottom: 100 },
+  card:            { flex: 1, backgroundColor: COLORS.white, borderRadius: RADIUS.lg, overflow: 'hidden', marginBottom: SPACING.sm, marginHorizontal: SPACING.xs, ...SHADOW },
+  cardImg:         { height: 115, backgroundColor: COLORS.primary + '10', justifyContent: 'center', alignItems: 'center' },
+  outOfStock:      { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center' },
+  outOfStockTxt:   { color: '#fff', fontWeight: '700', fontSize: FONTS.sizes.xs },
+  imgCatBadge:     { position: 'absolute', bottom: 6, left: 6, backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: RADIUS.full, paddingHorizontal: 6, paddingVertical: 2 },
+  imgCatTxt:       { color: '#fff', fontSize: 9, fontWeight: '700' },
+  cardBody:        { padding: SPACING.sm },
+  itemName:        { fontWeight: '700', fontSize: FONTS.sizes.sm, color: COLORS.text, marginBottom: 2 },
+  price:           { fontSize: FONTS.sizes.md, fontWeight: '800', color: COLORS.primary, marginBottom: 2 },
+  unit:            { fontSize: FONTS.sizes.xs, color: COLORS.textMuted, fontWeight: '400' },
+  metaRow:         { flexDirection: 'row', alignItems: 'center', gap: 3, marginBottom: SPACING.xs },
+  metaTxt:         { color: COLORS.textMuted, fontSize: 10, flex: 1 },
+  cardBtns:        { flexDirection: 'row', gap: SPACING.xs, marginTop: SPACING.xs },
+  serviceCardBtns: { flexDirection: 'row', gap: SPACING.xs, marginTop: SPACING.xs },
+  viewBtn:         { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, borderRadius: RADIUS.md, paddingVertical: 7, borderWidth: 1.5, borderColor: COLORS.primary + '50' },
+  viewBtnTxt:      { color: COLORS.primary, fontSize: FONTS.sizes.xs, fontWeight: '700' },
+  callBtn:         { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, backgroundColor: COLORS.primary, borderRadius: RADIUS.md, paddingVertical: 7 },
+  callBtnDisabled: { backgroundColor: COLORS.textMuted },
+  callBtnTxt:      { color: '#fff', fontSize: FONTS.sizes.xs, fontWeight: '700' },
+  serviceCard:     { flexDirection: 'row', backgroundColor: COLORS.white, borderRadius: RADIUS.lg, overflow: 'hidden', marginBottom: SPACING.sm, ...SHADOW },
+  serviceImgBox:   { width: 100, height: 120, backgroundColor: COLORS.primary + '10', justifyContent: 'center', alignItems: 'center' },
+  serviceBody:     { flex: 1, padding: SPACING.sm },
+  catBadge:        { alignSelf: 'flex-start', backgroundColor: '#f59e0b18', borderRadius: RADIUS.full, paddingHorizontal: 6, paddingVertical: 2, marginBottom: 3 },
+  catBadgeTxt:     { color: '#f59e0b', fontSize: 10, fontWeight: '700' },
+  empty:           { alignItems: 'center', paddingTop: 60, gap: SPACING.sm },
+  emptyTitle:      { fontSize: FONTS.sizes.lg, fontWeight: '700', color: COLORS.text },
+  emptySub:        { color: COLORS.textMuted, fontSize: FONTS.sizes.sm },
 });

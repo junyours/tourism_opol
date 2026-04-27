@@ -91,7 +91,6 @@ export default function SpotDetailScreen() {
   const insets  = useSafeAreaInsets();
   const router  = useRouter();
 
-  // `from` tells us where the user came from: 'map' | undefined (came from spots list)
   const { id, autoReview, from } = useLocalSearchParams<{ id: string; autoReview?: string; from?: string }>();
 
   const cameFromMap = from === 'map';
@@ -160,20 +159,13 @@ export default function SpotDetailScreen() {
     }
   }, [loading, spot, autoReview, hasVisited]);
 
-  // ── Smart back navigation ─────────────────────────────────
-  // Always prefer router.back() so the stack is respected.
-  // Fall back to spots list only if there's nothing to go back to
-  // (e.g. user deep-linked directly to this screen).
+  // ── Always just go back — router.back() respects the full nav stack correctly.
+  // router.canGoBack() can return false even when history exists (Expo Router quirk),
+  // which caused it to always fall through to replace() and dump users at home.
   const handleBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace('/(tourist)/spots' as any);
-    }
+    router.back();
   };
 
-  // "View on Map" — if we already came from the map, just go back.
-  // Otherwise push the map with coordinates so the pin auto-opens.
   const handleViewOnMap = () => {
     if (cameFromMap) {
       router.back();
@@ -244,7 +236,6 @@ export default function SpotDetailScreen() {
   const hasGPS   = !!spot.latitude && !!spot.longitude;
   const category = typeof spot.category === 'object' ? spot.category?.name : spot.category;
 
-  // Label for the map button changes based on where user came from
   const mapBtnLabel = cameFromMap ? 'Back to Map' : 'View on Map';
   const mapBtnIcon  = cameFromMap ? 'arrow-back' : 'map';
 
@@ -285,7 +276,6 @@ export default function SpotDetailScreen() {
             />
           </Animated.View>
 
-          {/* Back button — always goes back correctly */}
           <TouchableOpacity style={[s.heroBack, { top: insets.top + 10 }]} onPress={handleBack} activeOpacity={0.85}>
             <View style={s.heroBackCircle}>
               <Ionicons name="arrow-back" size={20} color={T.white} />
@@ -473,7 +463,6 @@ export default function SpotDetailScreen() {
               <Text style={s.sectionTitle}>📍 Nearby Spots</Text>
               {nearby.map((n: any, i: number) => (
                 <TouchableOpacity key={i} style={s.nearbyCard}
-                  // Nearby spots never pass from=map — they're a fresh push
                   onPress={() => router.push(`/(tourist)/spots/${n.id}` as any)}
                   activeOpacity={0.85}>
                   {n.image_url

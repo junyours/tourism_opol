@@ -125,30 +125,27 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const { user } = useAuthStore();
   const router = useRouter();
-  const [stats, setStats] = useState<any>(null);
+  const [stats, setStats]       = useState<any>(null);
   const [suggested, setSuggested] = useState<any[]>([]);
-  const [recent, setRecent] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
   const [services, setServices] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading]   = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [notifModal, setNotifModal] = useState(false);
-  const [notifs, setNotifs] = useState<any[]>([]);
+  const [notifs, setNotifs]     = useState<any[]>([]);
   const [hasUnread, setHasUnread] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [statsRes, spotsRes, visitsRes, productsRes, servicesRes] = await Promise.all([
+      const [statsRes, spotsRes, productsRes, servicesRes] = await Promise.all([
         visitsApi.stats(),
         spotsApi.list({ per_page: 8 }),
-        visitsApi.list({ per_page: 3 }),
         productsApi.list({ per_page: 6 }),
         servicesApi.list({ per_page: 5 }),
       ]);
       setStats(statsRes.data);
       setSuggested(spotsRes.data.data ?? []);
-      setRecent(visitsRes.data.data ?? []);
       setProducts(productsRes.data.data ?? []);
       setServices(servicesRes.data.data ?? []);
     } catch {}
@@ -184,7 +181,7 @@ export default function HomeScreen() {
             setNotifs(updated);
             setHasUnread(updated.some(n => !n.read_at));
             if (expandedId === id) setExpandedId(null);
-          } catch (err) {
+          } catch {
             Alert.alert('Error', 'Could not delete notification');
           }
         },
@@ -205,7 +202,7 @@ export default function HomeScreen() {
             setNotifs([]);
             setHasUnread(false);
             setExpandedId(null);
-          } catch (err) {
+          } catch {
             Alert.alert('Error', 'Could not delete all notifications');
           }
         },
@@ -221,9 +218,7 @@ export default function HomeScreen() {
       );
       setNotifs(updated);
       setHasUnread(updated.some(n => !n.read_at));
-    } catch (err) {
-      console.error('Failed to mark as read', err);
-    }
+    } catch {}
   };
 
   const handleLater = async (item: any) => {
@@ -231,7 +226,6 @@ export default function HomeScreen() {
     setExpandedId(null);
   };
 
-  // Navigate to spot detail with autoReview flag (only for check-in)
   const handleReview = (item: any) => {
     if (item.type === 'checkin' && item.related_id) {
       setNotifModal(false);
@@ -239,11 +233,8 @@ export default function HomeScreen() {
     }
   };
 
-  // When expanding a notification, mark it as read automatically
   const handleExpand = (item: any) => {
-    if (!item.read_at) {
-      handleMarkAsRead(item.id);
-    }
+    if (!item.read_at) handleMarkAsRead(item.id);
     setExpandedId(expandedId === item.id ? null : item.id);
   };
 
@@ -290,21 +281,10 @@ export default function HomeScreen() {
                 <Text style={s.brandSub}>{firstName}'s Journey</Text>
               </View>
             </View>
-            <View style={s.headerActions}>
-              <TouchableOpacity style={s.iconBtn} onPress={openNotifs}>
-                <Ionicons name="notifications-outline" size={20} color={T.white} />
-                {hasUnread && <View style={s.redDot} />}
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={s.iconBtn}
-                onPress={() => router.push('/(tourist)/profile' as any)}
-              >
-                {user?.avatar_url
-                  ? <Image source={{ uri: user.avatar_url }} style={s.avatarImg} contentFit="cover" />
-                  : <Ionicons name="person" size={20} color={T.white} />
-                }
-              </TouchableOpacity>
-            </View>
+            <TouchableOpacity style={s.iconBtn} onPress={openNotifs}>
+              <Ionicons name="notifications-outline" size={20} color={T.white} />
+              {hasUnread && <View style={s.redDot} />}
+            </TouchableOpacity>
           </View>
 
           {/* Stats row */}
@@ -406,7 +386,7 @@ export default function HomeScreen() {
             <>
               <View style={[s.rowBetween, { marginTop: 20 }]}>
                 <Text style={s.sectionHeader}>🛍️ Local Products</Text>
-                <TouchableOpacity onPress={() => router.push('/(tourist)/products' as any)}>
+                <TouchableOpacity onPress={() => router.push('/(tourist)/browse?tab=products' as any)}>
                   <Text style={s.seeAll}>See All</Text>
                 </TouchableOpacity>
               </View>
@@ -420,7 +400,7 @@ export default function HomeScreen() {
                   <TouchableOpacity
                     key={product.id}
                     style={s.serviceCard}
-                    onPress={() => router.push(`/(tourist)/products/${product.id}` as any)}
+                    onPress={() => router.push('/(tourist)/browse?tab=products' as any)}
                     activeOpacity={0.9}
                   >
                     {product.image_url
@@ -449,12 +429,12 @@ export default function HomeScreen() {
             </>
           )}
 
-          {/* Services */}
+          {/* Local Services */}
           {services.length > 0 && (
             <>
               <View style={[s.rowBetween, { marginTop: 20 }]}>
                 <Text style={s.sectionHeader}>🔧 Local Services</Text>
-                <TouchableOpacity onPress={() => router.push('/(tourist)/services' as any)}>
+                <TouchableOpacity onPress={() => router.push('/(tourist)/browse?tab=services' as any)}>
                   <Text style={s.seeAll}>See All</Text>
                 </TouchableOpacity>
               </View>
@@ -468,7 +448,7 @@ export default function HomeScreen() {
                   <TouchableOpacity
                     key={service.id}
                     style={s.serviceCard}
-                    onPress={() => router.push(`/(tourist)/services/${service.id}` as any)}
+                    onPress={() => router.push('/(tourist)/browse?tab=services' as any)}
                     activeOpacity={0.9}
                   >
                     {service.image_url
@@ -492,38 +472,6 @@ export default function HomeScreen() {
                   </TouchableOpacity>
                 ))}
               </ScrollView>
-            </>
-          )}
-
-          {/* Recent Activity */}
-          {recent.length > 0 && (
-            <>
-              <View style={[s.rowBetween, { marginTop: 20 }]}>
-                <Text style={s.sectionHeader}>🕐 Recent Activity</Text>
-                <TouchableOpacity onPress={() => router.push('/(tourist)/logs' as any)}>
-                  <Text style={s.seeAll}>See All</Text>
-                </TouchableOpacity>
-              </View>
-              <View style={s.card}>
-                {recent.map((v, i) => (
-                  <TouchableOpacity
-                    key={v.id}
-                    style={[s.recentItem, i < recent.length - 1 && s.recentItemBorder]}
-                    onPress={() => router.push(`/(tourist)/spots/${v.spot_id}` as any)}
-                  >
-                    <View style={s.recentIcon}>
-                      <Ionicons name="checkmark-circle" size={20} color={T.success} />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.recentName}>{v.spot_name}</Text>
-                      <Text style={s.recentMeta}>{v.barangay}</Text>
-                    </View>
-                    <View style={s.visitedTag}>
-                      <Text style={s.visitedTagText}>Visited</Text>
-                    </View>
-                  </TouchableOpacity>
-                ))}
-              </View>
             </>
           )}
 
@@ -616,7 +564,6 @@ export default function HomeScreen() {
                               <Text style={s.reviewActionText}>Review this spot</Text>
                             </TouchableOpacity>
                           )}
-                          {/* Only show "Later" for check‑in notifications, not for review notifications */}
                           {item.type === 'checkin' && (
                             <TouchableOpacity
                               style={s.laterActionBtn}
@@ -640,77 +587,67 @@ export default function HomeScreen() {
   );
 }
 
-// ── Styles ─────────────────────────────────────────────────────
 const s = StyleSheet.create({
-  container:       { flex: 1, backgroundColor: '#f5f0eb' },
-  center:          { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  header:          { paddingHorizontal: 20, paddingBottom: 20 },
-  headerTop:       { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
-  headerBrand:     { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  brandLine:       { fontSize: 20, lineHeight: 24 },
-  brandSub:        { fontSize: 11, color: 'rgba(255,255,255,0.6)', marginTop: 1 },
-  headerActions:   { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  iconBtn:         { width: 38, height: 38, borderRadius: 19, backgroundColor: 'rgba(255,255,255,0.15)', justifyContent: 'center', alignItems: 'center', overflow: 'hidden' },
-  avatarImg:       { width: 38, height: 38, borderRadius: 19 },
-  redDot:          { position: 'absolute', top: 4, right: 4, width: 10, height: 10, borderRadius: 5, backgroundColor: T.coral, borderWidth: 1, borderColor: T.white },
-  statRow:         { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 14, padding: 10 },
-  statPill:        { flex: 1, alignItems: 'center', gap: 2 },
-  statValue:       { fontSize: 18, fontWeight: '800', color: T.white },
-  statLabel:       { fontSize: 10, color: 'rgba(255,255,255,0.65)' },
-  body:            { padding: 16 },
-  card:            { backgroundColor: T.white, borderRadius: 16, padding: 14, marginBottom: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 3 },
-  rowBetween:      { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
-  sectionTitle:    { fontWeight: '700', fontSize: 14, color: T.ink },
-  sectionHeader:   { fontWeight: '700', fontSize: 16, color: T.ink },
-  seeAll:          { color: T.coral, fontSize: 13, fontWeight: '600' },
-  progressCount:   { fontSize: 12, color: T.ink3, fontWeight: '600' },
-  progressTrack:   { height: 10, backgroundColor: T.sand, borderRadius: 999, overflow: 'hidden', marginBottom: 6 },
-  progressFill:    { height: '100%', borderRadius: 999, justifyContent: 'center', alignItems: 'center', minWidth: 20 },
-  progressLabel:   { color: T.white, fontSize: 8, fontWeight: '700' },
-  progressHint:    { fontSize: 11, color: T.ink3 },
-  spotCard:        { width: CARD_W, height: CARD_H, borderRadius: 16, overflow: 'hidden', backgroundColor: T.sand },
-  imgPlaceholder:  { ...StyleSheet.absoluteFillObject, justifyContent: 'center', alignItems: 'center', backgroundColor: T.sand },
-  ratingBadge:     { position: 'absolute', top: 10, right: 10, flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3 },
-  ratingText:      { color: '#fbbf24', fontSize: 11, fontWeight: '700' },
-  feeBadge:        { position: 'absolute', top: 10, left: 10, backgroundColor: 'rgba(14,159,110,0.9)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
-  feeText:         { color: T.white, fontSize: 10, fontWeight: '700' },
-  spotBottom:      { position: 'absolute', bottom: 0, left: 0, right: 0, padding: 12 },
-  spotName:        { color: T.white, fontWeight: '800', fontSize: 15, marginBottom: 2 },
-  spotLoc:         { color: 'rgba(255,255,255,0.8)', fontSize: 11 },
-  serviceCard:     { width: ITEM_W, height: 160, borderRadius: 16, overflow: 'hidden', backgroundColor: T.sand },
-  serviceBottom:   { position: 'absolute', bottom: 0, left: 0, right: 0, padding: 12 },
-  serviceName:     { color: T.white, fontWeight: '700', fontSize: 13, marginBottom: 2 },
-  serviceLoc:      { color: 'rgba(255,255,255,0.8)', fontSize: 10, marginBottom: 4 },
-  servicePrice:    { fontSize: 11, fontWeight: '700', color: 'rgba(255,255,255,0.9)', backgroundColor: 'rgba(0,0,0,0.3)', alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 },
-  recentItem:      { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, gap: 10 },
-  recentItemBorder:{ borderBottomWidth: 1, borderBottomColor: T.border },
-  recentIcon:      { width: 34, height: 34, backgroundColor: T.success + '18', borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
-  recentName:      { fontWeight: '600', fontSize: 13, color: T.ink },
-  recentMeta:      { fontSize: 11, color: T.ink3, marginTop: 1 },
-  visitedTag:      { backgroundColor: T.success + '18', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3 },
-  visitedTagText:  { color: T.success, fontSize: 10, fontWeight: '600' },
-  footer:          { alignItems: 'center', paddingVertical: 32, borderTopWidth: 1, borderTopColor: T.border, marginTop: 20 },
-  footerTitle:     { fontSize: 15, fontWeight: '800', color: T.ink, marginTop: 8, marginBottom: 4 },
-  footerSub:       { fontSize: 12, color: T.ink3, textAlign: 'center', lineHeight: 18, marginBottom: 8 },
-  footerCopy:      { fontSize: 10, color: T.ink3, opacity: 0.6 },
-  modalOverlay:    { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
-  modalCard:       { backgroundColor: T.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 40, maxHeight: '80%' },
-  modalHeader:     { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
-  modalTitle:      { fontSize: 17, fontWeight: '700', color: T.ink },
-  notifEmpty:      { alignItems: 'center', paddingVertical: 40 },
-  notifEmptyText:  { fontSize: 15, fontWeight: '600', color: T.ink3, marginTop: 12 },
-  notifEmptySub:   { fontSize: 13, color: T.ink3, textAlign: 'center', marginTop: 6, lineHeight: 20, paddingHorizontal: 20 },
-  notifItem:       { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: T.border },
-  notifItemUnread: { backgroundColor: T.coral + '08' },
-  notifIcon:       { width: 38, height: 38, borderRadius: 19, backgroundColor: T.coral + '18', justifyContent: 'center', alignItems: 'center', flexShrink: 0 },
-  notifContent:    { flex: 1 },
-  notifTitle:      { fontSize: 13, fontWeight: '700', color: T.ink, marginBottom: 2 },
-  notifMessage:    { fontSize: 12, color: T.ink3, lineHeight: 18 },
-  notifTime:       { fontSize: 10, color: T.ink3, marginTop: 4 },
-  unreadDot:       { width: 8, height: 8, borderRadius: 4, backgroundColor: T.coral, marginTop: 4 },
-  expandedActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 16, paddingHorizontal: 12, paddingBottom: 12, backgroundColor: T.white, borderBottomWidth: 1, borderBottomColor: T.border },
-  reviewActionBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 20, backgroundColor: T.coral + '10' },
-  reviewActionText:{ color: T.coral, fontWeight: '600', fontSize: 13 },
-  laterActionBtn:  { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 20, backgroundColor: T.sand },
-  laterActionText: { color: T.ink3, fontWeight: '600', fontSize: 13 },
+  container:        { flex: 1, backgroundColor: '#f5f0eb' },
+  center:           { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  header:           { paddingHorizontal: 20, paddingBottom: 20 },
+  headerTop:        { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
+  headerBrand:      { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  brandLine:        { fontSize: 20, lineHeight: 24 },
+  brandSub:         { fontSize: 11, color: 'rgba(255,255,255,0.6)', marginTop: 1 },
+  iconBtn:          { width: 38, height: 38, borderRadius: 19, backgroundColor: 'rgba(255,255,255,0.15)', justifyContent: 'center', alignItems: 'center', overflow: 'hidden' },
+  redDot:           { position: 'absolute', top: 4, right: 4, width: 10, height: 10, borderRadius: 5, backgroundColor: T.coral, borderWidth: 1, borderColor: T.white },
+  statRow:          { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 14, padding: 10 },
+  statPill:         { flex: 1, alignItems: 'center', gap: 2 },
+  statValue:        { fontSize: 18, fontWeight: '800', color: T.white },
+  statLabel:        { fontSize: 10, color: 'rgba(255,255,255,0.65)' },
+  body:             { padding: 16 },
+  card:             { backgroundColor: T.white, borderRadius: 16, padding: 14, marginBottom: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 3 },
+  rowBetween:       { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  sectionTitle:     { fontWeight: '700', fontSize: 14, color: T.ink },
+  sectionHeader:    { fontWeight: '700', fontSize: 16, color: T.ink },
+  seeAll:           { color: T.coral, fontSize: 13, fontWeight: '600' },
+  progressCount:    { fontSize: 12, color: T.ink3, fontWeight: '600' },
+  progressTrack:    { height: 10, backgroundColor: T.sand, borderRadius: 999, overflow: 'hidden', marginBottom: 6 },
+  progressFill:     { height: '100%', borderRadius: 999, justifyContent: 'center', alignItems: 'center', minWidth: 20 },
+  progressLabel:    { color: T.white, fontSize: 8, fontWeight: '700' },
+  progressHint:     { fontSize: 11, color: T.ink3 },
+  spotCard:         { width: CARD_W, height: CARD_H, borderRadius: 16, overflow: 'hidden', backgroundColor: T.sand },
+  imgPlaceholder:   { ...StyleSheet.absoluteFillObject, justifyContent: 'center', alignItems: 'center', backgroundColor: T.sand },
+  ratingBadge:      { position: 'absolute', top: 10, right: 10, flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3 },
+  ratingText:       { color: '#fbbf24', fontSize: 11, fontWeight: '700' },
+  feeBadge:         { position: 'absolute', top: 10, left: 10, backgroundColor: 'rgba(14,159,110,0.9)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
+  feeText:          { color: T.white, fontSize: 10, fontWeight: '700' },
+  spotBottom:       { position: 'absolute', bottom: 0, left: 0, right: 0, padding: 12 },
+  spotName:         { color: T.white, fontWeight: '800', fontSize: 15, marginBottom: 2 },
+  spotLoc:          { color: 'rgba(255,255,255,0.8)', fontSize: 11 },
+  serviceCard:      { width: ITEM_W, height: 160, borderRadius: 16, overflow: 'hidden', backgroundColor: T.sand },
+  serviceBottom:    { position: 'absolute', bottom: 0, left: 0, right: 0, padding: 12 },
+  serviceName:      { color: T.white, fontWeight: '700', fontSize: 13, marginBottom: 2 },
+  serviceLoc:       { color: 'rgba(255,255,255,0.8)', fontSize: 10, marginBottom: 4 },
+  servicePrice:     { fontSize: 11, fontWeight: '700', color: 'rgba(255,255,255,0.9)', backgroundColor: 'rgba(0,0,0,0.3)', alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 },
+  footer:           { alignItems: 'center', paddingVertical: 32, borderTopWidth: 1, borderTopColor: T.border, marginTop: 20 },
+  footerTitle:      { fontSize: 15, fontWeight: '800', color: T.ink, marginTop: 8, marginBottom: 4 },
+  footerSub:        { fontSize: 12, color: T.ink3, textAlign: 'center', lineHeight: 18, marginBottom: 8 },
+  footerCopy:       { fontSize: 10, color: T.ink3, opacity: 0.6 },
+  modalOverlay:     { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
+  modalCard:        { backgroundColor: T.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 40, maxHeight: '80%' },
+  modalHeader:      { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
+  modalTitle:       { fontSize: 17, fontWeight: '700', color: T.ink },
+  notifEmpty:       { alignItems: 'center', paddingVertical: 40 },
+  notifEmptyText:   { fontSize: 15, fontWeight: '600', color: T.ink3, marginTop: 12 },
+  notifEmptySub:    { fontSize: 13, color: T.ink3, textAlign: 'center', marginTop: 6, lineHeight: 20, paddingHorizontal: 20 },
+  notifItem:        { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: T.border },
+  notifItemUnread:  { backgroundColor: T.coral + '08' },
+  notifIcon:        { width: 38, height: 38, borderRadius: 19, backgroundColor: T.coral + '18', justifyContent: 'center', alignItems: 'center', flexShrink: 0 },
+  notifContent:     { flex: 1 },
+  notifTitle:       { fontSize: 13, fontWeight: '700', color: T.ink, marginBottom: 2 },
+  notifMessage:     { fontSize: 12, color: T.ink3, lineHeight: 18 },
+  notifTime:        { fontSize: 10, color: T.ink3, marginTop: 4 },
+  unreadDot:        { width: 8, height: 8, borderRadius: 4, backgroundColor: T.coral, marginTop: 4 },
+  expandedActions:  { flexDirection: 'row', justifyContent: 'flex-end', gap: 16, paddingHorizontal: 12, paddingBottom: 12, backgroundColor: T.white, borderBottomWidth: 1, borderBottomColor: T.border },
+  reviewActionBtn:  { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 20, backgroundColor: T.coral + '10' },
+  reviewActionText: { color: T.coral, fontWeight: '600', fontSize: 13 },
+  laterActionBtn:   { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 20, backgroundColor: T.sand },
+  laterActionText:  { color: T.ink3, fontWeight: '600', fontSize: 13 },
 });

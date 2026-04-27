@@ -37,10 +37,13 @@
 
 <div class="sidebar">
     <div class="text-center mb-3">
-        <h5 class="mb-1">🏝️ Opol Tourism</h5>
-        <p class="small mb-0" style="font-size: 0.85rem;">{{ $user->full_name }}</p>
-        <small class="text-white-50" style="font-size: 0.75rem;">{{ $roleDisplay }}</small>
+    <div style="width:110px;height:110px;display:flex;align-items:center;justify-content:center;margin:0 auto 10px;">
+        <img src="{{ asset('storage/images/logo_opol.png') }}" alt="Opol Tourism" style="width:100px;height:100px;object-fit:contain;">
     </div>
+    <h5 class="mb-1" style="font-family:'Playfair Display',serif;font-size:0.95rem;font-weight:700;">Opol Tourism</h5>
+    <p class="small mb-0" style="font-size:0.85rem;">{{ $user->full_name }}</p>
+    <small class="text-white-50" style="font-size:0.75rem;">{{ $roleDisplay }}</small>
+</div>
     <hr class="bg-white opacity-25 my-2">
 
     <nav class="nav flex-column">

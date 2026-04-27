@@ -273,6 +273,94 @@ class AuthApiController extends Controller
         ]);
     }
 
+    // ── Change Password (authenticated) ──────────────────────
+
+    public function changePasswordWithCurrent(Request $request)
+    {
+        $request->validate([
+            'current_password'      => 'required',
+            'password'              => 'required|min:8|confirmed',
+            'password_confirmation' => 'required',
+        ]);
+
+        $user = $request->user();
+
+        // ── Rate limit: 1 change per day ──────────────────────
+        $key = 'change-password:' . $user->id . ':' . today()->format('Y-m-d');
+        if (\Cache::store('file')->has($key)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'You can only change your password once per day. Please try again tomorrow.',
+            ], 429);
+        }
+
+        if (!Hash::check($request->current_password, $user->password)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Current password is incorrect.',
+            ], 422);
+        }
+
+        $user->update(['password' => Hash::make($request->password)]);
+        \Cache::store('file')->put($key, true, now()->endOfDay());
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Password changed successfully.',
+        ]);
+    }
+
+    public function changePasswordWithOtp(Request $request)
+    {
+        $request->validate([
+            'email'                 => 'required|email|exists:profiles,email',
+            'otp'                   => 'required|string|size:6',
+            'password'              => 'required|min:8|confirmed',
+            'password_confirmation' => 'required',
+        ]);
+
+        // Must be the authenticated user's own email
+        if (strtolower($request->user()->email) !== strtolower($request->email)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Unauthorized.',
+            ], 403);
+        }
+
+        $user = $request->user();
+
+        // ── Rate limit: 1 change per day ──────────────────────
+        $key = 'change-password:' . $user->id . ':' . today()->format('Y-m-d');
+        if (\Cache::store('file')->has($key)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'You can only change your password once per day. Please try again tomorrow.',
+            ], 429);
+        }
+
+        $record = PasswordResetOtp::where('email', $request->email)
+            ->where('otp', $request->otp)
+            ->where('is_used', false)
+            ->latest()
+            ->first();
+
+        if (!$record || $record->isExpired()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Invalid or expired OTP.',
+            ], 422);
+        }
+
+        $user->update(['password' => Hash::make($request->password)]);
+        $record->update(['is_used' => true]);
+        \Cache::store('file')->put($key, true, now()->endOfDay());
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Password changed successfully.',
+        ]);
+    }
+
     private function format(User $user): array
     {
         return [

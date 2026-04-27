@@ -40,6 +40,20 @@ export const authApi = {
     password: string;
     password_confirmation: string;
   }) => api.post('/auth/reset-password-otp', data),
+
+  // ── Change password (authenticated) ──────────────────────
+  changePasswordWithOtp: (data: {
+    email: string;
+    otp: string;
+    password: string;
+    password_confirmation: string;
+  }) => api.post('/auth/change-password/otp', data),
+
+  changePasswordWithCurrent: (data: {
+    current_password: string;
+    password: string;
+    password_confirmation: string;
+  }) => api.post('/auth/change-password/current', data),
 };
 
 export const spotsApi = {
@@ -59,12 +73,15 @@ export const reviewsApi = {
   store:  (data: any)             => api.post('/reviews', data),
   update: (id: string, data: any) => api.put(`/reviews/${id}`, data),
   mine:   ()                      => api.get('/reviews/mine'),
-  delete: (id: string)            => api.delete(`/reviews/${id}`),  // ← added
+  delete: (id: string)            => api.delete(`/reviews/${id}`),
 };
 
 export const profileApi = {
-  show:   ()           => api.get('/profile'),
-  update: (data: any)  => api.put('/profile', data),
+  show:         ()           => api.get('/profile'),
+  update:       (data: any)  => api.put('/profile', data),
+  uploadAvatar: (data: any)  => api.post('/profile/avatar', data, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  }),
 };
 
 export const productsApi = {

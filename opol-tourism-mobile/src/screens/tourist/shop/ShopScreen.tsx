@@ -46,23 +46,46 @@ export default function ShopScreen() {
       { text: '💬 WhatsApp', onPress: () => Linking.openURL(`https://wa.me/${phone.replace(/\D/g, '')}`) },
     ]);
 
-  if (loading) return <View style={sh.center}><ActivityIndicator size="large" color={COLORS.primary} /></View>;
+  if (loading) return (
+    <View style={sh.center}>
+      <ActivityIndicator size="large" color={COLORS.primary} />
+    </View>
+  );
 
   return (
     <View style={sh.container}>
       <FlatList
         data={filtered}
-        keyExtractor={i => i.id}
+        keyExtractor={i => String(i.id)}
         numColumns={2}
-        columnWrapperStyle={{ gap: SPACING.sm }}
-        contentContainerStyle={sh.list}
+        columnWrapperStyle={sh.row}
+        contentContainerStyle={[sh.list, { paddingBottom: insets.bottom + SPACING.xl }]}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={COLORS.primary} />}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => { setRefreshing(true); load(); }}
+            tintColor={COLORS.primary}
+          />
+        }
         ListHeaderComponent={
           <>
-            <LinearGradient colors={COLORS.gradient} style={[sh.header, { paddingTop: insets.top + SPACING.sm }]}>
-              <Text style={sh.headerTitle}>🛍️ Local Marketplace</Text>
-              <Text style={sh.headerSub}>Support authentic Opol businesses</Text>
+            {/* ── Header ── */}
+            <LinearGradient
+              colors={COLORS.gradient}
+              style={[sh.header, { paddingTop: insets.top + SPACING.sm }]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+            >
+              <View style={sh.heroRow}>
+                <Text style={sh.heroEmoji}>🛍️</Text>
+                <View>
+                  <Text style={sh.headerTitle}>Local Marketplace</Text>
+                  <Text style={sh.headerSub}>Support authentic Opol businesses</Text>
+                </View>
+              </View>
+
+              {/* Search */}
               <View style={sh.searchBar}>
                 <Ionicons name="search-outline" size={16} color={COLORS.textMuted} />
                 <TextInput
@@ -79,56 +102,119 @@ export default function ShopScreen() {
                 )}
               </View>
             </LinearGradient>
-            <View style={sh.chips}>
-              {categories.map(cat => (
-                <TouchableOpacity
-                  key={cat}
-                  style={[sh.chip, selectedCat === cat && sh.chipActive]}
-                  onPress={() => setCat(cat)}
-                >
-                  <Text style={[sh.chipText, selectedCat === cat && sh.chipTextActive]}>{cat}</Text>
-                </TouchableOpacity>
-              ))}
+
+            {/* ── Category chips ── */}
+            <View style={sh.chipsWrap}>
+              <FlatList
+                data={categories}
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                keyExtractor={c => c}
+                contentContainerStyle={sh.chips}
+                renderItem={({ item: cat }) => (
+                  <TouchableOpacity
+                    style={[sh.chip, selectedCat === cat && sh.chipActive]}
+                    onPress={() => setCat(cat)}
+                  >
+                    <Text style={[sh.chipText, selectedCat === cat && sh.chipTextActive]}>{cat}</Text>
+                  </TouchableOpacity>
+                )}
+              />
             </View>
+
+            {/* Result count */}
+            {filtered.length > 0 && (
+              <Text style={sh.resultCount}>{filtered.length} product{filtered.length !== 1 ? 's' : ''}</Text>
+            )}
           </>
         }
         ListEmptyComponent={
           <View style={sh.empty}>
-            <Ionicons name="bag-outline" size={64} color={COLORS.textMuted} />
+            <Text style={{ fontSize: 52 }}>🛒</Text>
             <Text style={sh.emptyTitle}>No products found</Text>
-            <Text style={sh.emptySub}>Check back soon!</Text>
+            <Text style={sh.emptySub}>
+              {search ? `No results for "${search}"` : 'Check back soon!'}
+            </Text>
+            {search ? (
+              <TouchableOpacity style={sh.clearBtn} onPress={() => setSearch('')}>
+                <Text style={sh.clearBtnTxt}>Clear Search</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         }
         renderItem={({ item }) => {
           const outOfStock = item.stock_quantity === 0;
           return (
             <View style={sh.card}>
+              {/* Image */}
               <View style={sh.cardImg}>
                 {item.image_url
                   ? <Image source={{ uri: item.image_url }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
-                  : <Text style={{ fontSize: 36 }}>🛍️</Text>
+                  : (
+                    <LinearGradient colors={[COLORS.primary + '20', COLORS.primary + '08']} style={StyleSheet.absoluteFillObject}>
+                      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+                        <Text style={{ fontSize: 40 }}>🛍️</Text>
+                      </View>
+                    </LinearGradient>
+                  )
                 }
+
+                {/* Category tag */}
+                {(item.category_name ?? item.category) && (
+                  <View style={sh.catTag}>
+                    <Text style={sh.catTagTxt} numberOfLines={1}>
+                      {item.category_name ?? item.category}
+                    </Text>
+                  </View>
+                )}
+
+                {/* Out of stock overlay */}
                 {outOfStock && (
-                  <View style={sh.outOfStockOverlay}>
-                    <Text style={sh.outOfStockText}>Out of Stock</Text>
+                  <View style={sh.outOverlay}>
+                    <Text style={sh.outTxt}>Out of Stock</Text>
                   </View>
                 )}
               </View>
+
+              {/* Body */}
               <View style={sh.cardBody}>
                 <Text style={sh.productName} numberOfLines={2}>{item.name}</Text>
-                <Text style={sh.price}>
-                  ₱{Number(item.price).toLocaleString()}
-                  {item.unit ? <Text style={sh.unit}> /{item.unit}</Text> : null}
-                </Text>
-                <Text style={sh.brgy}><Ionicons name="location-outline" size={10} /> {item.barangay}</Text>
+
+                <View style={sh.priceRow}>
+                  <Text style={sh.price}>₱{Number(item.price).toLocaleString()}</Text>
+                  {item.unit && <Text style={sh.unit}>/{item.unit}</Text>}
+                </View>
+
+                <View style={sh.metaRow}>
+                  <Ionicons name="location-outline" size={11} color={COLORS.textMuted} />
+                  <Text style={sh.metaTxt} numberOfLines={1}>{item.barangay ?? '—'}</Text>
+                </View>
+
+                {item.seller_name && (
+                  <View style={sh.metaRow}>
+                    <Ionicons name="storefront-outline" size={11} color={COLORS.textMuted} />
+                    <Text style={sh.metaTxt} numberOfLines={1}>{item.seller_name}</Text>
+                  </View>
+                )}
+
                 <TouchableOpacity
                   style={[sh.contactBtn, outOfStock && sh.contactBtnDisabled]}
                   disabled={outOfStock}
-                  onPress={() => item.contact_phone ? contactSeller(item.contact_phone, item.name) : Alert.alert('No contact info')}
+                  onPress={() =>
+                    item.contact_phone
+                      ? contactSeller(item.contact_phone, item.name)
+                      : Alert.alert('No contact info available')
+                  }
                   activeOpacity={0.85}
                 >
-                  <Ionicons name="call-outline" size={13} color={COLORS.white} />
-                  <Text style={sh.contactBtnText}>Contact Seller</Text>
+                  {outOfStock ? (
+                    <Text style={sh.contactBtnText}>Unavailable</Text>
+                  ) : (
+                    <>
+                      <Ionicons name="call-outline" size={13} color="#fff" />
+                      <Text style={sh.contactBtnText}>Contact Seller</Text>
+                    </>
+                  )}
                 </TouchableOpacity>
               </View>
             </View>
@@ -140,32 +226,63 @@ export default function ShopScreen() {
 }
 
 const sh = StyleSheet.create({
-  container:          { flex: 1, backgroundColor: COLORS.background },
-  center:             { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  header:             { paddingHorizontal: SPACING.md, paddingBottom: SPACING.md },
-  headerTitle:        { color: COLORS.white, fontWeight: '800', fontSize: FONTS.sizes.xl },
-  headerSub:          { color: 'rgba(255,255,255,0.8)', fontSize: FONTS.sizes.xs, marginTop: 2, marginBottom: SPACING.sm },
-  searchBar:          { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.white, borderRadius: RADIUS.lg, paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm, gap: SPACING.xs },
-  searchInput:        { flex: 1, fontSize: FONTS.sizes.sm, color: COLORS.text },
-  chips:              { flexDirection: 'row', flexWrap: 'wrap', padding: SPACING.md, paddingBottom: SPACING.sm, gap: SPACING.xs },
-  chip:               { borderRadius: RADIUS.full, paddingHorizontal: SPACING.sm, paddingVertical: 5, backgroundColor: COLORS.white, borderWidth: 1, borderColor: COLORS.border },
-  chipActive:         { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
-  chipText:           { fontSize: FONTS.sizes.xs, color: COLORS.textMuted, fontWeight: '500' },
-  chipTextActive:     { color: COLORS.white, fontWeight: '700' },
-  list:               { paddingHorizontal: SPACING.md, paddingBottom: SPACING.xxl },
-  card:               { flex: 1, backgroundColor: COLORS.white, borderRadius: RADIUS.lg, overflow: 'hidden', marginBottom: SPACING.sm, ...SHADOW },
-  cardImg:            { height: 110, backgroundColor: COLORS.primary + '10', justifyContent: 'center', alignItems: 'center' },
-  outOfStockOverlay:  { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center' },
-  outOfStockText:     { color: COLORS.white, fontWeight: '700', fontSize: FONTS.sizes.xs },
-  cardBody:           { padding: SPACING.sm },
-  productName:        { fontWeight: '700', fontSize: FONTS.sizes.sm, color: COLORS.text, lineHeight: 18, marginBottom: 4 },
-  price:              { fontSize: FONTS.sizes.lg, fontWeight: '800', color: COLORS.primary, marginBottom: 2 },
-  unit:               { fontSize: FONTS.sizes.xs, color: COLORS.textMuted, fontWeight: '400' },
-  brgy:               { color: COLORS.textMuted, fontSize: 10, marginBottom: SPACING.xs },
-  contactBtn:         { backgroundColor: COLORS.primary, borderRadius: RADIUS.md, paddingVertical: 8, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 4 },
-  contactBtnDisabled: { backgroundColor: COLORS.textMuted },
-  contactBtnText:     { color: COLORS.white, fontSize: FONTS.sizes.xs, fontWeight: '700' },
-  empty:              { alignItems: 'center', paddingTop: SPACING.xxl },
-  emptyTitle:         { fontSize: FONTS.sizes.xl, fontWeight: '700', color: COLORS.text, marginTop: SPACING.md },
-  emptySub:           { color: COLORS.textMuted, fontSize: FONTS.sizes.sm, marginTop: SPACING.xs },
+  container:         { flex: 1, backgroundColor: '#F5F6FA' },
+  center:            { flex: 1, justifyContent: 'center', alignItems: 'center' },
+
+  header:            { paddingHorizontal: SPACING.md, paddingBottom: SPACING.md },
+  heroRow:           { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, marginBottom: SPACING.sm },
+  heroEmoji:         { fontSize: 36 },
+  headerTitle:       { color: '#fff', fontWeight: '800', fontSize: 22, letterSpacing: 0.2 },
+  headerSub:         { color: 'rgba(255,255,255,0.8)', fontSize: 12, marginTop: 1 },
+
+  searchBar:         { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderRadius: 14, paddingHorizontal: SPACING.md, paddingVertical: 11, gap: SPACING.xs },
+  searchInput:       { flex: 1, fontSize: 14, color: COLORS.text },
+
+  chipsWrap:         { backgroundColor: '#F5F6FA' },
+  chips:             { paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm, gap: SPACING.xs },
+  chip:              { borderRadius: RADIUS.full, paddingHorizontal: 14, paddingVertical: 7, backgroundColor: '#fff', borderWidth: 1.5, borderColor: '#E5E7EB' },
+  chipActive:        { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
+  chipText:          { fontSize: 13, color: COLORS.textMuted, fontWeight: '600' },
+  chipTextActive:    { color: '#fff' },
+
+  resultCount:       { paddingHorizontal: SPACING.md, paddingBottom: SPACING.xs, fontSize: 12, color: COLORS.textMuted, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5 },
+
+  list:              { paddingHorizontal: SPACING.md },
+  row:               { gap: SPACING.sm, marginBottom: SPACING.sm },
+
+  card:              {
+    flex: 1,
+    backgroundColor: '#fff',
+    borderRadius: 18,
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.07,
+    shadowRadius: 10,
+    elevation: 3,
+  },
+
+  cardImg:           { height: 140, backgroundColor: '#EEF0F5', justifyContent: 'center', alignItems: 'center' },
+  catTag:            { position: 'absolute', top: 8, left: 8, backgroundColor: 'rgba(0,0,0,0.45)', borderRadius: RADIUS.full, paddingHorizontal: 8, paddingVertical: 3, maxWidth: '80%' },
+  catTagTxt:         { color: '#fff', fontSize: 10, fontWeight: '700' },
+  outOverlay:        { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center' },
+  outTxt:            { color: '#fff', fontWeight: '800', fontSize: 13, letterSpacing: 0.5 },
+
+  cardBody:          { padding: SPACING.sm, gap: 4 },
+  productName:       { fontWeight: '700', fontSize: 13, color: COLORS.text, lineHeight: 18 },
+  priceRow:          { flexDirection: 'row', alignItems: 'baseline', gap: 2 },
+  price:             { fontSize: 18, fontWeight: '800', color: COLORS.primary },
+  unit:              { fontSize: 11, color: COLORS.textMuted },
+  metaRow:           { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  metaTxt:           { fontSize: 11, color: COLORS.textMuted, flex: 1 },
+
+  contactBtn:        { backgroundColor: COLORS.primary, borderRadius: 10, paddingVertical: 9, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 5, marginTop: 4 },
+  contactBtnDisabled:{ backgroundColor: '#D1D5DB' },
+  contactBtnText:    { color: '#fff', fontSize: 12, fontWeight: '700' },
+
+  empty:             { alignItems: 'center', paddingTop: 60, paddingHorizontal: SPACING.xl, gap: SPACING.sm },
+  emptyTitle:        { fontSize: 20, fontWeight: '800', color: COLORS.text },
+  emptySub:          { fontSize: 13, color: COLORS.textMuted, textAlign: 'center' },
+  clearBtn:          { marginTop: SPACING.sm, backgroundColor: COLORS.primary + '15', borderRadius: RADIUS.full, paddingHorizontal: SPACING.lg, paddingVertical: 10 },
+  clearBtnTxt:       { color: COLORS.primary, fontWeight: '700', fontSize: 14 },
 });
