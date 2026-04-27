@@ -22,4 +22,7 @@
 Homestead.json
 Homestead.yaml
 Thumbs.db
-"opol-tourism/storage/framework/sessions/" 
+opol-tourism/storage/framework/sessions/
+opol-tourism/storage/framework/cache/
+opol-tourism/storage/framework/views/
+opol-tourism/storage/logs/
