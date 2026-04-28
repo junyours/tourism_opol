@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
-use App\Models\TourPackage;
 use App\Models\TourGuideBooking;
 use App\Models\TourGuideRating;
 use App\Models\SalaryRequest;
@@ -22,11 +21,11 @@ class TourGuideController extends Controller
             ->where('is_archived', false)
             ->get()
             ->map(function ($guide) {
-                $guide->total_packages = TourPackage::where('tour_guide_id', $guide->id)
-                    ->where('is_archived', false)->count();
-
                 $guide->total_bookings = TourGuideBooking::where('tour_guide_id', $guide->id)
                     ->where('status', 'completed')->count();
+
+                $guide->pending_bookings = TourGuideBooking::where('tour_guide_id', $guide->id)
+                    ->where('status', 'pending')->count();
 
                 $guide->average_rating = TourGuideRating::whereHas('booking', fn($q) =>
                     $q->where('tour_guide_id', $guide->id)
@@ -58,25 +57,24 @@ class TourGuideController extends Controller
     // ── Show single tour guide detail ─────────────────────────
     public function show($id)
     {
-        $guide    = User::where('role', 'tour_guide')->findOrFail($id);
-        $packages = TourPackage::where('tour_guide_id', $id)->where('is_archived', false)->get();
+        $guide = User::where('role', 'tour_guide')->findOrFail($id);
 
         $ratings = TourGuideRating::whereHas('booking', fn($q) =>
                 $q->where('tour_guide_id', $id)
             )
-            ->with('tourist', 'booking.package')
+            ->with('tourist', 'booking')
             ->orderByDesc('created_at')
             ->get();
 
         $bookings = TourGuideBooking::where('tour_guide_id', $id)
-            ->with('package', 'tourist')
-            ->orderByDesc('booking_date')->paginate(10);
+            ->with('tourist', 'spot')
+            ->orderByDesc('booking_date')
+            ->paginate(10);
 
         $avgRating     = $ratings->avg('rating') ?? 0;
         $totalEarnings = TourGuideBooking::where('tour_guide_id', $id)
             ->where('status', 'completed')->sum('total_price');
 
-        // ✅ MySQL fix: YEAR()/MONTH() instead of EXTRACT()
         $monthlyStats = TourGuideBooking::where('tour_guide_id', $id)
             ->where('status', 'completed')
             ->selectRaw('YEAR(booking_date) as year, MONTH(booking_date) as month, COUNT(*) as total_bookings, SUM(total_price) as total_earnings')
@@ -99,78 +97,8 @@ class TourGuideController extends Controller
             });
 
         return view('admin.tourguides.show', compact(
-            'guide', 'packages', 'ratings', 'bookings', 'avgRating', 'totalEarnings', 'monthlyStats'
+            'guide', 'ratings', 'bookings', 'avgRating', 'totalEarnings', 'monthlyStats'
         ));
-    }
-
-    // ── Packages ──────────────────────────────────────────────
-    public function packages()
-    {
-        $packages = TourPackage::with('tourGuide')
-            ->where('is_archived', false)
-            ->orderByDesc('created_at')->get();
-
-        $guides = User::where('role', 'tour_guide')->where('is_active', true)->get();
-
-        $spots = DB::table('tourist_attractions as ta')
-            ->join('barangays as b', 'ta.barangay_id', '=', 'b.id')
-            ->where('ta.status', 'approved')
-            ->orderBy('ta.name')
-            ->get(['ta.id', 'ta.name', 'b.name as barangay']);
-
-        return view('admin.tourguides.packages', compact('packages', 'guides', 'spots'));
-    }
-
-    public function storePackage(Request $request)
-    {
-        $request->validate([
-            'tour_guide_id'  => 'nullable|exists:profiles,id',
-            'name'           => 'required|string|max:255',
-            'price'          => 'required|numeric|min:0',
-            'duration_hours' => 'nullable|integer|min:1',
-            'max_group_size' => 'nullable|integer|min:1',
-        ]);
-
-        TourPackage::create([
-            'id'             => Str::uuid(),
-            'tour_guide_id'  => $request->tour_guide_id ?: null,
-            'created_by'     => auth()->id(),
-            'name'           => $request->name,
-            'description'    => $request->description,
-            'spots_included' => $request->spots_included ?? [],
-            'duration_hours' => $request->duration_hours,
-            'price'          => $request->price,
-            'max_group_size' => $request->max_group_size ?? 10,
-            'meeting_point'  => $request->meeting_point,
-            'is_active'      => true,
-            'is_archived'    => false,
-        ]);
-
-        return back()->with('success', 'Package created successfully.');
-    }
-
-    public function updatePackage(Request $request, $id)
-    {
-        $package = TourPackage::findOrFail($id);
-        $package->update([
-            'name'           => $request->name,
-            'description'    => $request->description,
-            'price'          => $request->price,
-            'duration_hours' => $request->duration_hours,
-            'max_group_size' => $request->max_group_size,
-            'meeting_point'  => $request->meeting_point,
-            'tour_guide_id'  => $request->tour_guide_id ?: null,
-            'spots_included' => $request->spots_included ?? [],
-            'is_active'      => $request->has('is_active'),
-        ]);
-
-        return back()->with('success', 'Package updated successfully.');
-    }
-
-    public function archivePackage($id)
-    {
-        TourPackage::findOrFail($id)->update(['is_archived' => true]);
-        return back()->with('success', 'Package archived.');
     }
 
     // ── Salary Requests ───────────────────────────────────────
@@ -216,7 +144,7 @@ class TourGuideController extends Controller
 
             $items[] = [
                 'guide'          => $guide,
-                'total_packages' => $bookings->count(),
+                'total_bookings' => $bookings->count(),
                 'total_earnings' => $earnings,
             ];
         }
@@ -237,7 +165,7 @@ class TourGuideController extends Controller
                 'id'                => Str::uuid(),
                 'salary_request_id' => $salaryRequest->id,
                 'tour_guide_id'     => $item['guide']->id,
-                'total_packages'    => $item['total_packages'],
+                'total_bookings'    => $item['total_bookings'],
                 'total_earnings'    => $item['total_earnings'],
                 'is_paid'           => false,
                 'created_at'        => now(),
@@ -265,8 +193,8 @@ class TourGuideController extends Controller
         DB::table('salary_request_items')
             ->where('id', $itemId)
             ->update([
-                'is_paid'    => true,
-                'paid_at'    => now(),
+                'is_paid' => true,
+                'paid_at' => now(),
             ]);
 
         return back()->with('success', 'Tour guide marked as paid.');
@@ -275,7 +203,7 @@ class TourGuideController extends Controller
     // ── Ratings ───────────────────────────────────────────────
     public function ratings()
     {
-        $ratings = TourGuideRating::with('tourist', 'booking.package', 'booking.tourGuide')
+        $ratings = TourGuideRating::with('tourist', 'booking.tourGuide')
             ->whereHas('booking')
             ->orderByDesc('created_at')
             ->paginate(20);

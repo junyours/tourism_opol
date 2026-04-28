@@ -13,9 +13,112 @@ import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../../constants/theme
 
 const { width: SW } = Dimensions.get('window');
 
+// ── Facebook-style Spot Card ──────────────────────────────────
+function SpotCard({ item, onPress }: { item: any; onPress: () => void }) {
+  return (
+    <TouchableOpacity style={s.card} onPress={onPress} activeOpacity={0.92}>
+
+      {/* Hero Image — tall like Facebook post */}
+      <View style={s.heroWrap}>
+        {item.image_url ? (
+          <Image
+            source={{ uri: item.image_url }}
+            style={StyleSheet.absoluteFillObject}
+            resizeMode="cover"
+          />
+        ) : (
+          <LinearGradient colors={COLORS.gradient} style={StyleSheet.absoluteFillObject}>
+            <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+              <Text style={{ fontSize: 56 }}>🏖️</Text>
+            </View>
+          </LinearGradient>
+        )}
+        <LinearGradient
+          colors={['transparent', 'rgba(0,0,0,0.65)']}
+          style={StyleSheet.absoluteFillObject}
+        />
+
+        {/* Top badges */}
+        {Number(item.average_rating) > 0 && (
+          <View style={s.ratingBadge}>
+            <Ionicons name="star" size={11} color="#fbbf24" />
+            <Text style={s.ratingText}>{Number(item.average_rating).toFixed(1)}</Text>
+          </View>
+        )}
+        {Number(item.entrance_fee) > 0 && (
+          <View style={s.feeBadge}>
+            <Text style={s.feeText}>₱{item.entrance_fee}</Text>
+          </View>
+        )}
+        {Number(item.entrance_fee) === 0 && (
+          <View style={[s.feeBadge, { backgroundColor: COLORS.success }]}>
+            <Text style={s.feeText}>Free</Text>
+          </View>
+        )}
+
+        {/* Bottom-left: name + location overlaid on image */}
+        <View style={s.heroBottom}>
+          <Text style={s.heroName} numberOfLines={1}>{item.name}</Text>
+          <View style={s.heroMeta}>
+            <Ionicons name="location-outline" size={12} color="rgba(255,255,255,0.85)" />
+            <Text style={s.heroLoc} numberOfLines={1}>{item.barangay ?? '—'}</Text>
+          </View>
+        </View>
+      </View>
+
+      {/* Card Body — like Facebook post footer */}
+      <View style={s.cardBody}>
+        <View style={s.bodyRow}>
+
+          {/* Category pill */}
+          {item.category && (
+            <View style={s.catPill}>
+              <Text style={s.catPillTxt}>
+                {typeof item.category === 'object' ? item.category.name : item.category}
+              </Text>
+            </View>
+          )}
+
+          <View style={{ flex: 1 }} />
+
+          {/* Stats */}
+          <View style={s.statsRow}>
+            <View style={s.statItem}>
+              <Ionicons name="eye-outline" size={13} color={COLORS.textMuted} />
+              <Text style={s.statTxt}>{item.total_visits ?? 0}</Text>
+            </View>
+            {Number(item.average_rating) > 0 && (
+              <View style={s.statItem}>
+                <Ionicons name="star-outline" size={13} color={COLORS.textMuted} />
+                <Text style={s.statTxt}>{Number(item.average_rating).toFixed(1)}</Text>
+              </View>
+            )}
+          </View>
+        </View>
+
+        {/* Description preview if available */}
+        {item.description ? (
+          <Text style={s.desc} numberOfLines={2}>{item.description}</Text>
+        ) : null}
+
+        {/* CTA row */}
+        <View style={s.ctaRow}>
+          <View style={s.ctaLeft}>
+            <Ionicons name="compass-outline" size={14} color={COLORS.primary} />
+            <Text style={s.ctaTxt}>Explore this spot</Text>
+          </View>
+          <View style={s.ctaArrow}>
+            <Ionicons name="arrow-forward" size={14} color="#fff" />
+          </View>
+        </View>
+      </View>
+    </TouchableOpacity>
+  );
+}
+
 export default function SpotsScreen() {
-  const insets    = useSafeAreaInsets();
-  const router    = useRouter();
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
 
   const [spots, setSpots]           = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
@@ -48,62 +151,10 @@ export default function SpotsScreen() {
     ? (barangays.find(b => b.id === brgyId)?.name ?? 'Barangay')
     : 'All Barangays';
 
-  const renderSpot = ({ item }: any) => (
-    <TouchableOpacity
-      style={s.card}
-      onPress={() => router.push(`/(tourist)/spots/${item.id}` as any)}
-      activeOpacity={0.88}
-    >
-      <View style={s.cardImg}>
-        {item.image_url
-          ? <Image source={{ uri: item.image_url }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
-          : <LinearGradient colors={COLORS.gradient} style={StyleSheet.absoluteFillObject}>
-              <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-                <Text style={{ fontSize: 36 }}>🏖️</Text>
-              </View>
-            </LinearGradient>
-        }
-        <LinearGradient colors={['transparent', 'rgba(0,0,0,0.55)']} style={s.cardOverlay} />
-        {Number(item.average_rating) > 0 && (
-          <View style={s.ratingBadge}>
-            <Ionicons name="star" size={9} color="#fbbf24" />
-            <Text style={s.ratingText}>{Number(item.average_rating).toFixed(1)}</Text>
-          </View>
-        )}
-        {Number(item.entrance_fee) > 0 && (
-          <View style={s.feeBadge}>
-            <Text style={s.feeText}>₱{item.entrance_fee}</Text>
-          </View>
-        )}
-        {item.category && (
-          <View style={s.catOnImg}>
-            <Text style={s.catOnImgTxt}>
-              {typeof item.category === 'object' ? item.category.name : item.category}
-            </Text>
-          </View>
-        )}
-      </View>
-
-      <View style={s.cardBody}>
-        <Text style={s.spotName} numberOfLines={1}>{item.name}</Text>
-        <View style={s.spotMetaRow}>
-          <Ionicons name="location-outline" size={11} color={COLORS.textMuted} />
-          <Text style={s.spotLoc} numberOfLines={1}>{item.barangay ?? '—'}</Text>
-        </View>
-        <View style={s.cardFooter}>
-          <View style={s.visitsRow}>
-            <Ionicons name="eye-outline" size={11} color={COLORS.textMuted} />
-            <Text style={s.visitsTxt}>{item.total_visits ?? 0} visits</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={14} color={COLORS.primary} />
-        </View>
-      </View>
-    </TouchableOpacity>
-  );
-
   return (
     <View style={s.root}>
 
+      {/* ── Sticky Header ── */}
       <LinearGradient
         colors={COLORS.gradient}
         style={[s.header, { paddingTop: insets.top + SPACING.sm }]}
@@ -130,6 +181,7 @@ export default function SpotsScreen() {
           </TouchableOpacity>
         </View>
 
+        {/* Search */}
         <View style={s.searchBar}>
           <Ionicons name="search-outline" size={16} color="rgba(255,255,255,0.8)" />
           <TextInput
@@ -146,6 +198,7 @@ export default function SpotsScreen() {
           )}
         </View>
 
+        {/* Category chips */}
         <FlatList
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -166,6 +219,7 @@ export default function SpotsScreen() {
           }}
         />
 
+        {/* Barangay filter */}
         <TouchableOpacity
           style={[s.brgyBtn, !!brgyId && s.brgyBtnActive]}
           onPress={() => setShowBrgyPicker(v => !v)}
@@ -192,6 +246,7 @@ export default function SpotsScreen() {
         )}
       </LinearGradient>
 
+      {/* ── Barangay Dropdown ── */}
       {showBrgyPicker && (
         <>
           <TouchableOpacity style={s.dropBackdrop} activeOpacity={1} onPress={() => setShowBrgyPicker(false)} />
@@ -217,6 +272,7 @@ export default function SpotsScreen() {
         </>
       )}
 
+      {/* ── Feed ── */}
       {loading ? (
         <View style={s.center}>
           <ActivityIndicator size="large" color={COLORS.primary} />
@@ -224,10 +280,14 @@ export default function SpotsScreen() {
       ) : (
         <FlatList
           data={spots}
-          keyExtractor={i => i.id}
-          renderItem={renderSpot}
-          numColumns={2}
-          columnWrapperStyle={{ gap: SPACING.sm }}
+          keyExtractor={i => String(i.id)}
+          renderItem={({ item }) => (
+            <SpotCard
+              item={item}
+              onPress={() => router.push(`/(tourist)/spots/${item.id}` as any)}
+            />
+          )}
+          // ✅ No numColumns — single column feed like Facebook
           contentContainerStyle={s.list}
           showsVerticalScrollIndicator={false}
           refreshControl={
@@ -256,56 +316,80 @@ export default function SpotsScreen() {
 }
 
 const s = StyleSheet.create({
-  root:           { flex: 1, backgroundColor: COLORS.background },
-  center:         { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  header:         { paddingHorizontal: SPACING.md, paddingBottom: SPACING.sm },
-  titleRow:       { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: SPACING.sm },
-  title:          { color: '#fff', fontWeight: '800', fontSize: FONTS.sizes.xxl },
-  subtitle:       { color: 'rgba(255,255,255,0.7)', fontSize: FONTS.sizes.xs, marginTop: 2 },
-  navFab:         { borderRadius: RADIUS.xl, overflow: 'hidden', borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.4)' },
-  navFabInner:    { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: SPACING.md, paddingVertical: 9 },
-  navFabTxt:      { color: '#fff', fontWeight: '800', fontSize: FONTS.sizes.sm },
-  searchBar:      { flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: RADIUS.lg, paddingHorizontal: SPACING.md, paddingVertical: 10, gap: SPACING.sm, marginBottom: SPACING.sm, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' },
-  searchInput:    { flex: 1, fontSize: FONTS.sizes.sm, color: '#fff', paddingVertical: 0 },
-  chipRow:        { gap: 6, paddingRight: SPACING.sm, marginBottom: SPACING.sm },
-  chip:           { paddingHorizontal: 12, paddingVertical: 6, borderRadius: RADIUS.full, backgroundColor: 'rgba(255,255,255,0.18)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' },
-  chipActive:     { backgroundColor: '#fff', borderColor: '#fff' },
-  chipTxt:        { fontSize: FONTS.sizes.xs, color: 'rgba(255,255,255,0.85)', fontWeight: '600' },
-  chipTxtActive:  { color: COLORS.primary, fontWeight: '800' },
-  brgyBtn:        { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: RADIUS.lg, paddingHorizontal: SPACING.md, paddingVertical: 9, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)', marginBottom: SPACING.xs },
-  brgyBtnActive:  { backgroundColor: '#fff', borderColor: COLORS.primary },
-  brgyBtnTxt:     { flex: 1, fontSize: FONTS.sizes.sm, fontWeight: '600', color: 'rgba(255,255,255,0.9)' },
+  root:             { flex: 1, backgroundColor: '#f0f2f5' }, // Facebook-like bg
+  center:           { flex: 1, justifyContent: 'center', alignItems: 'center' },
+
+  // ── Header ──
+  header:           { paddingHorizontal: SPACING.md, paddingBottom: SPACING.sm },
+  titleRow:         { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: SPACING.sm },
+  title:            { color: '#fff', fontWeight: '800', fontSize: FONTS.sizes.xxl },
+  subtitle:         { color: 'rgba(255,255,255,0.7)', fontSize: FONTS.sizes.xs, marginTop: 2 },
+  navFab:           { borderRadius: RADIUS.xl, overflow: 'hidden', borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.4)' },
+  navFabInner:      { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: SPACING.md, paddingVertical: 9 },
+  navFabTxt:        { color: '#fff', fontWeight: '800', fontSize: FONTS.sizes.sm },
+  searchBar:        { flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: RADIUS.lg, paddingHorizontal: SPACING.md, paddingVertical: 10, gap: SPACING.sm, marginBottom: SPACING.sm, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' },
+  searchInput:      { flex: 1, fontSize: FONTS.sizes.sm, color: '#fff', paddingVertical: 0 },
+  chipRow:          { gap: 6, paddingRight: SPACING.sm, marginBottom: SPACING.sm },
+  chip:             { paddingHorizontal: 12, paddingVertical: 6, borderRadius: RADIUS.full, backgroundColor: 'rgba(255,255,255,0.18)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' },
+  chipActive:       { backgroundColor: '#fff', borderColor: '#fff' },
+  chipTxt:          { fontSize: FONTS.sizes.xs, color: 'rgba(255,255,255,0.85)', fontWeight: '600' },
+  chipTxtActive:    { color: COLORS.primary, fontWeight: '800' },
+  brgyBtn:          { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: RADIUS.lg, paddingHorizontal: SPACING.md, paddingVertical: 9, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)', marginBottom: SPACING.xs },
+  brgyBtnActive:    { backgroundColor: '#fff', borderColor: COLORS.primary },
+  brgyBtnTxt:       { flex: 1, fontSize: FONTS.sizes.sm, fontWeight: '600', color: 'rgba(255,255,255,0.9)' },
   brgyBtnTxtActive: { color: COLORS.primary },
-  activeBar:      { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: RADIUS.md, paddingHorizontal: SPACING.sm, paddingVertical: 5, marginTop: SPACING.xs },
-  activeTxt:      { color: 'rgba(255,255,255,0.9)', fontSize: FONTS.sizes.xs },
-  clearTxt:       { color: '#fff', fontSize: FONTS.sizes.xs, fontWeight: '700', textDecorationLine: 'underline' },
-  dropBackdrop:   { ...StyleSheet.absoluteFillObject, zIndex: 50 },
-  dropList:       { position: 'absolute', left: SPACING.md, right: SPACING.md, backgroundColor: '#fff', borderRadius: RADIUS.lg, zIndex: 100, ...SHADOW, overflow: 'hidden' },
-  dropRow:        { flexDirection: 'row', alignItems: 'center', paddingHorizontal: SPACING.md, paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: COLORS.border, gap: SPACING.sm },
-  dropRowActive:  { backgroundColor: COLORS.primary + '0D' },
-  dropDot:        { width: 8, height: 8, borderRadius: 4 },
-  dropTxt:        { flex: 1, fontSize: FONTS.sizes.sm, color: COLORS.text },
-  dropTxtActive:  { fontWeight: '700', color: COLORS.primary },
-  list:           { padding: SPACING.md, paddingTop: SPACING.sm, paddingBottom: 100 },
-  card:           { flex: 1, backgroundColor: '#fff', borderRadius: RADIUS.xl, overflow: 'hidden', marginBottom: SPACING.sm, ...SHADOW },
-  cardImg:        { height: 130, backgroundColor: COLORS.primary + '15', justifyContent: 'center', alignItems: 'center' },
-  cardOverlay:    { ...StyleSheet.absoluteFillObject },
-  ratingBadge:    { position: 'absolute', top: 8, right: 8, flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: RADIUS.full, paddingHorizontal: 6, paddingVertical: 3 },
-  ratingText:     { color: '#fff', fontSize: 10, fontWeight: '700' },
-  feeBadge:       { position: 'absolute', top: 8, left: 8, backgroundColor: COLORS.success, borderRadius: RADIUS.full, paddingHorizontal: 7, paddingVertical: 3 },
-  feeText:        { color: '#fff', fontSize: 10, fontWeight: '700' },
-  catOnImg:       { position: 'absolute', bottom: 8, left: 8, backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: RADIUS.full, paddingHorizontal: 7, paddingVertical: 3 },
-  catOnImgTxt:    { color: '#fff', fontSize: 9, fontWeight: '700' },
-  cardBody:       { padding: SPACING.sm },
-  spotName:       { fontWeight: '700', fontSize: FONTS.sizes.sm, color: COLORS.text, marginBottom: 3 },
-  spotMetaRow:    { flexDirection: 'row', alignItems: 'center', gap: 3, marginBottom: SPACING.xs },
-  spotLoc:        { color: COLORS.textMuted, fontSize: FONTS.sizes.xs, flex: 1 },
-  cardFooter:     { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  visitsRow:      { flexDirection: 'row', alignItems: 'center', gap: 3 },
-  visitsTxt:      { color: COLORS.textMuted, fontSize: 10 },
-  empty:          { alignItems: 'center', paddingTop: SPACING.xxl, gap: SPACING.sm },
-  emptyTitle:     { fontSize: FONTS.sizes.xl, fontWeight: '700', color: COLORS.text },
-  emptySub:       { color: COLORS.textMuted, fontSize: FONTS.sizes.sm },
-  clearBtn:       { marginTop: SPACING.sm, backgroundColor: COLORS.primary, borderRadius: RADIUS.full, paddingHorizontal: SPACING.lg, paddingVertical: SPACING.sm },
-  clearBtnTxt:    { color: '#fff', fontWeight: '700', fontSize: FONTS.sizes.sm },
+  activeBar:        { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: RADIUS.md, paddingHorizontal: SPACING.sm, paddingVertical: 5, marginTop: SPACING.xs },
+  activeTxt:        { color: 'rgba(255,255,255,0.9)', fontSize: FONTS.sizes.xs },
+  clearTxt:         { color: '#fff', fontSize: FONTS.sizes.xs, fontWeight: '700', textDecorationLine: 'underline' },
+
+  // ── Dropdown ──
+  dropBackdrop:     { ...StyleSheet.absoluteFillObject, zIndex: 50 },
+  dropList:         { position: 'absolute', left: SPACING.md, right: SPACING.md, backgroundColor: '#fff', borderRadius: RADIUS.lg, zIndex: 100, ...SHADOW, overflow: 'hidden' },
+  dropRow:          { flexDirection: 'row', alignItems: 'center', paddingHorizontal: SPACING.md, paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: COLORS.border, gap: SPACING.sm },
+  dropRowActive:    { backgroundColor: COLORS.primary + '0D' },
+  dropDot:          { width: 8, height: 8, borderRadius: 4 },
+  dropTxt:          { flex: 1, fontSize: FONTS.sizes.sm, color: COLORS.text },
+  dropTxtActive:    { fontWeight: '700', color: COLORS.primary },
+
+  // ── Feed list ──
+  list:             { paddingVertical: SPACING.sm, paddingBottom: 100, gap: 10 },
+
+  // ── Facebook-style Card ──
+  card:             { backgroundColor: '#fff', borderRadius: RADIUS.xl, overflow: 'hidden', marginHorizontal: SPACING.sm, ...SHADOW },
+
+  // Hero image — tall like a Facebook post photo
+  heroWrap:         { width: '100%', height: SW * 0.58, backgroundColor: COLORS.primary + '15', justifyContent: 'center', alignItems: 'center' },
+  heroBottom:       { position: 'absolute', bottom: 0, left: 0, right: 0, padding: 14 },
+  heroName:         { fontSize: 20, fontWeight: '800', color: '#fff', marginBottom: 4, textShadowColor: 'rgba(0,0,0,0.4)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
+  heroMeta:         { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  heroLoc:          { color: 'rgba(255,255,255,0.85)', fontSize: 12, fontWeight: '500' },
+
+  // Badges on image
+  ratingBadge:      { position: 'absolute', top: 12, right: 12, flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: RADIUS.full, paddingHorizontal: 8, paddingVertical: 4 },
+  ratingText:       { color: '#fff', fontSize: 11, fontWeight: '700' },
+  feeBadge:         { position: 'absolute', top: 12, left: 12, backgroundColor: COLORS.primary, borderRadius: RADIUS.full, paddingHorizontal: 9, paddingVertical: 4 },
+  feeText:          { color: '#fff', fontSize: 11, fontWeight: '700' },
+
+  // Card body
+  cardBody:         { padding: 14 },
+  bodyRow:          { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
+  catPill:          { backgroundColor: COLORS.primary + '15', borderRadius: RADIUS.full, paddingHorizontal: 10, paddingVertical: 4 },
+  catPillTxt:       { color: COLORS.primary, fontSize: 11, fontWeight: '700' },
+  statsRow:         { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  statItem:         { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  statTxt:          { color: COLORS.textMuted, fontSize: 12, fontWeight: '600' },
+  desc:             { fontSize: 13, color: COLORS.textMuted, lineHeight: 19, marginBottom: 12 },
+
+  // CTA row — like Facebook's "See more" / action row
+  ctaRow:           { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: COLORS.border, paddingTop: 10, marginTop: 4 },
+  ctaLeft:          { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  ctaTxt:           { color: COLORS.primary, fontWeight: '700', fontSize: 13 },
+  ctaArrow:         { width: 28, height: 28, borderRadius: 14, backgroundColor: COLORS.primary, justifyContent: 'center', alignItems: 'center' },
+
+  // Empty state
+  empty:            { alignItems: 'center', paddingTop: SPACING.xxl, gap: SPACING.sm },
+  emptyTitle:       { fontSize: FONTS.sizes.xl, fontWeight: '700', color: COLORS.text },
+  emptySub:         { color: COLORS.textMuted, fontSize: FONTS.sizes.sm },
+  clearBtn:         { marginTop: SPACING.sm, backgroundColor: COLORS.primary, borderRadius: RADIUS.full, paddingHorizontal: SPACING.lg, paddingVertical: SPACING.sm },
+  clearBtnTxt:      { color: '#fff', fontWeight: '700', fontSize: FONTS.sizes.sm },
 });

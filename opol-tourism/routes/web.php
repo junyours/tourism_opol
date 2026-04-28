@@ -61,6 +61,8 @@ Route::middleware(['auth', 'role:admin'])
     Route::get('/map', [AdminMapController::class, 'index'])->name('map.index');
 
     // ── Tourist Spots ─────────────────────────────────────────
+    // ⚠️  Static routes MUST come before wildcard {id} routes.
+    Route::get('/spots/check-name', [AdminSpotsController::class, 'checkName'])->name('spots.checkName'); // ✅ ADDED
     Route::get('/spots',                      [AdminSpotsController::class, 'index'])->name('spots.index');
     Route::get('/spots/archived',             [AdminSpotsController::class, 'archived'])->name('spots.archived');
     Route::get('/spots/create',               [AdminSpotsController::class, 'create'])->name('spots.create');

@@ -21,7 +21,7 @@
                     <a href="{{ route('admin.spots.edit', $spot->id) }}" class="btn btn-primary" onclick="btnSpinner(this)">
                         <i class="bi bi-pencil"></i> Edit Spot
                     </a>
-                    @if($spot->qr_code_data)
+                    @if($spot->qr_code_url)
                         <button type="button" class="btn btn-success px-4" onclick="openQRPoster()">
                             <i class="bi bi-download"></i> Download QR
                         </button>
@@ -43,59 +43,110 @@
                 <!-- Left Column -->
                 <div class="col-lg-8">
 
-                    <!-- Featured Image + Gallery -->
-                    <div class="card mb-4">
-                        <div class="card-body p-0">
-                            @if($spot->image_url)
-                                <div class="position-relative">
-                                    <img src="{{ $spot->image_url }}" alt="{{ $spot->name }}"
-                                         class="img-fluid w-100 rounded-top"
-                                         style="max-height: 400px; object-fit: cover;">
-                                    <div class="position-absolute top-0 end-0 m-3">
-                                        @if($spot->status === 'approved')
-                                            <span class="badge bg-success fs-6">✅ Approved</span>
-                                        @elseif($spot->status === 'pending')
-                                            <span class="badge bg-warning fs-6">⏳ Pending</span>
-                                        @else
-                                            <span class="badge bg-danger fs-6">❌ Rejected</span>
-                                        @endif
-                                        @if(!$spot->is_active)
-                                            <span class="badge bg-secondary fs-6 ms-1">Inactive</span>
-                                        @endif
+                    <!-- ══════════════════════════════════════
+                         SLIDESHOW — featured + gallery images
+                         Same mechanic as login page
+                    ══════════════════════════════════════ -->
+                    @php
+                        $allImages = [];
+                        if ($spot->image_url) {
+                            $allImages[] = [
+                                'url'     => $spot->image_url,
+                                'caption' => $spot->name,
+                                'tag'     => $spot->category->name ?? null,
+                            ];
+                        }
+                        if ($spot->images && count($spot->images) > 0) {
+                            foreach ($spot->images as $i => $img) {
+                                $allImages[] = [
+                                    'url'     => $img,
+                                    'caption' => $spot->name . ' — Gallery',
+                                    'tag'     => 'Gallery',
+                                ];
+                            }
+                        }
+                    @endphp
+
+                    @if(count($allImages) > 0)
+                    <div class="card mb-4 overflow-hidden border-0 shadow-sm">
+                        <div class="spot-slideshow" id="spotSlideshow">
+
+                            <!-- Slides -->
+                            <div class="spot-slides" id="spotSlides">
+                                @foreach($allImages as $i => $img)
+                                    <div class="spot-slide {{ $i === 0 ? 'active' : '' }}" data-index="{{ $i }}">
+                                        <img src="{{ $img['url'] }}" alt="{{ $img['caption'] }}">
+                                        <div class="spot-slide-overlay"></div>
                                     </div>
-                                    <div class="position-absolute top-0 start-0 m-3">
-                                        <span class="badge bg-primary fs-6">{{ $spot->category->name ?? 'N/A' }}</span>
-                                    </div>
-                                </div>
-                            @else
-                                <div class="bg-light rounded-top d-flex align-items-center justify-content-center" style="height: 250px;">
-                                    <div class="text-center text-muted">
-                                        <i class="bi bi-image display-1"></i>
-                                        <p class="mt-2">No featured image</p>
-                                        <a href="{{ route('admin.spots.edit', $spot->id) }}" class="btn btn-sm btn-primary" onclick="btnSpinner(this)">
-                                            <i class="bi bi-upload"></i> Add Image
-                                        </a>
-                                    </div>
-                                </div>
+                                @endforeach
+                            </div>
+
+                            <!-- Category badge top-left -->
+                            <div class="position-absolute top-0 start-0 m-3" style="z-index:20;">
+                                <span class="badge bg-primary fs-6">{{ $spot->category->name ?? 'N/A' }}</span>
+                            </div>
+
+                            <!-- Status badge top-right -->
+                            <div class="position-absolute top-0 end-0 m-3" style="z-index:20;">
+                                @if($spot->is_active)
+                                    <span class="badge bg-success fs-6">Active</span>
+                                @else
+                                    <span class="badge bg-secondary fs-6">Inactive</span>
+                                @endif
+                            </div>
+
+                            <!-- Caption bottom-left (same as login) -->
+                            <div class="spot-caption" id="spotCaption"></div>
+
+                            <!-- Vertical dots bottom-right (same as login) -->
+                            @if(count($allImages) > 1)
+                            <div class="spot-dots" id="spotDots">
+                                @foreach($allImages as $i => $img)
+                                    <button class="spot-dot {{ $i === 0 ? 'active' : '' }}" data-goto="{{ $i }}"></button>
+                                @endforeach
+                            </div>
                             @endif
 
-                            @if($spot->images && count($spot->images) > 0)
-                                <div class="p-3">
-                                    <h6 class="mb-3"><i class="bi bi-images me-2"></i>Gallery</h6>
-                                    <div class="row g-2">
-                                        @foreach($spot->images as $image)
-                                            <div class="col-md-3 col-4">
-                                                <img src="{{ $image }}" alt="Gallery"
-                                                     class="img-fluid rounded"
-                                                     style="height: 100px; object-fit: cover; width: 100%; cursor: pointer;"
-                                                     onclick="openImageModal('{{ $image }}')">
-                                            </div>
-                                        @endforeach
-                                    </div>
-                                </div>
+                            <!-- Progress bar (same as login) -->
+                            <div class="spot-progress" id="spotProgress"></div>
+
+                            <!-- Prev/Next arrows -->
+                            @if(count($allImages) > 1)
+                            <button class="spot-arrow spot-arrow-prev" id="spotPrev">
+                                <i class="bi bi-chevron-left"></i>
+                            </button>
+                            <button class="spot-arrow spot-arrow-next" id="spotNext">
+                                <i class="bi bi-chevron-right"></i>
+                            </button>
                             @endif
+
+                        </div><!-- /.spot-slideshow -->
+
+                        <!-- Thumbnail strip below the slideshow -->
+                        @if(count($allImages) > 1)
+                        <div class="spot-thumbs" id="spotThumbs">
+                            @foreach($allImages as $i => $img)
+                                <div class="spot-thumb {{ $i === 0 ? 'active' : '' }}" data-goto="{{ $i }}">
+                                    <img src="{{ $img['url'] }}" alt="thumb {{ $i + 1 }}">
+                                </div>
+                            @endforeach
+                        </div>
+                        @endif
+
+                    </div><!-- /.card -->
+                    @else
+                    <div class="card mb-4">
+                        <div class="card-body bg-light rounded d-flex align-items-center justify-content-center" style="height:250px;">
+                            <div class="text-center text-muted">
+                                <i class="bi bi-image display-1"></i>
+                                <p class="mt-2">No featured image</p>
+                                <a href="{{ route('admin.spots.edit', $spot->id) }}" class="btn btn-sm btn-primary" onclick="btnSpinner(this)">
+                                    <i class="bi bi-upload"></i> Add Image
+                                </a>
+                            </div>
                         </div>
                     </div>
+                    @endif
 
                     <!-- Basic Info -->
                     <div class="card mb-4">
@@ -116,8 +167,8 @@
                                         <small class="text-muted">Barangay {{ $spot->barangay?->name ?? 'N/A' }}</small>
                                         @if($spot->latitude && $spot->longitude)
                                             <div class="mt-2">
-                                                <a href="https://www.google.com/maps?q={{ $spot->latitude }},{{ $spot->longitude }}"
-                                                   target="_blank" class="btn btn-sm btn-outline-primary">
+                                                <a href="{{ route('admin.map.index', ['spot_id' => $spot->id, 'lat' => $spot->latitude, 'lng' => $spot->longitude]) }}"
+                                                   class="btn btn-sm btn-outline-primary">
                                                     <i class="bi bi-map"></i> View on Map
                                                 </a>
                                             </div>
@@ -210,15 +261,27 @@
                             <div class="card-header">
                                 <h5 class="mb-0">🕐 Operating Hours</h5>
                             </div>
-                            <div class="card-body">
-                                <div class="row g-2">
-                                    @foreach(['monday','tuesday','wednesday','thursday','friday','saturday','sunday'] as $day)
-                                        @if(!empty($spot->operating_hours[$day]))
-                                            <div class="col-md-6">
-                                                <div class="d-flex justify-content-between p-2 bg-light rounded">
-                                                    <span class="fw-bold text-capitalize">{{ $day }}</span>
-                                                    <span>{{ $spot->operating_hours[$day] }}</span>
+                            <div class="card-body p-0">
+                                <div class="border rounded overflow-hidden">
+                                    @php $days = ['monday','tuesday','wednesday','thursday','friday','saturday','sunday']; @endphp
+                                    @foreach($days as $day)
+                                        @php $hours = $spot->operating_hours[$day] ?? null; @endphp
+                                        @if(!empty($hours))
+                                            @php $isWeekend = in_array($day, ['saturday','sunday']); @endphp
+                                            <div class="d-flex align-items-center justify-content-between px-4 py-3
+                                                {{ !$loop->last ? 'border-bottom' : '' }}"
+                                                style="{{ $isWeekend ? 'background-color:#e8f5e9;' : '' }}">
+                                                <div class="d-flex align-items-center gap-2">
+                                                    <span class="fw-semibold text-capitalize" style="min-width:100px;color:#2d1f1c;">{{ ucfirst($day) }}</span>
+                                                    @if($isWeekend)
+                                                        <span class="badge ms-1" style="font-size:9px;background-color:#e8f5e9;color:#2d6a4f;">Weekend</span>
+                                                    @endif
                                                 </div>
+                                                @if($hours === 'Closed')
+                                                    <span class="badge bg-danger bg-opacity-10 text-danger px-3 py-2">Closed</span>
+                                                @else
+                                                    <span class="text-muted">{{ $hours }}</span>
+                                                @endif
                                             </div>
                                         @endif
                                     @endforeach
@@ -332,19 +395,15 @@
                                 <div class="d-inline-block border rounded p-3 bg-white mb-3"
                                      style="box-shadow: 0 2px 8px rgba(0,0,0,0.08);">
                                     <img src="{{ $spot->qr_code_url }}" alt="QR Code"
-                                         style="width: 180px; height: 180px; display: block;">
+                                         style="width:180px;height:180px;display:block;">
                                 </div>
-                                <p class="small text-muted mb-1">Tourists scan this to check in</p>
-                                <p class="mb-3">
-                                    <code class="small bg-light px-2 py-1 rounded">{{ $spot->qr_code_data }}</code>
-                                </p>
+                                <p class="small text-muted mb-3">Tourists scan this to check in</p>
                             @else
                                 <div class="py-3">
-                                    <i class="bi bi-qr-code" style="font-size: 5rem; color: #dee2e6;"></i>
-                                    <p class="text-muted mt-2 mb-3 small">QR code file not found.<br>Click below to generate.</p>
+                                    <i class="bi bi-qr-code" style="font-size:5rem;color:#dee2e6;"></i>
+                                    <p class="text-muted mt-2 mb-3 small">QR code not found.<br>Click below to generate.</p>
                                 </div>
                             @endif
-
                             <div class="d-grid gap-2">
                                 @if($spot->qr_code_url)
                                     <button type="button" class="btn btn-success w-100" onclick="openQRPoster()">
@@ -363,29 +422,13 @@
                         </div>
                     </div>
 
-                    <!-- Spot Meta -->
+                    <!-- Spot Info -->
                     <div class="card mb-4">
                         <div class="card-header">
                             <h5 class="mb-0">ℹ️ Spot Info</h5>
                         </div>
                         <div class="card-body">
                             <ul class="list-unstyled mb-0 small">
-                                <li class="mb-2 d-flex justify-content-between">
-                                    <span class="text-muted">Status</span>
-                                    @if($spot->status === 'approved')
-                                        <span class="badge bg-success">Approved</span>
-                                    @elseif($spot->status === 'pending')
-                                        <span class="badge bg-warning">Pending</span>
-                                    @else
-                                        <span class="badge bg-danger">Rejected</span>
-                                    @endif
-                                </li>
-                                <li class="mb-2 d-flex justify-content-between">
-                                    <span class="text-muted">Active</span>
-                                    <span class="badge {{ $spot->is_active ? 'bg-success' : 'bg-secondary' }}">
-                                        {{ $spot->is_active ? 'Yes' : 'No' }}
-                                    </span>
-                                </li>
                                 <li class="mb-2 d-flex justify-content-between">
                                     <span class="text-muted">Category</span>
                                     <span>{{ $spot->category->name ?? 'N/A' }}</span>
@@ -394,24 +437,6 @@
                                     <li class="mb-2 d-flex justify-content-between">
                                         <span class="text-muted">Entrance Fee</span>
                                         <span class="text-success fw-bold">₱{{ number_format($spot->entrance_fee, 2) }}</span>
-                                    </li>
-                                @endif
-                                <li class="mb-2 d-flex justify-content-between">
-                                    <span class="text-muted">Created by</span>
-                                    <span>{{ $spot->creator->name ?? 'N/A' }}</span>
-                                </li>
-                                <li class="mb-2 d-flex justify-content-between">
-                                    <span class="text-muted">Created</span>
-                                    <span>{{ $spot->created_at->format('M d, Y') }}</span>
-                                </li>
-                                @if($spot->approved_at)
-                                    <li class="mb-2 d-flex justify-content-between">
-                                        <span class="text-muted">Approved by</span>
-                                        <span>{{ $spot->approver->name ?? 'N/A' }}</span>
-                                    </li>
-                                    <li class="mb-2 d-flex justify-content-between">
-                                        <span class="text-muted">Approved</span>
-                                        <span>{{ $spot->approved_at->format('M d, Y') }}</span>
                                     </li>
                                 @endif
                                 @if($spot->latitude && $spot->longitude)
@@ -430,46 +455,28 @@
     </div>
 </div>
 
-<!-- Image Modal -->
-<div class="modal fade" id="imageModal" tabindex="-1">
-    <div class="modal-dialog modal-lg modal-dialog-centered">
-        <div class="modal-content bg-transparent border-0">
-            <div class="modal-body p-0 text-center">
-                <img id="modalImage" src="" alt="Gallery Image" class="img-fluid rounded">
-                <button type="button" class="btn btn-light mt-2" data-bs-dismiss="modal">Close</button>
-            </div>
-        </div>
-    </div>
-</div>
-
 <!-- QR Poster Modal -->
 <div class="modal fade" id="qrPosterModal" tabindex="-1">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content border-0 shadow-lg">
             <div class="modal-body p-0">
-                <div id="qrPoster" style="background:#fff; padding: 40px 32px; text-align:center; font-family: 'Segoe UI', sans-serif;">
-                    <div style="margin-bottom: 8px;">
-                        <span style="font-size:0.75rem; letter-spacing:3px; text-transform:uppercase; color:#888; font-weight:600;">Opol Tourism</span>
+                <div id="qrPoster" style="background:#fff;padding:40px 32px;text-align:center;font-family:'Segoe UI',sans-serif;">
+                    <div style="margin-bottom:8px;">
+                        <span style="font-size:0.75rem;letter-spacing:3px;text-transform:uppercase;color:#888;font-weight:600;">Opol Tourism</span>
                     </div>
-                    <h2 style="font-size:1.6rem; font-weight:800; color:#1a1a2e; margin:0 0 4px 0; line-height:1.2;">
-                        {{ $spot->name }}
-                    </h2>
-                    <div style="margin-bottom: 24px;">
-                        <span style="display:inline-block; background:#f0f4ff; color:#4a6fa5; font-size:0.75rem; font-weight:600; padding:3px 10px; border-radius:20px; margin-right:4px;">
-                            {{ $spot->category->name ?? '' }}
-                        </span>
-                        <span style="display:inline-block; background:#f0fff4; color:#2d6a4f; font-size:0.75rem; font-weight:600; padding:3px 10px; border-radius:20px;">
-                            📍 Brgy. {{ $spot->barangay?->name ?? 'N/A' }}
-                        </span>
+                    <h2 style="font-size:1.6rem;font-weight:800;color:#1a1a2e;margin:0 0 4px 0;line-height:1.2;">{{ $spot->name }}</h2>
+                    <div style="margin-bottom:24px;">
+                        <span style="display:inline-block;background:#f0f4ff;color:#4a6fa5;font-size:0.75rem;font-weight:600;padding:3px 10px;border-radius:20px;margin-right:4px;">{{ $spot->category->name ?? '' }}</span>
+                        <span style="display:inline-block;background:#f0fff4;color:#2d6a4f;font-size:0.75rem;font-weight:600;padding:3px 10px;border-radius:20px;">📍 Brgy. {{ $spot->barangay?->name ?? 'N/A' }}</span>
                     </div>
-                    <div style="width:40px; height:3px; background:linear-gradient(90deg,#667eea,#764ba2); margin:0 auto 24px; border-radius:2px;"></div>
-                    <div style="display:inline-block; padding:16px; border:2px solid #f0f0f0; border-radius:12px; margin-bottom:24px; background:#fff;">
-                        <img src="{{ $spot->qr_code_url }}" style="width:200px; height:200px; display:block;">
+                    <div style="width:40px;height:3px;background:linear-gradient(90deg,#667eea,#764ba2);margin:0 auto 24px;border-radius:2px;"></div>
+                    <div style="display:inline-block;padding:16px;border:2px solid #f0f0f0;border-radius:12px;margin-bottom:24px;background:#fff;">
+                        <img src="{{ $spot->qr_code_url }}" style="width:200px;height:200px;display:block;">
                     </div>
-                    <p style="font-size:0.85rem; color:#666; margin:0 0 6px 0; font-weight:500;">📱 Scan to check in & explore</p>
-                    <p style="font-size:0.72rem; color:#aaa; margin:0;">Point your camera at the QR code to get started</p>
-                    <div style="margin-top:24px; padding-top:16px; border-top:1px solid #f0f0f0;">
-                        <span style="font-size:0.7rem; color:#ccc; letter-spacing:1px; text-transform:uppercase;">Opol, Misamis Oriental</span>
+                    <p style="font-size:0.85rem;color:#666;margin:0 0 6px 0;font-weight:500;">📱 Scan to check in & explore</p>
+                    <p style="font-size:0.72rem;color:#aaa;margin:0;">Point your camera at the QR code to get started</p>
+                    <div style="margin-top:24px;padding-top:16px;border-top:1px solid #f0f0f0;">
+                        <span style="font-size:0.7rem;color:#ccc;letter-spacing:1px;text-transform:uppercase;">Opol, Misamis Oriental</span>
                     </div>
                 </div>
             </div>
@@ -486,15 +493,10 @@
 </div>
 
 <script>
-function btnSpinner(btn, label = '') {
+// ── Utilities ────────────────────────────────────────────────
+function btnSpinner(btn, label) {
     btn.disabled = true;
-    btn.innerHTML = `<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>${label ? ' ' + label : ''}`;
-}
-
-function submitWithSpinner(formId, btn, label, confirmMsg) {
-    if (!confirm(confirmMsg)) return;
-    btnSpinner(btn, label);
-    document.getElementById(formId).submit();
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>' + (label ? ' ' + label : '');
 }
 
 function confirmRegenerate(form) {
@@ -502,11 +504,6 @@ function confirmRegenerate(form) {
     if (!confirm(msg)) return false;
     btnSpinner(document.getElementById('regenerateQRBtn'), 'Processing...');
     return true;
-}
-
-function openImageModal(src) {
-    document.getElementById('modalImage').src = src;
-    new bootstrap.Modal(document.getElementById('imageModal')).show();
 }
 
 function openQRPoster() {
@@ -522,9 +519,110 @@ function downloadQRPoster() {
         btn.innerHTML = '<i class="bi bi-download"></i> Download';
     }, 300);
 }
+
+// ── Slideshow — same mechanics as login page ─────────────────
+(function () {
+    const INTERVAL = 4000;
+
+    const slidesWrap = document.getElementById('spotSlides');
+    const dotsWrap   = document.getElementById('spotDots');
+    const thumbsWrap = document.getElementById('spotThumbs');
+    const caption    = document.getElementById('spotCaption');
+    const progress   = document.getElementById('spotProgress');
+    const prevBtn    = document.getElementById('spotPrev');
+    const nextBtn    = document.getElementById('spotNext');
+
+    if (!slidesWrap) return;
+
+    // Build data from the DOM slides already rendered by Blade
+    const slideEls  = Array.from(slidesWrap.querySelectorAll('.spot-slide'));
+    const dotEls    = dotsWrap  ? Array.from(dotsWrap.querySelectorAll('.spot-dot'))    : [];
+    const thumbEls  = thumbsWrap ? Array.from(thumbsWrap.querySelectorAll('.spot-thumb')) : [];
+
+    const slides = @json($allImages);   // PHP → JS
+
+    if (!slideEls.length) return;
+
+    let current = 0;
+    let timer   = null;
+
+    // Caption (mirrors login lp-caption behaviour)
+    function showCaption(s) {
+        if (!caption) return;
+        caption.classList.remove('on');
+        setTimeout(() => {
+            caption.innerHTML =
+                (s.tag  ? `<div class="spot-caption-kicker">${s.tag}</div>` : '') +
+                `<div class="spot-caption-title">${s.caption}</div>`;
+            caption.classList.add('on');
+        }, 220);
+    }
+
+    // Dots
+    function syncDots(n) {
+        dotEls.forEach((d, i) => d.classList.toggle('active', i === n));
+    }
+
+    // Thumbnails
+    function syncThumbs(n) {
+        thumbEls.forEach((t, i) => t.classList.toggle('active', i === n));
+    }
+
+    // Progress bar (mirrors login lp-progress)
+    function startProgress() {
+        if (!progress) return;
+        progress.style.transition = 'none';
+        progress.style.width = '0%';
+        requestAnimationFrame(() => {
+            progress.style.transition = `width ${INTERVAL}ms linear`;
+            progress.style.width = '100%';
+        });
+    }
+
+    function goTo(n) {
+        slideEls[current].classList.remove('active');
+        current = (n + slideEls.length) % slideEls.length;
+        slideEls[current].classList.add('active');
+        syncDots(current);
+        syncThumbs(current);
+        showCaption(slides[current]);
+        startProgress();
+    }
+
+    function startAuto() {
+        clearInterval(timer);
+        if (slideEls.length > 1) timer = setInterval(() => goTo(current + 1), INTERVAL);
+    }
+
+    // Wire dots
+    dotEls.forEach((d, i) => {
+        d.addEventListener('click', () => { goTo(i); startAuto(); });
+    });
+
+    // Wire thumbnails
+    thumbEls.forEach((t, i) => {
+        t.addEventListener('click', () => { goTo(i); startAuto(); });
+    });
+
+    // Wire arrows
+    prevBtn?.addEventListener('click', () => { goTo(current - 1); startAuto(); });
+    nextBtn?.addEventListener('click', () => { goTo(current + 1); startAuto(); });
+
+    // Keyboard
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowLeft')  { goTo(current - 1); startAuto(); }
+        if (e.key === 'ArrowRight') { goTo(current + 1); startAuto(); }
+    });
+
+    // Init
+    showCaption(slides[0]);
+    startProgress();
+    startAuto();
+})();
 </script>
 
 <style>
+/* ── Print ──────────────────────────────────────────────────── */
 @media print {
     @page { size: A4 portrait; margin: 0; }
     body > *:not(#qrPosterModal) { display: none !important; }
@@ -534,6 +632,99 @@ function downloadQRPoster() {
     .modal-content { border: none !important; box-shadow: none !important; }
     .modal-footer { display: none !important; }
     #qrPoster { padding: 80px 60px !important; page-break-inside: avoid !important; }
+}
+
+/* ── Slideshow container ────────────────────────────────────── */
+.spot-slideshow {
+    position: relative;
+    overflow: hidden;
+    border-radius: 12px 12px 0 0;
+    background: #1a3a2a;
+    /* same height feel as login's left panel */
+    height: 420px;
+}
+
+/* ── Slides — identical transition to login .lp-slide ─────── */
+.spot-slides { position: absolute; inset: 0; }
+.spot-slide  { position: absolute; inset: 0; opacity: 0; transition: opacity 1.4s ease; }
+.spot-slide img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.spot-slide.active { opacity: 1; }
+
+/* Gradient overlay (same as login .lp-slide::after) */
+.spot-slide-overlay {
+    position: absolute; inset: 0;
+    background: linear-gradient(to top, rgba(0,0,0,.72) 0%, rgba(0,0,0,.12) 50%, transparent 74%);
+}
+
+/* ── Caption — mirrors .lp-caption ─────────────────────────── */
+.spot-caption {
+    position: absolute; bottom: 36px; left: 20px; right: 80px;
+    z-index: 20; color: #fff;
+    opacity: 0; transform: translateY(10px);
+    transition: opacity .65s ease, transform .65s ease;
+}
+.spot-caption.on { opacity: 1; transform: translateY(0); }
+.spot-caption-kicker {
+    font-size: 9px; font-weight: 600; letter-spacing: .15em;
+    text-transform: uppercase; color: #e85d4f; margin-bottom: 6px;
+}
+.spot-caption-title {
+    font-size: 20px; font-weight: 700; line-height: 1.25;
+    text-shadow: 0 1px 4px rgba(0,0,0,.4);
+}
+
+/* ── Dots — mirrors .lp-dots / .lp-dot ─────────────────────── */
+.spot-dots {
+    position: absolute; bottom: 36px; right: 16px;
+    z-index: 20; display: flex; flex-direction: column; gap: 5px;
+}
+.spot-dot {
+    width: 3px; height: 3px; border-radius: 2px;
+    background: rgba(255,255,255,.3);
+    border: none; padding: 0; cursor: pointer;
+    transition: all .35s ease;
+}
+.spot-dot.active { height: 18px; background: #e85d4f; }
+
+/* ── Progress bar — mirrors .lp-progress ───────────────────── */
+.spot-progress {
+    position: absolute; left: 0; bottom: 0;
+    height: 2px; background: #e85d4f;
+    z-index: 20; width: 0%;
+}
+
+/* ── Prev / Next arrows ─────────────────────────────────────── */
+.spot-arrow {
+    position: absolute; top: 50%; transform: translateY(-50%);
+    z-index: 20; background: rgba(0,0,0,.35); border: none;
+    color: #fff; width: 36px; height: 36px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 1rem; cursor: pointer; backdrop-filter: blur(4px);
+    transition: background .2s;
+}
+.spot-arrow:hover { background: rgba(232,93,79,.75); }
+.spot-arrow-prev { left: 12px; }
+.spot-arrow-next { right: 12px; }
+
+/* ── Thumbnail strip ────────────────────────────────────────── */
+.spot-thumbs {
+    display: flex; gap: 6px; padding: 10px 12px;
+    background: #f8f9fc; overflow-x: auto;
+    border-radius: 0 0 12px 12px;
+    scrollbar-width: thin;
+}
+.spot-thumb {
+    flex-shrink: 0; width: 64px; height: 52px;
+    border-radius: 8px; overflow: hidden;
+    border: 2px solid transparent;
+    cursor: pointer; transition: border-color .2s, transform .2s;
+    opacity: .65;
+}
+.spot-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.spot-thumb:hover { opacity: 1; transform: translateY(-2px); }
+.spot-thumb.active {
+    border-color: #e85d4f; opacity: 1;
+    box-shadow: 0 2px 8px rgba(232,93,79,.35);
 }
 </style>
 @endsection

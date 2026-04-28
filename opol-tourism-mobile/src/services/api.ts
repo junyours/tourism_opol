@@ -1,7 +1,8 @@
 import axios from 'axios';
 import * as SecureStore from 'expo-secure-store';
 
-export const BASE_URL = 'http://192.168.254.109:8000/api'; // ← change to your PC IP
+// export const BASE_URL = 'http://192.168.254.109:8000/api'; // ← balay wifi
+export const BASE_URL = 'http://10.130.68.74:8000/api'; // ← dabdab wifi
   
 const api = axios.create({
   baseURL: BASE_URL,
@@ -41,7 +42,6 @@ export const authApi = {
     password_confirmation: string;
   }) => api.post('/auth/reset-password-otp', data),
 
-  // ── Change password (authenticated) ──────────────────────
   changePasswordWithOtp: (data: {
     email: string;
     otp: string;
@@ -82,6 +82,8 @@ export const profileApi = {
   uploadAvatar: (data: any)  => api.post('/profile/avatar', data, {
     headers: { 'Content-Type': 'multipart/form-data' },
   }),
+  logs:         ()                        => api.get('/profile/logs'),               // ← ADDED
+  footprint:    (spotId: string | number) => api.get(`/profile/footprint/${spotId}`), // ← ADDED
 };
 
 export const productsApi = {
@@ -108,11 +110,15 @@ export const servicesApi = {
 };
 
 export const bookingApi = {
-  packages:        ()                      => api.get('/packages'),
-  packageGuides:   (id: string)            => api.get(`/packages/${id}/guides`),
+  // List all available tour guides (public)
+  guides:          ()                      => api.get('/guides'),
+  // Create a booking: guide + spot + optional services
   create:          (data: any)             => api.post('/bookings', data),
+  // Get current tourist's bookings
   mine:            ()                      => api.get('/bookings/mine'),
+  // Tourist confirms tour is done
   confirmComplete: (id: string)            => api.post(`/bookings/${id}/confirm`),
+  // Rate a completed booking
   rate:            (id: string, data: any) => api.post(`/bookings/${id}/rate`, data),
 };
 

@@ -179,11 +179,31 @@
                     <thead class="table-light">
                         <tr>
                             <th class="ps-4">User</th>
-                            <th>Role</th>
-                            <th>Barangay</th>
+
+                            {{-- Role: all tabs except tourist --}}
+                            @if($tab !== 'tourist')
+                                <th>Role</th>
+                            @endif
+
+                            {{-- Barangay: barangay_staff only --}}
+                            @if($tab === 'barangay_staff')
+                                <th>Barangay</th>
+                            @endif
+
+                            {{-- Tourist-specific columns --}}
+                            @if($tab === 'tourist')
+                                <th>Origin</th>
+                                <th>Sex</th>
+                            @endif
+
+                            {{-- Phone: always --}}
                             <th>Phone</th>
-                            <th>Status</th>
-                            <th>Joined</th>
+
+                            {{-- Status: barangay_staff and tour_guide --}}
+                            @if(in_array($tab, ['barangay_staff', 'tour_guide']))
+                                <th>Status</th>
+                            @endif
+
                             <th class="text-end pe-4">Actions</th>
                         </tr>
                     </thead>
@@ -197,9 +217,20 @@
                                 'tourist'        => ['bg-success',   'bi-person-fill',  'Tourist'],
                                 default          => ['bg-secondary', 'bi-person',       ucfirst(str_replace('_', ' ', $user->role))],
                             };
-                            $canEdit = auth()->user()->isAdmin();
+                            $canEdit        = auth()->user()->isAdmin();
+                            $originMap      = [
+                                'opol'             => 'Opol',
+                                'misamis_oriental' => 'Misamis Oriental',
+                                'other_province'   => 'Other Province',
+                                'foreign'          => 'Foreign',
+                            ];
+                            // Edit: barangay_staff and tour_guide only
+                            $showEditBtn    = $canEdit && in_array($user->role, ['barangay_staff', 'tour_guide']);
+                            // Archive: all except admin (tourists included); cannot archive self
+                            $showArchiveBtn = $canEdit && $user->id !== auth()->id() && $user->role !== 'admin';
                         @endphp
                         <tr>
+                            {{-- User cell --}}
                             <td class="ps-4">
                                 <div class="d-flex align-items-center gap-3">
                                     <div class="rounded-circle d-flex align-items-center justify-content-center fw-bold text-white"
@@ -212,27 +243,69 @@
                                     </div>
                                 </div>
                             </td>
-                            <td>
-                                <span class="badge {{ $rb[0] }}">
-                                    <i class="bi {{ $rb[1] }} me-1"></i>{{ $rb[2] }}
-                                </span>
-                            </td>
-                            <td class="text-muted small">{{ $user->barangay?->name ?? '—' }}</td>
-                            <td class="text-muted small">{{ $user->phone ?? '—' }}</td>
-                            <td>
-                                @if($user->is_active)
-                                    <span class="badge bg-success-subtle text-success border border-success-subtle">
-                                        <i class="bi bi-circle-fill me-1" style="font-size:8px;"></i>Active
+
+                            {{-- Role --}}
+                            @if($tab !== 'tourist')
+                                <td>
+                                    <span class="badge {{ $rb[0] }}">
+                                        <i class="bi {{ $rb[1] }} me-1"></i>{{ $rb[2] }}
                                     </span>
+                                </td>
+                            @endif
+
+                            {{-- Barangay --}}
+                            @if($tab === 'barangay_staff')
+                                <td class="text-muted small">
+                                    {!! $user->barangay?->name ?? '<span class="text-warning fst-italic">Not set</span>' !!}
+                                </td>
+                            @endif
+
+                            {{-- Tourist: Origin + Sex --}}
+                            @if($tab === 'tourist')
+                                <td class="text-muted small">
+                                    @if($user->origin)
+                                        {{ $originMap[$user->origin] ?? ucfirst($user->origin) }}
+                                    @else
+                                        <span class="text-warning fst-italic">Not set</span>
+                                    @endif
+                                </td>
+                                <td class="text-muted small">
+                                    @if($user->sex)
+                                        {{ ucfirst($user->sex) }}
+                                    @else
+                                        <span class="text-warning fst-italic">Not set</span>
+                                    @endif
+                                </td>
+                            @endif
+
+                            {{-- Phone --}}
+                            <td class="text-muted small">
+                                @if($user->phone)
+                                    {{ $user->phone }}
                                 @else
-                                    <span class="badge bg-danger-subtle text-danger border border-danger-subtle">
-                                        <i class="bi bi-circle-fill me-1" style="font-size:8px;"></i>Inactive
-                                    </span>
+                                    <span class="text-warning fst-italic">Not set</span>
                                 @endif
                             </td>
-                            <td class="text-muted small">{{ $user->created_at->format('M d, Y') }}</td>
+
+                            {{-- Status --}}
+                            @if(in_array($tab, ['barangay_staff', 'tour_guide']))
+                                <td>
+                                    @if($user->is_active)
+                                        <span class="badge bg-success-subtle text-success border border-success-subtle">
+                                            <i class="bi bi-circle-fill me-1" style="font-size:8px;"></i>Active
+                                        </span>
+                                    @else
+                                        <span class="badge bg-danger-subtle text-danger border border-danger-subtle">
+                                            <i class="bi bi-circle-fill me-1" style="font-size:8px;"></i>Inactive
+                                        </span>
+                                    @endif
+                                </td>
+                            @endif
+
+                            {{-- Actions --}}
                             <td class="text-end pe-4">
                                 <div class="d-flex justify-content-end gap-1">
+                                    {{-- View --}}
                                     <button type="button" class="btn btn-sm btn-outline-primary" title="View Profile"
                                             onclick="openViewModal({
                                                 id:          '{{ $user->id }}',
@@ -245,13 +318,13 @@
                                                 barangay_id: {{ $user->barangay_id ?? 'null' }},
                                                 barangay:    '{{ addslashes($user->barangay?->name ?? '') }}',
                                                 isActive:    {{ $user->is_active ? 'true' : 'false' }},
-                                                joined:      '{{ $user->created_at->format('F d, Y \a\t h:i A') }}',
                                                 updated:     '{{ $user->updated_at->format('F d, Y \a\t h:i A') }}'
                                             })">
                                         <i class="bi bi-eye"></i>
                                     </button>
 
-                                    @if($canEdit)
+                                    {{-- Edit: barangay_staff and tour_guide only --}}
+                                    @if($showEditBtn)
                                     <button type="button" class="btn btn-sm btn-outline-secondary" title="Edit"
                                             onclick="openEditModal(
                                                 '{{ $user->id }}',
@@ -265,9 +338,10 @@
                                     </button>
                                     @endif
 
-                                    @if($user->id !== auth()->id() && $canEdit)
+                                    {{-- Archive: all except admin + self --}}
+                                    @if($showArchiveBtn)
                                     <button type="button" class="btn btn-sm btn-outline-warning" title="Archive"
-                                            onclick="submitArchive('{{ $user->id }}','{{ addslashes($user->full_name) }}',this)">
+                                            onclick="confirmArchive('{{ $user->id }}','{{ addslashes($user->full_name) }}',this)">
                                         <i class="bi bi-archive"></i>
                                     </button>
                                     @endif
@@ -286,7 +360,63 @@
     </div>
 </div>
 
-{{-- ARCHIVED MODAL --}}
+{{-- ════════════════════════════════════════
+     ARCHIVE CONFIRM MODAL
+════════════════════════════════════════ --}}
+<div class="modal fade" id="archiveConfirmModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-body text-center px-4 pt-4 pb-2">
+                <span class="d-inline-flex align-items-center justify-content-center rounded-circle bg-warning bg-opacity-10 mb-3"
+                      style="width:60px;height:60px;">
+                    <i class="bi bi-archive-fill text-warning" style="font-size:1.5rem;"></i>
+                </span>
+                <h6 class="fw-bold mb-1">Archive User?</h6>
+                <p class="text-muted small mb-0">
+                    <strong id="archiveConfirmName" class="text-dark"></strong> will be moved to the archive.
+                    You can restore them at any time.
+                </p>
+            </div>
+            <div class="modal-footer border-0 justify-content-center gap-2 pb-4 pt-3">
+                <button type="button" class="btn btn-outline-secondary btn-sm px-4" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-warning btn-sm px-4" id="archiveConfirmBtn">
+                    <i class="bi bi-archive me-1"></i>Archive
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+{{-- ════════════════════════════════════════
+     RESTORE CONFIRM MODAL
+     z-index 1060 keeps it above the archived modal backdrop (1055)
+════════════════════════════════════════ --}}
+<div class="modal fade" id="restoreConfirmModal" tabindex="-1" aria-hidden="true" style="z-index:1060;">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-body text-center px-4 pt-4 pb-2">
+                <span class="d-inline-flex align-items-center justify-content-center rounded-circle bg-success bg-opacity-10 mb-3"
+                      style="width:60px;height:60px;">
+                    <i class="bi bi-arrow-counterclockwise text-success" style="font-size:1.5rem;"></i>
+                </span>
+                <h6 class="fw-bold mb-1">Restore User?</h6>
+                <p class="text-muted small mb-0">
+                    <strong id="restoreConfirmName" class="text-dark"></strong> will be restored and visible in the active list again.
+                </p>
+            </div>
+            <div class="modal-footer border-0 justify-content-center gap-2 pb-4 pt-3">
+                <button type="button" class="btn btn-outline-secondary btn-sm px-4" id="restoreCancelBtn">Cancel</button>
+                <button type="button" class="btn btn-success btn-sm px-4" id="restoreConfirmBtn">
+                    <i class="bi bi-arrow-counterclockwise me-1"></i>Restore
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+{{-- ════════════════════════════════════════
+     ARCHIVED USERS MODAL
+════════════════════════════════════════ --}}
 <div class="modal fade" id="archivedModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-xl">
         <div class="modal-content">
@@ -329,96 +459,56 @@
     </div>
 </div>
 
-{{-- VIEW PROFILE MODAL --}}
+{{-- ════════════════════════════════════════
+     VIEW PROFILE MODAL  (clean, profile-pic-ready)
+════════════════════════════════════════ --}}
 <div class="modal fade" id="viewUserModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-lg">
-        <div class="modal-content">
-            <div class="modal-header border-0 pb-0">
-                <h5 class="modal-title fw-bold">
-                    <i class="bi bi-person-circle me-2 text-primary"></i>User Profile
-                </h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-            </div>
-            <div class="modal-body p-4">
-                <div class="row g-4">
-                    <div class="col-md-4 text-center border-end">
-                        <div id="vAvatar"
-                             class="rounded-circle d-flex align-items-center justify-content-center fw-bold text-white mx-auto mb-3"
-                             style="width:80px;height:80px;font-size:32px;"></div>
-                        <h5 class="fw-bold mb-1" id="vName"></h5>
-                        <p class="text-muted small mb-2" id="vEmail"></p>
-                        <div id="vRoleBadge" class="mb-2"></div>
-                        <div id="vStatusBadge" class="mb-2"></div>
-                        <div class="text-muted small mb-1" id="vBarangay"></div>
-                        <div class="text-muted small mb-1" id="vSex"></div>
-                        <div class="text-muted small mb-3" id="vOrigin"></div>
-                        <div class="text-muted small mb-3" id="vJoined"></div>
-                        <div class="d-grid gap-2" id="vActions"></div>
-                    </div>
-                    <div class="col-md-8">
-                        <h6 class="text-muted text-uppercase fw-semibold mb-3" style="font-size:11px;letter-spacing:1px;">
-                            <i class="bi bi-info-circle me-1"></i>Account Details
-                        </h6>
-                        <div class="row g-3">
-                            <div class="col-sm-6">
-                                <div class="text-muted small fw-semibold text-uppercase" style="font-size:10px;">Full Name</div>
-                                <div class="fw-semibold" id="vDetailName"></div>
-                            </div>
-                            <div class="col-sm-6">
-                                <div class="text-muted small fw-semibold text-uppercase" style="font-size:10px;">Email</div>
-                                <div class="small" id="vDetailEmail"></div>
-                            </div>
-                            <div class="col-sm-6">
-                                <div class="text-muted small fw-semibold text-uppercase" style="font-size:10px;">Role</div>
-                                <div id="vDetailRole"></div>
-                            </div>
-                            <div class="col-sm-6">
-                                <div class="text-muted small fw-semibold text-uppercase" style="font-size:10px;">Phone</div>
-                                <div id="vDetailPhone"></div>
-                            </div>
-                            <div class="col-sm-6">
-                                <div class="text-muted small fw-semibold text-uppercase" style="font-size:10px;">Barangay</div>
-                                <div id="vDetailBarangay"></div>
-                            </div>
-                            <div class="col-sm-6">
-                                <div class="text-muted small fw-semibold text-uppercase" style="font-size:10px;">Sex</div>
-                                <div id="vDetailSex"></div>
-                            </div>
-                            <div class="col-sm-6">
-                                <div class="text-muted small fw-semibold text-uppercase" style="font-size:10px;">Origin</div>
-                                <div id="vDetailOrigin"></div>
-                            </div>
-                            <div class="col-sm-6">
-                                <div class="text-muted small fw-semibold text-uppercase" style="font-size:10px;">Status</div>
-                                <div id="vDetailStatus"></div>
-                            </div>
-                            <div class="col-sm-6">
-                                <div class="text-muted small fw-semibold text-uppercase" style="font-size:10px;">Registered</div>
-                                <div class="small" id="vDetailJoined"></div>
-                            </div>
-                            <div class="col-sm-6">
-                                <div class="text-muted small fw-semibold text-uppercase" style="font-size:10px;">Last Updated</div>
-                                <div class="small" id="vDetailUpdated"></div>
-                            </div>
-                            <div class="col-sm-12">
-                                <div class="text-muted small fw-semibold text-uppercase" style="font-size:10px;">User ID</div>
-                                <div class="small font-monospace text-muted" id="vDetailId"></div>
-                            </div>
+        <div class="modal-content border-0 shadow-sm overflow-hidden">
+
+            {{-- Gradient header with avatar + identity --}}
+            <div class="px-4 pt-4 pb-3 position-relative"
+                 style="background:linear-gradient(135deg,#e8f0fe 0%,#f8f9ff 100%);border-bottom:1px solid #e9ecef;">
+                <button type="button" class="btn-close position-absolute top-0 end-0 m-3"
+                        data-bs-dismiss="modal"></button>
+                <div class="d-flex align-items-center gap-3">
+                    {{-- ── Profile picture placeholder.
+                         Replace this div with <img> when profile pics are available:
+                         <img src="{{ asset('storage/'.$user->avatar) }}"
+                              class="rounded-circle object-fit-cover"
+                              style="width:64px;height:64px;">
+                    ── --}}
+                    <div id="vAvatar"
+                         class="rounded-circle d-flex align-items-center justify-content-center fw-bold text-white flex-shrink-0"
+                         style="width:64px;height:64px;font-size:24px;box-shadow:0 2px 8px rgba(0,0,0,.15);"></div>
+
+                    <div class="flex-grow-1 overflow-hidden">
+                        <h5 class="fw-bold mb-0 text-truncate" id="vName"></h5>
+                        <p class="text-muted small mb-2 text-truncate" id="vEmail"></p>
+                        <div class="d-flex flex-wrap align-items-center gap-1">
+                            <div id="vRoleBadge"></div>
+                            <div id="vStatusBadge"></div>
                         </div>
                     </div>
                 </div>
             </div>
-            <div class="modal-footer border-0 pt-0">
-                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Close</button>
-                <button type="button" class="btn btn-primary d-none" id="vEditBtn">
-                    <i class="bi bi-pencil me-1"></i> Edit This User
-                </button>
+
+            {{-- Detail grid --}}
+            <div class="modal-body px-4 py-4">
+                <div class="row g-3" id="vDetailGrid"></div>
+            </div>
+
+            <div class="modal-footer border-0 px-4 pb-3 pt-0">
+                <button type="button" class="btn btn-outline-secondary btn-sm px-4"
+                        data-bs-dismiss="modal">Close</button>
             </div>
         </div>
     </div>
 </div>
 
-{{-- CREATE USER MODAL --}}
+{{-- ════════════════════════════════════════
+     CREATE USER MODAL
+════════════════════════════════════════ --}}
 <div class="modal fade" id="createUserModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
@@ -461,42 +551,11 @@
                                placeholder="user@example.com" required>
                         @error('email')<div class="invalid-feedback">{{ $message }}</div>@enderror
                     </div>
-                    
                     <div class="mb-3" id="createPhoneField">
                         <label class="form-label fw-semibold">Phone Number</label>
                         <input type="text" name="phone" value="{{ old('phone') }}"
                                class="form-control" placeholder="e.g. 09123456789">
                     </div>
-
-                    {{-- Tourist Additional Fields (matches mobile registration) --}}
-                    <div id="createTouristFields" class="d-none">
-                        <div class="mb-3">
-    <label class="form-label fw-semibold">Sex <span class="text-danger">*</span></label>
-    <div class="d-flex gap-3">
-        <div class="form-check">
-            <input class="form-check-input" type="radio" name="sex" id="sexMale" value="male" {{ old('sex') === 'male' ? 'checked' : '' }}>
-            <label class="form-check-label" for="sexMale">Male</label>
-        </div>
-        <div class="form-check">
-            <input class="form-check-input" type="radio" name="sex" id="sexFemale" value="female" {{ old('sex') === 'female' ? 'checked' : '' }}>
-            <label class="form-check-label" for="sexFemale">Female</label>
-        </div>
-    </div>
-</div>
-                        <div class="mb-3">
-                            <label class="form-label fw-semibold">Origin <span class="text-danger">*</span></label>
-                            <select name="origin" class="form-select">
-                                <option value="">-- Where are you from? --</option>
-                                <option value="opol" {{ old('origin') === 'opol' ? 'selected' : '' }}>Opol (This Municipality)</option>
-                                <option value="misamis_oriental" {{ old('origin') === 'misamis_oriental' ? 'selected' : '' }}>Misamis Oriental (This Province)</option>
-                                <option value="other_province" {{ old('origin') === 'other_province' ? 'selected' : '' }}>Other Province</option>
-                                <option value="foreign" {{ old('origin') === 'foreign' ? 'selected' : '' }}>Foreign Country</option>
-                            </select>
-                            <small class="text-muted">Select your place of origin</small>
-                        </div>
-                    </div>
-
-                    {{-- Barangay Field (only for barangay_staff) --}}
                     <div class="mb-3 d-none" id="createBarangayField">
                         <label class="form-label fw-semibold">Barangay <span class="text-danger">*</span></label>
                         <select name="barangay_id" class="form-select @error('barangay_id') is-invalid @enderror">
@@ -509,7 +568,6 @@
                         </select>
                         @error('barangay_id')<div class="invalid-feedback">{{ $message }}</div>@enderror
                     </div>
-
                     <hr class="my-3">
                     <div class="mb-3">
                         <label class="form-label fw-semibold">Password <span class="text-danger">*</span></label>
@@ -540,7 +598,9 @@
     </div>
 </div>
 
-{{-- EDIT USER MODAL --}}
+{{-- ════════════════════════════════════════
+     EDIT USER MODAL
+════════════════════════════════════════ --}}
 <div class="modal fade" id="editUserModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
@@ -604,13 +664,60 @@
 <form method="POST" action="" id="toggleForm"  style="display:none;">@csrf</form>
 <form method="POST" action="" id="archiveForm" style="display:none;">@csrf</form>
 <form method="POST" action="" id="restoreForm" style="display:none;">@csrf</form>
-<form method="POST" action="" id="deleteForm"  style="display:none;">@csrf @method('DELETE')</form>
-<form method="POST" action="" id="resetPwForm" style="display:none;">@csrf</form>
 
 <script>
 const CURRENT_USER_ID = '{{ auth()->id() }}';
 const IS_ADMIN        = {{ auth()->user()->isAdmin() ? 'true' : 'false' }};
 const csrfToken       = '{{ csrf_token() }}';
+
+let _archivePendingId  = null;
+let _archivePendingBtn = null;
+let _restorePendingId  = null;
+let _restorePendingBtn = null;
+
+/* ── Archive confirm ─────────────────────────────────────────── */
+function confirmArchive(id, name, btn) {
+    _archivePendingId  = id;
+    _archivePendingBtn = btn;
+    document.getElementById('archiveConfirmName').textContent = name;
+    new bootstrap.Modal(document.getElementById('archiveConfirmModal')).show();
+}
+
+/* ── Restore confirm
+     Close the archived modal first so the restore confirm isn't
+     hidden behind it, then re-open archived if the user cancels.
+──────────────────────────────────────────────────────────────── */
+function confirmRestore(id, name, btn) {
+    _restorePendingId  = id;
+    _restorePendingBtn = btn;
+    document.getElementById('restoreConfirmName').textContent = name;
+
+    const archivedEl   = document.getElementById('archivedModal');
+    const archivedInst = bootstrap.Modal.getInstance(archivedEl);
+
+    function showRestoreModal() {
+        // Also make sure the backdrop z-index is pushed up
+        const backdrop = document.querySelector('.modal-backdrop');
+        if (backdrop) backdrop.style.zIndex = '1055';
+        new bootstrap.Modal(document.getElementById('restoreConfirmModal')).show();
+    }
+
+    if (archivedInst) {
+        archivedEl.addEventListener('hidden.bs.modal', function handler() {
+            archivedEl.removeEventListener('hidden.bs.modal', handler);
+            showRestoreModal();
+        });
+        archivedInst.hide();
+    } else {
+        showRestoreModal();
+    }
+}
+
+/* ── Helpers ─────────────────────────────────────────────────── */
+function btnSpinner(btn, label = '') {
+    btn.disabled  = true;
+    btn.innerHTML = `<span class="spinner-border spinner-border-sm"></span>${label ? ' ' + label : ''}`;
+}
 
 function roleBadgeHtml(role) {
     const map = {
@@ -619,10 +726,27 @@ function roleBadgeHtml(role) {
         tour_guide:     ['bg-secondary', 'bi-compass-fill', 'Tour Guide'],
         tourist:        ['bg-success',   'bi-person-fill',  'Tourist'],
     };
-    const b = map[role] || ['bg-secondary', 'bi-person', role.replace(/_/g,' ')];
+    const b = map[role] || ['bg-secondary', 'bi-person', role.replace(/_/g, ' ')];
     return `<span class="badge ${b[0]}"><i class="bi ${b[1]} me-1"></i>${b[2]}</span>`;
 }
 
+function formatOrigin(o) {
+    return ({ opol: 'Opol (This Municipality)', misamis_oriental: 'Misamis Oriental (This Province)',
+              other_province: 'Other Province', foreign: 'Foreign Country' })[o] || o || '—';
+}
+
+function notSet() {
+    return '<span class="text-warning fst-italic fw-normal small">Not set</span>';
+}
+
+function field(label, val, full) {
+    return `<div class="col-sm-${full ? 12 : 6}">
+        <p class="mb-1 text-muted" style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;">${label}</p>
+        <div>${val}</div>
+    </div>`;
+}
+
+/* ── Archived modal ──────────────────────────────────────────── */
 function openArchivedModal() {
     document.getElementById('archivedLoading').classList.remove('d-none');
     document.getElementById('archivedEmpty').classList.add('d-none');
@@ -639,8 +763,7 @@ function openArchivedModal() {
             document.getElementById('archivedEmpty').classList.remove('d-none');
             return;
         }
-        const tbody = document.getElementById('archivedTableBody');
-        tbody.innerHTML = users.map(u => `
+        document.getElementById('archivedTableBody').innerHTML = users.map(u => `
             <tr>
                 <td class="ps-4">
                     <div class="d-flex align-items-center gap-3">
@@ -655,20 +778,13 @@ function openArchivedModal() {
                     </div>
                 </td>
                 <td>${roleBadgeHtml(u.role)}</td>
-                <td class="text-muted small">${u.barangay || '—'}</td>
+                <td class="text-muted small">${u.barangay || '<span class="text-warning fst-italic">Not set</span>'}</td>
                 <td class="text-muted small">${u.archived_at}</td>
                 <td class="text-end pe-4">
-                    <div class="d-flex justify-content-end gap-1">
-                        <button type="button" class="btn btn-sm btn-outline-success"
-                                onclick="submitRestore('${u.id}','${u.full_name.replace(/'/g,"\\'")}',this)">
-                            <i class="bi bi-arrow-counterclockwise"></i> Restore
-                        </button>
-                        ${IS_ADMIN ? `
-                        <button type="button" class="btn btn-sm btn-outline-danger"
-                                onclick="submitDelete('${u.id}','${u.full_name.replace(/'/g,"\\'")}',this)">
-                            <i class="bi bi-trash"></i>
-                        </button>` : ''}
-                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-success"
+                            onclick="confirmRestore('${u.id}','${u.full_name.replace(/'/g,"\\'")}',this)">
+                        <i class="bi bi-arrow-counterclockwise me-1"></i>Restore
+                    </button>
                 </td>
             </tr>
         `).join('');
@@ -680,7 +796,9 @@ function openArchivedModal() {
     });
 }
 
+/* ── View profile modal ──────────────────────────────────────── */
 function openViewModal(u) {
+    // Avatar
     const av = document.getElementById('vAvatar');
     av.textContent      = u.name.charAt(0).toUpperCase();
     av.style.background = u.isActive ? '#0d6efd' : '#adb5bd';
@@ -688,96 +806,79 @@ function openViewModal(u) {
     document.getElementById('vName').textContent    = u.name;
     document.getElementById('vEmail').textContent   = u.email;
     document.getElementById('vRoleBadge').innerHTML = roleBadgeHtml(u.role);
-    document.getElementById('vBarangay').innerHTML  = u.barangay
-        ? `<i class="bi bi-geo-alt-fill text-info me-1"></i>${u.barangay}` : '';
-    document.getElementById('vSex').innerHTML       = u.sex
-        ? `<i class="bi bi-gender-ambiguous me-1"></i>Sex: ${u.sex.charAt(0).toUpperCase() + u.sex.slice(1)}` : '';
-    document.getElementById('vOrigin').innerHTML    = u.origin
-        ? `<i class="bi bi-pin-map me-1"></i>Origin: ${formatOrigin(u.origin)}` : '';
-    document.getElementById('vJoined').innerHTML    = `<i class="bi bi-calendar3 me-1"></i>Joined ${(u.joined||'').split(' at')[0]}`;
 
-    document.getElementById('vStatusBadge').innerHTML = u.isActive
-        ? `<span class="badge bg-success-subtle text-success border border-success-subtle px-3 py-2"><i class="bi bi-circle-fill me-1" style="font-size:8px;"></i>Active</span>`
-        : `<span class="badge bg-danger-subtle text-danger border border-danger-subtle px-3 py-2"><i class="bi bi-circle-fill me-1" style="font-size:8px;"></i>Deactivated</span>`;
-
-    document.getElementById('vDetailName').textContent     = u.name;
-    document.getElementById('vDetailEmail').textContent    = u.email;
-    document.getElementById('vDetailRole').innerHTML       = roleBadgeHtml(u.role);
-    document.getElementById('vDetailPhone').textContent    = u.phone || '—';
-    document.getElementById('vDetailBarangay').textContent = u.barangay || '—';
-    document.getElementById('vDetailSex').textContent      = u.sex ? u.sex.charAt(0).toUpperCase() + u.sex.slice(1) : '—';
-    document.getElementById('vDetailOrigin').textContent   = formatOrigin(u.origin);
-    document.getElementById('vDetailStatus').innerHTML     = u.isActive
-        ? `<span class="text-success"><i class="bi bi-check-circle-fill me-1"></i>Active</span>`
-        : `<span class="text-danger"><i class="bi bi-x-circle-fill me-1"></i>Deactivated</span>`;
-    document.getElementById('vDetailJoined').textContent   = u.joined || '';
-    document.getElementById('vDetailUpdated').textContent  = u.updated || '';
-    document.getElementById('vDetailId').textContent       = u.id;
-
-    let actions = '';
-    if (IS_ADMIN) {
-        actions += `<button type="button" class="btn btn-outline-primary btn-sm"
-            onclick="switchToEdit('${u.id}','${u.name.replace(/'/g,"\\'")}','${u.email}','${u.phone||''}','${u.role}',${u.barangay_id||'null'})">
-            <i class="bi bi-pencil me-1"></i>Edit User</button>`;
-        if (u.id !== CURRENT_USER_ID) {
-            actions += u.isActive
-                ? `<button type="button" class="btn btn-outline-danger btn-sm"
-                    onclick="submitToggle('${u.id}','${u.name.replace(/'/g,"\\'")}',false)">
-                    <i class="bi bi-slash-circle me-1"></i>Deactivate</button>`
-                : `<button type="button" class="btn btn-outline-success btn-sm"
-                    onclick="submitToggle('${u.id}','${u.name.replace(/'/g,"\\'")}',true)">
-                    <i class="bi bi-check-circle me-1"></i>Activate</button>`;
-        }
-    }
-    document.getElementById('vActions').innerHTML = actions;
-
-    const editBtn = document.getElementById('vEditBtn');
-    if (IS_ADMIN) {
-        editBtn.classList.remove('d-none');
-        editBtn.onclick = () => switchToEdit(u.id, u.name, u.email, u.phone||'', u.role, u.barangay_id||null);
+    // Status badge (staff & guide only)
+    const statusEl = document.getElementById('vStatusBadge');
+    if (['barangay_staff', 'tour_guide'].includes(u.role)) {
+        statusEl.innerHTML = u.isActive
+            ? `<span class="badge bg-success-subtle text-success border border-success-subtle">
+                   <i class="bi bi-circle-fill me-1" style="font-size:7px;"></i>Active</span>`
+            : `<span class="badge bg-danger-subtle text-danger border border-danger-subtle">
+                   <i class="bi bi-circle-fill me-1" style="font-size:7px;"></i>Deactivated</span>`;
     } else {
-        editBtn.classList.add('d-none');
+        statusEl.innerHTML = '';
     }
 
+    // Detail grid — clean, no redundancy
+    let html = '';
+
+    if (u.role === 'admin') {
+        html += field('Full Name',    `<span class="fw-semibold">${u.name}</span>`);
+        html += field('Email',        `<span class="small">${u.email}</span>`);
+        html += field('Phone',        u.phone || notSet());
+        html += field('Last Updated', `<span class="small text-muted">${u.updated}</span>`);
+    }
+
+    else if (u.role === 'barangay_staff') {
+        html += field('Full Name',    `<span class="fw-semibold">${u.name}</span>`);
+        html += field('Email',        `<span class="small">${u.email}</span>`);
+        html += field('Phone',        u.phone || notSet());
+        html += field('Barangay',     u.barangay
+                          ? `<i class="bi bi-geo-alt-fill text-info me-1"></i>${u.barangay}`
+                          : notSet());
+        html += field('Status',       u.isActive
+                          ? `<span class="text-success small fw-semibold"><i class="bi bi-check-circle-fill me-1"></i>Active</span>`
+                          : `<span class="text-danger small fw-semibold"><i class="bi bi-x-circle-fill me-1"></i>Deactivated</span>`);
+        html += field('Last Updated', `<span class="small text-muted">${u.updated}</span>`);
+    }
+
+    else if (u.role === 'tour_guide') {
+        html += field('Full Name',    `<span class="fw-semibold">${u.name}</span>`);
+        html += field('Email',        `<span class="small">${u.email}</span>`);
+        html += field('Phone',        u.phone || notSet());
+        html += field('Role',         roleBadgeHtml(u.role));
+        html += field('Status',       u.isActive
+                          ? `<span class="text-success small fw-semibold"><i class="bi bi-check-circle-fill me-1"></i>Active</span>`
+                          : `<span class="text-danger small fw-semibold"><i class="bi bi-x-circle-fill me-1"></i>Deactivated</span>`);
+        html += field('Last Updated', `<span class="small text-muted">${u.updated}</span>`);
+    }
+
+    else if (u.role === 'tourist') {
+        html += field('Full Name',    `<span class="fw-semibold">${u.name}</span>`);
+        html += field('Email',        `<span class="small">${u.email}</span>`);
+        html += field('Phone',        u.phone || notSet());
+        html += field('Sex',          u.sex
+                          ? u.sex.charAt(0).toUpperCase() + u.sex.slice(1)
+                          : notSet());
+        html += field('Origin',       u.origin ? formatOrigin(u.origin) : notSet());
+        html += field('Last Updated', `<span class="small text-muted">${u.updated}</span>`);
+    }
+
+    document.getElementById('vDetailGrid').innerHTML = html;
     new bootstrap.Modal(document.getElementById('viewUserModal')).show();
 }
 
-function formatOrigin(origin) {
-    const originMap = {
-        'opol': 'Opol (This Municipality)',
-        'misamis_oriental': 'Misamis Oriental (This Province)',
-        'other_province': 'Other Province',
-        'foreign': 'Foreign Country'
-    };
-    return originMap[origin] || origin || '—';
-}
-
-function switchToEdit(id, name, email, phone, role, barangayId) {
-    bootstrap.Modal.getInstance(document.getElementById('viewUserModal'))?.hide();
-    setTimeout(() => openEditModal(id, name, email, phone, role, barangayId), 300);
-}
-
+/* ── Edit modal ──────────────────────────────────────────────── */
 function openEditModal(id, name, email, phone, role, barangayId) {
     document.getElementById('editUserForm').action = '{{ url("admin/users") }}/' + id;
     document.getElementById('editName').value  = name;
     document.getElementById('editEmail').value = email;
     document.getElementById('editPhone').value = phone;
-
-    const roleSelect = document.getElementById('editRoleSelect');
-    if (roleSelect) {
-        roleSelect.value = role;
-        roleSelect.dispatchEvent(new Event('change'));
-    }
-
-    const bSelect = document.getElementById('editBarangaySelect');
-    if (bSelect && barangayId) bSelect.value = barangayId;
-
+    const rs = document.getElementById('editRoleSelect');
+    if (rs) { rs.value = role; rs.dispatchEvent(new Event('change')); }
+    const bs = document.getElementById('editBarangaySelect');
+    if (bs && barangayId) bs.value = barangayId;
     new bootstrap.Modal(document.getElementById('editUserModal')).show();
-}
-
-function btnSpinner(btn, label = '') {
-    btn.disabled  = true;
-    btn.innerHTML = `<span class="spinner-border spinner-border-sm"></span>${label ? ' ' + label : ''}`;
 }
 
 function submitToggle(id, name, activate, btn) {
@@ -788,114 +889,87 @@ function submitToggle(id, name, activate, btn) {
     f.submit();
 }
 
-function submitArchive(id, name, btn) {
-    if (!confirm('Archive ' + name + '?')) return;
-    if (btn) btnSpinner(btn, 'Archiving...');
-    const f = document.getElementById('archiveForm');
-    f.action = '{{ url("admin/users") }}/' + id + '/archive';
-    f.submit();
-}
-
-function submitRestore(id, name, btn) {
-    if (!confirm('Restore ' + name + '?')) return;
-    if (btn) btnSpinner(btn, 'Restoring...');
-    const f = document.getElementById('restoreForm');
-    f.action = '{{ url("admin/users") }}/' + id + '/restore';
-    f.submit();
-}
-
-function submitDelete(id, name, btn) {
-    if (!confirm('PERMANENTLY DELETE ' + name + '? This cannot be undone!')) return;
-    if (btn) btnSpinner(btn, 'Deleting...');
-    const f = document.getElementById('deleteForm');
-    f.action = '{{ url("admin/users") }}/' + id;
-    f.submit();
-}
-
-function submitResetPw(id, email, btn) {
-    if (!confirm('Send password reset email to ' + email + '?')) return;
-    if (btn) btnSpinner(btn, 'Sending...');
-    const f = document.getElementById('resetPwForm');
-    f.action = '{{ url("admin/users") }}/' + id + '/reset-password';
-    f.submit();
-}
-
+/* ── DOMContentLoaded ────────────────────────────────────────── */
 document.addEventListener('DOMContentLoaded', function () {
-    const cRole     = document.getElementById('createRoleSelect');
-    const cBarangay = document.getElementById('createBarangayField');
-    const cPhone    = document.getElementById('createPhoneField');
-    const cTouristFields = document.getElementById('createTouristFields');
 
+    /* Archive confirm → submit */
+    document.getElementById('archiveConfirmBtn').addEventListener('click', function () {
+        if (!_archivePendingId) return;
+        bootstrap.Modal.getInstance(document.getElementById('archiveConfirmModal'))?.hide();
+        if (_archivePendingBtn) btnSpinner(_archivePendingBtn, 'Archiving...');
+        const f  = document.getElementById('archiveForm');
+        f.action = '{{ url("admin/users") }}/' + _archivePendingId + '/archive';
+        f.submit();
+    });
+
+    /* Restore confirm → submit */
+    document.getElementById('restoreConfirmBtn').addEventListener('click', function () {
+        if (!_restorePendingId) return;
+        bootstrap.Modal.getInstance(document.getElementById('restoreConfirmModal'))?.hide();
+        if (_restorePendingBtn) btnSpinner(_restorePendingBtn, 'Restoring...');
+        const f  = document.getElementById('restoreForm');
+        f.action = '{{ url("admin/users") }}/' + _restorePendingId + '/restore';
+        f.submit();
+    });
+
+    /* Restore cancel → re-open archived modal */
+    document.getElementById('restoreCancelBtn').addEventListener('click', function () {
+        const restoreEl   = document.getElementById('restoreConfirmModal');
+        const restoreInst = bootstrap.Modal.getInstance(restoreEl);
+        if (restoreInst) {
+            restoreEl.addEventListener('hidden.bs.modal', function handler() {
+                restoreEl.removeEventListener('hidden.bs.modal', handler);
+                openArchivedModal();
+            });
+            restoreInst.hide();
+        } else {
+            openArchivedModal();
+        }
+    });
+
+    /* Create: role → barangay */
+    const cRole = document.getElementById('createRoleSelect');
+    const cBar  = document.getElementById('createBarangayField');
     function updateCreate() {
         if (!cRole) return;
-        const val = cRole.value;
-        
-        // Handle Barangay field
-        cBarangay.classList.toggle('d-none', val !== 'barangay_staff');
-        
-        // Handle Tourist fields (Sex & Origin)
-        if (cTouristFields) {
-            cTouristFields.classList.toggle('d-none', val !== 'tourist');
-        }
-        
-        // Phone field is always visible
-        if (cPhone) {
-            cPhone.classList.toggle('d-none', false);
-        }
-        
-        // Make fields required based on role
-        const sexRadios = document.querySelectorAll('input[name="sex"]');
-        const originSelect = document.querySelector('select[name="origin"]');
-        const barangaySelect = document.querySelector('select[name="barangay_id"]');
-        
-        if (val === 'tourist') {
-            sexRadios.forEach(radio => radio.required = true);
-            if (originSelect) originSelect.required = true;
-            if (barangaySelect) barangaySelect.required = false;
-        } else if (val === 'barangay_staff') {
-            sexRadios.forEach(radio => radio.required = false);
-            if (originSelect) originSelect.required = false;
-            if (barangaySelect) barangaySelect.required = true;
-        } else {
-            sexRadios.forEach(radio => radio.required = false);
-            if (originSelect) originSelect.required = false;
-            if (barangaySelect) barangaySelect.required = false;
-        }
+        cBar.classList.toggle('d-none', cRole.value !== 'barangay_staff');
+        const bs = cBar.querySelector('select');
+        if (bs) bs.required = cRole.value === 'barangay_staff';
     }
-    
-    if (cRole) { 
-        cRole.addEventListener('change', updateCreate); 
-        updateCreate(); 
-    }
+    if (cRole) { cRole.addEventListener('change', updateCreate); updateCreate(); }
 
-    document.getElementById('createTogglePassword')?.addEventListener('click', function() {
+    /* Password toggle */
+    document.getElementById('createTogglePassword')?.addEventListener('click', function () {
         const p = document.getElementById('createPassword');
         const i = document.getElementById('createEyeIcon');
         p.type      = p.type === 'text' ? 'password' : 'text';
         i.className = p.type === 'text' ? 'bi bi-eye-slash' : 'bi bi-eye';
     });
 
+    /* Re-open create modal on validation error */
     @if($errors->any() && old('name') && !old('_method'))
         new bootstrap.Modal(document.getElementById('createUserModal')).show();
     @endif
 
-    document.getElementById('createUserForm').addEventListener('submit', function() {
+    /* Create spinner on submit */
+    document.getElementById('createUserForm').addEventListener('submit', function () {
         const btn = document.getElementById('createSubmitBtn');
         btn.disabled  = true;
         btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Creating...';
     });
 
-    const eRole     = document.getElementById('editRoleSelect');
-    const eBarangay = document.getElementById('editBarangayField');
-    const ePhone    = document.getElementById('editPhoneField');
-
+    /* Edit: role → barangay */
+    const eRole = document.getElementById('editRoleSelect');
+    const eBar  = document.getElementById('editBarangayField');
+    const ePh   = document.getElementById('editPhoneField');
     function updateEdit() {
         if (!eRole) return;
-        const val = eRole.value;
-        eBarangay.classList.toggle('d-none', val !== 'barangay_staff');
-        ePhone.classList.toggle('d-none', val === '');
-        if (val !== 'barangay_staff' && document.getElementById('editBarangaySelect'))
-            document.getElementById('editBarangaySelect').value = '';
+        eBar.classList.toggle('d-none', eRole.value !== 'barangay_staff');
+        ePh.classList.toggle('d-none', eRole.value === '');
+        if (eRole.value !== 'barangay_staff') {
+            const bs = document.getElementById('editBarangaySelect');
+            if (bs) bs.value = '';
+        }
     }
     if (eRole) eRole.addEventListener('change', updateEdit);
 });

@@ -13,13 +13,16 @@ use Illuminate\Support\Facades\Validator;
 class UserController extends Controller
 {
     /**
-     * Get allowed roles based on authenticated user's role
+     * Get allowed roles based on authenticated user's role.
+     * Admin can only create barangay_staff and tour_guide.
+     * - Only one admin is allowed (registered at system setup).
+     * - Tourists self-register via the mobile app only.
      */
     private function getAllowedRoles(string $authRole): array
     {
         return match($authRole) {
-            'admin'          => ['admin', 'barangay_staff', 'tour_guide', 'tourist'],
-            'barangay_staff' => ['tour_guide', 'tourist'],
+            'admin'          => ['barangay_staff', 'tour_guide'],
+            'barangay_staff' => ['tour_guide'],
             default          => [],
         };
     }
@@ -49,9 +52,8 @@ class UserController extends Controller
 
         $users = $query->with('barangay')->orderBy('created_at', 'desc')->paginate(20)->withQueryString();
 
-        // Define roles manually
         $allRoleNames = ['admin', 'barangay_staff', 'tour_guide', 'tourist'];
-        
+
         $counts = [
             'all'      => User::where('is_archived', false)->count(),
             'archived' => User::where('is_archived', true)->count(),
@@ -61,26 +63,25 @@ class UserController extends Controller
             $counts[$roleName] = User::where('role', $roleName)->where('is_archived', false)->count();
         }
 
-        $barangays = DB::table('barangays')->orderBy('display_order')->get(['id', 'name']);
+        $barangays        = DB::table('barangays')->orderBy('display_order')->get(['id', 'name']);
         $allowedRoleNames = $this->getAllowedRoles($authUser->role);
 
-        // Create collection that matches the expected structure in view
         $allowedRoles = collect();
         foreach ($allowedRoleNames as $roleName) {
             $displayName = match($roleName) {
-                'admin'          => 'Admin',
                 'barangay_staff' => 'Barangay Staff',
                 'tour_guide'     => 'Tour Guide',
-                'tourist'        => 'Tourist',
-                default          => ucfirst($roleName),
+                default          => ucfirst(str_replace('_', ' ', $roleName)),
             };
             $allowedRoles->push((object)[
-                'name' => $roleName,
-                'display_name' => $displayName
+                'name'         => $roleName,
+                'display_name' => $displayName,
             ]);
         }
 
-        return view('admin.users.index', compact('users', 'counts', 'tab', 'search', 'barangays', 'allowedRoles'));
+        return view('admin.users.index', compact(
+            'users', 'counts', 'tab', 'search', 'barangays', 'allowedRoles'
+        ));
     }
 
     /**
@@ -92,20 +93,13 @@ class UserController extends Controller
         $allowedRoles = $this->getAllowedRoles($authUser->role);
 
         $rules = [
-            'name'        => 'required|string|max:255',
-            'email'       => 'required|email|unique:profiles,email',
-            'role'        => 'required|in:' . implode(',', $allowedRoles),
-            'phone'       => 'nullable|string|max:20',
-            'password'    => 'required|string|min:8|confirmed',
+            'name'     => 'required|string|max:255',
+            'email'    => 'required|email|unique:profiles,email',
+            'role'     => 'required|in:' . implode(',', $allowedRoles),
+            'phone'    => 'nullable|string|max:20',
+            'password' => 'required|string|min:8|confirmed',
         ];
 
-        // Add conditional validation for tourist
-        if ($request->role === 'tourist') {
-            $rules['sex'] = 'required|in:male,female';
-            $rules['origin'] = 'required|string|max:255';
-        }
-
-        // Add conditional validation for barangay_staff
         if ($request->role === 'barangay_staff') {
             $rules['barangay_id'] = 'required|integer|exists:barangays,id';
         }
@@ -125,8 +119,6 @@ class UserController extends Controller
             'role'           => $role,
             'barangay_id'    => $role === 'barangay_staff' ? $request->barangay_id : null,
             'phone'          => $request->phone,
-            'sex'            => $role === 'tourist' ? $request->sex : null,
-            'origin'         => $role === 'tourist' ? $request->origin : null,
             'password'       => Hash::make($request->password),
             'is_active'      => true,
             'is_archived'    => false,
@@ -145,10 +137,14 @@ class UserController extends Controller
         $authUser     = auth()->user();
         $allowedRoles = $this->getAllowedRoles($authUser->role);
 
+        // When editing, also allow the user's current role in case it's outside
+        // the create-allowed set (e.g. admin editing an admin or tourist account).
+        $editableRoles = array_unique(array_merge($allowedRoles, [$user->role]));
+
         $validator = Validator::make($request->all(), [
             'name'        => 'required|string|max:255',
             'email'       => 'required|email|unique:profiles,email,' . $user->id,
-            'role'        => 'required|in:' . implode(',', $allowedRoles),
+            'role'        => 'required|in:' . implode(',', $editableRoles),
             'barangay_id' => 'required_if:role,barangay_staff|nullable|integer|exists:barangays,id',
             'phone'       => 'nullable|string|max:20',
         ]);
@@ -178,10 +174,10 @@ class UserController extends Controller
             return back()->with('error', 'You cannot deactivate your own account.');
         }
 
-        $newStatus = !$user->is_active;
+        $newStatus  = !$user->is_active;
         $user->update(['is_active' => $newStatus]);
-
         $statusText = $newStatus ? 'activated' : 'deactivated';
+
         return back()->with('success', "User {$user->full_name} has been {$statusText}.");
     }
 
@@ -191,10 +187,10 @@ class UserController extends Controller
     public function resetPassword(User $user)
     {
         abort_unless(auth()->user()->isAdmin(), 403);
-        
+
         $tempPassword = Str::random(10);
         $user->update(['password' => Hash::make($tempPassword)]);
-        
+
         return back()->with('success', "Password reset for {$user->full_name}. Temporary password: {$tempPassword}");
     }
 
@@ -234,6 +230,7 @@ class UserController extends Controller
         }
 
         $user->update(['is_archived' => true, 'is_active' => false]);
+
         return back()->with('success', $user->full_name . ' has been archived.');
     }
 
@@ -243,6 +240,7 @@ class UserController extends Controller
     public function restore(User $user)
     {
         $user->update(['is_archived' => false, 'is_active' => true]);
+
         return back()->with('success', $user->full_name . ' has been restored.');
     }
 
@@ -252,10 +250,10 @@ class UserController extends Controller
     public function destroy(User $user)
     {
         abort_unless(auth()->user()->isAdmin(), 403);
-        
+
         $name = $user->full_name;
         $user->forceDelete();
-        
+
         return back()->with('success', "{$name} has been permanently deleted.");
     }
 }

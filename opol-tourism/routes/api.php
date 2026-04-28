@@ -14,8 +14,6 @@ use App\Http\Controllers\Admin\SlideshowController;
 use App\Http\Controllers\Api\GuideApiController;
 use App\Http\Controllers\Api\TouristBookingApiController;
 
-
-
 // ── Slideshow (public) ────────────────────────────────────────
 Route::get('/auth/login-slides/web',    [SlideshowController::class, 'publicWebSlides']);
 Route::get('/auth/login-slides/mobile', [SlideshowController::class, 'publicMobileSlides']);
@@ -46,16 +44,15 @@ Route::get('/services',       [ServiceApiController::class, 'index']);
 Route::get('/services/{id}',  [ServiceApiController::class, 'show']);
 Route::get('/config',         fn() => response()->json(['mapbox_token' => env('MAPBOX_TOKEN')]));
 
-// ── Public Packages ───────────────────────────────────────────
-Route::get('/packages',             [TouristBookingApiController::class, 'packages']);
-Route::get('/packages/{id}/guides', [TouristBookingApiController::class, 'packageGuides']);
+// ── Public Guides ─────────────────────────────────────────────
+Route::get('/guides', [TouristBookingApiController::class, 'guides']);
 
 // ── Authenticated (any role) ──────────────────────────────────
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/auth/logout',             [AuthApiController::class, 'logout']);
     Route::get('/auth/me',                  [AuthApiController::class, 'me']);
 
-    // ── Change Password (any authenticated role) ──────────────
+    // ── Change Password ───────────────────────────────────────
     Route::post('/auth/change-password/otp',     [AuthApiController::class, 'changePasswordWithOtp']);
     Route::post('/auth/change-password/current', [AuthApiController::class, 'changePasswordWithCurrent']);
 
@@ -68,18 +65,20 @@ Route::middleware('auth:sanctum')->group(function () {
 
 // ── Tourist ───────────────────────────────────────────────────
 Route::middleware(['auth:sanctum', 'api.role:tourist'])->group(function () {
-    Route::get('/profile',             [ProfileApiController::class, 'show']);
-    Route::put('/profile',             [ProfileApiController::class, 'update']);
-    Route::post('/profile/avatar',     [ProfileApiController::class, 'uploadAvatar']);
-    Route::post('/spots/{id}/checkin', [SpotApiController::class, 'checkIn']);
-    Route::get('/visits',              [VisitApiController::class, 'index']);
-    Route::get('/visits/stats',        [VisitApiController::class, 'stats']);
-    Route::post('/reviews',            [ReviewApiController::class, 'store']);
-    Route::put('/reviews/{id}',        [ReviewApiController::class, 'update']);
-    Route::get('/reviews/mine',        [ReviewApiController::class, 'mine']);
-    Route::delete('/reviews/{id}',     [ReviewApiController::class, 'destroy']);
+    Route::get('/profile',                     [ProfileApiController::class, 'show']);
+    Route::put('/profile',                     [ProfileApiController::class, 'update']);
+    Route::post('/profile/avatar',             [ProfileApiController::class, 'uploadAvatar']);
+    Route::get('/profile/logs',                [ProfileApiController::class, 'logs']);          // ← ADDED
+    Route::get('/profile/footprint/{spotId}',  [ProfileApiController::class, 'footprint']);     // ← ADDED
+    Route::post('/spots/{id}/checkin',         [SpotApiController::class, 'checkIn']);
+    Route::get('/visits',                      [VisitApiController::class, 'index']);
+    Route::get('/visits/stats',                [VisitApiController::class, 'stats']);
+    Route::post('/reviews',                    [ReviewApiController::class, 'store']);
+    Route::put('/reviews/{id}',                [ReviewApiController::class, 'update']);
+    Route::get('/reviews/mine',                [ReviewApiController::class, 'mine']);
+    Route::delete('/reviews/{id}',             [ReviewApiController::class, 'destroy']);
 
-    // Bookings
+    // ── Bookings ──────────────────────────────────────────────
     Route::post('/bookings',              [TouristBookingApiController::class, 'create']);
     Route::get('/bookings/mine',          [TouristBookingApiController::class, 'mine']);
     Route::post('/bookings/{id}/confirm', [TouristBookingApiController::class, 'confirm']);

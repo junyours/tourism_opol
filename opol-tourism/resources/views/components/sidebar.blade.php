@@ -2,11 +2,11 @@
     $roleMenus = [
         'admin' => [
             ['route' => 'admin.dashboard',          'icon' => 'speedometer2',   'label' => 'Dashboard'],
-            ['route' => 'admin.spots.index',        'icon' => 'geo-alt',        'label' => 'Tourist Spots'],
-            ['route' => 'admin.users.index',        'icon' => 'people',         'label' => 'User Accounts'],
+            ['route' => 'admin.users.index',        'icon' => 'people',         'label' => 'Users'],
+            ['route' => 'admin.spots.index',        'icon' => 'geo-alt',        'label' => 'Tourist Attractions'],
+            ['route' => 'admin.map.index',          'icon' => 'map',            'label' => 'Map'],
             ['route' => 'admin.tourguides.index',   'icon' => 'person-badge',   'label' => 'Tour Guides'],
             ['route' => 'admin.reports.index',      'icon' => 'bar-chart-line', 'label' => 'Reports'],
-            ['route' => 'admin.map.index',          'icon' => 'map',            'label' => 'Map'],
             ['route' => 'admin.slideshow.index',    'icon' => 'images',         'label' => 'Slideshow Manager'],
         ],
         'barangay_staff' => [
@@ -27,7 +27,6 @@
 
     $menuItems = $menuItems ?? ($currentRole ? $roleMenus[$currentRole] : []);
 
-    // FIXED: use barangay relationship instead of barangay string
     $roleDisplay = match($user->role) {
         'admin'          => 'Administrator',
         'barangay_staff' => 'Barangay Staff - ' . ($user->barangay?->name ?? ''),
@@ -37,20 +36,28 @@
 
 <div class="sidebar">
     <div class="text-center mb-3">
-    <div style="width:110px;height:110px;display:flex;align-items:center;justify-content:center;margin:0 auto 10px;">
-        <img src="{{ asset('storage/images/logo_opol.png') }}" alt="Opol Tourism" style="width:100px;height:100px;object-fit:contain;">
+        <div style="width:110px;height:110px;display:flex;align-items:center;justify-content:center;margin:0 auto 10px;">
+            <img src="{{ asset('storage/images/logo_opol.png') }}" alt="Opol Tourism"
+                 style="width:100px;height:100px;object-fit:contain;">
+        </div>
+        <h5 class="mb-1" style="font-family:'Playfair Display',serif;font-size:0.95rem;font-weight:700;">Opol Tourism</h5>
+        <p class="small mb-0" style="font-size:0.85rem;">{{ $user->full_name }}</p>
+        <small class="text-white-50" style="font-size:0.75rem;">{{ $roleDisplay }}</small>
     </div>
-    <h5 class="mb-1" style="font-family:'Playfair Display',serif;font-size:0.95rem;font-weight:700;">Opol Tourism</h5>
-    <p class="small mb-0" style="font-size:0.85rem;">{{ $user->full_name }}</p>
-    <small class="text-white-50" style="font-size:0.75rem;">{{ $roleDisplay }}</small>
-</div>
+
     <hr class="bg-white opacity-25 my-2">
 
     <nav class="nav flex-column">
         @if(count($menuItems) > 0)
             @foreach($menuItems as $item)
                 @if(Route::has($item['route']))
-                    <a class="nav-link {{ request()->routeIs($item['route'] . '*') ? 'active' : '' }}"
+                    @php
+                        // Extract the group prefix (first 2 segments, e.g. 'admin.spots')
+                        // so that sub-routes like .create / .edit / .show stay highlighted.
+                        $routeParts  = explode('.', $item['route']);
+                        $groupPrefix = implode('.', array_slice($routeParts, 0, 2));
+                    @endphp
+                    <a class="nav-link {{ request()->routeIs($groupPrefix . '.*') || request()->routeIs($item['route']) ? 'active' : '' }}"
                        href="{{ route($item['route']) }}">
                         <i class="bi bi-{{ $item['icon'] }} me-2"></i>
                         {{ $item['label'] }}

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, memo } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   ActivityIndicator, Linking, Dimensions, Animated, FlatList,
@@ -12,7 +12,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { spotsApi, reviewsApi } from '../../../services/api';
 
 const { width: SW, height: SH } = Dimensions.get('window');
-const HERO_H = SH * 0.45;
+const HERO_H = SH * 0.52;
 
 const T = {
   coral:    '#e85d4f',
@@ -87,6 +87,167 @@ const as = StyleSheet.create({
   cancelText: { fontSize: 15, fontWeight: '700', color: T.ink3 },
 });
 
+// ── Swipeable image hero — same pattern as SlideHero in login ──
+const SpotImageHero = memo(function SpotImageHero({
+  images,
+  spot,
+  onBack,
+  insetTop,
+  scrollY,
+}: {
+  images: string[];
+  spot: any;
+  reviews: any[];
+  rating: number;
+  onBack: () => void;
+  insetTop: number;
+  scrollY: Animated.Value;
+}) {
+  const flatRef = useRef<FlatList>(null);
+  const timer   = useRef<ReturnType<typeof setInterval> | null>(null);
+  const curr    = useRef(0);
+  const [dot, setDot] = useState(0);
+  const progress = useRef(new Animated.Value(0)).current;
+  const animRef  = useRef<Animated.CompositeAnimation | null>(null);
+
+  const startProgress = () => {
+    progress.setValue(0);
+    animRef.current = Animated.timing(progress, {
+      toValue: 1, duration: 4000, useNativeDriver: false,
+    });
+    animRef.current.start();
+  };
+
+  useEffect(() => {
+    if (!images.length) return;
+    startProgress();
+    if (images.length <= 1) return;
+    timer.current = setInterval(() => {
+      curr.current = (curr.current + 1) % images.length;
+      flatRef.current?.scrollToIndex({ index: curr.current, animated: true });
+      setDot(curr.current);
+      startProgress();
+    }, 4000);
+    return () => {
+      if (timer.current) clearInterval(timer.current);
+      if (animRef.current) animRef.current.stop();
+    };
+  }, [images]);
+
+  const onScroll = (e: any) => {
+    const idx = Math.round(e.nativeEvent.contentOffset.x / SW);
+    if (idx !== curr.current) {
+      curr.current = idx;
+      setDot(idx);
+      startProgress();
+    }
+  };
+
+  const heroScale = scrollY.interpolate({
+    inputRange: [-100, 0],
+    outputRange: [1.1, 1],
+    extrapolate: 'clamp',
+  });
+
+  const rating   = Number(spot?.average_rating ?? 0);
+  const reviews  = []; // passed via prop in parent render
+
+  return (
+    <View style={{ height: HERO_H, overflow: 'hidden' }}>
+      <Animated.View style={[StyleSheet.absoluteFillObject, { transform: [{ scale: heroScale }] }]}>
+        {images.length > 0 ? (
+          <>
+            <FlatList
+              ref={flatRef}
+              data={images}
+              horizontal
+              pagingEnabled
+              showsHorizontalScrollIndicator={false}
+              onMomentumScrollEnd={onScroll}
+              keyExtractor={(_, i) => `img-${i}`}
+              renderItem={({ item }) => (
+                <View style={{ width: SW, height: HERO_H }}>
+                  <Image
+                    source={{ uri: item }}
+                    style={StyleSheet.absoluteFillObject}
+                    contentFit="cover"
+                    transition={600}
+                  />
+                  <LinearGradient
+                    colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.15)', 'rgba(0,0,0,0.75)']}
+                    locations={[0, 0.45, 1]}
+                    style={StyleSheet.absoluteFillObject}
+                  />
+                </View>
+              )}
+            />
+
+            {/* Vertical dots — right side, same as login */}
+            {images.length > 1 && (
+              <View style={ih.dots}>
+                {images.map((_, i) => (
+                  <View key={i} style={[ih.dot, i === dot && ih.dotActive]} />
+                ))}
+              </View>
+            )}
+
+            {/* Progress bar */}
+            {images.length > 1 && (
+              <View style={ih.progressTrack}>
+                <Animated.View style={[ih.progressBar, {
+                  width: progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }),
+                }]} />
+              </View>
+            )}
+
+            {/* Image counter pill */}
+            {images.length > 1 && (
+              <View style={[ih.counterPill, { top: insetTop + 10 }]}>
+                <Ionicons name="images-outline" size={11} color="rgba(255,255,255,0.85)" />
+                <Text style={ih.counterTxt}>{dot + 1} / {images.length}</Text>
+              </View>
+            )}
+          </>
+        ) : (
+          <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={StyleSheet.absoluteFillObject}>
+            <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+              <Text style={{ fontSize: 72 }}>🏖️</Text>
+            </View>
+          </LinearGradient>
+        )}
+      </Animated.View>
+
+      {/* Back button */}
+      <TouchableOpacity style={[s.heroBack, { top: insetTop + 10 }]} onPress={onBack} activeOpacity={0.85}>
+        <View style={s.heroBackCircle}>
+          <Ionicons name="arrow-back" size={20} color={T.white} />
+        </View>
+      </TouchableOpacity>
+
+      {/* Bottom title block */}
+      <View style={s.heroBottom}>
+        <View style={s.heroTitleBlock}>
+          <Text style={s.heroName} numberOfLines={3} adjustsFontSizeToFit minimumFontScale={0.7}>
+            {spot?.name}
+          </Text>
+          {spot?.barangay && (
+            <View style={s.heroLocRow}>
+              <Ionicons name="location" size={12} color="rgba(255,255,255,0.8)" />
+              <Text style={s.heroLoc} numberOfLines={1}>{spot.barangay}, Opol</Text>
+            </View>
+          )}
+        </View>
+        {rating > 0 && (
+          <View style={s.heroBadge}>
+            <Ionicons name="star" size={13} color="#fbbf24" />
+            <Text style={s.heroBadgeTxt}>{rating.toFixed(1)}</Text>
+          </View>
+        )}
+      </View>
+    </View>
+  );
+});
+
 export default function SpotDetailScreen() {
   const insets  = useSafeAreaInsets();
   const router  = useRouter();
@@ -117,12 +278,6 @@ export default function SpotDetailScreen() {
   const headerOpacity = scrollY.interpolate({
     inputRange: [HERO_H - 100, HERO_H - 30],
     outputRange: [0, 1],
-    extrapolate: 'clamp',
-  });
-
-  const heroScale = scrollY.interpolate({
-    inputRange: [-100, 0],
-    outputRange: [1.1, 1],
     extrapolate: 'clamp',
   });
 
@@ -159,12 +314,7 @@ export default function SpotDetailScreen() {
     }
   }, [loading, spot, autoReview, hasVisited]);
 
-  // ── Always just go back — router.back() respects the full nav stack correctly.
-  // router.canGoBack() can return false even when history exists (Expo Router quirk),
-  // which caused it to always fall through to replace() and dump users at home.
-  const handleBack = () => {
-    router.back();
-  };
+  const handleBack = () => { router.back(); };
 
   const handleViewOnMap = () => {
     if (cameFromMap) {
@@ -258,53 +408,16 @@ export default function SpotDetailScreen() {
         onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true })}
         scrollEventThrottle={16}
       >
-        {/* Hero */}
-        <View style={{ height: HERO_H, overflow: 'hidden' }}>
-          <Animated.View style={[StyleSheet.absoluteFillObject, { transform: [{ scale: heroScale }] }]}>
-            {images.length > 0
-              ? <Image source={{ uri: images[0] }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
-              : <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={StyleSheet.absoluteFillObject}>
-                  <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-                    <Text style={{ fontSize: 72 }}>🏖️</Text>
-                  </View>
-                </LinearGradient>
-            }
-            <LinearGradient
-              colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.15)', 'rgba(0,0,0,0.75)']}
-              locations={[0, 0.45, 1]}
-              style={StyleSheet.absoluteFillObject}
-            />
-          </Animated.View>
-
-          <TouchableOpacity style={[s.heroBack, { top: insets.top + 10 }]} onPress={handleBack} activeOpacity={0.85}>
-            <View style={s.heroBackCircle}>
-              <Ionicons name="arrow-back" size={20} color={T.white} />
-            </View>
-          </TouchableOpacity>
-
-          <View style={[s.heroBottom, { paddingBottom: insets.bottom > 0 ? 28 : 22 }]}>
-            <View style={s.heroTitleBlock}>
-              <Text style={s.heroName} numberOfLines={3} adjustsFontSizeToFit minimumFontScale={0.7}>
-                {spot.name}
-              </Text>
-              {spot.barangay && (
-                <View style={s.heroLocRow}>
-                  <Ionicons name="location" size={12} color="rgba(255,255,255,0.8)" />
-                  <Text style={s.heroLoc} numberOfLines={1}>{spot.barangay}, Opol</Text>
-                </View>
-              )}
-            </View>
-            {rating > 0 && (
-              <View style={s.heroBadge}>
-                <Ionicons name="star" size={13} color="#fbbf24" />
-                <Text style={s.heroBadgeTxt}>{rating.toFixed(1)}</Text>
-                {reviews.length > 0 && (
-                  <Text style={s.heroBadgeSub}>({reviews.length})</Text>
-                )}
-              </View>
-            )}
-          </View>
-        </View>
+        {/* ── Swipeable image hero ── */}
+        <SpotImageHero
+          images={images}
+          spot={spot}
+          reviews={reviews}
+          rating={rating}
+          onBack={handleBack}
+          insetTop={insets.top}
+          scrollY={scrollY}
+        />
 
         {/* Content */}
         <View style={s.content}>
@@ -439,21 +552,6 @@ export default function SpotDetailScreen() {
                   </View>
                 ))}
               </View>
-            </View>
-          )}
-
-          {/* Gallery */}
-          {images.length > 1 && (
-            <View style={s.section}>
-              <Text style={s.sectionTitle}>📸 Gallery</Text>
-              <FlatList
-                horizontal data={images} keyExtractor={(_, i) => `img-${i}`}
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: 10 }}
-                renderItem={({ item }) => (
-                  <Image source={{ uri: item }} style={s.galleryImg} contentFit="cover" />
-                )}
-              />
             </View>
           )}
 
@@ -630,6 +728,17 @@ export default function SpotDetailScreen() {
   );
 }
 
+// ── SpotImageHero styles ──
+const ih = StyleSheet.create({
+  dots:         { position: 'absolute', bottom: 40, right: 16, flexDirection: 'column', gap: 5 },
+  dot:          { width: 3, height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.3)' },
+  dotActive:    { height: 18, backgroundColor: '#e85d4f' },
+  progressTrack:{ position: 'absolute', bottom: 28, left: 0, right: 0, height: 2, backgroundColor: 'rgba(255,255,255,0.1)' },
+  progressBar:  { height: 2, backgroundColor: '#e85d4f', opacity: 0.85 },
+  counterPill:  { position: 'absolute', right: 14, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(0,0,0,0.45)', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5 },
+  counterTxt:   { color: 'rgba(255,255,255,0.9)', fontSize: 11, fontWeight: '700' },
+});
+
 const s = StyleSheet.create({
   root:            { flex: 1, backgroundColor: T.bg },
   center:          { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 10 },
@@ -644,7 +753,7 @@ const s = StyleSheet.create({
   heroBack:        { position: 'absolute', left: 16, zIndex: 10 },
   heroBackCircle:  { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'center', alignItems: 'center' },
 
-  heroBottom:      { position: 'absolute', bottom: 0, left: 0, right: 0, flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 16, gap: 10 },
+  heroBottom:      { position: 'absolute', bottom: 0, left: 0, right: 0, flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 16, paddingBottom: 36, gap: 10 },
   heroTitleBlock:  { flex: 1 },
   heroName:        { color: T.white, fontWeight: '800', fontSize: 28, lineHeight: 34, textShadowColor: 'rgba(0,0,0,0.6)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 6 },
   heroLocRow:      { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 },
@@ -653,7 +762,7 @@ const s = StyleSheet.create({
   heroBadgeTxt:    { color: T.white, fontWeight: '800', fontSize: 14 },
   heroBadgeSub:    { color: 'rgba(255,255,255,0.65)', fontSize: 11 },
 
-  content:         { backgroundColor: T.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, marginTop: -28, paddingHorizontal: 16, paddingTop: 20 },
+  content:         { backgroundColor: T.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, marginTop: -20, paddingHorizontal: 16, paddingTop: 20 },
 
   pill:            { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: T.coral + '12', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
   pillTxt:         { color: T.coral, fontSize: 11, fontWeight: '700' },
@@ -681,8 +790,6 @@ const s = StyleSheet.create({
   tagRow:          { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   tag:             { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: T.sand, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
   tagTxt:          { fontSize: 12, color: T.ink, fontWeight: '600' },
-
-  galleryImg:      { width: SW * 0.55, height: 150, borderRadius: 16 },
 
   nearbyCard:      { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: T.white, borderRadius: 16, padding: 12, marginBottom: 10, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 6, elevation: 2 },
   nearbyImg:       { width: 60, height: 60, borderRadius: 12 },

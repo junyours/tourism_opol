@@ -22,6 +22,7 @@ export const COLORS = {
   gradient:      ['#e85d4f', '#c73e2f'] as [string, string],
   gradientBrand: ['#e85d4f', '#2d6a4f'] as [string, string],
   gradientDark:  ['#1a3a2a', '#2d5a40'] as [string, string],
+  guideGradient: ['#1a3a2a', '#2d5a40'] as [string, string],  // ← added
 };
 
 export const FONTS = {

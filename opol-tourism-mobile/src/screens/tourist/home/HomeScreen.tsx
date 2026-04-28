@@ -10,7 +10,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '../../../stores/authStore';
-import { spotsApi, visitsApi, notificationsApi, productsApi, servicesApi } from '../../../services/api';
+import { spotsApi, visitsApi, notificationsApi, productsApi, servicesApi, eventsApi } from '../../../services/api';
 
 const { width: W } = Dimensions.get('window');
 
@@ -70,13 +70,11 @@ function WeatherWidget() {
     return '🌤️';
   };
 
-  if (loading) {
-    return (
-      <View style={w.wrap}>
-        <ActivityIndicator size="small" color={T.coral} />
-      </View>
-    );
-  }
+  if (loading) return (
+    <View style={w.wrap}>
+      <ActivityIndicator size="small" color={T.coral} />
+    </View>
+  );
 
   if (!weather) return null;
 
@@ -120,34 +118,196 @@ const w = StyleSheet.create({
   location: { fontSize: 10, color: T.coral, fontWeight: '600', marginTop: 2 },
 });
 
+// ── Events Banner ─────────────────────────────────────────────
+function EventsBanner({ events }: { events: any[] }) {
+  const router = useRouter();
+  const upcoming = events[0];
+
+  return (
+    <View style={ev.wrap}>
+      {/* Header row */}
+      <View style={ev.headerRow}>
+        <View style={ev.headerLeft}>
+          <Text style={ev.emoji}>🎉</Text>
+          <View>
+            <Text style={ev.sectionTitle}>Events & Fiesta Calendar</Text>
+            <Text style={ev.sectionSub}>Upcoming celebrations in Opol</Text>
+          </View>
+        </View>
+        <TouchableOpacity
+          style={ev.comingSoonBadge}
+          activeOpacity={0.8}
+        >
+          <Ionicons name="time-outline" size={11} color={T.coral} />
+          <Text style={ev.comingSoonText}>Coming Soon</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Featured event or placeholder */}
+      {upcoming ? (
+        <TouchableOpacity style={ev.featuredCard} activeOpacity={0.88}>
+          {upcoming.poster_url ? (
+            <Image
+              source={{ uri: upcoming.poster_url }}
+              style={StyleSheet.absoluteFillObject}
+              contentFit="cover"
+            />
+          ) : (
+            <LinearGradient
+              colors={['#1a3a2a', '#2d5a40']}
+              style={StyleSheet.absoluteFillObject}
+            />
+          )}
+          <LinearGradient
+            colors={['transparent', 'rgba(0,0,0,0.82)']}
+            locations={[0.3, 1]}
+            style={StyleSheet.absoluteFillObject}
+          />
+          <View style={ev.featuredContent}>
+            <View style={ev.dateBadge}>
+              <Text style={ev.dateText}>
+                {new Date(upcoming.start_date).toLocaleDateString('en-PH', {
+                  month: 'short', day: 'numeric',
+                })}
+              </Text>
+            </View>
+            <Text style={ev.featuredTitle} numberOfLines={2}>{upcoming.name}</Text>
+            {upcoming.location && (
+              <View style={ev.locationRow}>
+                <Ionicons name="location-outline" size={12} color="rgba(255,255,255,0.75)" />
+                <Text style={ev.locationText} numberOfLines={1}>{upcoming.location}</Text>
+              </View>
+            )}
+          </View>
+        </TouchableOpacity>
+      ) : (
+        /* Placeholder card when no events */
+        <View style={ev.placeholderCard}>
+          <LinearGradient
+            colors={['#1a3a2a', '#2d5a40']}
+            style={StyleSheet.absoluteFillObject}
+          />
+          {/* Decorative circles */}
+          <View style={ev.deco1} />
+          <View style={ev.deco2} />
+          <View style={ev.deco3} />
+
+          <View style={ev.placeholderContent}>
+            <Text style={ev.placeholderEmoji}>🎊</Text>
+            <Text style={ev.placeholderTitle}>Fiesta Season Coming!</Text>
+            <Text style={ev.placeholderSub}>
+              Stay tuned for upcoming festivals,{'\n'}cultural events & celebrations in Opol.
+            </Text>
+            <View style={ev.notifyRow}>
+              <Ionicons name="notifications-outline" size={13} color="rgba(255,255,255,0.7)" />
+              <Text style={ev.notifyText}>You'll be notified when events are added</Text>
+            </View>
+          </View>
+        </View>
+      )}
+
+      {/* Mini upcoming list */}
+      {events.length > 1 && (
+        <View style={ev.miniList}>
+          {events.slice(1, 3).map((ev2, i) => (
+            <View
+              key={ev2.id}
+              style={[ev.miniItem, i < events.slice(1, 3).length - 1 && ev.miniItemBorder]}
+            >
+              <View style={ev.miniDateBox}>
+                <Text style={ev.miniMonth}>
+                  {new Date(ev2.start_date).toLocaleDateString('en-PH', { month: 'short' })}
+                </Text>
+                <Text style={ev.miniDay}>
+                  {new Date(ev2.start_date).getDate()}
+                </Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={ev.miniName} numberOfLines={1}>{ev2.name}</Text>
+                <Text style={ev.miniLoc} numberOfLines={1}>
+                  📍 {ev2.location ?? 'Opol'}
+                </Text>
+              </View>
+              <View style={ev.miniStatusBadge}>
+                <Text style={ev.miniStatusText}>{ev2.status ?? 'Upcoming'}</Text>
+              </View>
+            </View>
+          ))}
+        </View>
+      )}
+    </View>
+  );
+}
+
+const ev = StyleSheet.create({
+  wrap:              { backgroundColor: T.white, borderRadius: 20, padding: 16, marginTop: 20, marginBottom: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 3, borderWidth: 1, borderColor: T.border },
+  headerRow:         { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },
+  headerLeft:        { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  emoji:             { fontSize: 24 },
+  sectionTitle:      { fontSize: 15, fontWeight: '800', color: T.ink },
+  sectionSub:        { fontSize: 11, color: T.ink3, marginTop: 1 },
+  comingSoonBadge:   { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: T.coral + '12', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, borderWidth: 1, borderColor: T.coral + '30' },
+  comingSoonText:    { fontSize: 11, fontWeight: '700', color: T.coral },
+  featuredCard:      { height: 180, borderRadius: 16, overflow: 'hidden', backgroundColor: T.sand },
+  featuredContent:   { position: 'absolute', bottom: 0, left: 0, right: 0, padding: 14 },
+  dateBadge:         { alignSelf: 'flex-start', backgroundColor: T.coral, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3, marginBottom: 8 },
+  dateText:          { color: T.white, fontSize: 11, fontWeight: '700' },
+  featuredTitle:     { color: T.white, fontSize: 17, fontWeight: '800', marginBottom: 6, lineHeight: 22 },
+  locationRow:       { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  locationText:      { color: 'rgba(255,255,255,0.75)', fontSize: 11 },
+  placeholderCard:   { height: 180, borderRadius: 16, overflow: 'hidden', justifyContent: 'center', alignItems: 'center' },
+  deco1:             { position: 'absolute', width: 180, height: 180, borderRadius: 90, backgroundColor: 'rgba(255,255,255,0.04)', top: -60, right: -40 },
+  deco2:             { position: 'absolute', width: 120, height: 120, borderRadius: 60, backgroundColor: 'rgba(255,255,255,0.04)', bottom: -30, left: -20 },
+  deco3:             { position: 'absolute', width: 60, height: 60, borderRadius: 30, backgroundColor: 'rgba(232,93,79,0.15)', top: 20, left: 20 },
+  placeholderContent:{ alignItems: 'center', paddingHorizontal: 24 },
+  placeholderEmoji:  { fontSize: 40, marginBottom: 10 },
+  placeholderTitle:  { color: T.white, fontSize: 17, fontWeight: '800', marginBottom: 6, textAlign: 'center' },
+  placeholderSub:    { color: 'rgba(255,255,255,0.65)', fontSize: 12, textAlign: 'center', lineHeight: 18, marginBottom: 12 },
+  notifyRow:         { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
+  notifyText:        { color: 'rgba(255,255,255,0.7)', fontSize: 11 },
+  miniList:          { marginTop: 12, borderTopWidth: 1, borderTopColor: T.border },
+  miniItem:          { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 },
+  miniItemBorder:    { borderBottomWidth: 1, borderBottomColor: T.border },
+  miniDateBox:       { width: 40, height: 44, backgroundColor: T.sand, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  miniMonth:         { fontSize: 9, fontWeight: '700', color: T.coral, textTransform: 'uppercase' },
+  miniDay:           { fontSize: 18, fontWeight: '800', color: T.ink, lineHeight: 20 },
+  miniName:          { fontSize: 13, fontWeight: '700', color: T.ink, marginBottom: 2 },
+  miniLoc:           { fontSize: 11, color: T.ink3 },
+  miniStatusBadge:   { backgroundColor: T.teal + '15', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
+  miniStatusText:    { fontSize: 10, fontWeight: '700', color: T.teal, textTransform: 'capitalize' },
+});
+
 // ── Main Home Screen ──────────────────────────────────────────
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const { user } = useAuthStore();
   const router = useRouter();
-  const [stats, setStats]       = useState<any>(null);
-  const [suggested, setSuggested] = useState<any[]>([]);
-  const [products, setProducts] = useState<any[]>([]);
-  const [services, setServices] = useState<any[]>([]);
-  const [loading, setLoading]   = useState(true);
+  const [stats, setStats]           = useState<any>(null);
+  const [suggested, setSuggested]   = useState<any[]>([]);
+  const [products, setProducts]     = useState<any[]>([]);
+  const [services, setServices]     = useState<any[]>([]);
+  const [events, setEvents]         = useState<any[]>([]);
+  const [loading, setLoading]       = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [notifModal, setNotifModal] = useState(false);
-  const [notifs, setNotifs]     = useState<any[]>([]);
-  const [hasUnread, setHasUnread] = useState(false);
+  const [notifs, setNotifs]         = useState<any[]>([]);
+  const [hasUnread, setHasUnread]   = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [statsRes, spotsRes, productsRes, servicesRes] = await Promise.all([
+      const [statsRes, spotsRes, productsRes, servicesRes, eventsRes] = await Promise.all([
         visitsApi.stats(),
         spotsApi.list({ per_page: 8 }),
         productsApi.list({ per_page: 6 }),
         servicesApi.list({ per_page: 5 }),
+        eventsApi.list(),
       ]);
       setStats(statsRes.data);
       setSuggested(spotsRes.data.data ?? []);
       setProducts(productsRes.data.data ?? []);
       setServices(servicesRes.data.data ?? []);
+      setEvents(eventsRes.data.data ?? eventsRes.data ?? []);
     } catch {}
     finally { setLoading(false); setRefreshing(false); }
   }, []);
@@ -474,6 +634,9 @@ export default function HomeScreen() {
               </ScrollView>
             </>
           )}
+
+          {/* Events & Fiesta Calendar */}
+          <EventsBanner events={events} />
 
           {/* Footer */}
           <View style={s.footer}>

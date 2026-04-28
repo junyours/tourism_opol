@@ -131,12 +131,15 @@ class TouristAttraction extends Model
         return $query->where('barangay_id', $barangayId);
     }
 
+    // ✅ FIX: Changed ILIKE → LIKE
+    // ILIKE is PostgreSQL-only and silently fails on MySQL.
+    // LIKE on MySQL with utf8mb4_unicode_ci is already case-insensitive.
     public function scopeSearch($query, $term)
     {
         return $query->where(function ($q) use ($term) {
-            $q->where('name', 'ILIKE', "%{$term}%")
-              ->orWhere('description', 'ILIKE', "%{$term}%")
-              ->orWhere('address', 'ILIKE', "%{$term}%");
+            $q->where('name', 'LIKE', "%{$term}%")
+              ->orWhere('description', 'LIKE', "%{$term}%")
+              ->orWhere('address', 'LIKE', "%{$term}%");
         });
     }
 

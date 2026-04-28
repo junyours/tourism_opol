@@ -5,7 +5,7 @@
 @section('content')
 <div class="d-flex">
     @include('components.sidebar')
-    
+
     <div class="main-content flex-grow-1">
         <div class="container-fluid py-4">
             <!-- Header -->
@@ -105,11 +105,23 @@
                                 <div class="row">
                                     <div class="col-md-12 mb-3">
                                         <label class="form-label">Spot Name <span class="text-danger">*</span></label>
-                                        <input type="text" name="name" class="form-control @error('name') is-invalid @enderror"
-                                            value="{{ old('name') }}" placeholder="e.g., Opol Beach Resort" required>
-                                        @error('name')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        <div class="input-group">
+                                            <input type="text" name="name" id="spotName"
+                                                class="form-control @error('name') is-invalid @enderror"
+                                                value="{{ old('name') }}"
+                                                placeholder="e.g., Opol Beach Resort"
+                                                autocomplete="off"
+                                                required>
+                                            <span class="input-group-text d-none" id="nameCheckSpinner">
+                                                <span class="spinner-border spinner-border-sm text-secondary" role="status"></span>
+                                            </span>
+                                        </div>
+                                        <div class="invalid-feedback d-block" id="nameCheckFeedback">
+                                            @error('name'){{ $message }}@enderror
+                                        </div>
+                                        <div class="valid-feedback d-block text-success d-none" id="nameCheckSuccess">
+                                            <i class="bi bi-check-circle-fill"></i> Name is available
+                                        </div>
                                     </div>
 
                                     <div class="col-md-12 mb-3">
@@ -139,7 +151,6 @@
 
                                     <div class="col-md-6 mb-3">
                                         <label class="form-label">Barangay <span class="text-danger">*</span></label>
-                                        {{-- FIXED: name="barangay_id", value uses $barangay->id --}}
                                         <select name="barangay_id" class="form-select @error('barangay_id') is-invalid @enderror" required>
                                             <option value="">Select Barangay</option>
                                             @foreach($barangays as $barangay)
@@ -179,7 +190,7 @@
                                         @error('latitude')
                                             <div class="invalid-feedback">{{ $message }}</div>
                                         @enderror
-                                        <small class="text-muted">Optional - for Google Maps integration</small>
+                                        <small class="text-muted">Optional - for map integration</small>
                                     </div>
 
                                     <div class="col-md-6 mb-3">
@@ -189,7 +200,7 @@
                                         @error('longitude')
                                             <div class="invalid-feedback">{{ $message }}</div>
                                         @enderror
-                                        <small class="text-muted">Optional - for Google Maps integration</small>
+                                        <small class="text-muted">Optional - for map integration</small>
                                     </div>
                                 </div>
                             </div>
@@ -295,19 +306,100 @@
                                         </div>
                                     </div>
 
-                                    <div class="col-md-12 mb-3">
-                                        <label class="form-label">Operating Hours</label>
-                                        <div class="row">
-                                            @foreach(['monday','tuesday','wednesday','thursday','friday','saturday','sunday'] as $day)
-                                                <div class="col-md-6 mb-2">
-                                                    <input type="text" name="operating_hours[{{ $day }}]" class="form-control"
-                                                        placeholder="{{ ucfirst($day) }}: e.g., 8:00 AM - 5:00 PM"
-                                                        value="{{ old('operating_hours.' . $day) }}">
+                                    {{-- ── Operating Hours (improved UX) ── --}}
+                                    <div class="col-md-12 mb-0">
+                                        <div class="d-flex justify-content-between align-items-center mb-3">
+                                            <label class="form-label mb-0">🕐 Operating Hours</label>
+                                            <div class="d-flex gap-2">
+                                                <button type="button" class="btn btn-sm btn-outline-success" onclick="setAllHours('8:00 AM - 5:00 PM')">
+                                                    <i class="bi bi-sun"></i> Set All Daytime
+                                                </button>
+                                                <button type="button" class="btn btn-sm btn-outline-info" onclick="setAllHours('Open 24 hours')">
+                                                         <i class="bi bi-clock"> </i> Set All 24 Hours
+                                                </button>
+                                                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="clearAllHours()">
+                                                    <i class="bi bi-x-circle"></i> Clear All
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <div class="border rounded overflow-hidden">
+                                            @php
+                                                $days = [
+                                                    'monday'    => ['label' => 'Monday',    'short' => 'Mon', 'icon' => '📅'],
+                                                    'tuesday'   => ['label' => 'Tuesday',   'short' => 'Tue', 'icon' => '📅'],
+                                                    'wednesday' => ['label' => 'Wednesday', 'short' => 'Wed', 'icon' => '📅'],
+                                                    'thursday'  => ['label' => 'Thursday',  'short' => 'Thu', 'icon' => '📅'],
+                                                    'friday'    => ['label' => 'Friday',    'short' => 'Fri', 'icon' => '📅'],
+                                                    'saturday'  => ['label' => 'Saturday',  'short' => 'Sat', 'icon' => '🌅'],
+                                                    'sunday'    => ['label' => 'Sunday',    'short' => 'Sun', 'icon' => '🌅'],
+                                                ];
+                                            @endphp
+
+                                            @foreach($days as $key => $day)
+                                                @php $isWeekend = in_array($key, ['saturday', 'sunday']); @endphp
+                                                <div class="d-flex align-items-center gap-3 px-3 py-2 {{ !$loop->last ? 'border-bottom' : '' }} {{ $isWeekend ? 'bg-light' : '' }}">
+                                                    {{-- Day label --}}
+                                                    <div style="width: 110px; flex-shrink: 0;">
+                                                        <span class="fw-semibold" style="color:#2d1f1c;">
+    {{ $day['label'] }}
+</span>
+                                                        @if($isWeekend)
+                                                            <span class="badge ms-1" style="font-size:9px; background-color:#e8f5e9; color:#2d6a4f;">Weekend</span>
+                                                        @endif
+                                                    </div>
+
+                                                    {{-- Closed toggle --}}
+                                                    <div class="form-check form-switch mb-0" style="flex-shrink:0;">
+                                                        <input class="form-check-input"
+                                                               type="checkbox"
+                                                               id="closed_{{ $key }}"
+                                                               onchange="toggleDay('{{ $key }}', this.checked)"
+                                                               {{ old('operating_hours.' . $key) === 'Closed' ? 'checked' : '' }}>
+                                                       <label class="form-check-label small fw-semibold" style="color:#495057;" for="closed_{{ $key }}">Closed</label>
+                                                    </div>
+
+                                                    {{-- Hours input --}}
+                                                    <div class="flex-grow-1" id="hours_wrap_{{ $key }}">
+                                                        <input type="text"
+                                                               name="operating_hours[{{ $key }}]"
+                                                               id="hours_{{ $key }}"
+                                                               class="form-control form-control-sm"
+                                                               placeholder="e.g. 8:00 AM – 5:00 PM"
+                                                               value="{{ old('operating_hours.' . $key) !== 'Closed' ? old('operating_hours.' . $key) : '' }}"
+                                                               {{ old('operating_hours.' . $key) === 'Closed' ? 'disabled' : '' }}>
+                                                    </div>
+
+                                                    {{-- Quick presets --}}
+                                                    <div class="d-flex gap-1" id="presets_{{ $key }}" {{ old('operating_hours.' . $key) === 'Closed' ? 'style=opacity:.3;pointer-events:none' : '' }}>
+                                                        <button type="button"
+                                                                class="btn btn-outline-secondary btn-sm py-0 px-2"
+                                                                style="font-size:11px;"
+                                                                onclick="setHour('{{ $key }}', '8:00 AM - 5:00 PM')"
+                                                                title="8AM–5PM">
+                                                            8–5
+                                                        </button>
+                                                        <button type="button"
+                                                                class="btn btn-outline-secondary btn-sm py-0 px-2"
+                                                                style="font-size:11px;"
+                                                                onclick="setHour('{{ $key }}', '9:00 AM - 6:00 PM')"
+                                                                title="9AM–6PM">
+                                                            9–6
+                                                        </button>
+                                                        <button type="button"
+                                                                class="btn btn-outline-secondary btn-sm py-0 px-2"
+                                                                style="font-size:11px;"
+                                                                onclick="setHour('{{ $key }}', 'Open 24 hours')"
+                                                                title="Open 24 hours">
+                                                                         24hr
+                                                        </button>
+                                                    </div>
                                                 </div>
                                             @endforeach
                                         </div>
-                                        <small class="text-muted">Leave blank if open 24/7 or no specific hours</small>
+                                        <small class="text-muted mt-1 d-block">Leave blank if hours are not applicable for that day.</small>
                                     </div>
+
                                 </div>
                             </div>
                         </div>
@@ -322,22 +414,6 @@
                                 <h5 class="mb-0">⚙️ Status & Settings</h5>
                             </div>
                             <div class="card-body">
-                                @if(auth()->user()->hasRole('admin') || auth()->user()->hasRole('staff'))
-                                    <div class="alert alert-success mb-3">
-                                        <h6 class="alert-heading">
-                                            <i class="bi bi-check-circle-fill me-2"></i>Auto-Approved
-                                        </h6>
-                                        <p class="small mb-0">Tourist spots created by admin/staff are automatically approved and will be visible to tourists immediately.</p>
-                                    </div>
-                                @else
-                                    <div class="alert alert-info mb-3">
-                                        <h6 class="alert-heading">
-                                            <i class="bi bi-clock-history me-2"></i>Pending Approval
-                                        </h6>
-                                        <p class="small mb-0">This spot will be submitted for approval. It will be visible to tourists after admin/staff approves it.</p>
-                                    </div>
-                                @endif
-
                                 <div class="mb-0">
                                     <div class="form-check form-switch">
                                         <input class="form-check-input" type="checkbox" name="is_active"
@@ -346,13 +422,7 @@
                                             <strong>Active Status</strong>
                                         </label>
                                     </div>
-                                    <small class="text-muted">
-                                        @if(auth()->user()->hasRole('admin') || auth()->user()->hasRole('staff'))
-                                            Uncheck to save as draft (hidden from tourists)
-                                        @else
-                                            Uncheck to save as draft (hidden until activated)
-                                        @endif
-                                    </small>
+                                    <small class="text-muted">Uncheck to save as draft (hidden from tourists)</small>
                                 </div>
 
                                 <hr>
@@ -373,7 +443,6 @@
                                     <li class="mb-2">Write a detailed description to attract more tourists</li>
                                     <li class="mb-2">Add accurate GPS coordinates for map integration</li>
                                     <li class="mb-2">Select all applicable amenities and activities</li>
-                                    <li class="mb-2">Set status to "Approved" if ready for tourists</li>
                                     <li class="mb-0">Download and print the QR code to display at the location</li>
                                 </ul>
                             </div>
@@ -389,7 +458,8 @@
                         <div class="card">
                             <div class="card-body py-3">
                                 <div class="d-flex justify-content-center gap-3">
-                                    <button type="submit" class="btn btn-primary px-5" id="submitBtn">
+                                    <button type="button" class="btn btn-primary px-5" id="submitBtn"
+                                            onclick="handleSubmit(this)">
                                         <i class="bi bi-check-circle"></i> Create Tourist Spot
                                     </button>
                                     <a href="{{ route('admin.spots.index') }}" class="btn btn-outline-secondary px-5"
@@ -458,25 +528,64 @@
 </div>
 
 <script>
+// ─── Helpers ─────────────────────────────────────────────────────────────────
 function btnSpinner(btn, label = '') {
     btn.disabled = true;
     btn.innerHTML = `<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>${label ? ' ' + label : ''}`;
 }
 
+// ─── Operating Hours ──────────────────────────────────────────────────────────
+function toggleDay(day, isClosed) {
+    const input   = document.getElementById('hours_' + day);
+    const presets = document.getElementById('presets_' + day);
+    if (isClosed) {
+        input.value    = 'Closed';
+        input.disabled = true;
+        presets.style.opacity       = '0.3';
+        presets.style.pointerEvents = 'none';
+    } else {
+        input.value    = '';
+        input.disabled = false;
+        presets.style.opacity       = '1';
+        presets.style.pointerEvents = 'auto';
+    }
+}
+
+function setHour(day, value) {
+    const input   = document.getElementById('hours_' + day);
+    const closed  = document.getElementById('closed_' + day);
+    if (closed.checked) { closed.checked = false; toggleDay(day, false); }
+    input.value = value;
+}
+
+function setAllHours(value) {
+    ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'].forEach(day => {
+        setHour(day, value);
+    });
+}
+
+function clearAllHours() {
+    ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'].forEach(day => {
+        const input  = document.getElementById('hours_' + day);
+        const closed = document.getElementById('closed_' + day);
+        closed.checked = false;
+        input.disabled = false;
+        input.value    = '';
+        const presets  = document.getElementById('presets_' + day);
+        presets.style.opacity       = '1';
+        presets.style.pointerEvents = 'auto';
+    });
+}
+
+// ─── Add Amenity ──────────────────────────────────────────────────────────────
 function openAddAmenityModal() {
     document.getElementById('newAmenityName').value = '';
     document.getElementById('amenityError').style.display = 'none';
     new bootstrap.Modal(document.getElementById('addAmenityModal')).show();
 }
 
-function openAddActivityModal() {
-    document.getElementById('newActivityName').value = '';
-    document.getElementById('activityError').style.display = 'none';
-    new bootstrap.Modal(document.getElementById('addActivityModal')).show();
-}
-
 function saveAmenity() {
-    const name = document.getElementById('newAmenityName').value.trim();
+    const name     = document.getElementById('newAmenityName').value.trim();
     const errorDiv = document.getElementById('amenityError');
     if (!name) { errorDiv.textContent = 'Please enter an amenity name'; errorDiv.style.display = 'block'; return; }
     fetch('{{ route("admin.amenities.store") }}', {
@@ -496,8 +605,15 @@ function saveAmenity() {
     }).catch(e => { errorDiv.textContent = 'Error: ' + e.message; errorDiv.style.display = 'block'; });
 }
 
+// ─── Add Activity ─────────────────────────────────────────────────────────────
+function openAddActivityModal() {
+    document.getElementById('newActivityName').value = '';
+    document.getElementById('activityError').style.display = 'none';
+    new bootstrap.Modal(document.getElementById('addActivityModal')).show();
+}
+
 function saveActivity() {
-    const name = document.getElementById('newActivityName').value.trim();
+    const name     = document.getElementById('newActivityName').value.trim();
     const errorDiv = document.getElementById('activityError');
     if (!name) { errorDiv.textContent = 'Please enter an activity name'; errorDiv.style.display = 'block'; return; }
     fetch('{{ route("admin.activities.store") }}', {
@@ -517,7 +633,7 @@ function saveActivity() {
     }).catch(e => { errorDiv.textContent = 'Error: ' + e.message; errorDiv.style.display = 'block'; });
 }
 
-// Featured Image
+// ─── Featured Image ───────────────────────────────────────────────────────────
 const featuredDropZone    = document.getElementById('featuredDropZone');
 const featuredInput       = document.getElementById('featuredImage');
 const featuredPlaceholder = document.getElementById('featuredPlaceholder');
@@ -527,17 +643,32 @@ const featuredPreviewImg  = document.getElementById('featuredPreviewImg');
 featuredDropZone.addEventListener('click', () => featuredInput.click());
 featuredDropZone.addEventListener('dragover', e => { e.preventDefault(); featuredDropZone.style.borderColor = '#0d6efd'; });
 featuredDropZone.addEventListener('dragleave', () => { featuredDropZone.style.borderColor = '#dee2e6'; });
-featuredDropZone.addEventListener('drop', e => { e.preventDefault(); featuredDropZone.style.borderColor = '#dee2e6'; if (e.dataTransfer.files.length > 0) { featuredInput.files = e.dataTransfer.files; previewFeaturedImage(e.dataTransfer.files[0]); } });
+featuredDropZone.addEventListener('drop', e => {
+    e.preventDefault();
+    featuredDropZone.style.borderColor = '#dee2e6';
+    if (e.dataTransfer.files.length > 0) {
+        featuredInput.files = e.dataTransfer.files;
+        previewFeaturedImage(e.dataTransfer.files[0]);
+    }
+});
 featuredInput.addEventListener('change', e => { if (e.target.files.length > 0) previewFeaturedImage(e.target.files[0]); });
 
 function previewFeaturedImage(file) {
     const reader = new FileReader();
-    reader.onload = e => { featuredPreviewImg.src = e.target.result; featuredPlaceholder.classList.add('d-none'); featuredPreview.classList.remove('d-none'); };
+    reader.onload = e => {
+        featuredPreviewImg.src = e.target.result;
+        featuredPlaceholder.classList.add('d-none');
+        featuredPreview.classList.remove('d-none');
+    };
     reader.readAsDataURL(file);
 }
-function removeFeaturedImage() { featuredInput.value = ''; featuredPlaceholder.classList.remove('d-none'); featuredPreview.classList.add('d-none'); }
+function removeFeaturedImage() {
+    featuredInput.value = '';
+    featuredPlaceholder.classList.remove('d-none');
+    featuredPreview.classList.add('d-none');
+}
 
-// Gallery Images
+// ─── Gallery Images ───────────────────────────────────────────────────────────
 const galleryDropZone = document.getElementById('galleryDropZone');
 const galleryInput    = document.getElementById('galleryImages');
 const galleryPreviews = document.getElementById('galleryPreviews');
@@ -550,16 +681,24 @@ galleryDropZone.addEventListener('drop', e => { e.preventDefault(); galleryDropZ
 galleryInput.addEventListener('change', e => addGalleryImages(Array.from(e.target.files)));
 
 function addGalleryImages(files) {
-    files.forEach(file => { if (galleryFiles.length < 10 && file.type.startsWith('image/')) galleryFiles.push(file); });
-    updateGalleryPreviews(); updateGalleryInput();
+    files.forEach(file => {
+        if (galleryFiles.length < 10 && file.type.startsWith('image/')) galleryFiles.push(file);
+    });
+    updateGalleryPreviews();
+    updateGalleryInput();
 }
 function updateGalleryPreviews() {
     galleryPreviews.innerHTML = '';
     galleryFiles.forEach((file, index) => {
         const reader = new FileReader();
         reader.onload = e => {
-            const col = document.createElement('div'); col.className = 'col-md-3';
-            col.innerHTML = `<div class="position-relative"><img src="${e.target.result}" class="img-fluid rounded" style="height:150px;object-fit:cover;width:100%;"><button type="button" class="btn btn-sm btn-danger position-absolute top-0 end-0 m-1" onclick="removeGalleryImage(${index})"><i class="bi bi-x"></i></button></div>`;
+            const col = document.createElement('div');
+            col.className = 'col-md-3';
+            col.innerHTML = `<div class="position-relative">
+                <img src="${e.target.result}" class="img-fluid rounded" style="height:150px;object-fit:cover;width:100%;">
+                <button type="button" class="btn btn-sm btn-danger position-absolute top-0 end-0 m-1"
+                    onclick="removeGalleryImage(${index})"><i class="bi bi-x"></i></button>
+            </div>`;
             galleryPreviews.appendChild(col);
         };
         reader.readAsDataURL(file);
@@ -568,11 +707,57 @@ function updateGalleryPreviews() {
 function removeGalleryImage(index) { galleryFiles.splice(index, 1); updateGalleryPreviews(); updateGalleryInput(); }
 function updateGalleryInput() { const dt = new DataTransfer(); galleryFiles.forEach(f => dt.items.add(f)); galleryInput.files = dt.files; }
 
-document.getElementById('submitBtn').addEventListener('click', function(e) {
-    e.preventDefault();
-    btnSpinner(this, 'Creating...');
-    document.getElementById('createSpotForm').submit();
+// ─── Duplicate Name Check ─────────────────────────────────────────────────────
+const spotNameInput      = document.getElementById('spotName');
+const nameCheckFeedback  = document.getElementById('nameCheckFeedback');
+const nameCheckSuccess   = document.getElementById('nameCheckSuccess');
+const nameCheckSpinner   = document.getElementById('nameCheckSpinner');
+let nameCheckTimer       = null;
+let nameIsValid          = true;
+
+spotNameInput.addEventListener('input', function () {
+    clearTimeout(nameCheckTimer);
+    const name = this.value.trim();
+    this.classList.remove('is-valid', 'is-invalid');
+    nameCheckFeedback.textContent = '';
+    nameCheckSuccess.classList.add('d-none');
+    nameIsValid = true;
+    if (name.length < 2) { nameCheckSpinner.classList.add('d-none'); return; }
+    nameCheckSpinner.classList.remove('d-none');
+    nameCheckTimer = setTimeout(() => {
+        fetch(`{{ route('admin.spots.checkName') }}?name=${encodeURIComponent(name)}`)
+            .then(r => r.json())
+            .then(data => {
+                nameCheckSpinner.classList.add('d-none');
+                if (data.exists) {
+                    spotNameInput.classList.add('is-invalid');
+                    spotNameInput.classList.remove('is-valid');
+                    nameCheckFeedback.textContent = 'A tourist spot with this name already exists.';
+                    nameIsValid = false;
+                } else {
+                    spotNameInput.classList.add('is-valid');
+                    spotNameInput.classList.remove('is-invalid');
+                    nameCheckFeedback.textContent = '';
+                    nameCheckSuccess.classList.remove('d-none');
+                    nameIsValid = true;
+                }
+            })
+            .catch(() => { nameCheckSpinner.classList.add('d-none'); nameIsValid = true; });
+    }, 500);
 });
+
+// ─── Submit ───────────────────────────────────────────────────────────────────
+function handleSubmit(btn) {
+    if (!nameCheckSpinner.classList.contains('d-none')) { setTimeout(() => handleSubmit(btn), 300); return; }
+    if (!nameIsValid) {
+        spotNameInput.focus();
+        spotNameInput.classList.add('is-invalid');
+        nameCheckFeedback.textContent = 'A tourist spot with this name already exists.';
+        return;
+    }
+    btnSpinner(btn, 'Creating...');
+    document.getElementById('createSpotForm').submit();
+}
 </script>
 
 @endsection

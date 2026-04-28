@@ -15,7 +15,17 @@
                     <p class="text-muted mb-0">Update details for: <strong>{{ $spot->name }}</strong></p>
                 </div>
                 <div class="d-flex gap-2">
-                    <a href="{{ route('admin.spots.show', $spot->id) }}" class="btn btn-outline-secondary">
+                    <!-- Active Toggle Button -->
+                    @php
+                        $isActive = old('is_active', $spot->is_active);
+                    @endphp
+                    <button type="button" id="toggleActiveBtn"
+                            class="btn {{ $isActive ? 'btn-success' : 'btn-outline-secondary' }}"
+                            data-active="{{ $isActive ? '1' : '0' }}">
+                        <i class="bi {{ $isActive ? 'bi-toggle-on' : 'bi-toggle-off' }} me-1"></i>
+                        <span id="toggleActiveLabel">{{ $isActive ? 'Active' : 'Inactive' }}</span>
+                    </button>
+                    <a href="{{ route('admin.spots.show', $spot->id) }}" class="btn btn-outline-primary">
                         <i class="bi bi-eye"></i> View Spot
                     </a>
                     <a href="{{ route('admin.spots.index') }}" class="btn btn-outline-secondary">
@@ -40,9 +50,13 @@
                 @csrf
                 @method('PUT')
 
+                <!-- Hidden status & active fields -->
+                <input type="hidden" name="status" value="{{ $spot->status }}">
+                <input type="hidden" name="is_active" id="is_active" value="{{ $isActive ? '1' : '0' }}">
+
                 <div class="row">
-                    <!-- Left Column -->
-                    <div class="col-lg-8">
+                    <!-- Full‑width column (no right sidebar) -->
+                    <div class="col-lg-12">
 
                         <!-- Image Upload Section -->
                         <div class="card mb-4">
@@ -117,7 +131,7 @@
                                 <div class="mb-0">
                                     <label class="form-label">Gallery Images <span class="text-muted">(Optional - up to 10)</span></label>
                                     @if($spot->images && count($spot->images) > 0)
-                                        <p class="text-muted small mb-2">Current gallery images (uncheck to remove):</p>
+                                        <p class="text-muted small mb-2">Current gallery images (check to remove):</p>
                                         <div class="row mb-3" id="currentGalleryImages">
                                             @foreach($spot->images as $index => $imageUrl)
                                                 <div class="col-md-3 mb-2" id="currentGallery{{ $index }}">
@@ -358,111 +372,95 @@
                                         </div>
                                     </div>
 
-                                    <div class="col-md-12 mb-3">
-                                        <label class="form-label">Operating Hours</label>
-                                        <div class="row">
-                                            @foreach(['monday','tuesday','wednesday','thursday','friday','saturday','sunday'] as $day)
-                                                <div class="col-md-6 mb-2">
-                                                    <input type="text" name="operating_hours[{{ $day }}]" class="form-control"
-                                                           placeholder="{{ ucfirst($day) }}: e.g., 8:00 AM - 5:00 PM"
-                                                           value="{{ old('operating_hours.' . $day, $spot->operating_hours[$day] ?? '') }}">
+                                    <!-- Operating Hours — Improved UI from Create View -->
+                                    <div class="col-md-12 mb-0">
+                                        <div class="d-flex justify-content-between align-items-center mb-3">
+                                            <label class="form-label mb-0">🕐 Operating Hours</label>
+                                            <div class="d-flex gap-2">
+                                                <button type="button" class="btn btn-sm btn-outline-success" onclick="setAllHours('8:00 AM - 5:00 PM')">
+                                                    <i class="bi bi-sun"></i> Set All Daytime
+                                                </button>
+                                                <button type="button" class="btn btn-sm btn-outline-info" onclick="setAllHours('Open 24 hours')">
+                                                         <i class="bi bi-clock"> </i> Set All 24 Hours
+                                                </button>
+                                                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="clearAllHours()">
+                                                    <i class="bi bi-x-circle"></i> Clear All
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <div class="border rounded overflow-hidden">
+                                            @php
+                                                $days = [
+                                                    'monday'    => ['label' => 'Monday',    'short' => 'Mon', 'icon' => '📅'],
+                                                    'tuesday'   => ['label' => 'Tuesday',   'short' => 'Tue', 'icon' => '📅'],
+                                                    'wednesday' => ['label' => 'Wednesday', 'short' => 'Wed', 'icon' => '📅'],
+                                                    'thursday'  => ['label' => 'Thursday',  'short' => 'Thu', 'icon' => '📅'],
+                                                    'friday'    => ['label' => 'Friday',    'short' => 'Fri', 'icon' => '📅'],
+                                                    'saturday'  => ['label' => 'Saturday',  'short' => 'Sat', 'icon' => '🌅'],
+                                                    'sunday'    => ['label' => 'Sunday',    'short' => 'Sun', 'icon' => '🌅'],
+                                                ];
+                                                $existingHours = $spot->operating_hours ?? [];
+                                            @endphp
+
+                                            @foreach($days as $key => $day)
+                                                @php
+                                                    $currentVal = old('operating_hours.' . $key, $existingHours[$key] ?? '');
+                                                    $isWeekend = in_array($key, ['saturday', 'sunday']);
+                                                    $closedChecked = ($currentVal === 'Closed');
+                                                @endphp
+                                                <div class="d-flex align-items-center gap-3 px-3 py-2 {{ !$loop->last ? 'border-bottom' : '' }} {{ $isWeekend ? 'bg-light' : '' }}">
+                                                    <div style="width: 110px; flex-shrink: 0;">
+                                                        <span class="fw-semibold" style="color:#2d1f1c;">{{ $day['label'] }}</span>
+                                                        @if($isWeekend)
+                                                            <span class="badge ms-1" style="font-size:9px; background-color:#e8f5e9; color:#2d6a4f;">Weekend</span>
+                                                        @endif
+                                                    </div>
+                                                    <div class="form-check form-switch mb-0" style="flex-shrink:0;">
+                                                        <input class="form-check-input"
+                                                               type="checkbox"
+                                                               id="closed_{{ $key }}"
+                                                               onchange="toggleDay('{{ $key }}', this.checked)"
+                                                               {{ $closedChecked ? 'checked' : '' }}>
+                                                       <label class="form-check-label small fw-semibold" style="color:#495057;" for="closed_{{ $key }}">Closed</label>
+                                                    </div>
+                                                    <div class="flex-grow-1" id="hours_wrap_{{ $key }}">
+                                                        <input type="text"
+                                                               name="operating_hours[{{ $key }}]"
+                                                               id="hours_{{ $key }}"
+                                                               class="form-control form-control-sm"
+                                                               placeholder="e.g. 8:00 AM – 5:00 PM"
+                                                               value="{{ !$closedChecked ? $currentVal : '' }}"
+                                                               {{ $closedChecked ? 'disabled' : '' }}>
+                                                    </div>
+                                                    <div class="d-flex gap-1" id="presets_{{ $key }}" {{ $closedChecked ? 'style=opacity:.3;pointer-events:none' : '' }}>
+                                                        <button type="button"
+                                                                class="btn btn-outline-secondary btn-sm py-0 px-2"
+                                                                style="font-size:11px;"
+                                                                onclick="setHour('{{ $key }}', '8:00 AM - 5:00 PM')">8–5</button>
+                                                        <button type="button"
+                                                                class="btn btn-outline-secondary btn-sm py-0 px-2"
+                                                                style="font-size:11px;"
+                                                                onclick="setHour('{{ $key }}', '9:00 AM - 6:00 PM')">9–6</button>
+                                                        <button type="button"
+                                                                class="btn btn-outline-secondary btn-sm py-0 px-2"
+                                                                style="font-size:11px;"
+                                                                onclick="setHour('{{ $key }}', 'Open 24 hours')">24hr</button>
+                                                    </div>
                                                 </div>
                                             @endforeach
                                         </div>
-                                        <small class="text-muted">Leave blank if open 24/7 or no specific hours</small>
+                                        <small class="text-muted mt-1 d-block">Leave blank if hours are not applicable for that day.</small>
                                     </div>
                                 </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Right Column -->
-                    <div class="col-lg-4">
-                        <div class="card mb-4">
-                            <div class="card-header">
-                                <h5 class="mb-0">⚙️ Status & Settings</h5>
-                            </div>
-                            <div class="card-body">
-                                @if(auth()->user()->hasRole('admin') || auth()->user()->hasRole('staff'))
-                                    <div class="mb-3">
-                                        <label class="form-label">Approval Status</label>
-                                        <select name="status" class="form-select @error('status') is-invalid @enderror">
-                                            <option value="pending"  {{ old('status', $spot->status) == 'pending'  ? 'selected' : '' }}>⏳ Pending</option>
-                                            <option value="approved" {{ old('status', $spot->status) == 'approved' ? 'selected' : '' }}>✅ Approved</option>
-                                            <option value="rejected" {{ old('status', $spot->status) == 'rejected' ? 'selected' : '' }}>❌ Rejected</option>
-                                        </select>
-                                        @error('status')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
-                                        <small class="text-muted">Approved spots are visible to tourists</small>
-                                    </div>
-                                @else
-                                    <input type="hidden" name="status" value="{{ $spot->status }}">
-                                    <div class="alert alert-info mb-3">
-                                        <h6 class="alert-heading">
-                                            <i class="bi bi-clock-history me-2"></i>Current Status:
-                                            <span class="badge {{ $spot->status === 'approved' ? 'bg-success' : ($spot->status === 'pending' ? 'bg-warning' : 'bg-danger') }}">
-                                                {{ ucfirst($spot->status) }}
-                                            </span>
-                                        </h6>
-                                        <p class="small mb-0">Only admin/staff can change the approval status.</p>
-                                    </div>
-                                @endif
-
-                                <div class="mb-0">
-                                    <div class="form-check form-switch">
-                                        <input class="form-check-input" type="checkbox" name="is_active"
-                                               id="is_active" value="1"
-                                               {{ old('is_active', $spot->is_active) ? 'checked' : '' }}>
-                                        <label class="form-check-label" for="is_active">
-                                            <strong>Active Status</strong>
-                                        </label>
-                                    </div>
-                                    <small class="text-muted">Uncheck to hide from tourists temporarily</small>
-                                </div>
-
-                                <hr>
-
-                                <div class="small text-muted">
-                                    <div class="mb-1">
-                                        <i class="bi bi-calendar me-1"></i>
-                                        Created: {{ $spot->created_at->format('M d, Y') }}
-                                    </div>
-                                    @if($spot->approved_at)
-                                        <div class="mb-1">
-                                            <i class="bi bi-check-circle me-1"></i>
-                                            Approved: {{ $spot->approved_at->format('M d, Y') }}
-                                        </div>
-                                    @endif
-                                    @if($spot->qr_code_data)
-                                        <div>
-                                            <i class="bi bi-qr-code me-1"></i>
-                                            QR Code: <span class="text-success">Generated</span>
-                                        </div>
-                                    @endif
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="card">
-                            <div class="card-header">
-                                <h5 class="mb-0">💡 Tips</h5>
-                            </div>
-                            <div class="card-body">
-                                <ul class="small mb-0">
-                                    <li class="mb-2">Click <strong>Replace</strong> on the featured image to upload a new one</li>
-                                    <li class="mb-2">Check <strong>Remove</strong> on gallery images to delete them</li>
-                                    <li class="mb-2">New gallery images are added to the existing ones</li>
-                                    <li class="mb-0">Changes take effect immediately after saving</li>
-                                </ul>
                             </div>
                         </div>
                     </div>
                 </div>
 
-                <!-- Action Buttons -->
+                <!-- Action Buttons (full width) -->
                 <div class="row mt-2">
-                    <div class="col-lg-8">
+                    <div class="col-12">
                         <div class="card">
                             <div class="card-body py-3">
                                 <div class="d-flex justify-content-center gap-3">
@@ -477,7 +475,6 @@
                         </div>
                     </div>
                 </div>
-
             </form>
         </div>
     </div>
@@ -560,7 +557,7 @@ function setupFeaturedDropZone() {
     const dropZone = document.getElementById('featuredDropZone');
     const input = document.getElementById('featuredImage');
     if (!dropZone || !input) return;
-    
+
     dropZone.onclick = () => input.click();
     dropZone.ondragover = (e) => { e.preventDefault(); dropZone.style.borderColor = '#0d6efd'; };
     dropZone.ondragleave = () => { dropZone.style.borderColor = '#dee2e6'; };
@@ -603,7 +600,7 @@ function toggleGalleryRemove(index) {
 
 // Gallery upload handling
 const galleryDropZone = document.getElementById('galleryDropZone');
-const galleryInput = document.getElementById('galleryImages');
+const galleryInput   = document.getElementById('galleryImages');
 const galleryPreviews = document.getElementById('galleryPreviews');
 let galleryFiles = [];
 
@@ -719,6 +716,74 @@ function saveActivity() {
     }).catch(e => { errorDiv.textContent = 'Error: ' + e.message; errorDiv.style.display = 'block'; });
 }
 
+// ─── Operating Hours functions ───────────────────────────────────────────────
+function toggleDay(day, isClosed) {
+    const input   = document.getElementById('hours_' + day);
+    const presets = document.getElementById('presets_' + day);
+    if (isClosed) {
+        input.value    = 'Closed';
+        input.disabled = true;
+        presets.style.opacity       = '0.3';
+        presets.style.pointerEvents = 'none';
+    } else {
+        input.value    = '';
+        input.disabled = false;
+        presets.style.opacity       = '1';
+        presets.style.pointerEvents = 'auto';
+    }
+}
+
+function setHour(day, value) {
+    const input   = document.getElementById('hours_' + day);
+    const closed  = document.getElementById('closed_' + day);
+    if (closed.checked) { closed.checked = false; toggleDay(day, false); }
+    input.value = value;
+}
+
+function setAllHours(value) {
+    ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'].forEach(day => {
+        setHour(day, value);
+    });
+}
+
+function clearAllHours() {
+    ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'].forEach(day => {
+        const input  = document.getElementById('hours_' + day);
+        const closed = document.getElementById('closed_' + day);
+        closed.checked = false;
+        input.disabled = false;
+        input.value    = '';
+        const presets  = document.getElementById('presets_' + day);
+        presets.style.opacity       = '1';
+        presets.style.pointerEvents = 'auto';
+    });
+}
+
+// ─── Active Toggle Button ──────────────────────────────────────────────────
+const toggleBtn = document.getElementById('toggleActiveBtn');
+const activeInput = document.getElementById('is_active');
+
+if (toggleBtn) {
+    toggleBtn.addEventListener('click', function() {
+        const isActive = this.dataset.active === '1';
+        const newActive = !isActive;
+        
+        // Update button appearance
+        if (newActive) {
+            this.classList.remove('btn-outline-secondary');
+            this.classList.add('btn-success');
+            this.innerHTML = '<i class="bi bi-toggle-on me-1"></i> <span id="toggleActiveLabel">Active</span>';
+        } else {
+            this.classList.remove('btn-success');
+            this.classList.add('btn-outline-secondary');
+            this.innerHTML = '<i class="bi bi-toggle-off me-1"></i> <span id="toggleActiveLabel">Inactive</span>';
+        }
+        
+        this.dataset.active = newActive ? '1' : '0';
+        activeInput.value = newActive ? '1' : '0';
+    });
+}
+
 // Form submission
 document.getElementById('submitBtn')?.addEventListener('click', function(e) {
     e.preventDefault();
@@ -727,7 +792,7 @@ document.getElementById('submitBtn')?.addEventListener('click', function(e) {
     document.getElementById('editSpotForm').submit();
 });
 
-// Initialize on page load
+// Initialize featured drop zone on page load (when no existing image)
 document.addEventListener('DOMContentLoaded', () => {
     const dropZone = document.getElementById('featuredDropZone');
     const input = document.getElementById('featuredImage');
