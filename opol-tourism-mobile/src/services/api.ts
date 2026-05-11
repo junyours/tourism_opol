@@ -1,9 +1,10 @@
 import axios from 'axios';
 import * as SecureStore from 'expo-secure-store';
 
-// export const BASE_URL = 'http://192.168.254.109:8000/api'; // ← balay wifi
-export const BASE_URL = 'http://10.130.68.74:8000/api'; // ← dabdab wifi
-  
+export const BASE_URL = 'http://192.168.254.105:8000/api'; // ← balay wifi
+// export const BASE_URL = 'http://10.233.148.74:8000/api'; // ← dabdab wifi
+// export const BASE_URL = 'http://192.168.8.109:8000/api'; // ← klikay wifi
+
 const api = axios.create({
   baseURL: BASE_URL,
   headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -54,6 +55,11 @@ export const authApi = {
     password: string;
     password_confirmation: string;
   }) => api.post('/auth/change-password/current', data),
+
+  changePasswordFirstLogin: (data: {
+    password: string;
+    password_confirmation: string;
+  }) => api.post('/auth/change-password/first-login', data),
 };
 
 export const spotsApi = {
@@ -82,8 +88,8 @@ export const profileApi = {
   uploadAvatar: (data: any)  => api.post('/profile/avatar', data, {
     headers: { 'Content-Type': 'multipart/form-data' },
   }),
-  logs:         ()                        => api.get('/profile/logs'),               // ← ADDED
-  footprint:    (spotId: string | number) => api.get(`/profile/footprint/${spotId}`), // ← ADDED
+  logs:         ()                        => api.get('/profile/logs'),
+  footprint:    (spotId: string | number) => api.get(`/profile/footprint/${spotId}`),
 };
 
 export const productsApi = {
@@ -110,15 +116,10 @@ export const servicesApi = {
 };
 
 export const bookingApi = {
-  // List all available tour guides (public)
   guides:          ()                      => api.get('/guides'),
-  // Create a booking: guide + spot + optional services
   create:          (data: any)             => api.post('/bookings', data),
-  // Get current tourist's bookings
   mine:            ()                      => api.get('/bookings/mine'),
-  // Tourist confirms tour is done
   confirmComplete: (id: string)            => api.post(`/bookings/${id}/confirm`),
-  // Rate a completed booking
   rate:            (id: string, data: any) => api.post(`/bookings/${id}/rate`, data),
 };
 

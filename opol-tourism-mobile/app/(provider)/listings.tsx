@@ -1,81 +1,234 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity,
-  RefreshControl, ActivityIndicator, Image, Alert, Modal,
+  RefreshControl, ActivityIndicator, Alert, Modal,
+  Animated, Dimensions, ScrollView, StatusBar,
 } from 'react-native';
+import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { providerApi } from '../../src/services/providerApi';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { providerApi, BASE_URL } from '../../src/services/providerApi';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../src/constants/theme';
 
-type Tab = 'services' | 'products';
-type StatusFilter = 'all' | 'pending' | 'approved' | 'rejected';
-
-const STATUS_COLORS: Record<string, string> = {
-  pending:  COLORS.warning,
-  approved: COLORS.success,
-  rejected: COLORS.danger,
-};
+const { width: SW, height: SH } = Dimensions.get('window');
 
 const DURATIONS = [
-  { label: '1 Day',            value: 1  },
-  { label: '7 Days',           value: 7  },
-  { label: '1 Month',          value: 30 },
-  { label: 'Until I activate', value: -1 },
+  { label: '1 Day',            value: 1,  icon: 'today-outline'        },
+  { label: '7 Days',           value: 7,  icon: 'calendar-outline'     },
+  { label: '1 Month',          value: 30, icon: 'calendar-outline'     },
+  { label: 'Until I activate', value: -1, icon: 'pause-circle-outline' },
 ];
 
-export default function ListingsScreen() {
-  const router = useRouter();
-  const [activeTab, setActiveTab]       = useState<Tab>('services');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [services, setServices]         = useState<any[]>([]);
-  const [products, setProducts]         = useState<any[]>([]);
-  const [loading, setLoading]           = useState(true);
-  const [refreshing, setRefreshing]     = useState(false);
-  const [availModal, setAvailModal]     = useState(false);
-  const [selectedItem, setSelectedItem] = useState<any>(null);
-  const [selectedType, setSelectedType] = useState<Tab>('services');
+const normalizeImageUrl = (url: string | null | undefined): string | null => {
+  if (!url) return null;
+  if (url.startsWith('http')) {
+    const apiHost = BASE_URL.replace(/\/api.*$/, '');
+    return url.replace(/^https?:\/\/[^/]+/, apiHost);
+  }
+  return url;
+};
 
+// ── Facebook-style Service Card ───────────────────────────────
+function ServiceCard({ item, onPress, onToggle, onEdit, onArchive }: {
+  item: any;
+  onPress: () => void;
+  onToggle: () => void;
+  onEdit: () => void;
+  onArchive: () => void;
+}) {
+  const isActive = item.is_active;
+  const imageUri = normalizeImageUrl(item.image_url);
+
+  return (
+    <TouchableOpacity style={s.card} onPress={onPress} activeOpacity={0.93}>
+
+      {/* Hero Image */}
+      <View style={s.heroWrap}>
+        {imageUri ? (
+          <Image source={{ uri: imageUri }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
+        ) : (
+          <LinearGradient
+            colors={isActive ? ['#0f4c35', '#1d7a52'] : ['#4a3030', '#7a4040']}
+            style={StyleSheet.absoluteFillObject}
+          >
+            <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+              <Ionicons name="construct-outline" size={48} color="rgba(255,255,255,0.3)" />
+            </View>
+          </LinearGradient>
+        )}
+        <LinearGradient
+          colors={['transparent', 'rgba(0,0,0,0.18)', 'rgba(0,0,0,0.72)']}
+          locations={[0, 0.45, 1]}
+          style={StyleSheet.absoluteFillObject}
+        />
+
+        {/* Status badge top-left */}
+        <View style={[s.statusBadge, { backgroundColor: isActive ? 'rgba(14,159,110,0.88)' : 'rgba(239,68,68,0.88)' }]}>
+          <View style={s.statusDot} />
+          <Text style={s.statusBadgeTxt}>{isActive ? 'Active' : 'Inactive'}</Text>
+        </View>
+
+        {/* Price badge top-right */}
+        <View style={s.priceBadge}>
+          <Text style={s.priceBadgeTxt}>
+            ₱{item.price_min ?? '0'}–₱{item.price_max ?? '0'}
+          </Text>
+        </View>
+
+        {/* Name + location overlaid on image */}
+        <View style={s.heroBottom}>
+          <Text style={s.heroName} numberOfLines={2}>{item.name}</Text>
+          {item.barangay ? (
+            <View style={s.heroLocRow}>
+              <Ionicons name="location" size={11} color="rgba(255,255,255,0.8)" />
+              <Text style={s.heroLoc} numberOfLines={1}>{item.barangay}</Text>
+            </View>
+          ) : null}
+        </View>
+      </View>
+
+      {/* Card Body */}
+      <View style={s.cardBody}>
+        <View style={s.bodyRow}>
+          {item.category ? (
+            <View style={s.catPill}>
+              <Text style={s.catPillTxt}>{item.category}</Text>
+            </View>
+          ) : null}
+          <View style={{ flex: 1 }} />
+          {item.unit ? (
+            <Text style={s.unitTxt}>per {item.unit}</Text>
+          ) : null}
+        </View>
+
+        {item.description ? (
+          <Text style={s.desc} numberOfLines={2}>{item.description}</Text>
+        ) : null}
+
+        {/* Unavailable notice */}
+        {!isActive && item.available_until ? (
+          <View style={s.unavailNotice}>
+            <Ionicons name="time-outline" size={11} color="#d97706" />
+            <Text style={s.unavailTxt}>
+              Unavailable until {new Date(item.available_until).toLocaleDateString()}
+            </Text>
+          </View>
+        ) : null}
+
+        {/* Action row */}
+        <View style={s.actionRow}>
+          <TouchableOpacity
+            style={[s.toggleBtn, { backgroundColor: isActive ? 'rgba(239,68,68,0.08)' : 'rgba(14,159,110,0.08)' }]}
+            onPress={(e) => { e.stopPropagation?.(); onToggle(); }}
+          >
+            <Ionicons
+              name={isActive ? 'pause-circle-outline' : 'play-circle-outline'}
+              size={14}
+              color={isActive ? '#dc2626' : '#0e9f6e'}
+            />
+            <Text style={[s.toggleTxt, { color: isActive ? '#dc2626' : '#0e9f6e' }]}>
+              {isActive ? 'Deactivate' : 'Activate'}
+            </Text>
+          </TouchableOpacity>
+          <View style={s.iconBtns}>
+            <TouchableOpacity style={s.iconBtn} onPress={(e) => { e.stopPropagation?.(); onEdit(); }}>
+              <Ionicons name="pencil-outline" size={15} color={COLORS.primary} />
+            </TouchableOpacity>
+            <TouchableOpacity style={[s.iconBtn, { borderColor: '#d97706' + '50' }]} onPress={(e) => { e.stopPropagation?.(); onArchive(); }}>
+              <Ionicons name="archive-outline" size={15} color="#d97706" />
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </TouchableOpacity>
+  );
+}
+
+// ── Main Screen ───────────────────────────────────────────────
+export default function ListingsScreen() {
+  const router  = useRouter();
+  const insets  = useSafeAreaInsets();
+
+  const [services,      setServices]      = useState<any[]>([]);
+  const [archivedCount, setArchivedCount] = useState(0);
+  const [loading,       setLoading]       = useState(true);
+  const [refreshing,    setRefreshing]    = useState(false);
+
+  // Detail sheet
+  const [detailItem,    setDetailItem]    = useState<any>(null);
+  const [detailVisible, setDetailVisible] = useState(false);
+  const sheetAnim = useState(new Animated.Value(SH))[0];
+
+  // Availability modal
+  const [availModal,   setAvailModal]   = useState(false);
+  const [selectedItem, setSelectedItem] = useState<any>(null);
+
+  // ── Load ────────────────────────────────────────────────────
   const load = useCallback(async () => {
     try {
-      const [sRes, pRes] = await Promise.all([
+      const [activeRes, archivedRes] = await Promise.all([
         providerApi.getMyServices(),
-        providerApi.getMyProducts(),
+        providerApi.getArchivedServices(),
       ]);
-      setServices(sRes.data ?? []);
-      setProducts(pRes.data ?? []);
+      setServices(activeRes.data?.data ?? activeRes.data ?? []);
+      const archived = archivedRes.data?.data ?? archivedRes.data ?? [];
+      setArchivedCount(archived.length);
     } catch {
-      Alert.alert('Error', 'Failed to load listings.');
+      Alert.alert('Error', 'Failed to load services.');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   }, []);
 
-  useEffect(() => { load(); }, []);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  const handleDelete = (type: Tab, id: string, name: string) => {
-    Alert.alert('Delete', `Delete "${name}"?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete', style: 'destructive',
-        onPress: async () => {
-          try {
-            if (type === 'products') await providerApi.deleteProduct(id);
-            else await providerApi.deleteService(id);
-            load();
-          } catch {
-            Alert.alert('Error', 'Could not delete listing.');
-          }
-        },
-      },
-    ]);
+  // ── Detail sheet ────────────────────────────────────────────
+  const openDetail = (item: any) => {
+    setDetailItem(item);
+    setDetailVisible(true);
+    Animated.spring(sheetAnim, { toValue: 0, useNativeDriver: true, tension: 65, friction: 11 }).start();
   };
 
-  const openAvailModal = (item: any, type: Tab) => {
-    setSelectedItem(item);
-    setSelectedType(type);
-    setAvailModal(true);
+  const closeDetail = (cb?: () => void) => {
+    Animated.timing(sheetAnim, { toValue: SH, duration: 260, useNativeDriver: true }).start(() => {
+      setDetailVisible(false);
+      setDetailItem(null);
+      cb?.();
+    });
+  };
+
+  // ── Archive ──────────────────────────────────────────────────
+  const handleArchive = (id: string, name: string, fromDetail = false) => {
+    const doArchive = () => Alert.alert(
+      'Archive Service',
+      `Archive "${name}"? It will be hidden from tourists but you can restore it later.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Archive', style: 'destructive',
+          onPress: async () => {
+            try { await providerApi.archiveService(id); load(); }
+            catch { Alert.alert('Error', 'Could not archive service.'); }
+          },
+        },
+      ]
+    );
+    if (fromDetail) closeDetail(doArchive);
+    else doArchive();
+  };
+
+  // ── Availability ─────────────────────────────────────────────
+  const openAvailModal = (item: any, fromDetail = false) => {
+    if (fromDetail) {
+      closeDetail(() => { setSelectedItem(item); setAvailModal(true); });
+    } else {
+      setSelectedItem(item);
+      setAvailModal(true);
+    }
   };
 
   const handleToggleAvailability = async (days: number) => {
@@ -91,317 +244,421 @@ export default function ListingsScreen() {
               ? null
               : new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString(),
           };
-      if (selectedType === 'products') await providerApi.updateProduct(selectedItem.id, payload);
-      else await providerApi.updateService(selectedItem.id, payload);
+      await providerApi.updateService(selectedItem.id, payload);
       load();
     } catch {
       Alert.alert('Error', 'Could not update availability.');
     }
   };
 
-  const rawData   = activeTab === 'services' ? services : products;
-  const data      = statusFilter === 'all' ? rawData : rawData.filter(i => i.status === statusFilter);
+  // ── Detail Sheet render ──────────────────────────────────────
+  const renderDetailSheet = () => {
+    if (!detailItem) return null;
+    const isActive  = detailItem.is_active;
+    const isArchived = detailItem.is_archived ?? false;
+    const imageUri  = normalizeImageUrl(detailItem.image_url);
 
-  const countBy = (status: string) => rawData.filter(i => i.status === status).length;
-
-  const filterCards = [
-    { key: 'all',      label: 'All',      count: rawData.length,       color: COLORS.primary     },
-    { key: 'pending',  label: 'Pending',  count: countBy('pending'),   color: COLORS.warning     },
-    { key: 'approved', label: 'Approved', count: countBy('approved'),  color: COLORS.success     },
-    { key: 'rejected', label: 'Rejected', count: countBy('rejected'),  color: COLORS.danger      },
-  ];
-
-  const renderItem = ({ item }: { item: any }) => {
-    const isActive = item.is_active;
     return (
-      <View style={styles.card}>
-        {item.image_url ? (
-          <Image source={{ uri: item.image_url }} style={styles.image} />
-        ) : (
-          <View style={[styles.image, styles.imagePlaceholder]}>
-            <Ionicons
-              name={activeTab === 'products' ? 'cube-outline' : 'construct-outline'}
-              size={32}
-              color={COLORS.textMuted}
-            />
-          </View>
-        )}
-        <View style={styles.cardBody}>
-          <View style={styles.cardTop}>
-            <Text style={styles.cardName} numberOfLines={1}>{item.name}</Text>
-            <View style={[styles.statusBadge, { backgroundColor: (STATUS_COLORS[item.status] ?? COLORS.textMuted) + '20' }]}>
-              <Text style={[styles.statusText, { color: STATUS_COLORS[item.status] ?? COLORS.textMuted }]}>
-                {item.status?.charAt(0).toUpperCase() + item.status?.slice(1)}
-              </Text>
-            </View>
-          </View>
+      <Modal visible={detailVisible} transparent animationType="none" onRequestClose={() => closeDetail()}>
+        <TouchableOpacity style={d.backdrop} activeOpacity={1} onPress={() => closeDetail()} />
+        <Animated.View style={[d.sheet, { transform: [{ translateY: sheetAnim }] }]}>
+          <View style={d.handle} />
 
-          <Text style={styles.cardDesc} numberOfLines={2}>{item.description ?? 'No description.'}</Text>
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: insets.bottom + 100 }}>
 
-          {activeTab === 'products' ? (
-            <Text style={styles.cardMeta}>₱{item.price} · {item.unit ?? ''} · Stock: {item.stock_quantity ?? 0}</Text>
-          ) : (
-            <Text style={styles.cardMeta}>₱{item.price_min} – ₱{item.price_max} · {item.unit ?? ''}</Text>
-          )}
-
-          {/* Availability Row */}
-          <View style={styles.availRow}>
-            <View style={styles.availLeft}>
-              <View style={[styles.availDot, { backgroundColor: isActive ? COLORS.success : COLORS.danger }]} />
-              <Text style={[styles.availText, { color: isActive ? COLORS.success : COLORS.danger }]}>
-                {isActive ? 'Available' : 'Unavailable'}
-              </Text>
-              {item.available_until && !isActive && (
-                <Text style={styles.availUntil}>
-                  · until {new Date(item.available_until).toLocaleDateString()}
-                </Text>
+            {/* Hero image */}
+            <View style={d.heroWrap}>
+              {imageUri ? (
+                <Image source={{ uri: imageUri }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
+              ) : (
+                <LinearGradient
+                  colors={isActive ? ['#0f4c35', '#1d7a52'] : ['#4a3030', '#7a4040']}
+                  style={StyleSheet.absoluteFillObject}
+                >
+                  <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+                    <Ionicons name="construct-outline" size={56} color="rgba(255,255,255,0.25)" />
+                  </View>
+                </LinearGradient>
               )}
-            </View>
-            <TouchableOpacity
-              style={[styles.availToggle, { backgroundColor: isActive ? COLORS.danger + '15' : COLORS.success + '15' }]}
-              onPress={() => openAvailModal(item, activeTab)}
-            >
-              <Text style={[styles.availToggleText, { color: isActive ? COLORS.danger : COLORS.success }]}>
-                {isActive ? 'Deactivate' : 'Activate'}
-              </Text>
-            </TouchableOpacity>
-          </View>
+              <LinearGradient
+                colors={['transparent', 'rgba(0,0,0,0.15)', 'rgba(0,0,0,0.75)']}
+                locations={[0, 0.45, 1]}
+                style={StyleSheet.absoluteFillObject}
+              />
 
-          <View style={styles.cardActions}>
-            <TouchableOpacity
-              style={styles.editBtn}
-              onPress={() => router.push({
-                pathname: activeTab === 'products'
-                  ? '/(provider)/listings/edit-product'
-                  : '/(provider)/listings/edit-service',
-                params: { id: item.id },
-              } as any)}
-            >
-              <Ionicons name="pencil-outline" size={14} color={COLORS.primary} />
-              <Text style={styles.editBtnText}>Edit</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.deleteBtn}
-              onPress={() => handleDelete(activeTab, item.id, item.name)}
-            >
-              <Ionicons name="trash-outline" size={14} color={COLORS.danger} />
-              <Text style={styles.deleteBtnText}>Delete</Text>
-            </TouchableOpacity>
+              {/* Status + archive badge */}
+              <View style={[d.statusBadge, {
+                backgroundColor: isArchived
+                  ? 'rgba(180,100,0,0.85)'
+                  : isActive ? 'rgba(14,159,110,0.88)' : 'rgba(239,68,68,0.88)',
+              }]}>
+                <View style={d.statusDot} />
+                <Text style={d.statusBadgeTxt}>
+                  {isArchived ? 'Archived' : isActive ? 'Active' : 'Inactive'}
+                </Text>
+              </View>
+
+              {/* Name + location */}
+              <View style={d.heroBottom}>
+                {detailItem.category ? (
+                  <Text style={d.heroCat}>{detailItem.category}</Text>
+                ) : null}
+                <Text style={d.heroName}>{detailItem.name}</Text>
+                {detailItem.barangay ? (
+                  <View style={d.heroLocRow}>
+                    <Ionicons name="location" size={12} color="rgba(255,255,255,0.8)" />
+                    <Text style={d.heroLoc}>{detailItem.barangay}</Text>
+                  </View>
+                ) : null}
+              </View>
+            </View>
+
+            {/* Body */}
+            <View style={d.body}>
+
+              {/* Price + meta chips */}
+              <View style={d.chipsRow}>
+                <View style={d.chip}>
+                  <Ionicons name="pricetag-outline" size={12} color={COLORS.primary} />
+                  <Text style={d.chipTxt}>
+                    ₱{detailItem.price_min ?? '0'} – ₱{detailItem.price_max ?? '0'}
+                    {detailItem.unit ? ` / ${detailItem.unit}` : ''}
+                  </Text>
+                </View>
+                {detailItem.barangay ? (
+                  <View style={[d.chip, d.chipGray]}>
+                    <Ionicons name="location-outline" size={12} color={COLORS.textMuted} />
+                    <Text style={[d.chipTxt, { color: COLORS.textMuted }]}>{detailItem.barangay}</Text>
+                  </View>
+                ) : null}
+              </View>
+
+              {/* Unavailable notice */}
+              {!isActive && detailItem.available_until ? (
+                <View style={d.unavailNotice}>
+                  <Ionicons name="time-outline" size={13} color="#d97706" />
+                  <Text style={d.unavailTxt}>
+                    Unavailable until {new Date(detailItem.available_until).toLocaleDateString()}
+                  </Text>
+                </View>
+              ) : null}
+
+              <View style={d.divider} />
+
+              {/* Description */}
+              {detailItem.description ? (
+                <>
+                  <Text style={d.sectionTitle}>About this service</Text>
+                  <Text style={d.description}>{detailItem.description}</Text>
+                  <View style={d.divider} />
+                </>
+              ) : null}
+
+              {/* Details grid */}
+              <Text style={d.sectionTitle}>Details</Text>
+              <View style={d.detailsGrid}>
+                {[
+                  { icon: 'business-outline', label: 'Category',  value: detailItem.category },
+                  { icon: 'location-outline', label: 'Barangay',  value: detailItem.barangay },
+                  { icon: 'pricetag-outline', label: 'Price',     value: `₱${detailItem.price_min ?? 0} – ₱${detailItem.price_max ?? 0}` },
+                  { icon: 'resize-outline',   label: 'Unit',      value: detailItem.unit },
+                  { icon: 'call-outline',     label: 'Contact',   value: detailItem.contact_number },
+                  { icon: 'globe-outline',    label: 'Website',   value: detailItem.website },
+                ].filter(row => row.value).map(row => (
+                  <View key={row.label} style={d.detailRow}>
+                    <View style={d.detailIcon}>
+                      <Ionicons name={row.icon as any} size={15} color={COLORS.primary} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={d.detailLabel}>{row.label}</Text>
+                      <Text style={d.detailValue}>{row.value}</Text>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            </View>
+          </ScrollView>
+
+          {/* Sticky action bar */}
+          <View style={[d.actionBar, { paddingBottom: insets.bottom + 12 }]}>
+            {isArchived ? (
+              <TouchableOpacity
+                style={[d.actionBtn, { backgroundColor: COLORS.primary }]}
+                onPress={() => closeDetail(() => router.push({ pathname: '/(provider)/listings/archived' } as any))}
+              >
+                <Ionicons name="refresh-outline" size={18} color="#fff" />
+                <Text style={d.actionBtnTxtWhite}>Restore Listing</Text>
+              </TouchableOpacity>
+            ) : (
+              <>
+                <TouchableOpacity
+                  style={[d.actionBtn, d.actionBtnOutline, {
+                    borderColor: isActive ? '#dc2626' + '50' : '#0e9f6e' + '50',
+                    backgroundColor: isActive ? '#dc2626' + '08' : '#0e9f6e' + '08',
+                  }]}
+                  onPress={() => openAvailModal(detailItem, true)}
+                >
+                  <Ionicons
+                    name={isActive ? 'pause-circle-outline' : 'play-circle-outline'}
+                    size={18}
+                    color={isActive ? '#dc2626' : '#0e9f6e'}
+                  />
+                  <Text style={[d.actionBtnTxt, { color: isActive ? '#dc2626' : '#0e9f6e' }]}>
+                    {isActive ? 'Deactivate' : 'Activate'}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[d.actionBtn, d.actionBtnOutline, { flex: 0, paddingHorizontal: 16 }]}
+                  onPress={() => closeDetail(() => router.push({
+                    pathname: '/(provider)/listings/edit-service',
+                    params: { id: detailItem.id },
+                  } as any))}
+                >
+                  <Ionicons name="pencil-outline" size={18} color={COLORS.primary} />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[d.actionBtn, d.actionBtnOutline, {
+                    flex: 0, paddingHorizontal: 16,
+                    borderColor: '#d97706' + '50',
+                    backgroundColor: '#d97706' + '08',
+                  }]}
+                  onPress={() => handleArchive(detailItem.id, detailItem.name, true)}
+                >
+                  <Ionicons name="archive-outline" size={18} color="#d97706" />
+                </TouchableOpacity>
+              </>
+            )}
           </View>
-        </View>
-      </View>
+        </Animated.View>
+      </Modal>
     );
   };
 
+  // ── Main render ──────────────────────────────────────────────
   return (
-    <View style={styles.container}>
+    <View style={s.root}>
+      <StatusBar barStyle="dark-content" />
 
       {/* Header */}
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>My Listings</Text>
-        <TouchableOpacity
-          style={styles.addBtn}
-          onPress={() => router.push(
-            activeTab === 'products'
-              ? '/(provider)/listings/add-product'
-              : '/(provider)/listings/add-service'
-          )}
-        >
-          <Ionicons name="add" size={20} color={COLORS.white} />
-          <Text style={styles.addBtnText}>Add</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* Service/Product Tabs */}
-      <View style={styles.tabRow}>
-        {(['services', 'products'] as Tab[]).map(tab => (
-          <TouchableOpacity
-            key={tab}
-            style={[styles.tab, activeTab === tab && styles.tabActive]}
-            onPress={() => { setActiveTab(tab); setStatusFilter('all'); }}
-          >
-            <Ionicons
-              name={tab === 'products' ? 'cube-outline' : 'construct-outline'}
-              size={16}
-              color={activeTab === tab ? COLORS.primary : COLORS.textMuted}
-            />
-            <Text style={[styles.tabText, activeTab === tab && styles.tabTextActive]}>
-              {tab.charAt(0).toUpperCase() + tab.slice(1)}
-            </Text>
-            <View style={[styles.tabCount, activeTab === tab && styles.tabCountActive]}>
-              <Text style={[styles.tabCountText, activeTab === tab && styles.tabCountTextActive]}>
-                {tab === 'services' ? services.length : products.length}
-              </Text>
-            </View>
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      {/* Status Filter Cards */}
-      {!loading && (
-        <View style={styles.filterRow}>
-          {filterCards.map(f => {
-            const isActive = statusFilter === f.key;
-            return (
-              <TouchableOpacity
-                key={f.key}
-                style={[
-                  styles.filterCard,
-                  { borderColor: isActive ? f.color : COLORS.border },
-                  isActive && { backgroundColor: f.color + '15' },
-                ]}
-                onPress={() => setStatusFilter(f.key as StatusFilter)}
-              >
-                <Text style={[styles.filterCount, { color: isActive ? f.color : COLORS.text }]}>
-                  {f.count}
-                </Text>
-                <Text style={[styles.filterLabel, { color: isActive ? f.color : COLORS.textMuted }]}>
-                  {f.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
+      <LinearGradient
+        colors={[COLORS.primary, COLORS.primary + 'cc']}
+        style={[s.header, { paddingTop: insets.top + 12 }]}
+      >
+        <View style={s.headerInner}>
+          <View>
+            <Text style={s.headerTitle}>My Services</Text>
+            <Text style={s.headerSub}>{services.length} listing{services.length !== 1 ? 's' : ''}</Text>
+          </View>
+          <View style={s.headerActions}>
+            <TouchableOpacity
+              style={s.archiveBtn}
+              onPress={() => router.push('/(provider)/listings/archived')}
+            >
+              <Ionicons name="archive-outline" size={16} color="rgba(255,255,255,0.9)" />
+              {archivedCount > 0 && (
+                <View style={s.archiveBadge}>
+                  <Text style={s.archiveBadgeTxt}>{archivedCount}</Text>
+                </View>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={s.addBtn}
+              onPress={() => router.push('/(provider)/listings/add-service')}
+            >
+              <Ionicons name="add" size={18} color={COLORS.primary} />
+              <Text style={s.addBtnTxt}>Add Service</Text>
+            </TouchableOpacity>
+          </View>
         </View>
-      )}
+      </LinearGradient>
 
-      {/* List */}
+      {/* Feed */}
       {loading ? (
-        <View style={styles.center}>
+        <View style={s.center}>
           <ActivityIndicator size="large" color={COLORS.primary} />
         </View>
       ) : (
         <FlatList
-          data={data}
-          keyExtractor={item => item.id}
-          renderItem={renderItem}
-          contentContainerStyle={{ padding: SPACING.md, paddingBottom: 32 }}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
+          data={services}
+          keyExtractor={item => String(item.id)}
+          renderItem={({ item }) => (
+            <ServiceCard
+              item={item}
+              onPress={() => openDetail(item)}
+              onToggle={() => openAvailModal(item)}
+              onEdit={() => router.push({ pathname: '/(provider)/listings/edit-service', params: { id: item.id } } as any)}
+              onArchive={() => handleArchive(item.id, item.name)}
+            />
+          )}
+          contentContainerStyle={s.list}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => { setRefreshing(true); load(); }}
+              tintColor={COLORS.primary}
+            />
+          }
           ListEmptyComponent={
-            <View style={styles.empty}>
-              <Ionicons
-                name={activeTab === 'products' ? 'cube-outline' : 'construct-outline'}
-                size={48}
-                color={COLORS.textMuted}
-              />
-              <Text style={styles.emptyText}>
-                No {statusFilter === 'all' ? '' : statusFilter} {activeTab}
-              </Text>
-              {statusFilter === 'all' && (
-                <TouchableOpacity
-                  style={styles.emptyBtn}
-                  onPress={() => router.push(
-                    activeTab === 'products'
-                      ? '/(provider)/listings/add-product'
-                      : '/(provider)/listings/add-service'
-                  )}
-                >
-                  <Text style={styles.emptyBtnText}>Add your first {activeTab.slice(0, -1)}</Text>
-                </TouchableOpacity>
-              )}
+            <View style={s.empty}>
+              <Ionicons name="construct-outline" size={52} color={COLORS.textMuted} />
+              <Text style={s.emptyTitle}>No services yet</Text>
+              <Text style={s.emptySub}>Add your first service to start getting discovered by tourists.</Text>
+              <TouchableOpacity style={s.emptyBtn} onPress={() => router.push('/(provider)/listings/add-service')}>
+                <Ionicons name="add-circle-outline" size={17} color="#fff" />
+                <Text style={s.emptyBtnTxt}>Add your first service</Text>
+              </TouchableOpacity>
             </View>
           }
         />
       )}
 
+      {/* Detail Sheet */}
+      {renderDetailSheet()}
+
       {/* Availability Modal */}
       <Modal visible={availModal} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
+        <TouchableOpacity style={av.overlay} activeOpacity={1} onPress={() => setAvailModal(false)}>
+          <View style={av.card}>
+            <View style={av.handle} />
             {selectedItem?.is_active ? (
               <>
-                <Text style={styles.modalTitle}>Deactivate Listing</Text>
-                <Text style={styles.modalSubtitle}>
-                  How long do you want to deactivate "{selectedItem?.name}"?
-                </Text>
-                {DURATIONS.map(d => (
-                  <TouchableOpacity
-                    key={d.value}
-                    style={styles.durationBtn}
-                    onPress={() => handleToggleAvailability(d.value)}
-                  >
-                    <Ionicons name="time-outline" size={18} color={COLORS.primary} />
-                    <Text style={styles.durationBtnText}>{d.label}</Text>
+                <Text style={av.title}>Deactivate Service</Text>
+                <Text style={av.subtitle}>Hide "{selectedItem?.name}" from tourists for:</Text>
+                {DURATIONS.map(dur => (
+                  <TouchableOpacity key={dur.value} style={av.durationBtn} onPress={() => handleToggleAvailability(dur.value)}>
+                    <Ionicons name={dur.icon as any} size={18} color={COLORS.primary} />
+                    <Text style={av.durationTxt}>{dur.label}</Text>
+                    <Ionicons name="chevron-forward" size={16} color={COLORS.textMuted} style={{ marginLeft: 'auto' }} />
                   </TouchableOpacity>
                 ))}
               </>
             ) : (
               <>
-                <Text style={styles.modalTitle}>Activate Listing</Text>
-                <Text style={styles.modalSubtitle}>
-                  Make "{selectedItem?.name}" available again?
-                </Text>
+                <Text style={av.title}>Activate Service</Text>
+                <Text style={av.subtitle}>Make "{selectedItem?.name}" visible to tourists again?</Text>
                 <TouchableOpacity
-                  style={[styles.durationBtn, { backgroundColor: COLORS.success + '15', borderColor: COLORS.success }]}
+                  style={[av.durationBtn, { borderColor: '#0e9f6e' + '40', backgroundColor: '#0e9f6e' + '08' }]}
                   onPress={() => handleToggleAvailability(0)}
                 >
-                  <Ionicons name="checkmark-circle-outline" size={18} color={COLORS.success} />
-                  <Text style={[styles.durationBtnText, { color: COLORS.success }]}>Yes, activate now</Text>
+                  <Ionicons name="checkmark-circle-outline" size={18} color="#0e9f6e" />
+                  <Text style={[av.durationTxt, { color: '#0e9f6e' }]}>Yes, make it available now</Text>
+                  <Ionicons name="chevron-forward" size={16} color="#0e9f6e" style={{ marginLeft: 'auto' }} />
                 </TouchableOpacity>
               </>
             )}
-            <TouchableOpacity style={styles.modalCancelBtn} onPress={() => setAvailModal(false)}>
-              <Text style={styles.modalCancelText}>Cancel</Text>
+            <TouchableOpacity style={av.cancelBtn} onPress={() => setAvailModal(false)}>
+              <Text style={av.cancelTxt}>Cancel</Text>
             </TouchableOpacity>
           </View>
-        </View>
+        </TouchableOpacity>
       </Modal>
-
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  container:          { flex: 1, backgroundColor: COLORS.background },
-  center:             { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  header:             { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 60, paddingHorizontal: SPACING.md, paddingBottom: SPACING.md, backgroundColor: COLORS.white, borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  headerTitle:        { fontSize: FONTS.sizes.xl, fontWeight: '700', color: COLORS.text },
-  addBtn:             { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: COLORS.primary, borderRadius: RADIUS.full, paddingHorizontal: 14, paddingVertical: 8 },
-  addBtnText:         { color: COLORS.white, fontSize: FONTS.sizes.sm, fontWeight: '600' },
-  tabRow:             { flexDirection: 'row', backgroundColor: COLORS.white, borderBottomWidth: 1, borderBottomColor: COLORS.border, paddingHorizontal: SPACING.md },
-  tab:                { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 14, borderBottomWidth: 2, borderBottomColor: 'transparent' },
-  tabActive:          { borderBottomColor: COLORS.primary },
-  tabText:            { fontSize: FONTS.sizes.sm, fontWeight: '600', color: COLORS.textMuted },
-  tabTextActive:      { color: COLORS.primary },
-  tabCount:           { backgroundColor: COLORS.border, borderRadius: RADIUS.full, paddingHorizontal: 6, paddingVertical: 1 },
-  tabCountActive:     { backgroundColor: COLORS.primary + '20' },
-  tabCountText:       { fontSize: FONTS.sizes.xs, color: COLORS.textMuted, fontWeight: '600' },
-  tabCountTextActive: { color: COLORS.primary },
-  filterRow:          { flexDirection: 'row', gap: 8, paddingHorizontal: SPACING.md, paddingVertical: SPACING.sm, backgroundColor: COLORS.white, borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  filterCard:         { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: RADIUS.md, borderWidth: 1.5, backgroundColor: COLORS.white },
-  filterCount:        { fontSize: FONTS.sizes.lg, fontWeight: '700' },
-  filterLabel:        { fontSize: 10, fontWeight: '600', marginTop: 1 },
-  card:               { backgroundColor: COLORS.white, borderRadius: RADIUS.lg, marginBottom: 12, overflow: 'hidden', ...SHADOW },
-  image:              { width: '100%', height: 160 },
-  imagePlaceholder:   { backgroundColor: COLORS.border, justifyContent: 'center', alignItems: 'center' },
-  cardBody:           { padding: SPACING.md },
-  cardTop:            { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
-  cardName:           { flex: 1, fontSize: FONTS.sizes.md, fontWeight: '700', color: COLORS.text, marginRight: 8 },
-  statusBadge:        { borderRadius: RADIUS.full, paddingHorizontal: 8, paddingVertical: 3 },
-  statusText:         { fontSize: FONTS.sizes.xs, fontWeight: '600' },
-  cardDesc:           { fontSize: FONTS.sizes.sm, color: COLORS.textMuted, marginBottom: 6, lineHeight: 20 },
-  cardMeta:           { fontSize: FONTS.sizes.sm, color: COLORS.primary, fontWeight: '600', marginBottom: 10 },
-  availRow:           { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10, backgroundColor: COLORS.background, borderRadius: RADIUS.md, padding: 8 },
-  availLeft:          { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  availDot:           { width: 8, height: 8, borderRadius: 4 },
-  availText:          { fontSize: FONTS.sizes.xs, fontWeight: '700' },
-  availUntil:         { fontSize: FONTS.sizes.xs, color: COLORS.textMuted },
-  availToggle:        { borderRadius: RADIUS.full, paddingHorizontal: 12, paddingVertical: 5 },
-  availToggleText:    { fontSize: FONTS.sizes.xs, fontWeight: '700' },
-  cardActions:        { flexDirection: 'row', gap: 8 },
-  editBtn:            { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderColor: COLORS.primary, borderRadius: RADIUS.full, paddingHorizontal: 12, paddingVertical: 6 },
-  editBtnText:        { fontSize: FONTS.sizes.xs, color: COLORS.primary, fontWeight: '600' },
-  deleteBtn:          { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderColor: COLORS.danger, borderRadius: RADIUS.full, paddingHorizontal: 12, paddingVertical: 6 },
-  deleteBtnText:      { fontSize: FONTS.sizes.xs, color: COLORS.danger, fontWeight: '600' },
-  empty:              { alignItems: 'center', paddingTop: 60 },
-  emptyText:          { fontSize: FONTS.sizes.lg, color: COLORS.textMuted, marginTop: 12, marginBottom: 16 },
-  emptyBtn:           { backgroundColor: COLORS.primary, borderRadius: RADIUS.full, paddingHorizontal: 20, paddingVertical: 10 },
-  emptyBtnText:       { color: COLORS.white, fontWeight: '600', fontSize: FONTS.sizes.sm },
-  modalOverlay:       { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-  modalCard:          { backgroundColor: COLORS.white, borderTopLeftRadius: RADIUS.xl, borderTopRightRadius: RADIUS.xl, padding: SPACING.lg, paddingBottom: 40 },
-  modalTitle:         { fontSize: FONTS.sizes.lg, fontWeight: '700', color: COLORS.text, marginBottom: 6 },
-  modalSubtitle:      { fontSize: FONTS.sizes.sm, color: COLORS.textMuted, marginBottom: SPACING.md, lineHeight: 20 },
-  durationBtn:        { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: COLORS.border, borderRadius: RADIUS.lg, padding: SPACING.md, marginBottom: 10, backgroundColor: COLORS.primary + '08' },
-  durationBtnText:    { fontSize: FONTS.sizes.md, fontWeight: '600', color: COLORS.primary },
-  modalCancelBtn:     { alignItems: 'center', padding: SPACING.md, marginTop: 4 },
-  modalCancelText:    { fontSize: FONTS.sizes.md, color: COLORS.textMuted, fontWeight: '600' },
+// ── Card styles ───────────────────────────────────────────────
+const s = StyleSheet.create({
+  root:         { flex: 1, backgroundColor: '#f0f2f5' },
+  center:       { flex: 1, justifyContent: 'center', alignItems: 'center' },
+
+  header:       { paddingHorizontal: SPACING.md, paddingBottom: SPACING.md },
+  headerInner:  { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  headerTitle:  { color: '#fff', fontSize: 22, fontWeight: '800' },
+  headerSub:    { color: 'rgba(255,255,255,0.7)', fontSize: 12, marginTop: 2 },
+  headerActions:{ flexDirection: 'row', alignItems: 'center', gap: 10 },
+  archiveBtn:   { width: 38, height: 38, borderRadius: 19, backgroundColor: 'rgba(255,255,255,0.18)', justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)' },
+  archiveBadge: { position: 'absolute', top: -3, right: -3, minWidth: 15, height: 15, borderRadius: 8, backgroundColor: '#ef4444', justifyContent: 'center', alignItems: 'center', paddingHorizontal: 3 },
+  archiveBadgeTxt: { fontSize: 9, fontWeight: '700', color: '#fff' },
+  addBtn:       { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#fff', borderRadius: 99, paddingHorizontal: 14, paddingVertical: 8 },
+  addBtnTxt:    { color: COLORS.primary, fontSize: 13, fontWeight: '700' },
+
+  list:         { paddingVertical: 10, paddingBottom: 80, gap: 10 },
+
+  card:         { backgroundColor: '#fff', borderRadius: 16, overflow: 'hidden', marginHorizontal: 10, ...SHADOW },
+  heroWrap:     { width: '100%', height: SW * 0.52, backgroundColor: COLORS.primary + '20', overflow: 'hidden' },
+  statusBadge:  { position: 'absolute', top: 12, left: 12, flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 99, paddingHorizontal: 9, paddingVertical: 4 },
+  statusDot:    { width: 5, height: 5, borderRadius: 3, backgroundColor: '#fff' },
+  statusBadgeTxt: { color: '#fff', fontSize: 11, fontWeight: '700' },
+  priceBadge:   { position: 'absolute', top: 12, right: 12, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 99, paddingHorizontal: 9, paddingVertical: 4 },
+  priceBadgeTxt:{ color: '#fff', fontSize: 11, fontWeight: '700' },
+  heroBottom:   { position: 'absolute', bottom: 0, left: 0, right: 0, padding: 14 },
+  heroName:     { color: '#fff', fontSize: 19, fontWeight: '800', marginBottom: 4, textShadowColor: 'rgba(0,0,0,0.4)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
+  heroLocRow:   { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  heroLoc:      { color: 'rgba(255,255,255,0.85)', fontSize: 12, fontWeight: '500' },
+
+  cardBody:     { padding: 14 },
+  bodyRow:      { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
+  catPill:      { backgroundColor: COLORS.primary + '15', borderRadius: 99, paddingHorizontal: 10, paddingVertical: 4 },
+  catPillTxt:   { color: COLORS.primary, fontSize: 11, fontWeight: '700' },
+  unitTxt:      { fontSize: 11, color: COLORS.textMuted, fontWeight: '500' },
+  desc:         { fontSize: 13, color: COLORS.textMuted, lineHeight: 19, marginBottom: 10 },
+  unavailNotice:{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#fef3c7', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 5, marginBottom: 10 },
+  unavailTxt:   { fontSize: 11, color: '#92400e', fontWeight: '600' },
+
+  actionRow:    { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: COLORS.border, paddingTop: 10, marginTop: 4 },
+  toggleBtn:    { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 99, paddingHorizontal: 10, paddingVertical: 5 },
+  toggleTxt:    { fontSize: 12, fontWeight: '700' },
+  iconBtns:     { flexDirection: 'row', gap: 8 },
+  iconBtn:      { width: 32, height: 32, borderRadius: 8, borderWidth: 1, borderColor: COLORS.primary + '40', justifyContent: 'center', alignItems: 'center' },
+
+  empty:        { alignItems: 'center', paddingTop: 70, paddingHorizontal: 24, gap: 8 },
+  emptyTitle:   { fontSize: 18, fontWeight: '700', color: COLORS.text, marginTop: 8 },
+  emptySub:     { fontSize: 13, color: COLORS.textMuted, textAlign: 'center', lineHeight: 20 },
+  emptyBtn:     { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: COLORS.primary, borderRadius: 99, paddingHorizontal: 20, paddingVertical: 10, marginTop: 8 },
+  emptyBtnTxt:  { color: '#fff', fontWeight: '600', fontSize: 13 },
+});
+
+// ── Detail sheet styles ────────────────────────────────────────
+const d = StyleSheet.create({
+  backdrop:     { position: 'absolute', inset: 0, backgroundColor: 'rgba(0,0,0,0.45)' } as any,
+  sheet:        { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: '#fefcf8', borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: SH * 0.92, ...SHADOW },
+  handle:       { width: 36, height: 4, borderRadius: 2, backgroundColor: COLORS.border, alignSelf: 'center', marginTop: 12, marginBottom: 4 },
+
+  heroWrap:     { width: '100%', height: 220, overflow: 'hidden', marginTop: 10 },
+  statusBadge:  { position: 'absolute', top: 14, left: 14, flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 99, paddingHorizontal: 10, paddingVertical: 5 },
+  statusDot:    { width: 5, height: 5, borderRadius: 3, backgroundColor: '#fff' },
+  statusBadgeTxt: { color: '#fff', fontSize: 11, fontWeight: '700' },
+  heroBottom:   { position: 'absolute', bottom: 0, left: 0, right: 0, padding: 16, paddingBottom: 20 },
+  heroCat:      { fontSize: 10, fontWeight: '700', color: 'rgba(255,255,255,0.75)', textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 5 },
+  heroName:     { color: '#fff', fontSize: 24, fontWeight: '800', lineHeight: 30, textShadowColor: 'rgba(0,0,0,0.5)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 6, marginBottom: 5 },
+  heroLocRow:   { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  heroLoc:      { color: 'rgba(255,255,255,0.8)', fontSize: 12 },
+
+  body:         { padding: SPACING.md },
+  chipsRow:     { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
+  chip:         { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: COLORS.primary + '10', borderRadius: 99, paddingHorizontal: 10, paddingVertical: 4 },
+  chipGray:     { backgroundColor: COLORS.background },
+  chipTxt:      { fontSize: 12, color: COLORS.primary, fontWeight: '600' },
+  unavailNotice:{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fef3c7', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 7, marginBottom: 12 },
+  unavailTxt:   { fontSize: 12, color: '#92400e', fontWeight: '600' },
+  divider:      { height: 1, backgroundColor: COLORS.border, marginVertical: 16 },
+  sectionTitle: { fontSize: 15, fontWeight: '800', color: COLORS.text, marginBottom: 10 },
+  description:  { fontSize: 14, color: COLORS.textMuted, lineHeight: 22 },
+  detailsGrid:  { gap: 14 },
+  detailRow:    { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  detailIcon:   { width: 36, height: 36, borderRadius: 10, backgroundColor: COLORS.primary + '10', justifyContent: 'center', alignItems: 'center', flexShrink: 0 },
+  detailLabel:  { fontSize: 10, color: COLORS.textMuted, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.4 },
+  detailValue:  { fontSize: 13, color: COLORS.text, fontWeight: '600', marginTop: 1 },
+
+  actionBar:    { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: '#fefcf8', borderTopWidth: 1, borderTopColor: COLORS.border, paddingHorizontal: SPACING.md, paddingTop: 12, flexDirection: 'row', gap: 8, ...SHADOW },
+  actionBtn:    { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 13, borderRadius: 14 },
+  actionBtnOutline: { borderWidth: 1.5, borderColor: COLORS.primary + '50' },
+  actionBtnTxt: { fontWeight: '700', fontSize: 13 },
+  actionBtnTxtWhite: { fontWeight: '700', fontSize: 13, color: '#fff' },
+});
+
+// ── Availability modal styles ──────────────────────────────────
+const av = StyleSheet.create({
+  overlay:     { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
+  card:        { backgroundColor: '#fefcf8', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: SPACING.lg, paddingBottom: 40 },
+  handle:      { width: 36, height: 4, borderRadius: 2, backgroundColor: COLORS.border, alignSelf: 'center', marginBottom: 16 },
+  title:       { fontSize: 18, fontWeight: '700', color: COLORS.text, marginBottom: 4 },
+  subtitle:    { fontSize: 13, color: COLORS.textMuted, marginBottom: SPACING.md, lineHeight: 20 },
+  durationBtn: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: COLORS.border, borderRadius: 14, padding: SPACING.md, marginBottom: 10, backgroundColor: '#fff' },
+  durationTxt: { fontSize: 14, fontWeight: '600', color: COLORS.primary },
+  cancelBtn:   { alignItems: 'center', padding: SPACING.md, marginTop: 4 },
+  cancelTxt:   { fontSize: 15, color: COLORS.textMuted, fontWeight: '600' },
 });

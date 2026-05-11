@@ -9,29 +9,32 @@ use App\Http\Controllers\Api\VisitApiController;
 use App\Http\Controllers\Api\ProductApiController;
 use App\Http\Controllers\Api\EventApiController;
 use App\Http\Controllers\Api\NotificationApiController;
-use App\Http\Controllers\Api\ServiceApiController;
+use App\Http\Controllers\Api\Provider\ServiceApiController;
 use App\Http\Controllers\Admin\SlideshowController;
 use App\Http\Controllers\Api\GuideApiController;
 use App\Http\Controllers\Api\TouristBookingApiController;
+use App\Http\Controllers\Api\Provider\ProviderApiController;
 
-// ── Slideshow (public) ────────────────────────────────────────
+// ── Slideshow (public) ────────────────────────────────────────────────────────
 Route::get('/auth/login-slides/web',    [SlideshowController::class, 'publicWebSlides']);
 Route::get('/auth/login-slides/mobile', [SlideshowController::class, 'publicMobileSlides']);
 
-// ── Public Auth ───────────────────────────────────────────────
+// ── Public Auth ───────────────────────────────────────────────────────────────
 Route::prefix('auth')->group(function () {
     Route::post('/login',             [AuthApiController::class, 'login']);
     Route::post('/register',          [AuthApiController::class, 'register']);
     Route::post('/forgot-password',   [AuthApiController::class, 'forgotPassword']);
     Route::post('/reset-password',    [AuthApiController::class, 'resetPassword']);
 
-    // ── Mobile OTP ────────────────────────────────────────────
     Route::post('/send-otp',           [AuthApiController::class, 'sendOtp']);
     Route::post('/verify-otp',         [AuthApiController::class, 'verifyOtp']);
     Route::post('/reset-password-otp', [AuthApiController::class, 'resetPasswordOtp']);
+
+    Route::post('/approval-status',   [AuthApiController::class, 'approvalStatus']);
+    Route::post('/resubmit',          [AuthApiController::class, 'resubmit']);
 });
 
-// ── Public ────────────────────────────────────────────────────
+// ── Public ────────────────────────────────────────────────────────────────────
 Route::get('/spots',          [SpotApiController::class, 'index']);
 Route::get('/spots/{id}',     [SpotApiController::class, 'show']);
 Route::get('/categories',     [SpotApiController::class, 'categories']);
@@ -44,17 +47,17 @@ Route::get('/services',       [ServiceApiController::class, 'index']);
 Route::get('/services/{id}',  [ServiceApiController::class, 'show']);
 Route::get('/config',         fn() => response()->json(['mapbox_token' => env('MAPBOX_TOKEN')]));
 
-// ── Public Guides ─────────────────────────────────────────────
+// ── Public Guides ─────────────────────────────────────────────────────────────
 Route::get('/guides', [TouristBookingApiController::class, 'guides']);
 
-// ── Authenticated (any role) ──────────────────────────────────
+// ── Authenticated (any role) ──────────────────────────────────────────────────
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/auth/logout',             [AuthApiController::class, 'logout']);
     Route::get('/auth/me',                  [AuthApiController::class, 'me']);
 
-    // ── Change Password ───────────────────────────────────────
-    Route::post('/auth/change-password/otp',     [AuthApiController::class, 'changePasswordWithOtp']);
-    Route::post('/auth/change-password/current', [AuthApiController::class, 'changePasswordWithCurrent']);
+    Route::post('/auth/change-password/otp',         [AuthApiController::class, 'changePasswordWithOtp']);
+    Route::post('/auth/change-password/current',     [AuthApiController::class, 'changePasswordWithCurrent']);
+    Route::post('/auth/change-password/first-login', [AuthApiController::class, 'changePasswordFirstLogin']);
 
     Route::get('/notifications',            [NotificationApiController::class, 'index']);
     Route::post('/notifications/{id}/read', [NotificationApiController::class, 'markRead']);
@@ -63,29 +66,28 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::delete('/notifications',         [NotificationApiController::class, 'destroyAll']);
 });
 
-// ── Tourist ───────────────────────────────────────────────────
+// ── Tourist ───────────────────────────────────────────────────────────────────
 Route::middleware(['auth:sanctum', 'api.role:tourist'])->group(function () {
-    Route::get('/profile',                     [ProfileApiController::class, 'show']);
-    Route::put('/profile',                     [ProfileApiController::class, 'update']);
-    Route::post('/profile/avatar',             [ProfileApiController::class, 'uploadAvatar']);
-    Route::get('/profile/logs',                [ProfileApiController::class, 'logs']);          // ← ADDED
-    Route::get('/profile/footprint/{spotId}',  [ProfileApiController::class, 'footprint']);     // ← ADDED
-    Route::post('/spots/{id}/checkin',         [SpotApiController::class, 'checkIn']);
-    Route::get('/visits',                      [VisitApiController::class, 'index']);
-    Route::get('/visits/stats',                [VisitApiController::class, 'stats']);
-    Route::post('/reviews',                    [ReviewApiController::class, 'store']);
-    Route::put('/reviews/{id}',                [ReviewApiController::class, 'update']);
-    Route::get('/reviews/mine',                [ReviewApiController::class, 'mine']);
-    Route::delete('/reviews/{id}',             [ReviewApiController::class, 'destroy']);
+    Route::get('/profile',                    [ProfileApiController::class, 'show']);
+    Route::put('/profile',                    [ProfileApiController::class, 'update']);
+    Route::post('/profile/avatar',            [ProfileApiController::class, 'uploadAvatar']);
+    Route::get('/profile/logs',               [ProfileApiController::class, 'logs']);
+    Route::get('/profile/footprint/{spotId}', [ProfileApiController::class, 'footprint']);
+    Route::post('/spots/{id}/checkin',        [SpotApiController::class, 'checkIn']);
+    Route::get('/visits',                     [VisitApiController::class, 'index']);
+    Route::get('/visits/stats',               [VisitApiController::class, 'stats']);
+    Route::post('/reviews',                   [ReviewApiController::class, 'store']);
+    Route::put('/reviews/{id}',               [ReviewApiController::class, 'update']);
+    Route::get('/reviews/mine',               [ReviewApiController::class, 'mine']);
+    Route::delete('/reviews/{id}',            [ReviewApiController::class, 'destroy']);
 
-    // ── Bookings ──────────────────────────────────────────────
     Route::post('/bookings',              [TouristBookingApiController::class, 'create']);
     Route::get('/bookings/mine',          [TouristBookingApiController::class, 'mine']);
     Route::post('/bookings/{id}/confirm', [TouristBookingApiController::class, 'confirm']);
     Route::post('/bookings/{id}/rate',    [TouristBookingApiController::class, 'rate']);
 });
 
-// ── Tour Guide ────────────────────────────────────────────────
+// ── Tour Guide ────────────────────────────────────────────────────────────────
 Route::middleware(['auth:sanctum', 'api.role:tour_guide'])->group(function () {
     Route::get('/guide/profile',              [GuideApiController::class, 'profile']);
     Route::put('/guide/profile',              [GuideApiController::class, 'updateProfile']);
@@ -96,7 +98,23 @@ Route::middleware(['auth:sanctum', 'api.role:tour_guide'])->group(function () {
     Route::get('/guide/ratings',              [GuideApiController::class, 'ratings']);
 });
 
-// ── Local Provider (DISABLED) ─────────────────────────────────
-// Route::middleware(['auth:sanctum', 'api.role:local_provider'])->prefix('provider')->group(function () {
-// ...
-// });
+// ── Local Provider ────────────────────────────────────────────────────────────
+Route::middleware(['auth:sanctum', 'api.role:local_provider'])->prefix('provider')->group(function () {
+
+    // Stats & Categories
+    Route::get('/stats',      [ProviderApiController::class, 'stats']);
+    Route::get('/categories', [ProviderApiController::class, 'categories']);
+
+    // Services — static segments MUST come before {id} wildcard
+    Route::get   ('/services',                         [ProviderApiController::class, 'myServices']);
+    Route::post  ('/services',                         [ProviderApiController::class, 'storeService']);
+    Route::get   ('/services/archived',                [ProviderApiController::class, 'archivedServices']);  // ← before {id}
+    Route::get   ('/services/{id}',                    [ProviderApiController::class, 'showService']);
+    Route::match (['put', 'post'], '/services/{id}',   [ProviderApiController::class, 'updateService']);
+    Route::patch ('/services/{id}/archive',            [ProviderApiController::class, 'archiveService']);
+    Route::patch ('/services/{id}/restore',            [ProviderApiController::class, 'restoreService']);
+
+    // Bookings
+    Route::get('/bookings',               [ProviderApiController::class, 'myBookings']);
+    Route::put('/bookings/{id}/status',   [ProviderApiController::class, 'updateBookingStatus']);
+});

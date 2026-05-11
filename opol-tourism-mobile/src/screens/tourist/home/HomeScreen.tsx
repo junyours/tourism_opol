@@ -120,7 +120,6 @@ const w = StyleSheet.create({
 
 // ── Events Banner ─────────────────────────────────────────────
 function EventsBanner({ events }: { events: any[] }) {
-  const router = useRouter();
   const upcoming = events[0];
 
   return (
@@ -134,10 +133,7 @@ function EventsBanner({ events }: { events: any[] }) {
             <Text style={ev.sectionSub}>Upcoming celebrations in Opol</Text>
           </View>
         </View>
-        <TouchableOpacity
-          style={ev.comingSoonBadge}
-          activeOpacity={0.8}
-        >
+        <TouchableOpacity style={ev.comingSoonBadge} activeOpacity={0.8}>
           <Ionicons name="time-outline" size={11} color={T.coral} />
           <Text style={ev.comingSoonText}>Coming Soon</Text>
         </TouchableOpacity>
@@ -153,10 +149,7 @@ function EventsBanner({ events }: { events: any[] }) {
               contentFit="cover"
             />
           ) : (
-            <LinearGradient
-              colors={['#1a3a2a', '#2d5a40']}
-              style={StyleSheet.absoluteFillObject}
-            />
+            <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={StyleSheet.absoluteFillObject} />
           )}
           <LinearGradient
             colors={['transparent', 'rgba(0,0,0,0.82)']}
@@ -166,9 +159,7 @@ function EventsBanner({ events }: { events: any[] }) {
           <View style={ev.featuredContent}>
             <View style={ev.dateBadge}>
               <Text style={ev.dateText}>
-                {new Date(upcoming.start_date).toLocaleDateString('en-PH', {
-                  month: 'short', day: 'numeric',
-                })}
+                {new Date(upcoming.start_date).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })}
               </Text>
             </View>
             <Text style={ev.featuredTitle} numberOfLines={2}>{upcoming.name}</Text>
@@ -181,17 +172,11 @@ function EventsBanner({ events }: { events: any[] }) {
           </View>
         </TouchableOpacity>
       ) : (
-        /* Placeholder card when no events */
         <View style={ev.placeholderCard}>
-          <LinearGradient
-            colors={['#1a3a2a', '#2d5a40']}
-            style={StyleSheet.absoluteFillObject}
-          />
-          {/* Decorative circles */}
+          <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={StyleSheet.absoluteFillObject} />
           <View style={ev.deco1} />
           <View style={ev.deco2} />
           <View style={ev.deco3} />
-
           <View style={ev.placeholderContent}>
             <Text style={ev.placeholderEmoji}>🎊</Text>
             <Text style={ev.placeholderTitle}>Fiesta Season Coming!</Text>
@@ -218,15 +203,11 @@ function EventsBanner({ events }: { events: any[] }) {
                 <Text style={ev.miniMonth}>
                   {new Date(ev2.start_date).toLocaleDateString('en-PH', { month: 'short' })}
                 </Text>
-                <Text style={ev.miniDay}>
-                  {new Date(ev2.start_date).getDate()}
-                </Text>
+                <Text style={ev.miniDay}>{new Date(ev2.start_date).getDate()}</Text>
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={ev.miniName} numberOfLines={1}>{ev2.name}</Text>
-                <Text style={ev.miniLoc} numberOfLines={1}>
-                  📍 {ev2.location ?? 'Opol'}
-                </Text>
+                <Text style={ev.miniLoc} numberOfLines={1}>📍 {ev2.location ?? 'Opol'}</Text>
               </View>
               <View style={ev.miniStatusBadge}>
                 <Text style={ev.miniStatusText}>{ev2.status ?? 'Upcoming'}</Text>
@@ -295,21 +276,47 @@ export default function HomeScreen() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    // Public endpoints — each loads independently so one failure never blocks others
+    await Promise.allSettled([
+      spotsApi.list({ per_page: 8 }).then(res => {
+        console.log('[HOME] spots raw:', JSON.stringify(res.data).slice(0, 200));
+        const data = res.data?.data ?? res.data ?? [];
+        setSuggested(Array.isArray(data) ? data : []);
+        console.log('[HOME] spots count:', Array.isArray(data) ? data.length : 'not array');
+      }).catch(e => console.error('[HOME] spots error:', e?.message ?? e)),
+
+      productsApi.list({ per_page: 6 }).then(res => {
+        console.log('[HOME] products raw:', JSON.stringify(res.data).slice(0, 200));
+        const data = res.data?.data ?? res.data ?? [];
+        setProducts(Array.isArray(data) ? data : []);
+        console.log('[HOME] products count:', Array.isArray(data) ? data.length : 'not array');
+      }).catch(e => console.error('[HOME] products error:', e?.message ?? e)),
+
+      servicesApi.list({ per_page: 5 }).then(res => {
+        console.log('[HOME] services raw:', JSON.stringify(res.data).slice(0, 200));
+        const data = res.data?.data ?? res.data ?? [];
+        setServices(Array.isArray(data) ? data : []);
+        console.log('[HOME] services count:', Array.isArray(data) ? data.length : 'not array');
+      }).catch(e => console.error('[HOME] services error:', e?.message ?? e)),
+
+      eventsApi.list().then(res => {
+        console.log('[HOME] events raw:', JSON.stringify(res.data).slice(0, 200));
+        const data = res.data?.data ?? res.data ?? [];
+        setEvents(Array.isArray(data) ? data : []);
+        console.log('[HOME] events count:', Array.isArray(data) ? data.length : 'not array');
+      }).catch(e => console.error('[HOME] events error:', e?.message ?? e)),
+    ]);
+
+    // Auth-required stats — non-fatal, header shows 0s if it fails
     try {
-      const [statsRes, spotsRes, productsRes, servicesRes, eventsRes] = await Promise.all([
-        visitsApi.stats(),
-        spotsApi.list({ per_page: 8 }),
-        productsApi.list({ per_page: 6 }),
-        servicesApi.list({ per_page: 5 }),
-        eventsApi.list(),
-      ]);
+      const statsRes = await visitsApi.stats();
       setStats(statsRes.data);
-      setSuggested(spotsRes.data.data ?? []);
-      setProducts(productsRes.data.data ?? []);
-      setServices(servicesRes.data.data ?? []);
-      setEvents(eventsRes.data.data ?? eventsRes.data ?? []);
-    } catch {}
-    finally { setLoading(false); setRefreshing(false); }
+    } catch (e: any) {
+      console.error('[HOME] stats error:', e?.message ?? e);
+    }
+
+    setLoading(false);
+    setRefreshing(false);
   }, []);
 
   const loadNotifs = useCallback(async () => {
@@ -332,8 +339,7 @@ export default function HomeScreen() {
     Alert.alert('Delete', 'Delete this notification?', [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Delete',
-        style: 'destructive',
+        text: 'Delete', style: 'destructive',
         onPress: async () => {
           try {
             await notificationsApi.delete(id);
@@ -354,8 +360,7 @@ export default function HomeScreen() {
     Alert.alert('Delete All', 'Delete all notifications?', [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Delete All',
-        style: 'destructive',
+        text: 'Delete All', style: 'destructive',
         onPress: async () => {
           try {
             await notificationsApi.deleteAll();
@@ -399,7 +404,6 @@ export default function HomeScreen() {
   };
 
   const firstName = user?.full_name?.split(' ')[0] ?? 'Explorer';
-  const completion = stats?.completion_percent ?? 0;
 
   if (loading) return (
     <View style={s.center}>
@@ -413,6 +417,7 @@ export default function HomeScreen() {
       <ScrollView
         style={s.container}
         showsVerticalScrollIndicator={false}
+        nestedScrollEnabled
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -421,7 +426,7 @@ export default function HomeScreen() {
           />
         }
       >
-        {/* Header */}
+        {/* ── Header ── */}
         <LinearGradient
           colors={['#1a3a2a', '#2d5a40']}
           style={[s.header, { paddingTop: insets.top + 12 }]}
@@ -464,49 +469,28 @@ export default function HomeScreen() {
         </LinearGradient>
 
         <View style={s.body}>
+          {/* Weather */}
           <WeatherWidget />
 
-          {/* Progress */}
-          <View style={s.card}>
-            <View style={s.rowBetween}>
-              <Text style={s.sectionTitle}>🏆 Exploration Progress</Text>
-              <Text style={s.progressCount}>{stats?.visited_spots ?? 0}/{stats?.total_spots ?? 0}</Text>
-            </View>
-            <View style={s.progressTrack}>
-              <LinearGradient
-                colors={[T.coral, T.teal]}
-                style={[s.progressFill, { width: `${Math.max(completion, 2)}%` as any }]}
-                start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
-              >
-                {completion > 10 && <Text style={s.progressLabel}>{completion}%</Text>}
-              </LinearGradient>
-            </View>
-            <Text style={s.progressHint}>
-              {completion === 100
-                ? '🎉 You\'ve visited all spots in Opol!'
-                : `Visit ${(stats?.total_spots ?? 0) - (stats?.visited_spots ?? 0)} more spot(s) to complete!`
-              }
-            </Text>
-          </View>
-
-          {/* Suggested Spots */}
+          {/* ── Suggested Spots ── */}
           {suggested.length > 0 && (
-            <>
+            <View style={s.section}>
               <View style={s.rowBetween}>
                 <Text style={s.sectionHeader}>⭐ Suggested for You</Text>
                 <TouchableOpacity onPress={() => router.push('/(tourist)/spots' as any)}>
                   <Text style={s.seeAll}>See All</Text>
                 </TouchableOpacity>
               </View>
-              <ScrollView
+              <FlatList
+                data={suggested}
+                keyExtractor={item => String(item.id)}
                 horizontal
                 showsHorizontalScrollIndicator={false}
-                style={{ marginHorizontal: -16 }}
-                contentContainerStyle={{ paddingHorizontal: 16, gap: 12, paddingBottom: 4 }}
-              >
-                {suggested.map(spot => (
+                scrollEnabled
+                nestedScrollEnabled
+                contentContainerStyle={{ gap: 12, paddingRight: 16 }}
+                renderItem={({ item: spot }) => (
                   <TouchableOpacity
-                    key={spot.id}
                     style={s.spotCard}
                     onPress={() => router.push(`/(tourist)/spots/${spot.id}` as any)}
                     activeOpacity={0.9}
@@ -536,31 +520,32 @@ export default function HomeScreen() {
                       <Text style={s.spotLoc} numberOfLines={1}>📍 {spot.barangay}</Text>
                     </View>
                   </TouchableOpacity>
-                ))}
-              </ScrollView>
-            </>
+                )}
+              />
+            </View>
           )}
 
-          {/* Local Products */}
+          {/* ── Local Products ── */}
           {products.length > 0 && (
-            <>
-              <View style={[s.rowBetween, { marginTop: 20 }]}>
+            <View style={s.section}>
+              <View style={s.rowBetween}>
                 <Text style={s.sectionHeader}>🛍️ Local Products</Text>
                 <TouchableOpacity onPress={() => router.push('/(tourist)/browse?tab=products' as any)}>
                   <Text style={s.seeAll}>See All</Text>
                 </TouchableOpacity>
               </View>
-              <ScrollView
+              <FlatList
+                data={products}
+                keyExtractor={item => String(item.id)}
                 horizontal
                 showsHorizontalScrollIndicator={false}
-                style={{ marginHorizontal: -16 }}
-                contentContainerStyle={{ paddingHorizontal: 16, gap: 12, paddingBottom: 4 }}
-              >
-                {products.map(product => (
+                scrollEnabled
+                nestedScrollEnabled
+                contentContainerStyle={{ gap: 12, paddingRight: 16 }}
+                renderItem={({ item: product }) => (
                   <TouchableOpacity
-                    key={product.id}
                     style={s.serviceCard}
-                    onPress={() => router.push('/(tourist)/browse?tab=products' as any)}
+                    onPress={() => router.push(`/(tourist)/products/${product.id}` as any)}
                     activeOpacity={0.9}
                   >
                     {product.image_url
@@ -584,31 +569,32 @@ export default function HomeScreen() {
                       )}
                     </View>
                   </TouchableOpacity>
-                ))}
-              </ScrollView>
-            </>
+                )}
+              />
+            </View>
           )}
 
-          {/* Local Services */}
+          {/* ── Local Services ── */}
           {services.length > 0 && (
-            <>
-              <View style={[s.rowBetween, { marginTop: 20 }]}>
+            <View style={s.section}>
+              <View style={s.rowBetween}>
                 <Text style={s.sectionHeader}>🔧 Local Services</Text>
                 <TouchableOpacity onPress={() => router.push('/(tourist)/browse?tab=services' as any)}>
                   <Text style={s.seeAll}>See All</Text>
                 </TouchableOpacity>
               </View>
-              <ScrollView
+              <FlatList
+                data={services}
+                keyExtractor={item => String(item.id)}
                 horizontal
                 showsHorizontalScrollIndicator={false}
-                style={{ marginHorizontal: -16 }}
-                contentContainerStyle={{ paddingHorizontal: 16, gap: 12, paddingBottom: 4 }}
-              >
-                {services.map(service => (
+                scrollEnabled
+                nestedScrollEnabled
+                contentContainerStyle={{ gap: 12, paddingRight: 16 }}
+                renderItem={({ item: service }) => (
                   <TouchableOpacity
-                    key={service.id}
                     style={s.serviceCard}
-                    onPress={() => router.push('/(tourist)/browse?tab=services' as any)}
+                    onPress={() => router.push(`/(tourist)/services/${service.id}` as any)}
                     activeOpacity={0.9}
                   >
                     {service.image_url
@@ -630,15 +616,15 @@ export default function HomeScreen() {
                       )}
                     </View>
                   </TouchableOpacity>
-                ))}
-              </ScrollView>
-            </>
+                )}
+              />
+            </View>
           )}
 
-          {/* Events & Fiesta Calendar */}
+          {/* ── Events ── */}
           <EventsBanner events={events} />
 
-          {/* Footer */}
+          {/* ── Footer ── */}
           <View style={s.footer}>
             <Image
               source={require('../../../../assets/images/logo_opol.png')}
@@ -652,7 +638,7 @@ export default function HomeScreen() {
         </View>
       </ScrollView>
 
-      {/* Notification Modal */}
+      {/* ── Notification Modal ── */}
       <Modal visible={notifModal} transparent animationType="slide">
         <View style={s.modalOverlay}>
           <View style={s.modalCard}>
@@ -682,7 +668,7 @@ export default function HomeScreen() {
                 keyExtractor={item => item.id}
                 contentContainerStyle={{ paddingBottom: 20 }}
                 renderItem={({ item }) => {
-                  const isUnread = !item.read_at;
+                  const isUnread   = !item.read_at;
                   const isExpanded = expandedId === item.id;
                   return (
                     <View>
@@ -708,10 +694,7 @@ export default function HomeScreen() {
                           </Text>
                         </View>
                         {isUnread && <View style={s.unreadDot} />}
-                        <TouchableOpacity
-                          onPress={() => handleDeleteOne(item.id)}
-                          style={{ padding: 4, marginLeft: 8 }}
-                        >
+                        <TouchableOpacity onPress={() => handleDeleteOne(item.id)} style={{ padding: 4, marginLeft: 8 }}>
                           <Ionicons name="close-outline" size={20} color={T.ink3} />
                         </TouchableOpacity>
                       </TouchableOpacity>
@@ -719,19 +702,13 @@ export default function HomeScreen() {
                       {isExpanded && (
                         <View style={s.expandedActions}>
                           {item.type === 'checkin' && (
-                            <TouchableOpacity
-                              style={s.reviewActionBtn}
-                              onPress={() => handleReview(item)}
-                            >
+                            <TouchableOpacity style={s.reviewActionBtn} onPress={() => handleReview(item)}>
                               <Ionicons name="star-outline" size={18} color={T.coral} />
                               <Text style={s.reviewActionText}>Review this spot</Text>
                             </TouchableOpacity>
                           )}
                           {item.type === 'checkin' && (
-                            <TouchableOpacity
-                              style={s.laterActionBtn}
-                              onPress={() => handleLater(item)}
-                            >
+                            <TouchableOpacity style={s.laterActionBtn} onPress={() => handleLater(item)}>
                               <Ionicons name="time-outline" size={18} color={T.ink3} />
                               <Text style={s.laterActionText}>Later</Text>
                             </TouchableOpacity>
@@ -765,16 +742,12 @@ const s = StyleSheet.create({
   statValue:        { fontSize: 18, fontWeight: '800', color: T.white },
   statLabel:        { fontSize: 10, color: 'rgba(255,255,255,0.65)' },
   body:             { padding: 16 },
-  card:             { backgroundColor: T.white, borderRadius: 16, padding: 14, marginBottom: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 3 },
+  section:          { marginBottom: 20 },
   rowBetween:       { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
-  sectionTitle:     { fontWeight: '700', fontSize: 14, color: T.ink },
   sectionHeader:    { fontWeight: '700', fontSize: 16, color: T.ink },
   seeAll:           { color: T.coral, fontSize: 13, fontWeight: '600' },
-  progressCount:    { fontSize: 12, color: T.ink3, fontWeight: '600' },
-  progressTrack:    { height: 10, backgroundColor: T.sand, borderRadius: 999, overflow: 'hidden', marginBottom: 6 },
-  progressFill:     { height: '100%', borderRadius: 999, justifyContent: 'center', alignItems: 'center', minWidth: 20 },
-  progressLabel:    { color: T.white, fontSize: 8, fontWeight: '700' },
-  progressHint:     { fontSize: 11, color: T.ink3 },
+
+  // Spot cards
   spotCard:         { width: CARD_W, height: CARD_H, borderRadius: 16, overflow: 'hidden', backgroundColor: T.sand },
   imgPlaceholder:   { ...StyleSheet.absoluteFillObject, justifyContent: 'center', alignItems: 'center', backgroundColor: T.sand },
   ratingBadge:      { position: 'absolute', top: 10, right: 10, flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3 },
@@ -784,15 +757,21 @@ const s = StyleSheet.create({
   spotBottom:       { position: 'absolute', bottom: 0, left: 0, right: 0, padding: 12 },
   spotName:         { color: T.white, fontWeight: '800', fontSize: 15, marginBottom: 2 },
   spotLoc:          { color: 'rgba(255,255,255,0.8)', fontSize: 11 },
+
+  // Product / service cards
   serviceCard:      { width: ITEM_W, height: 160, borderRadius: 16, overflow: 'hidden', backgroundColor: T.sand },
   serviceBottom:    { position: 'absolute', bottom: 0, left: 0, right: 0, padding: 12 },
   serviceName:      { color: T.white, fontWeight: '700', fontSize: 13, marginBottom: 2 },
   serviceLoc:       { color: 'rgba(255,255,255,0.8)', fontSize: 10, marginBottom: 4 },
   servicePrice:     { fontSize: 11, fontWeight: '700', color: 'rgba(255,255,255,0.9)', backgroundColor: 'rgba(0,0,0,0.3)', alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 },
+
+  // Footer
   footer:           { alignItems: 'center', paddingVertical: 32, borderTopWidth: 1, borderTopColor: T.border, marginTop: 20 },
   footerTitle:      { fontSize: 15, fontWeight: '800', color: T.ink, marginTop: 8, marginBottom: 4 },
   footerSub:        { fontSize: 12, color: T.ink3, textAlign: 'center', lineHeight: 18, marginBottom: 8 },
   footerCopy:       { fontSize: 10, color: T.ink3, opacity: 0.6 },
+
+  // Notification modal
   modalOverlay:     { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
   modalCard:        { backgroundColor: T.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 40, maxHeight: '80%' },
   modalHeader:      { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },

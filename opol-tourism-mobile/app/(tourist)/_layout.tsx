@@ -64,24 +64,21 @@ export default function TouristLayout() {
       <Tabs.Screen
         name="profile"
         options={{
-        title: 'Profile',
+          title: 'Profile',
           tabBarIcon: ({ focused, color, size }) => (
             <Ionicons name={focused ? 'person' : 'person-outline'} size={size} color={color} />
           ),
         }}
       />
 
-      {/* 
-        'spots' now points to the spots/ folder which has its own Stack layout.
-        spots/index.tsx = spots list
-        spots/[id].tsx  = spot detail
-        Back from [id] correctly returns to wherever you came from.
-      */}
-      <Tabs.Screen name="spots"   options={{ href: null }} />
-      <Tabs.Screen name="browse"  options={{ href: null }} />
-      <Tabs.Screen name="logs"    options={{ href: null }} />
-      <Tabs.Screen name="shop"    options={{ href: null }} />
-      <Tabs.Screen name="events"  options={{ href: null }} />
+      {/* Hidden screens — no tab bar entry */}
+      <Tabs.Screen name="spots"    options={{ href: null }} />
+      <Tabs.Screen name="browse"   options={{ href: null }} />
+      <Tabs.Screen name="logs"     options={{ href: null }} />
+      <Tabs.Screen name="shop"     options={{ href: null }} />
+      <Tabs.Screen name="events"   options={{ href: null }} />
+      <Tabs.Screen name="products" options={{ href: null }} />
+      <Tabs.Screen name="services" options={{ href: null }} />
     </Tabs>
   );
 }

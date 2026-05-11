@@ -8,6 +8,7 @@
 
     <div class="main-content flex-grow-1">
         <div class="container-fluid py-4">
+
             <!-- Header -->
             <div class="d-flex justify-content-between align-items-center mb-4">
                 <div>
@@ -19,7 +20,7 @@
                 </a>
             </div>
 
-            <!-- Error Messages -->
+            <!-- Validation errors -->
             @if($errors->any())
                 <div class="alert alert-danger alert-dismissible fade show" role="alert">
                     <h6 class="alert-heading"><i class="bi bi-exclamation-triangle me-2"></i>Please fix the following errors:</h6>
@@ -32,69 +33,125 @@
                 </div>
             @endif
 
-            <!-- Create Form -->
             <form method="POST" action="{{ route('admin.spots.store') }}" enctype="multipart/form-data" id="createSpotForm">
                 @csrf
 
+                {{-- Hidden inputs — JS populates via DataTransfer --}}
+                <input type="file" id="_featInput" name="featured_image"   class="d-none" accept="image/jpeg,image/jpg,image/png">
+                <input type="file" id="_galInput"  name="gallery_images[]" class="d-none" accept="image/jpeg,image/jpg,image/png" multiple>
+
                 <div class="row">
 
-                    <!-- Left Column -->
+                    <!-- ═══ LEFT COLUMN ═══ -->
                     <div class="col-lg-8">
 
-                        <!-- Image Upload Section -->
-                        <div class="card mb-4">
-                            <div class="card-header">
-                                <h5 class="mb-0">📸 Images</h5>
+                        <!-- ─── IMAGES CARD ─────────────────────────────── -->
+                        <div class="card mb-4" id="imgCard">
+                            <div class="card-header d-flex align-items-center justify-content-between py-2 px-3">
+                                <div class="d-flex align-items-center gap-2">
+                                    <i class="bi bi-images text-muted" style="font-size:15px;"></i>
+                                    <span class="fw-semibold" style="font-size:14px;">Photos</span>
+                                </div>
+                                <span class="badge bg-light text-secondary border" id="imgCount" style="font-size:11px;font-weight:500;">0 / 11</span>
                             </div>
-                            <div class="card-body">
-                                <!-- Featured Image -->
-                                <div class="mb-4">
-                                    <label class="form-label">Featured Image <span class="text-danger">*</span></label>
-                                    <div class="border-2 border-dashed rounded p-4 text-center"
-                                        style="border-color: #dee2e6; cursor: pointer;"
-                                        id="featuredDropZone">
-                                        <input type="file" name="featured_image" id="featuredImage"
-                                            class="d-none" accept="image/jpeg,image/jpg,image/png" required>
-                                        <div id="featuredPlaceholder">
-                                            <i class="bi bi-cloud-upload" style="font-size: 3rem; color: #6c757d;"></i>
-                                            <p class="mb-1"><strong>Click to browse</strong> or drag & drop</p>
-                                            <small class="text-muted">JPG or PNG, max 5MB (1200x800px recommended)</small>
-                                        </div>
-                                        <div id="featuredPreview" class="d-none">
-                                            <img id="featuredPreviewImg" src="" alt="Preview"
-                                                class="img-fluid rounded" style="max-height: 300px;">
-                                            <button type="button" class="btn btn-sm btn-danger mt-2"
-                                                    onclick="removeFeaturedImage()">
-                                                <i class="bi bi-trash"></i> Remove
-                                            </button>
-                                        </div>
+
+                            <div class="card-body p-3">
+
+                                {{-- EMPTY STATE --}}
+                                <div id="imgDropZone"
+                                     class="rounded-3 text-center py-5 px-3"
+                                     style="border:1.5px dashed #ced4da;cursor:pointer;transition:border-color .18s,background .18s;">
+                                    <div class="mx-auto mb-3 rounded-circle bg-light d-flex align-items-center justify-content-center"
+                                         style="width:52px;height:52px;">
+                                        <i class="bi bi-cloud-arrow-up text-secondary" style="font-size:22px;"></i>
                                     </div>
-                                    @error('featured_image')
-                                        <div class="text-danger small mt-1">{{ $message }}</div>
-                                    @enderror
+                                    <p class="mb-1 fw-semibold" style="font-size:14px;">Click to browse or drag &amp; drop</p>
+                                    <small class="text-muted">JPG or PNG &middot; First photo becomes the featured image &middot; Up to 11 total</small>
                                 </div>
 
-                                <!-- Gallery Images -->
-                                <div class="mb-0">
-                                    <label class="form-label">Gallery Images <span class="text-muted">(Optional - up to 10)</span></label>
-                                    <div class="border-2 border-dashed rounded p-4 text-center"
-                                        style="border-color: #dee2e6; cursor: pointer;"
-                                        id="galleryDropZone">
-                                        <input type="file" name="gallery_images[]" id="galleryImages"
-                                            class="d-none" accept="image/jpeg,image/jpg,image/png" multiple>
-                                        <div id="galleryPlaceholder">
-                                            <i class="bi bi-images" style="font-size: 3rem; color: #6c757d;"></i>
-                                            <p class="mb-1"><strong>Click to browse</strong> or drag & drop</p>
-                                            <small class="text-muted">JPG or PNG, max 2MB each, up to 10 images</small>
+                                {{-- HAS-IMAGES LAYOUT --}}
+                                <div id="imgHasImages" style="display:none;">
+
+                                    {{-- FEATURED SLOT --}}
+                                    <div class="mb-1">
+                                        <div class="d-flex align-items-center justify-content-between mb-2">
+                                            <span class="text-uppercase fw-semibold text-muted" style="font-size:10px;letter-spacing:.6px;">
+                                                <i class="bi bi-star-fill me-1" style="color:#185FA5;font-size:9px;"></i>Featured photo
+                                            </span>
+                                            <div class="d-flex gap-1">
+                                                <button type="button" id="featChangeBtn"
+                                                        class="btn btn-sm btn-light border"
+                                                        style="font-size:11px;padding:2px 8px;">
+                                                    <i class="bi bi-arrow-repeat me-1"></i>Change
+                                                </button>
+                                                <button type="button" id="featRemoveBtn"
+                                                        class="btn btn-sm btn-light border text-danger"
+                                                        style="font-size:11px;padding:2px 8px;"
+                                                        onclick="imgRemove(0)">
+                                                    <i class="bi bi-trash3 me-1"></i>Remove
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <div id="featuredBox"
+                                             class="position-relative rounded-3 overflow-hidden"
+                                             style="width:100%;aspect-ratio:16/9;background:#f1f3f5;border:2px solid #378ADD;">
+                                            <div id="featPlaceholder"
+                                                 class="d-flex flex-column align-items-center justify-content-center h-100 gap-2"
+                                                 style="color:#85B7EB;">
+                                                <i class="bi bi-image" style="font-size:2rem;opacity:.5;"></i>
+                                                <span style="font-size:12px;opacity:.7;">Featured photo</span>
+                                            </div>
+                                            <img id="featImg" src="" alt="Featured"
+                                                 style="width:100%;height:100%;object-fit:cover;display:none;pointer-events:none;position:absolute;top:0;left:0;">
+                                            <span id="featBadge"
+                                                  style="display:none;position:absolute;top:10px;left:10px;
+                                                         background:rgba(24,95,165,.92);color:#fff;
+                                                         font-size:10px;font-weight:600;letter-spacing:.5px;text-transform:uppercase;
+                                                         padding:3px 10px;border-radius:20px;z-index:2;">
+                                                <i class="bi bi-star-fill me-1" style="font-size:8px;"></i>Featured
+                                            </span>
+                                            <span id="featDragHint"
+                                                  style="display:none;position:absolute;bottom:8px;left:50%;transform:translateX(-50%);
+                                                         background:rgba(0,0,0,.48);color:#fff;font-size:10px;
+                                                         padding:2px 10px;border-radius:20px;white-space:nowrap;z-index:2;">
+                                                <i class="bi bi-grip-horizontal me-1"></i>Drag gallery photo here to swap
+                                            </span>
                                         </div>
                                     </div>
-                                    <div id="galleryPreviews" class="row mt-3 g-2"></div>
-                                    @error('gallery_images.*')
-                                        <div class="text-danger small mt-1">{{ $message }}</div>
-                                    @enderror
+
+                                    <hr class="my-3" style="border-color:rgba(0,0,0,.07);">
+
+                                    {{-- GALLERY SECTION --}}
+                                    <div class="d-flex align-items-center mb-2">
+                                        <span class="text-uppercase fw-semibold text-muted" style="font-size:10px;letter-spacing:.6px;">
+                                            <i class="bi bi-grid me-1" style="font-size:9px;"></i>Gallery photos
+                                        </span>
+                                    </div>
+
+                                    <div id="galleryGrid"
+                                         class="d-grid gap-2"
+                                         style="grid-template-columns:repeat(auto-fill,minmax(110px,1fr));">
+                                    </div>
+
+                                    <p class="text-center text-muted mt-2 mb-0" style="font-size:11px;">
+                                        <i class="bi bi-grip-horizontal me-1"></i>
+                                        Drag to reorder &middot; Click a gallery photo to make it featured
+                                    </p>
+
                                 </div>
+
+                                @error('featured_image')
+                                    <div class="text-danger small mt-2"><i class="bi bi-exclamation-circle me-1"></i>{{ $message }}</div>
+                                @enderror
+                                @error('gallery_images.*')
+                                    <div class="text-danger small mt-2"><i class="bi bi-exclamation-circle me-1"></i>{{ $message }}</div>
+                                @enderror
+
                             </div>
                         </div>
+                        <!-- ─── END IMAGES CARD ─────────────────────────── -->
+
 
                         <!-- Basic Information -->
                         <div class="card mb-4">
@@ -110,8 +167,7 @@
                                                 class="form-control @error('name') is-invalid @enderror"
                                                 value="{{ old('name') }}"
                                                 placeholder="e.g., Opol Beach Resort"
-                                                autocomplete="off"
-                                                required>
+                                                autocomplete="off" required>
                                             <span class="input-group-text d-none" id="nameCheckSpinner">
                                                 <span class="spinner-border spinner-border-sm text-secondary" role="status"></span>
                                             </span>
@@ -126,11 +182,11 @@
 
                                     <div class="col-md-12 mb-3">
                                         <label class="form-label">Description <span class="text-danger">*</span></label>
-                                        <textarea name="description" rows="5" class="form-control @error('description') is-invalid @enderror"
-                                                placeholder="Describe the tourist spot, its attractions, and what makes it special..." required>{{ old('description') }}</textarea>
-                                        @error('description')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        <textarea name="description" rows="5"
+                                            class="form-control @error('description') is-invalid @enderror"
+                                            placeholder="Describe the tourist spot, its attractions, and what makes it special..."
+                                            required>{{ old('description') }}</textarea>
+                                        @error('description')<div class="invalid-feedback">{{ $message }}</div>@enderror
                                         <small class="text-muted">Provide a detailed description to help tourists know what to expect.</small>
                                     </div>
 
@@ -144,9 +200,7 @@
                                                 </option>
                                             @endforeach
                                         </select>
-                                        @error('category_id')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        @error('category_id')<div class="invalid-feedback">{{ $message }}</div>@enderror
                                     </div>
 
                                     <div class="col-md-6 mb-3">
@@ -159,15 +213,13 @@
                                                 </option>
                                             @endforeach
                                         </select>
-                                        @error('barangay_id')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        @error('barangay_id')<div class="invalid-feedback">{{ $message }}</div>@enderror
                                     </div>
                                 </div>
                             </div>
                         </div>
 
-                        <!-- Location Information -->
+                        <!-- Location -->
                         <div class="card mb-4">
                             <div class="card-header">
                                 <h5 class="mb-0">📍 Location</h5>
@@ -176,37 +228,32 @@
                                 <div class="row">
                                     <div class="col-md-12 mb-3">
                                         <label class="form-label">Address <span class="text-danger">*</span></label>
-                                        <input type="text" name="address" class="form-control @error('address') is-invalid @enderror"
+                                        <input type="text" name="address"
+                                            class="form-control @error('address') is-invalid @enderror"
                                             value="{{ old('address') }}" placeholder="Street address or landmark" required>
-                                        @error('address')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        @error('address')<div class="invalid-feedback">{{ $message }}</div>@enderror
                                     </div>
-
                                     <div class="col-md-6 mb-3">
                                         <label class="form-label">Latitude</label>
-                                        <input type="number" step="any" name="latitude" class="form-control @error('latitude') is-invalid @enderror"
+                                        <input type="number" step="any" name="latitude"
+                                            class="form-control @error('latitude') is-invalid @enderror"
                                             value="{{ old('latitude') }}" placeholder="e.g., 8.5333">
-                                        @error('latitude')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        @error('latitude')<div class="invalid-feedback">{{ $message }}</div>@enderror
                                         <small class="text-muted">Optional - for map integration</small>
                                     </div>
-
                                     <div class="col-md-6 mb-3">
                                         <label class="form-label">Longitude</label>
-                                        <input type="number" step="any" name="longitude" class="form-control @error('longitude') is-invalid @enderror"
+                                        <input type="number" step="any" name="longitude"
+                                            class="form-control @error('longitude') is-invalid @enderror"
                                             value="{{ old('longitude') }}" placeholder="e.g., 124.5667">
-                                        @error('longitude')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        @error('longitude')<div class="invalid-feedback">{{ $message }}</div>@enderror
                                         <small class="text-muted">Optional - for map integration</small>
                                     </div>
                                 </div>
                             </div>
                         </div>
 
-                        <!-- Contact Information -->
+                        <!-- Contact -->
                         <div class="card mb-4">
                             <div class="card-header">
                                 <h5 class="mb-0">📞 Contact Information</h5>
@@ -215,29 +262,24 @@
                                 <div class="row">
                                     <div class="col-md-4 mb-3">
                                         <label class="form-label">Contact Person</label>
-                                        <input type="text" name="contact_person" class="form-control @error('contact_person') is-invalid @enderror"
+                                        <input type="text" name="contact_person"
+                                            class="form-control @error('contact_person') is-invalid @enderror"
                                             value="{{ old('contact_person') }}" placeholder="Full name">
-                                        @error('contact_person')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        @error('contact_person')<div class="invalid-feedback">{{ $message }}</div>@enderror
                                     </div>
-
                                     <div class="col-md-4 mb-3">
                                         <label class="form-label">Phone Number</label>
-                                        <input type="text" name="contact_phone" class="form-control @error('contact_phone') is-invalid @enderror"
+                                        <input type="text" name="contact_phone"
+                                            class="form-control @error('contact_phone') is-invalid @enderror"
                                             value="{{ old('contact_phone') }}" placeholder="09XX-XXX-XXXX">
-                                        @error('contact_phone')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        @error('contact_phone')<div class="invalid-feedback">{{ $message }}</div>@enderror
                                     </div>
-
                                     <div class="col-md-4 mb-3">
                                         <label class="form-label">Email Address</label>
-                                        <input type="email" name="contact_email" class="form-control @error('contact_email') is-invalid @enderror"
+                                        <input type="email" name="contact_email"
+                                            class="form-control @error('contact_email') is-invalid @enderror"
                                             value="{{ old('contact_email') }}" placeholder="email@example.com">
-                                        @error('contact_email')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        @error('contact_email')<div class="invalid-feedback">{{ $message }}</div>@enderror
                                     </div>
                                 </div>
                             </div>
@@ -252,11 +294,10 @@
                                 <div class="row">
                                     <div class="col-md-12 mb-3">
                                         <label class="form-label">Entrance Fee (PHP)</label>
-                                        <input type="number" step="0.01" name="entrance_fee" class="form-control @error('entrance_fee') is-invalid @enderror"
+                                        <input type="number" step="0.01" name="entrance_fee"
+                                            class="form-control @error('entrance_fee') is-invalid @enderror"
                                             value="{{ old('entrance_fee', 0) }}" placeholder="0.00">
-                                        @error('entrance_fee')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        @error('entrance_fee')<div class="invalid-feedback">{{ $message }}</div>@enderror
                                         <small class="text-muted">Enter 0 if free entrance</small>
                                     </div>
 
@@ -274,9 +315,7 @@
                                                         <input class="form-check-input" type="checkbox"
                                                             name="amenities[]" value="{{ $amenity->name }}"
                                                             id="amenity{{ $amenity->id }}">
-                                                        <label class="form-check-label" for="amenity{{ $amenity->id }}">
-                                                            {{ $amenity->name }}
-                                                        </label>
+                                                        <label class="form-check-label" for="amenity{{ $amenity->id }}">{{ $amenity->name }}</label>
                                                     </div>
                                                 </div>
                                             @endforeach
@@ -297,16 +336,14 @@
                                                         <input class="form-check-input" type="checkbox"
                                                             name="activities[]" value="{{ $activity->name }}"
                                                             id="activity{{ $activity->id }}">
-                                                        <label class="form-check-label" for="activity{{ $activity->id }}">
-                                                            {{ $activity->name }}
-                                                        </label>
+                                                        <label class="form-check-label" for="activity{{ $activity->id }}">{{ $activity->name }}</label>
                                                     </div>
                                                 </div>
                                             @endforeach
                                         </div>
                                     </div>
 
-                                    {{-- ── Operating Hours (improved UX) ── --}}
+                                    <!-- Operating Hours -->
                                     <div class="col-md-12 mb-0">
                                         <div class="d-flex justify-content-between align-items-center mb-3">
                                             <label class="form-label mb-0">🕐 Operating Hours</label>
@@ -315,84 +352,57 @@
                                                     <i class="bi bi-sun"></i> Set All Daytime
                                                 </button>
                                                 <button type="button" class="btn btn-sm btn-outline-info" onclick="setAllHours('Open 24 hours')">
-                                                         <i class="bi bi-clock"> </i> Set All 24 Hours
+                                                    <i class="bi bi-clock"></i> Set All 24 Hours
                                                 </button>
                                                 <button type="button" class="btn btn-sm btn-outline-secondary" onclick="clearAllHours()">
                                                     <i class="bi bi-x-circle"></i> Clear All
                                                 </button>
                                             </div>
                                         </div>
-
                                         <div class="border rounded overflow-hidden">
                                             @php
                                                 $days = [
-                                                    'monday'    => ['label' => 'Monday',    'short' => 'Mon', 'icon' => '📅'],
-                                                    'tuesday'   => ['label' => 'Tuesday',   'short' => 'Tue', 'icon' => '📅'],
-                                                    'wednesday' => ['label' => 'Wednesday', 'short' => 'Wed', 'icon' => '📅'],
-                                                    'thursday'  => ['label' => 'Thursday',  'short' => 'Thu', 'icon' => '📅'],
-                                                    'friday'    => ['label' => 'Friday',    'short' => 'Fri', 'icon' => '📅'],
-                                                    'saturday'  => ['label' => 'Saturday',  'short' => 'Sat', 'icon' => '🌅'],
-                                                    'sunday'    => ['label' => 'Sunday',    'short' => 'Sun', 'icon' => '🌅'],
+                                                    'monday'    => ['label' => 'Monday'],
+                                                    'tuesday'   => ['label' => 'Tuesday'],
+                                                    'wednesday' => ['label' => 'Wednesday'],
+                                                    'thursday'  => ['label' => 'Thursday'],
+                                                    'friday'    => ['label' => 'Friday'],
+                                                    'saturday'  => ['label' => 'Saturday'],
+                                                    'sunday'    => ['label' => 'Sunday'],
                                                 ];
                                             @endphp
-
                                             @foreach($days as $key => $day)
-                                                @php $isWeekend = in_array($key, ['saturday', 'sunday']); @endphp
+                                                @php $isWeekend = in_array($key, ['saturday','sunday']); @endphp
                                                 <div class="d-flex align-items-center gap-3 px-3 py-2 {{ !$loop->last ? 'border-bottom' : '' }} {{ $isWeekend ? 'bg-light' : '' }}">
-                                                    {{-- Day label --}}
-                                                    <div style="width: 110px; flex-shrink: 0;">
-                                                        <span class="fw-semibold" style="color:#2d1f1c;">
-    {{ $day['label'] }}
-</span>
+                                                    <div style="width:110px;flex-shrink:0;">
+                                                        <span class="fw-semibold" style="color:#2d1f1c;">{{ $day['label'] }}</span>
                                                         @if($isWeekend)
-                                                            <span class="badge ms-1" style="font-size:9px; background-color:#e8f5e9; color:#2d6a4f;">Weekend</span>
+                                                            <span class="badge ms-1" style="font-size:9px;background-color:#e8f5e9;color:#2d6a4f;">Weekend</span>
                                                         @endif
                                                     </div>
-
-                                                    {{-- Closed toggle --}}
                                                     <div class="form-check form-switch mb-0" style="flex-shrink:0;">
-                                                        <input class="form-check-input"
-                                                               type="checkbox"
+                                                        <input class="form-check-input" type="checkbox"
                                                                id="closed_{{ $key }}"
                                                                onchange="toggleDay('{{ $key }}', this.checked)"
-                                                               {{ old('operating_hours.' . $key) === 'Closed' ? 'checked' : '' }}>
-                                                       <label class="form-check-label small fw-semibold" style="color:#495057;" for="closed_{{ $key }}">Closed</label>
+                                                               {{ old('operating_hours.'.$key) === 'Closed' ? 'checked' : '' }}>
+                                                        <label class="form-check-label small fw-semibold text-secondary" for="closed_{{ $key }}">Closed</label>
                                                     </div>
-
-                                                    {{-- Hours input --}}
-                                                    <div class="flex-grow-1" id="hours_wrap_{{ $key }}">
+                                                    <div class="flex-grow-1">
                                                         <input type="text"
                                                                name="operating_hours[{{ $key }}]"
                                                                id="hours_{{ $key }}"
                                                                class="form-control form-control-sm"
                                                                placeholder="e.g. 8:00 AM – 5:00 PM"
-                                                               value="{{ old('operating_hours.' . $key) !== 'Closed' ? old('operating_hours.' . $key) : '' }}"
-                                                               {{ old('operating_hours.' . $key) === 'Closed' ? 'disabled' : '' }}>
+                                                               value="{{ old('operating_hours.'.$key) !== 'Closed' ? old('operating_hours.'.$key) : '' }}"
+                                                               {{ old('operating_hours.'.$key) === 'Closed' ? 'disabled' : '' }}>
                                                     </div>
-
-                                                    {{-- Quick presets --}}
-                                                    <div class="d-flex gap-1" id="presets_{{ $key }}" {{ old('operating_hours.' . $key) === 'Closed' ? 'style=opacity:.3;pointer-events:none' : '' }}>
-                                                        <button type="button"
-                                                                class="btn btn-outline-secondary btn-sm py-0 px-2"
-                                                                style="font-size:11px;"
-                                                                onclick="setHour('{{ $key }}', '8:00 AM - 5:00 PM')"
-                                                                title="8AM–5PM">
-                                                            8–5
-                                                        </button>
-                                                        <button type="button"
-                                                                class="btn btn-outline-secondary btn-sm py-0 px-2"
-                                                                style="font-size:11px;"
-                                                                onclick="setHour('{{ $key }}', '9:00 AM - 6:00 PM')"
-                                                                title="9AM–6PM">
-                                                            9–6
-                                                        </button>
-                                                        <button type="button"
-                                                                class="btn btn-outline-secondary btn-sm py-0 px-2"
-                                                                style="font-size:11px;"
-                                                                onclick="setHour('{{ $key }}', 'Open 24 hours')"
-                                                                title="Open 24 hours">
-                                                                         24hr
-                                                        </button>
+                                                    <div class="d-flex gap-1" id="presets_{{ $key }}" {{ old('operating_hours.'.$key) === 'Closed' ? 'style=opacity:.3;pointer-events:none' : '' }}>
+                                                        <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size:11px;"
+                                                                onclick="setHour('{{ $key }}','8:00 AM - 5:00 PM')">8–5</button>
+                                                        <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size:11px;"
+                                                                onclick="setHour('{{ $key }}','9:00 AM - 6:00 PM')">9–6</button>
+                                                        <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size:11px;"
+                                                                onclick="setHour('{{ $key }}','Open 24 hours')">24hr</button>
                                                     </div>
                                                 </div>
                                             @endforeach
@@ -405,28 +415,24 @@
                         </div>
 
                     </div>
-                    <!-- End Left Column -->
+                    <!-- ═══ END LEFT COLUMN ═══ -->
 
-                    <!-- Right Column -->
+                    <!-- ═══ RIGHT COLUMN ═══ -->
                     <div class="col-lg-4">
                         <div class="card mb-4">
                             <div class="card-header">
-                                <h5 class="mb-0">⚙️ Status & Settings</h5>
+                                <h5 class="mb-0">⚙️ Status &amp; Settings</h5>
                             </div>
                             <div class="card-body">
                                 <div class="mb-0">
                                     <div class="form-check form-switch">
                                         <input class="form-check-input" type="checkbox" name="is_active"
                                             id="is_active" value="1" {{ old('is_active', true) ? 'checked' : '' }}>
-                                        <label class="form-check-label" for="is_active">
-                                            <strong>Active Status</strong>
-                                        </label>
+                                        <label class="form-check-label" for="is_active"><strong>Active Status</strong></label>
                                     </div>
                                     <small class="text-muted">Uncheck to save as draft (hidden from tourists)</small>
                                 </div>
-
                                 <hr>
-
                                 <div class="alert alert-info mb-0">
                                     <h6 class="alert-heading"><i class="bi bi-qr-code me-2"></i>QR Code</h6>
                                     <p class="small mb-0">A unique QR code will be automatically generated when you save this spot.</p>
@@ -440,15 +446,16 @@
                             </div>
                             <div class="card-body">
                                 <ul class="small mb-0">
-                                    <li class="mb-2">Write a detailed description to attract more tourists</li>
-                                    <li class="mb-2">Add accurate GPS coordinates for map integration</li>
-                                    <li class="mb-2">Select all applicable amenities and activities</li>
-                                    <li class="mb-0">Download and print the QR code to display at the location</li>
+                                    <li class="mb-2">Upload photos by clicking the image area or dragging files in</li>
+                                    <li class="mb-2">The <strong>first photo</strong> is the featured image — the main cover shown to tourists</li>
+                                    <li class="mb-2">Click any gallery photo to instantly promote it to featured</li>
+                                    <li class="mb-2">Drag thumbnails to reorder the gallery</li>
+                                    <li class="mb-0">Add accurate GPS coordinates for map integration</li>
                                 </ul>
                             </div>
                         </div>
                     </div>
-                    <!-- End Right Column -->
+                    <!-- ═══ END RIGHT COLUMN ═══ -->
 
                 </div>
 
@@ -458,12 +465,10 @@
                         <div class="card">
                             <div class="card-body py-3">
                                 <div class="d-flex justify-content-center gap-3">
-                                    <button type="button" class="btn btn-primary px-5" id="submitBtn"
-                                            onclick="handleSubmit(this)">
+                                    <button type="button" class="btn btn-primary px-5" id="submitBtn" onclick="handleSubmit(this)">
                                         <i class="bi bi-check-circle"></i> Create Tourist Spot
                                     </button>
-                                    <a href="{{ route('admin.spots.index') }}" class="btn btn-outline-secondary px-5"
-                                       onclick="btnSpinner(this)">
+                                    <a href="{{ route('admin.spots.index') }}" class="btn btn-outline-secondary px-5" onclick="btnSpinner(this)">
                                         <i class="bi bi-x-circle"></i> Cancel
                                     </a>
                                 </div>
@@ -495,7 +500,7 @@
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
                 <button type="button" class="btn btn-primary" onclick="saveAmenity()">
-                    <i class="bi bi-check-circle"></i> Add & Use
+                    <i class="bi bi-check-circle"></i> Add &amp; Use
                 </button>
             </div>
         </div>
@@ -520,200 +525,165 @@
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
                 <button type="button" class="btn btn-primary" onclick="saveActivity()">
-                    <i class="bi bi-check-circle"></i> Add & Use
+                    <i class="bi bi-check-circle"></i> Add &amp; Use
                 </button>
             </div>
         </div>
     </div>
 </div>
 
+{{-- ════════════════════════════════════════════════════
+     STYLES
+════════════════════════════════════════════════════ --}}
+<style>
+#imgDropZone:hover             { border-color:#378ADD !important; background:#f0f7ff; }
+#imgDropZone.img-drag-over     { border-color:#0d6efd !important; background:#e8f1ff; }
+#featuredBox.img-feat-dragover { box-shadow:inset 0 0 0 3px #0d6efd; }
+
+.gal-item {
+    position:relative; aspect-ratio:4/3; border-radius:8px; overflow:hidden;
+    background:#f1f3f5; cursor:grab; border:0.5px solid rgba(0,0,0,.1);
+    transition:box-shadow .15s, transform .1s;
+}
+.gal-item:hover              { box-shadow:0 0 0 2px #378ADD; }
+.gal-item.img-dragging       { opacity:.4; transform:scale(.96); cursor:grabbing; }
+.gal-item.img-drag-target    { box-shadow:inset 0 0 0 3px #0d6efd; }
+.gal-item img { width:100%; height:100%; object-fit:cover; display:block; pointer-events:none; }
+
+.gal-badge {
+    position:absolute; bottom:4px; left:4px; background:rgba(0,0,0,.42); color:#fff;
+    font-size:9px; padding:1px 5px; border-radius:10px; pointer-events:none;
+}
+.gal-num {
+    position:absolute; bottom:4px; right:4px; background:rgba(0,0,0,.42); color:#fff;
+    font-size:9px; padding:1px 5px; border-radius:10px; pointer-events:none;
+}
+.gal-make-feat {
+    position:absolute; top:4px; left:4px;
+    background:rgba(24,95,165,.85); color:#fff; border:none;
+    font-size:9px; padding:2px 6px; border-radius:10px; cursor:pointer;
+    display:none; align-items:center; gap:3px; transition:background .15s;
+}
+.gal-item:hover .gal-make-feat { display:flex; }
+.gal-make-feat:hover            { background:rgba(24,95,165,1); }
+
+.gal-rm {
+    position:absolute; top:4px; right:4px; width:22px; height:22px;
+    border-radius:50%; background:rgba(0,0,0,.48); color:#fff; border:none;
+    font-size:12px; display:flex; align-items:center; justify-content:center;
+    cursor:pointer; opacity:0; transition:opacity .15s, background .15s;
+}
+.gal-item:hover .gal-rm { opacity:1; }
+.gal-rm:hover            { background:rgba(210,38,38,.9); }
+
+.gal-add-tile {
+    aspect-ratio:4/3; border-radius:8px; border:1.5px dashed rgba(0,0,0,.18);
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    cursor:pointer; gap:4px; transition:border-color .15s, background .15s; color:#aaa;
+}
+.gal-add-tile:hover { border-color:#378ADD; background:#f0f7ff; color:#185FA5; }
+</style>
+
+{{-- ════════════════════════════════════════════════════
+     SCRIPTS
+════════════════════════════════════════════════════ --}}
 <script>
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-function btnSpinner(btn, label = '') {
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+function btnSpinner(btn, label='') {
     btn.disabled = true;
-    btn.innerHTML = `<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>${label ? ' ' + label : ''}`;
+    btn.innerHTML = `<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>${label?' '+label:''}`;
 }
 
 // ─── Operating Hours ──────────────────────────────────────────────────────────
 function toggleDay(day, isClosed) {
-    const input   = document.getElementById('hours_' + day);
-    const presets = document.getElementById('presets_' + day);
+    const i = document.getElementById('hours_' + day);
+    const p = document.getElementById('presets_' + day);
     if (isClosed) {
-        input.value    = 'Closed';
-        input.disabled = true;
-        presets.style.opacity       = '0.3';
-        presets.style.pointerEvents = 'none';
+        i.value = 'Closed'; i.disabled = true;
+        p.style.opacity = '.3'; p.style.pointerEvents = 'none';
     } else {
-        input.value    = '';
-        input.disabled = false;
-        presets.style.opacity       = '1';
-        presets.style.pointerEvents = 'auto';
+        i.value = ''; i.disabled = false;
+        p.style.opacity = '1'; p.style.pointerEvents = 'auto';
     }
 }
-
-function setHour(day, value) {
-    const input   = document.getElementById('hours_' + day);
-    const closed  = document.getElementById('closed_' + day);
-    if (closed.checked) { closed.checked = false; toggleDay(day, false); }
-    input.value = value;
+function setHour(day, val) {
+    const c = document.getElementById('closed_' + day);
+    if (c.checked) { c.checked = false; toggleDay(day, false); }
+    document.getElementById('hours_' + day).value = val;
 }
-
-function setAllHours(value) {
-    ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'].forEach(day => {
-        setHour(day, value);
-    });
+function setAllHours(val) {
+    ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'].forEach(d => setHour(d, val));
 }
-
 function clearAllHours() {
-    ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'].forEach(day => {
-        const input  = document.getElementById('hours_' + day);
-        const closed = document.getElementById('closed_' + day);
-        closed.checked = false;
-        input.disabled = false;
-        input.value    = '';
-        const presets  = document.getElementById('presets_' + day);
-        presets.style.opacity       = '1';
-        presets.style.pointerEvents = 'auto';
+    ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'].forEach(d => {
+        const c = document.getElementById('closed_' + d);
+        const p = document.getElementById('presets_' + d);
+        const i = document.getElementById('hours_' + d);
+        c.checked = false; i.disabled = false; i.value = '';
+        p.style.opacity = '1'; p.style.pointerEvents = 'auto';
     });
 }
 
-// ─── Add Amenity ──────────────────────────────────────────────────────────────
+// ─── Amenity modal ────────────────────────────────────────────────────────────
 function openAddAmenityModal() {
     document.getElementById('newAmenityName').value = '';
     document.getElementById('amenityError').style.display = 'none';
     new bootstrap.Modal(document.getElementById('addAmenityModal')).show();
 }
-
 function saveAmenity() {
-    const name     = document.getElementById('newAmenityName').value.trim();
-    const errorDiv = document.getElementById('amenityError');
-    if (!name) { errorDiv.textContent = 'Please enter an amenity name'; errorDiv.style.display = 'block'; return; }
+    const name = document.getElementById('newAmenityName').value.trim();
+    const err  = document.getElementById('amenityError');
+    if (!name) { err.textContent = 'Please enter an amenity name'; err.style.display = 'block'; return; }
     fetch('{{ route("admin.amenities.store") }}', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
         body: JSON.stringify({ name })
-    }).then(r => r.json()).then(data => {
-        if (data.success) {
-            const a = data.amenity;
-            document.getElementById('amenitiesList').insertAdjacentHTML('beforeend', `
-                <div class="col-md-3 mb-2"><div class="form-check">
+    }).then(r => r.json()).then(d => {
+        if (d.success) {
+            const a = d.amenity;
+            document.getElementById('amenitiesList').insertAdjacentHTML('beforeend',
+                `<div class="col-md-3 mb-2"><div class="form-check">
                     <input class="form-check-input" type="checkbox" name="amenities[]" value="${a.name}" id="amenity${a.id}" checked>
                     <label class="form-check-label" for="amenity${a.id}">${a.name}</label>
                 </div></div>`);
             bootstrap.Modal.getInstance(document.getElementById('addAmenityModal')).hide();
         }
-    }).catch(e => { errorDiv.textContent = 'Error: ' + e.message; errorDiv.style.display = 'block'; });
+    }).catch(e => { err.textContent = 'Error: ' + e.message; err.style.display = 'block'; });
 }
 
-// ─── Add Activity ─────────────────────────────────────────────────────────────
+// ─── Activity modal ───────────────────────────────────────────────────────────
 function openAddActivityModal() {
     document.getElementById('newActivityName').value = '';
     document.getElementById('activityError').style.display = 'none';
     new bootstrap.Modal(document.getElementById('addActivityModal')).show();
 }
-
 function saveActivity() {
-    const name     = document.getElementById('newActivityName').value.trim();
-    const errorDiv = document.getElementById('activityError');
-    if (!name) { errorDiv.textContent = 'Please enter an activity name'; errorDiv.style.display = 'block'; return; }
+    const name = document.getElementById('newActivityName').value.trim();
+    const err  = document.getElementById('activityError');
+    if (!name) { err.textContent = 'Please enter an activity name'; err.style.display = 'block'; return; }
     fetch('{{ route("admin.activities.store") }}', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
         body: JSON.stringify({ name })
-    }).then(r => r.json()).then(data => {
-        if (data.success) {
-            const a = data.activity;
-            document.getElementById('activitiesList').insertAdjacentHTML('beforeend', `
-                <div class="col-md-3 mb-2"><div class="form-check">
+    }).then(r => r.json()).then(d => {
+        if (d.success) {
+            const a = d.activity;
+            document.getElementById('activitiesList').insertAdjacentHTML('beforeend',
+                `<div class="col-md-3 mb-2"><div class="form-check">
                     <input class="form-check-input" type="checkbox" name="activities[]" value="${a.name}" id="activity${a.id}" checked>
                     <label class="form-check-label" for="activity${a.id}">${a.name}</label>
                 </div></div>`);
             bootstrap.Modal.getInstance(document.getElementById('addActivityModal')).hide();
         }
-    }).catch(e => { errorDiv.textContent = 'Error: ' + e.message; errorDiv.style.display = 'block'; });
+    }).catch(e => { err.textContent = 'Error: ' + e.message; err.style.display = 'block'; });
 }
 
-// ─── Featured Image ───────────────────────────────────────────────────────────
-const featuredDropZone    = document.getElementById('featuredDropZone');
-const featuredInput       = document.getElementById('featuredImage');
-const featuredPlaceholder = document.getElementById('featuredPlaceholder');
-const featuredPreview     = document.getElementById('featuredPreview');
-const featuredPreviewImg  = document.getElementById('featuredPreviewImg');
-
-featuredDropZone.addEventListener('click', () => featuredInput.click());
-featuredDropZone.addEventListener('dragover', e => { e.preventDefault(); featuredDropZone.style.borderColor = '#0d6efd'; });
-featuredDropZone.addEventListener('dragleave', () => { featuredDropZone.style.borderColor = '#dee2e6'; });
-featuredDropZone.addEventListener('drop', e => {
-    e.preventDefault();
-    featuredDropZone.style.borderColor = '#dee2e6';
-    if (e.dataTransfer.files.length > 0) {
-        featuredInput.files = e.dataTransfer.files;
-        previewFeaturedImage(e.dataTransfer.files[0]);
-    }
-});
-featuredInput.addEventListener('change', e => { if (e.target.files.length > 0) previewFeaturedImage(e.target.files[0]); });
-
-function previewFeaturedImage(file) {
-    const reader = new FileReader();
-    reader.onload = e => {
-        featuredPreviewImg.src = e.target.result;
-        featuredPlaceholder.classList.add('d-none');
-        featuredPreview.classList.remove('d-none');
-    };
-    reader.readAsDataURL(file);
-}
-function removeFeaturedImage() {
-    featuredInput.value = '';
-    featuredPlaceholder.classList.remove('d-none');
-    featuredPreview.classList.add('d-none');
-}
-
-// ─── Gallery Images ───────────────────────────────────────────────────────────
-const galleryDropZone = document.getElementById('galleryDropZone');
-const galleryInput    = document.getElementById('galleryImages');
-const galleryPreviews = document.getElementById('galleryPreviews');
-let galleryFiles = [];
-
-galleryDropZone.addEventListener('click', () => galleryInput.click());
-galleryDropZone.addEventListener('dragover', e => { e.preventDefault(); galleryDropZone.style.borderColor = '#0d6efd'; });
-galleryDropZone.addEventListener('dragleave', () => { galleryDropZone.style.borderColor = '#dee2e6'; });
-galleryDropZone.addEventListener('drop', e => { e.preventDefault(); galleryDropZone.style.borderColor = '#dee2e6'; addGalleryImages(Array.from(e.dataTransfer.files)); });
-galleryInput.addEventListener('change', e => addGalleryImages(Array.from(e.target.files)));
-
-function addGalleryImages(files) {
-    files.forEach(file => {
-        if (galleryFiles.length < 10 && file.type.startsWith('image/')) galleryFiles.push(file);
-    });
-    updateGalleryPreviews();
-    updateGalleryInput();
-}
-function updateGalleryPreviews() {
-    galleryPreviews.innerHTML = '';
-    galleryFiles.forEach((file, index) => {
-        const reader = new FileReader();
-        reader.onload = e => {
-            const col = document.createElement('div');
-            col.className = 'col-md-3';
-            col.innerHTML = `<div class="position-relative">
-                <img src="${e.target.result}" class="img-fluid rounded" style="height:150px;object-fit:cover;width:100%;">
-                <button type="button" class="btn btn-sm btn-danger position-absolute top-0 end-0 m-1"
-                    onclick="removeGalleryImage(${index})"><i class="bi bi-x"></i></button>
-            </div>`;
-            galleryPreviews.appendChild(col);
-        };
-        reader.readAsDataURL(file);
-    });
-}
-function removeGalleryImage(index) { galleryFiles.splice(index, 1); updateGalleryPreviews(); updateGalleryInput(); }
-function updateGalleryInput() { const dt = new DataTransfer(); galleryFiles.forEach(f => dt.items.add(f)); galleryInput.files = dt.files; }
-
-// ─── Duplicate Name Check ─────────────────────────────────────────────────────
-const spotNameInput      = document.getElementById('spotName');
-const nameCheckFeedback  = document.getElementById('nameCheckFeedback');
-const nameCheckSuccess   = document.getElementById('nameCheckSuccess');
-const nameCheckSpinner   = document.getElementById('nameCheckSpinner');
-let nameCheckTimer       = null;
-let nameIsValid          = true;
+// ─── Name duplicate check ─────────────────────────────────────────────────────
+const spotNameInput     = document.getElementById('spotName');
+const nameCheckFeedback = document.getElementById('nameCheckFeedback');
+const nameCheckSuccess  = document.getElementById('nameCheckSuccess');
+const nameCheckSpinner  = document.getElementById('nameCheckSpinner');
+let nameCheckTimer = null, nameIsValid = true;
 
 spotNameInput.addEventListener('input', function () {
     clearTimeout(nameCheckTimer);
@@ -726,23 +696,18 @@ spotNameInput.addEventListener('input', function () {
     nameCheckSpinner.classList.remove('d-none');
     nameCheckTimer = setTimeout(() => {
         fetch(`{{ route('admin.spots.checkName') }}?name=${encodeURIComponent(name)}`)
-            .then(r => r.json())
-            .then(data => {
+            .then(r => r.json()).then(data => {
                 nameCheckSpinner.classList.add('d-none');
                 if (data.exists) {
                     spotNameInput.classList.add('is-invalid');
-                    spotNameInput.classList.remove('is-valid');
                     nameCheckFeedback.textContent = 'A tourist spot with this name already exists.';
                     nameIsValid = false;
                 } else {
                     spotNameInput.classList.add('is-valid');
-                    spotNameInput.classList.remove('is-invalid');
-                    nameCheckFeedback.textContent = '';
                     nameCheckSuccess.classList.remove('d-none');
                     nameIsValid = true;
                 }
-            })
-            .catch(() => { nameCheckSpinner.classList.add('d-none'); nameIsValid = true; });
+            }).catch(() => { nameCheckSpinner.classList.add('d-none'); nameIsValid = true; });
     }, 500);
 });
 
@@ -755,9 +720,283 @@ function handleSubmit(btn) {
         nameCheckFeedback.textContent = 'A tourist spot with this name already exists.';
         return;
     }
+    const fi = document.getElementById('_featInput');
+    if (!fi.files || fi.files.length === 0) {
+        const imgCard = document.getElementById('imgCard');
+        imgCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        imgCard.style.outline = '2px solid #dc3545';
+        setTimeout(() => { imgCard.style.outline = ''; }, 2600);
+        return;
+    }
     btnSpinner(btn, 'Creating...');
     document.getElementById('createSpotForm').submit();
 }
+
+// ─── UNIFIED IMAGE UPLOADER ───────────────────────────────────────────────────
+(function () {
+    const MAX = 11;
+    let files = [];
+
+    const dropZone   = document.getElementById('imgDropZone');
+    const hasImages  = document.getElementById('imgHasImages');
+    const featBox    = document.getElementById('featuredBox');
+    const featImgEl  = document.getElementById('featImg');
+    const featBadge  = document.getElementById('featBadge');
+    const featHint   = document.getElementById('featDragHint');
+    const featPH     = document.getElementById('featPlaceholder');
+    const featChgBtn = document.getElementById('featChangeBtn');
+    const galGrid    = document.getElementById('galleryGrid');
+    const countPill  = document.getElementById('imgCount');
+    const featInput  = document.getElementById('_featInput');
+    const galInput   = document.getElementById('_galInput');
+
+    // ── Drop zone (empty state) ───────────────────────────────────────────────
+    dropZone.addEventListener('click', openAddPicker);
+    dropZone.addEventListener('dragover',  e => { e.preventDefault(); dropZone.classList.add('img-drag-over'); });
+    dropZone.addEventListener('dragleave', ()  => dropZone.classList.remove('img-drag-over'));
+    dropZone.addEventListener('drop', e => {
+        e.preventDefault();
+        dropZone.classList.remove('img-drag-over');
+        addFiles(Array.from(e.dataTransfer.files));
+    });
+
+    // ── Featured box: accept gallery drag-to-swap ─────────────────────────────
+    featBox.addEventListener('dragover', e => {
+        e.preventDefault();
+        if (dragSrc !== null && dragSrc !== 0) featBox.classList.add('img-feat-dragover');
+    });
+    featBox.addEventListener('dragleave', () => featBox.classList.remove('img-feat-dragover'));
+    featBox.addEventListener('drop', e => {
+        e.preventDefault();
+        featBox.classList.remove('img-feat-dragover');
+        if (dragSrc !== null && dragSrc !== 0) swapToFeatured(dragSrc);
+    });
+
+    // ── Change button: replace ONLY the featured photo (single-file picker) ───
+    featChgBtn.addEventListener('click', () => {
+        const tmp = document.createElement('input');
+        tmp.type     = 'file';
+        tmp.accept   = 'image/jpeg,image/jpg,image/png';
+        tmp.multiple = false;
+        tmp.onchange = e => {
+            const f = e.target.files[0];
+            if (!f || !f.type.startsWith('image/')) return;
+            // Revoke old URL only at replacement time
+            if (files[0] && files[0]._url) {
+                URL.revokeObjectURL(files[0]._url);
+                files[0]._url = null;
+            }
+            files[0] = f; // Replace only index 0; gallery stays intact
+            render();
+            sync();
+        };
+        tmp.click();
+    });
+
+    // ── Add picker: appends new photos ────────────────────────────────────────
+    function openAddPicker() {
+        const tmp = document.createElement('input');
+        tmp.type     = 'file';
+        tmp.accept   = 'image/jpeg,image/jpg,image/png';
+        tmp.multiple = true;
+        tmp.onchange = e => addFiles(Array.from(e.target.files));
+        tmp.click();
+    }
+    window.imgOpenPicker = openAddPicker;
+
+    function addFiles(newFiles) {
+        const slots = MAX - files.length;
+        newFiles.slice(0, slots).forEach(f => { if (f.type.startsWith('image/')) files.push(f); });
+        render();
+        sync();
+    }
+
+    // ── Remove ────────────────────────────────────────────────────────────────
+    window.imgRemove = function (idx) {
+        if (files[idx] && files[idx]._url) {
+            URL.revokeObjectURL(files[idx]._url);
+            files[idx]._url = null;
+        }
+        files.splice(idx, 1);
+        render();
+        sync();
+    };
+
+    function swapToFeatured(idx) {
+        const item = files.splice(idx, 1)[0];
+        files.unshift(item);
+        render();
+        sync();
+    }
+    window.galMakeFeat = function (idx) { swapToFeatured(idx); };
+
+    // ── Sync to hidden file inputs ────────────────────────────────────────────
+    function sync() {
+        const fd = new DataTransfer();
+        if (files.length > 0) fd.items.add(files[0]);
+        featInput.files = fd.files;
+
+        const gd = new DataTransfer();
+        files.slice(1).forEach(f => gd.items.add(f));
+        galInput.files = gd.files;
+    }
+
+    // ── Show featured image elements ──────────────────────────────────────────
+    function showFeatured() {
+        featImgEl.style.display = 'block';
+        featPH.style.display    = 'none';
+        featBadge.style.display = 'inline-block';
+        featHint.style.display  = 'block';
+    }
+
+    // ── Render ────────────────────────────────────────────────────────────────
+    function render() {
+        countPill.textContent = files.length + ' / ' + MAX;
+
+        if (files.length === 0) {
+            dropZone.style.display   = '';
+            hasImages.style.display  = 'none';
+            featImgEl.src            = '';
+            featImgEl.style.display  = 'none';
+            featPH.style.display     = '';
+            featBadge.style.display  = 'none';
+            featHint.style.display   = 'none';
+            return;
+        }
+
+        dropZone.style.display  = 'none';
+        hasImages.style.display = 'block';
+
+        // ── Featured image ───────────────────────────────────────────────────
+        // Create URL only once per file object — never revoke until removal/swap
+        if (!files[0]._url) {
+            files[0]._url = URL.createObjectURL(files[0]);
+        }
+
+        // Reset handlers cleanly before assigning src
+        featImgEl.onload  = null;
+        featImgEl.onerror = null;
+
+        featImgEl.onload = function () {
+            showFeatured();
+            featImgEl.onload  = null;
+            featImgEl.onerror = null;
+        };
+        featImgEl.onerror = function () {
+            featPH.style.display    = '';
+            featImgEl.style.display = 'none';
+            featImgEl.onload  = null;
+            featImgEl.onerror = null;
+        };
+
+        // Hide while loading so there's no flicker of stale image
+        featImgEl.style.display = 'none';
+        featPH.style.display    = '';
+
+        // Assign src — this triggers onload
+        featImgEl.src = files[0]._url;
+
+        // Fallback: if blob is already decoded (browser cache), onload may not fire
+        if (featImgEl.complete && featImgEl.naturalWidth > 0) {
+            showFeatured();
+            featImgEl.onload  = null;
+            featImgEl.onerror = null;
+        }
+
+        // ── Gallery thumbnails ───────────────────────────────────────────────
+        galGrid.innerHTML = '';
+        files.slice(1).forEach((f, i) => {
+            if (!f._url) f._url = URL.createObjectURL(f); // create once, reuse
+
+            const ri  = i + 1;
+            const div = document.createElement('div');
+            div.className   = 'gal-item';
+            div.dataset.idx = ri;
+            div.innerHTML   = `
+                <img src="${f._url}" alt="">
+                <span class="gal-badge">Gallery</span>
+                <span class="gal-num">${ri + 1}</span>
+                <button class="gal-make-feat" type="button"
+                        onclick="event.stopPropagation();galMakeFeat(${ri})">
+                    <i class="bi bi-star" style="font-size:9px;"></i>&nbsp;Featured
+                </button>
+                <button class="gal-rm" type="button"
+                        onclick="event.stopPropagation();imgRemove(${ri})">
+                    <i class="bi bi-x"></i>
+                </button>`;
+            attachDrag(div, ri);
+            galGrid.appendChild(div);
+        });
+
+        // "+ Add photo" tile — only when under MAX
+        if (files.length < MAX) {
+            const tile     = document.createElement('div');
+            tile.className = 'gal-add-tile';
+            tile.innerHTML = `<i class="bi bi-plus-circle" style="font-size:18px;"></i><span style="font-size:10px;">Add photo</span>`;
+            tile.onclick   = openAddPicker;
+            galGrid.appendChild(tile);
+        }
+    }
+
+    // ── Drag-to-reorder within gallery ───────────────────────────────────────
+    let dragSrc = null;
+
+    function attachDrag(el, idx) {
+        el.draggable = true;
+
+        el.addEventListener('dragstart', e => {
+            dragSrc = idx;
+            el.classList.add('img-dragging');
+            e.dataTransfer.effectAllowed = 'move';
+        });
+        el.addEventListener('dragend', () => {
+            el.classList.remove('img-dragging');
+            document.querySelectorAll('.gal-item').forEach(w => w.classList.remove('img-drag-target'));
+            dragSrc = null;
+        });
+        el.addEventListener('dragover', e => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            if (dragSrc !== null && dragSrc !== idx) el.classList.add('img-drag-target');
+        });
+        el.addEventListener('dragleave', () => el.classList.remove('img-drag-target'));
+        el.addEventListener('drop', e => {
+            e.preventDefault();
+            el.classList.remove('img-drag-target');
+            const dest = parseInt(el.dataset.idx);
+            if (dragSrc === null || dragSrc === dest) return;
+            const moved = files.splice(dragSrc, 1)[0];
+            files.splice(dest, 0, moved);
+            dragSrc = null;
+            render();
+            sync();
+        });
+
+        // Touch reorder
+        let ts = null;
+        el.addEventListener('touchstart', e => {
+            ts = { x: e.touches[0].clientX, y: e.touches[0].clientY, idx };
+        }, { passive: true });
+        el.addEventListener('touchend', e => {
+            if (!ts) return;
+            const dx = Math.abs(e.changedTouches[0].clientX - ts.x);
+            const dy = Math.abs(e.changedTouches[0].clientY - ts.y);
+            if (dx < 10 && dy < 10) { ts = null; return; }
+            const target = document.elementFromPoint(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+            const dest   = target ? target.closest('.gal-item') : null;
+            if (dest) {
+                const di = parseInt(dest.dataset.idx);
+                if (ts.idx !== di) {
+                    const m = files.splice(ts.idx, 1)[0];
+                    files.splice(di, 0, m);
+                    render();
+                    sync();
+                }
+            }
+            ts = null;
+        }, { passive: true });
+    }
+})();
 </script>
 
 @endsection

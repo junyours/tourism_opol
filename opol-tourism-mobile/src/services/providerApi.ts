@@ -1,5 +1,6 @@
 import axios from 'axios';
 import * as SecureStore from 'expo-secure-store';
+export { BASE_URL } from './api';
 import { BASE_URL } from './api';
 
 const getAuthHeader = async () => {
@@ -9,64 +10,35 @@ const getAuthHeader = async () => {
 
 export const providerApi = {
 
+  // ── Stats ─────────────────────────────────────────────────────────────────
   getStats: async () => {
     const headers = await getAuthHeader();
     return axios.get(`${BASE_URL}/provider/stats`, { headers });
   },
-  getBarangays: async () => {
-  const headers = await getAuthHeader();
-  return axios.get(`${BASE_URL}/barangays`, { headers });
-},
 
+  // ── Barangays (public) ────────────────────────────────────────────────────
+  getBarangays: async () => {
+    const headers = await getAuthHeader();
+    return axios.get(`${BASE_URL}/barangays`, { headers });
+  },
+
+  // ── Categories ────────────────────────────────────────────────────────────
   getCategories: async (type?: string) => {
     const headers = await getAuthHeader();
     const params  = type ? { type } : {};
     return axios.get(`${BASE_URL}/provider/categories`, { headers, params });
   },
 
-  getMyProducts: async () => {
-    const headers = await getAuthHeader();
-    return axios.get(`${BASE_URL}/provider/products`, { headers });
-  },
-
-  createProduct: async (data: any) => {
-    const headers = await getAuthHeader();
-    return axios.post(`${BASE_URL}/provider/products`, data, { headers });
-  },
-
-  updateProduct: async (id: string, data: any) => {
-    const headers = await getAuthHeader();
-    return axios.put(`${BASE_URL}/provider/products/${id}`, data, { headers });
-  },
-
-  deleteProduct: async (id: string) => {
-    const headers = await getAuthHeader();
-    return axios.delete(`${BASE_URL}/provider/products/${id}`, { headers });
-  },
-
-  getProduct: async (id: string) => {
-    const headers = await getAuthHeader();
-    return axios.get(`${BASE_URL}/provider/products/${id}`, { headers });
-  },
-
+  // ── Services ──────────────────────────────────────────────────────────────
   getMyServices: async () => {
     const headers = await getAuthHeader();
     return axios.get(`${BASE_URL}/provider/services`, { headers });
   },
 
-  createService: async (data: any) => {
+  // Returns only is_archived = true services
+  getArchivedServices: async () => {
     const headers = await getAuthHeader();
-    return axios.post(`${BASE_URL}/provider/services`, data, { headers });
-  },
-
-  updateService: async (id: string, data: any) => {
-    const headers = await getAuthHeader();
-    return axios.put(`${BASE_URL}/provider/services/${id}`, data, { headers });
-  },
-
-  deleteService: async (id: string) => {
-    const headers = await getAuthHeader();
-    return axios.delete(`${BASE_URL}/provider/services/${id}`, { headers });
+    return axios.get(`${BASE_URL}/provider/services/archived`, { headers });
   },
 
   getService: async (id: string) => {
@@ -74,12 +46,54 @@ export const providerApi = {
     return axios.get(`${BASE_URL}/provider/services/${id}`, { headers });
   },
 
+  // Multipart form upload (add)
+  createService: async (formData: FormData) => {
+    const headers = await getAuthHeader();
+    return axios.post(`${BASE_URL}/provider/services`, formData, {
+      headers: {
+        ...headers,
+        'Content-Type': 'multipart/form-data',
+      },
+    });
+  },
+
+  // Multipart form upload (edit) — uses POST + _method=PUT for Laravel
+  updateService: async (id: string, data: FormData | Record<string, any>) => {
+    const headers = await getAuthHeader();
+
+    // If it's a FormData (image update), send as multipart
+    if (data instanceof FormData) {
+      data.append('_method', 'PUT');
+      return axios.post(`${BASE_URL}/provider/services/${id}`, data, {
+        headers: {
+          ...headers,
+          'Content-Type': 'multipart/form-data',
+        },
+      });
+    }
+
+    // Plain JSON (e.g. availability toggle from listings screen)
+    return axios.put(`${BASE_URL}/provider/services/${id}`, data, { headers });
+  },
+
+  // Archive (soft — hidden from tourists, data preserved)
+  archiveService: async (id: string) => {
+    const headers = await getAuthHeader();
+    return axios.patch(`${BASE_URL}/provider/services/${id}/archive`, {}, { headers });
+  },
+
+  // Restore an archived service (sets is_archived = false, is_active = true)
+  restoreService: async (id: string) => {
+    const headers = await getAuthHeader();
+    return axios.patch(`${BASE_URL}/provider/services/${id}/restore`, {}, { headers });
+  },
+
+  // ── Bookings ──────────────────────────────────────────────────────────────
   getMyBookings: async () => {
     const headers = await getAuthHeader();
     return axios.get(`${BASE_URL}/provider/bookings`, { headers });
   },
 
-  // cancel_reason is now supported
   updateBookingStatus: async (id: string, status: string, cancelReason?: string) => {
     const headers = await getAuthHeader();
     return axios.put(

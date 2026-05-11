@@ -4,12 +4,15 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Mail\OtpMail;
+use App\Mail\ProviderStatusMail;
 use App\Models\PasswordResetOtp;
+use App\Models\ProviderDocument;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 class AuthApiController extends Controller
@@ -27,12 +30,31 @@ class AuthApiController extends Controller
             return response()->json(['message' => 'Invalid credentials.'], 401);
         }
 
-        if (!$user->is_active || $user->is_archived) {
-            return response()->json(['message' => 'Your account has been deactivated.'], 403);
-        }
-
         if (!in_array($user->role, ['tourist', 'tour_guide', 'local_provider'])) {
             return response()->json(['message' => 'This app is for tourists, local providers, and Tourist Guides only.'], 403);
+        }
+
+        // Check approval_status BEFORE is_active — pending providers have is_active = false by design
+        if ($user->role === 'local_provider' && $user->approval_status === 'pending') {
+            return response()->json([
+                'message'         => 'Your account is still pending approval from the Barangay Staff.',
+                'approval_status' => 'pending',
+                'user'            => $this->format($user),
+            ], 403);
+        }
+
+        if ($user->role === 'local_provider' && $user->approval_status === 'rejected') {
+            return response()->json([
+                'message'          => 'Your account registration was rejected.',
+                'approval_status'  => 'rejected',
+                'rejection_reason' => $user->rejection_reason,
+                'user'             => $this->format($user),
+            ], 403);
+        }
+
+        // Now safe — only approved providers reach this check
+        if (!$user->is_active || $user->is_archived) {
+            return response()->json(['message' => 'Your account has been deactivated.'], 403);
         }
 
         $user->update(['last_login' => now()]);
@@ -43,36 +65,144 @@ class AuthApiController extends Controller
 
     public function register(Request $request)
     {
-        $request->validate([
-            'full_name'   => 'required|string|max:255',
-            'email'       => 'required|email|unique:profiles,email',
-            'password'    => 'required|min:8|confirmed',
-            'phone'       => 'nullable|string|max:20',
-            'role'        => 'nullable|in:tourist,local_provider',
-            'barangay_id' => 'nullable|integer|exists:barangays,id',
-            'sex'         => 'nullable|in:male,female',
-            'origin'      => 'nullable|in:opol,misamis_oriental,other_province,foreign',
-        ]);
-
         $role = $request->role === 'local_provider' ? 'local_provider' : 'tourist';
 
+        // Base validation rules
+        $rules = [
+            'full_name' => 'required|string|max:255',
+            'email'     => 'required|email|unique:profiles,email',
+            'password'  => 'required|min:8|confirmed',
+            'phone'     => 'required|string|max:20',
+            'role'      => 'nullable|in:tourist,local_provider',
+        ];
+
+        // Tourist-only fields
+        if ($role === 'tourist') {
+            $rules['sex']    = 'nullable|in:male,female';
+            $rules['origin'] = 'nullable|in:opol,misamis_oriental,other_province,foreign';
+        }
+
+        // Local Provider-only fields
+        if ($role === 'local_provider') {
+            $rules['barangay_id'] = 'required|integer|exists:barangays,id';
+            $rules['documents']   = 'required|array|min:1';
+            $rules['documents.*'] = 'required|file|mimes:jpg,jpeg,png|max:5120';
+        }
+
+        $request->validate($rules);
+
         $user = User::create([
-            'id'             => Str::uuid(),
-            'email'          => $request->email,
-            'full_name'      => $request->full_name,
-            'phone'          => $request->phone,
-            'password'       => Hash::make($request->password),
-            'role'           => $role,
-            'barangay_id'    => $request->barangay_id,
-            'sex'            => $request->sex,
-            'origin'         => $request->origin,
-            'is_active'      => true,
-            'email_verified' => true,
+            'id'              => Str::uuid(),
+            'email'           => $request->email,
+            'full_name'       => $request->full_name,
+            'phone'           => $request->phone,
+            'password'        => Hash::make($request->password),
+            'role'            => $role,
+            'barangay_id'     => $role === 'local_provider' ? $request->barangay_id : null,
+            'sex'             => $role === 'tourist' ? $request->sex : null,
+            'origin'          => $role === 'tourist' ? $request->origin : null,
+            // local_provider starts inactive and pending, tourist is auto-approved and active
+            'is_active'       => $role === 'local_provider' ? false : true,
+            'email_verified'  => true,
+            'approval_status' => $role === 'local_provider' ? 'pending' : 'approved',
         ]);
 
-        $token = $user->createToken('mobile-app')->plainTextToken;
+        // Upload documents for local_provider
+        if ($role === 'local_provider' && $request->hasFile('documents')) {
+            foreach ($request->file('documents') as $file) {
+                $path = $file->store('provider_documents', 'public');
+                ProviderDocument::create([
+                    'id'          => Str::uuid(),
+                    'provider_id' => $user->id,
+                    'file_url'    => $path,
+                    'file_name'   => $file->getClientOriginalName(),
+                    'file_type'   => $file->getClientMimeType(),
+                ]);
+            }
+        }
 
-        return response()->json(['token' => $token, 'user' => $this->format($user)], 201);
+        // Tourist gets a token immediately, local_provider must wait for approval
+        if ($role === 'tourist') {
+            $token = $user->createToken('mobile-app')->plainTextToken;
+            return response()->json(['token' => $token, 'user' => $this->format($user)], 201);
+        }
+
+        return response()->json([
+            'message'         => 'Registration submitted. Please wait for Barangay Staff approval.',
+            'approval_status' => 'pending',
+            'user'            => $this->format($user),
+        ], 201);
+    }
+
+    // ── Resubmit after rejection ──────────────────────────────
+    public function resubmit(Request $request)
+    {
+        $request->validate([
+            'email'       => 'required|email|exists:profiles,email',
+            'full_name'   => 'required|string|max:255',
+            'phone'       => 'required|string|max:20',
+            'barangay_id' => 'required|integer|exists:barangays,id',
+            'documents'   => 'required|array|min:1',
+            'documents.*' => 'required|file|mimes:jpg,jpeg,png|max:5120',
+        ]);
+
+        $user = User::where('email', $request->email)
+                    ->where('role', 'local_provider')
+                    ->where('approval_status', 'rejected')
+                    ->first();
+
+        if (!$user) {
+            return response()->json(['message' => 'No rejected local provider found with that email.'], 404);
+        }
+
+        // Update profile info and reset to pending
+        $user->update([
+            'full_name'        => $request->full_name,
+            'phone'            => $request->phone,
+            'barangay_id'      => $request->barangay_id,
+            'approval_status'  => 'pending',
+            'rejection_reason' => null,
+            'is_active'        => false,
+        ]);
+
+        // Delete old documents and upload new ones
+        $oldDocs = ProviderDocument::where('provider_id', $user->id)->get();
+        foreach ($oldDocs as $doc) {
+            Storage::disk('public')->delete($doc->file_url);
+        }
+        ProviderDocument::where('provider_id', $user->id)->delete();
+
+        foreach ($request->file('documents') as $file) {
+            $path = $file->store('provider_documents', 'public');
+            ProviderDocument::create([
+                'id'          => Str::uuid(),
+                'provider_id' => $user->id,
+                'file_url'    => $path,
+                'file_name'   => $file->getClientOriginalName(),
+                'file_type'   => $file->getClientMimeType(),
+            ]);
+        }
+
+        return response()->json([
+            'message'         => 'Resubmission successful. Please wait for Barangay Staff approval.',
+            'approval_status' => 'pending',
+            'user'            => $this->format($user),
+        ]);
+    }
+
+    // ── Check approval status (polling from mobile) ───────────
+    public function approvalStatus(Request $request)
+    {
+        $request->validate([
+            'email' => 'required|email|exists:profiles,email',
+        ]);
+
+        $user = User::where('email', $request->email)->first();
+
+        return response()->json([
+            'approval_status'  => $user->approval_status,
+            'rejection_reason' => $user->rejection_reason,
+        ]);
     }
 
     public function logout(Request $request)
@@ -86,8 +216,7 @@ class AuthApiController extends Controller
         return response()->json(['user' => $this->format($request->user())]);
     }
 
-    // ── Web password reset (unchanged) ────────────────────────
-
+    // ── Web password reset ─────────────────────────────────────
     public function forgotPassword(Request $request)
     {
         $request->validate(['email' => 'required|email']);
@@ -157,14 +286,12 @@ class AuthApiController extends Controller
     }
 
     // ── Mobile OTP password reset ─────────────────────────────
-
     public function sendOtp(Request $request)
     {
         $request->validate([
             'email' => 'required|email|exists:profiles,email',
         ]);
 
-        // ── Rate limit: max 3 OTP requests per day ────────────
         $key      = 'otp-reset:' . $request->email . ':' . today()->format('Y-m-d');
         $attempts = \Cache::store('file')->get($key, 0);
 
@@ -177,13 +304,10 @@ class AuthApiController extends Controller
 
         \Cache::store('file')->put($key, $attempts + 1, now()->endOfDay());
 
-        // Delete any existing OTPs for this email
         PasswordResetOtp::where('email', $request->email)->delete();
 
-        // Generate 6-digit OTP
         $otp = str_pad(random_int(0, 999999), 6, '0', STR_PAD_LEFT);
 
-        // Store OTP
         PasswordResetOtp::create([
             'email'      => $request->email,
             'otp'        => $otp,
@@ -191,10 +315,8 @@ class AuthApiController extends Controller
             'is_used'    => false,
         ]);
 
-        // Get user name
         $user = User::where('email', $request->email)->first();
 
-        // Send OTP email
         Mail::to($request->email)->send(new OtpMail($otp, $user->full_name ?? 'User'));
 
         return response()->json([
@@ -218,23 +340,14 @@ class AuthApiController extends Controller
             ->first();
 
         if (!$record) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Invalid OTP code.',
-            ], 422);
+            return response()->json(['success' => false, 'message' => 'Invalid OTP code.'], 422);
         }
 
         if ($record->isExpired()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'OTP has expired. Please request a new one.',
-            ], 422);
+            return response()->json(['success' => false, 'message' => 'OTP has expired. Please request a new one.'], 422);
         }
 
-        return response()->json([
-            'success' => true,
-            'message' => 'OTP verified successfully.',
-        ]);
+        return response()->json(['success' => true, 'message' => 'OTP verified successfully.']);
     }
 
     public function resetPasswordOtp(Request $request)
@@ -253,28 +366,19 @@ class AuthApiController extends Controller
             ->first();
 
         if (!$record || $record->isExpired()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Invalid or expired OTP.',
-            ], 422);
+            return response()->json(['success' => false, 'message' => 'Invalid or expired OTP.'], 422);
         }
 
-        // Update password
         User::where('email', $request->email)->update([
             'password' => Hash::make($request->password),
         ]);
 
-        // Mark OTP as used
         $record->update(['is_used' => true]);
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Password reset successfully. You can now log in.',
-        ]);
+        return response()->json(['success' => true, 'message' => 'Password reset successfully. You can now log in.']);
     }
 
     // ── Change Password (authenticated) ──────────────────────
-
     public function changePasswordWithCurrent(Request $request)
     {
         $request->validate([
@@ -285,7 +389,6 @@ class AuthApiController extends Controller
 
         $user = $request->user();
 
-        // ── Rate limit: 1 change per day ──────────────────────
         $key = 'change-password:' . $user->id . ':' . today()->format('Y-m-d');
         if (\Cache::store('file')->has($key)) {
             return response()->json([
@@ -295,19 +398,13 @@ class AuthApiController extends Controller
         }
 
         if (!Hash::check($request->current_password, $user->password)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Current password is incorrect.',
-            ], 422);
+            return response()->json(['success' => false, 'message' => 'Current password is incorrect.'], 422);
         }
 
         $user->update(['password' => Hash::make($request->password)]);
         \Cache::store('file')->put($key, true, now()->endOfDay());
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Password changed successfully.',
-        ]);
+        return response()->json(['success' => true, 'message' => 'Password changed successfully.']);
     }
 
     public function changePasswordWithOtp(Request $request)
@@ -319,17 +416,12 @@ class AuthApiController extends Controller
             'password_confirmation' => 'required',
         ]);
 
-        // Must be the authenticated user's own email
         if (strtolower($request->user()->email) !== strtolower($request->email)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Unauthorized.',
-            ], 403);
+            return response()->json(['success' => false, 'message' => 'Unauthorized.'], 403);
         }
 
         $user = $request->user();
 
-        // ── Rate limit: 1 change per day ──────────────────────
         $key = 'change-password:' . $user->id . ':' . today()->format('Y-m-d');
         if (\Cache::store('file')->has($key)) {
             return response()->json([
@@ -345,36 +437,55 @@ class AuthApiController extends Controller
             ->first();
 
         if (!$record || $record->isExpired()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Invalid or expired OTP.',
-            ], 422);
+            return response()->json(['success' => false, 'message' => 'Invalid or expired OTP.'], 422);
         }
 
         $user->update(['password' => Hash::make($request->password)]);
         $record->update(['is_used' => true]);
         \Cache::store('file')->put($key, true, now()->endOfDay());
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Password changed successfully.',
-        ]);
+        return response()->json(['success' => true, 'message' => 'Password changed successfully.']);
     }
 
+    // ── Change Password (First Login) ─────────────────────────
+    public function changePasswordFirstLogin(Request $request)
+    {
+        $request->validate([
+            'password' => 'required|min:8|confirmed',
+        ]);
+
+        $user = $request->user();
+
+        if (!$user->must_change_password) {
+            return response()->json(['success' => false, 'message' => 'No password change required.'], 403);
+        }
+
+        $user->update([
+            'password'             => Hash::make($request->password),
+            'must_change_password' => false,
+        ]);
+
+        return response()->json(['success' => true, 'message' => 'Password updated successfully.']);
+    }
+
+    // ── Format ────────────────────────────────────────────────
     private function format(User $user): array
     {
         return [
-            'id'          => $user->id,
-            'full_name'   => $user->full_name,
-            'email'       => $user->email,
-            'phone'       => $user->phone,
-            'role'        => $user->role,
-            'avatar_url'  => $user->avatar_url,
-            'barangay_id' => $user->barangay_id,
-            'barangay'    => $user->barangay?->name,
-            'bio'         => $user->bio,
-            'sex'         => $user->sex,
-            'origin'      => $user->origin,
+            'id'                   => $user->id,
+            'full_name'            => $user->full_name,
+            'email'                => $user->email,
+            'phone'                => $user->phone,
+            'role'                 => $user->role,
+            'avatar_url'           => $user->avatar_url,
+            'barangay_id'          => $user->barangay_id,
+            'barangay'             => $user->barangay?->name,
+            'bio'                  => $user->bio,
+            'sex'                  => $user->sex,
+            'origin'               => $user->origin,
+            'must_change_password' => $user->must_change_password ?? false,
+            'approval_status'      => $user->approval_status,
+            'rejection_reason'     => $user->rejection_reason,
         ];
     }
 }

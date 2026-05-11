@@ -4,10 +4,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, FONTS } from '../../src/constants/theme';
 
 const TABS = [
-  { name: 'index',       title: 'Home',     icon: ['home',     'home-outline']     },
-  { name: 'spots/index', title: 'Map',      icon: ['map',      'map-outline']      },
-  { name: 'bookings',    title: 'Bookings', icon: ['calendar', 'calendar-outline'] },
-  { name: 'profile',     title: 'Profile',  icon: ['person',   'person-outline']   },
+  { name: 'index',    title: 'Home',     icon: ['home',     'home-outline']     },
+  { name: 'map',      title: 'Map',      icon: ['map',      'map-outline']      },
+  { name: 'bookings', title: 'Bookings', icon: ['calendar', 'calendar-outline'] },
+  { name: 'profile',  title: 'Profile',  icon: ['person',   'person-outline']   },
 ] as const;
 
 export default function GuideLayout() {
@@ -47,8 +47,9 @@ export default function GuideLayout() {
       ))}
 
       {/* Hidden screens */}
-      <Tabs.Screen name="spots/[id]" options={{ href: null }} />
-      <Tabs.Screen name="map"        options={{ href: null }} />
+      <Tabs.Screen name="spots/index" options={{ href: null }} />
+    
+      <Tabs.Screen name="spots/[id]"  options={{ href: null }} />
     </Tabs>
   );
 }

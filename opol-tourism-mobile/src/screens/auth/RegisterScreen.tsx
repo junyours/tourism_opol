@@ -2,13 +2,13 @@ import React, { useState, useRef } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
   KeyboardAvoidingView, Platform, ScrollView, Alert,
-  ActivityIndicator, StatusBar,
+  ActivityIndicator, StatusBar, Image,
 } from 'react-native';
-import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { useAuthStore } from '../../stores/authStore';
+import * as ImagePicker from 'expo-image-picker';
+import { useAuthStore } from '../../../src/stores/authStore';
 
 const T = {
   coral:     '#e85d4f',
@@ -24,41 +24,110 @@ const T = {
 
 const OVERLAP = 28;
 
+const BARANGAYS = [
+  { id: 1,  name: 'Awang' },
+  { id: 2,  name: 'Bagocboc' },
+  { id: 3,  name: 'Barra' },
+  { id: 4,  name: 'Bonbon' },
+  { id: 5,  name: 'Cauyonan' },
+  { id: 6,  name: 'Igpit' },
+  { id: 7,  name: 'Limonda' },
+  { id: 8,  name: 'Luyong Bonbon' },
+  { id: 9,  name: 'Malanang' },
+  { id: 10, name: 'Nangcaon' },
+  { id: 11, name: 'Patag' },
+  { id: 12, name: 'Poblacion' },
+  { id: 13, name: 'Taboc' },
+  { id: 14, name: 'Tingalan' },
+];
+
 const ORIGIN_OPTIONS = [
   { value: 'opol',             label: 'Opol (This Municipality)' },
   { value: 'misamis_oriental', label: 'Misamis Oriental (This Province)' },
   { value: 'other_province',   label: 'Other Province' },
   { value: 'foreign',          label: 'Foreign Country' },
-] as const;
+];
 
-type Origin = typeof ORIGIN_OPTIONS[number]['value'];
+type Role     = 'tourist' | 'local_provider';
+type DocImage = { uri: string; name: string; type: string } | null;
 
 export default function RegisterScreen() {
-  // Refs for text values — avoids re-render on every keystroke
-  const fullNameVal    = useRef('');
-  const emailVal       = useRef('');
-  const phoneVal       = useRef('');
-  const passwordVal    = useRef('');
-  const confirmVal     = useRef('');
+  const [role, setRole]                         = useState<Role>('tourist');
+  const [showRoleDropdown, setShowRoleDropdown] = useState(false);
 
-  // Refs for input elements — for focus chaining
-  const fullNameRef    = useRef<TextInput>(null);
-  const emailRef       = useRef<TextInput>(null);
-  const phoneRef       = useRef<TextInput>(null);
-  const passwordRef    = useRef<TextInput>(null);
-  const confirmRef     = useRef<TextInput>(null);
+  // Value refs — avoids re-render on every keystroke
+  const fullNameVal = useRef('');
+  const emailVal    = useRef('');
+  const phoneVal    = useRef('');
+  const passwordVal = useRef('');
+  const confirmVal  = useRef('');
 
-  const [showPass, setShowPass] = useState({ password: false, confirm: false });
-  const [sex,    setSex]        = useState<'male' | 'female' | ''>('');
-  const [origin, setOrigin]     = useState<Origin | ''>('');
+  // Input refs — for focus chaining
+  const fullNameRef = useRef<TextInput>(null);
+  const emailRef    = useRef<TextInput>(null);
+  const phoneRef    = useRef<TextInput>(null);
+  const passwordRef = useRef<TextInput>(null);
+  const confirmRef  = useRef<TextInput>(null);
+
+  const [showPass, setShowPass]         = useState({ password: false, confirm: false });
+  const [sex, setSex]                   = useState<'male' | 'female' | ''>('');
+  const [origin, setOrigin]             = useState('');
+  const [barangayId, setBarangayId]     = useState<number | null>(null);
+  const [showBarangay, setShowBarangay] = useState(false);
+  const [phoneText, setPhoneText]       = useState(''); // for live counter display
+
+  // Two separate image slots
+  const [barangayClearance, setBarangayClearance] = useState<DocImage>(null);
+  const [validId, setValidId]                     = useState<DocImage>(null);
+
   const { register, isLoading } = useAuthStore();
-  const router                  = useRouter();
+  const router = useRouter();
+
+  const selectedBarangay = BARANGAYS.find(b => b.id === barangayId);
+  const ALLOWED_MIME     = ['image/jpeg', 'image/jpg', 'image/png'];
+
+  const pickImage = async (slot: 'barangay_clearance' | 'valid_id') => {
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (status !== 'granted') {
+      Alert.alert('Permission Required', 'Please allow access to your photo library.');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'] as any,
+      allowsMultipleSelection: false,
+      allowsEditing: false,
+      quality: 0.85,
+    });
+    if (result.canceled || result.assets.length === 0) return;
+
+    const a    = result.assets[0];
+    const mime = a.mimeType ?? 'image/jpeg';
+
+    if (!ALLOWED_MIME.includes(mime.toLowerCase())) {
+      Alert.alert('Invalid File Type', 'Only JPG and PNG images are accepted. Please choose a photo from your gallery.');
+      return;
+    }
+
+    const doc: DocImage = {
+      uri:  a.uri,
+      name: a.fileName ?? `${slot}_${Date.now()}.jpg`,
+      type: mime,
+    };
+
+    if (slot === 'barangay_clearance') setBarangayClearance(doc);
+    else setValidId(doc);
+  };
+
+  const removeImage = (slot: 'barangay_clearance' | 'valid_id') => {
+    if (slot === 'barangay_clearance') setBarangayClearance(null);
+    else setValidId(null);
+  };
 
   const handleRegister = async () => {
-    const full_name            = fullNameVal.current.trim();
-    const email                = emailVal.current.trim();
-    const phone                = phoneVal.current.trim();
-    const password             = passwordVal.current;
+    const full_name             = fullNameVal.current.trim();
+    const email                 = emailVal.current.trim();
+    const phone                 = phoneVal.current.trim();
+    const password              = passwordVal.current;
     const password_confirmation = confirmVal.current;
 
     if (!full_name || !email || !password) {
@@ -67,17 +136,101 @@ export default function RegisterScreen() {
     if (password !== password_confirmation) {
       Alert.alert('Password Mismatch', 'Passwords do not match.'); return;
     }
-    if (!sex)    { Alert.alert('Missing Field', 'Please select your sex.'); return; }
-    if (!origin) { Alert.alert('Missing Field', 'Please select your origin.'); return; }
+    if (!phone) {
+      Alert.alert('Missing Field', 'Phone number is required.'); return;
+    }
+    if (phone.length !== 11) {
+      Alert.alert('Invalid Phone', 'Phone number must be exactly 11 digits.'); return;
+    }
+    if (role === 'tourist') {
+      if (!sex)    { Alert.alert('Missing Field', 'Please select your sex.'); return; }
+      if (!origin) { Alert.alert('Missing Field', 'Please select your origin.'); return; }
+    }
+    if (role === 'local_provider') {
+      if (!barangayId)        { Alert.alert('Missing Field', 'Please select your barangay.'); return; }
+      if (!barangayClearance) { Alert.alert('Missing Document', 'Please upload your Barangay Clearance.'); return; }
+      if (!validId)           { Alert.alert('Missing Document', 'Please upload your Valid ID.'); return; }
+    }
 
     try {
-      await register({ full_name, email, phone, password, password_confirmation, sex, origin, role: 'tourist', barangay_id: null });
+      const formData = new FormData();
+      formData.append('full_name',             full_name);
+      formData.append('email',                 email);
+      formData.append('phone',                 phone);
+      formData.append('password',              password);
+      formData.append('password_confirmation', password_confirmation);
+      formData.append('role',                  role);
+
+      if (role === 'tourist') {
+        formData.append('sex',    sex);
+        formData.append('origin', origin);
+      }
+
+      if (role === 'local_provider') {
+        formData.append('barangay_id', String(barangayId));
+        if (barangayClearance) {
+          formData.append('documents[0]', { uri: barangayClearance.uri, name: barangayClearance.name, type: barangayClearance.type } as any);
+        }
+        if (validId) {
+          formData.append('documents[1]', { uri: validId.uri, name: validId.name, type: validId.type } as any);
+        }
+      }
+
+      const result = await register(formData);
+
+      if (result?.pending) {
+        router.replace({
+          pathname: '/(auth)/waiting-approval',
+          params:   { email },
+        });
+      }
     } catch (err: any) {
-      const errors = err.response?.data?.errors;
-      const msg = errors ? Object.values(errors).flat().join('\n') : err.response?.data?.message ?? 'Registration failed.';
-      Alert.alert('Registration Failed', msg);
+      Alert.alert('Registration Failed', err.message ?? 'Something went wrong.');
     }
   };
+
+  // Reusable image upload slot
+  const ImageSlot = ({
+    label, sublabel, icon, slot, image,
+  }: {
+    label: string; sublabel: string; icon: string;
+    slot: 'barangay_clearance' | 'valid_id'; image: DocImage;
+  }) => (
+    <View style={frm.imageSlotWrap}>
+      <View style={frm.imageSlotHeader}>
+        <View style={frm.imageSlotIconWrap}>
+          <Ionicons name={icon as any} size={14} color={T.teal} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={frm.imageSlotLabel}>{label}</Text>
+          <Text style={frm.imageSlotSub}>{sublabel}</Text>
+        </View>
+        {image && (
+          <TouchableOpacity onPress={() => removeImage(slot)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <Ionicons name="close-circle" size={20} color={T.coral} />
+          </TouchableOpacity>
+        )}
+      </View>
+
+      {image ? (
+        <TouchableOpacity onPress={() => pickImage(slot)} activeOpacity={0.85} style={frm.imagePreviewWrap}>
+          <Image source={{ uri: image.uri }} style={frm.imagePreview} resizeMode="cover" />
+          <View style={frm.imagePreviewOverlay}>
+            <Ionicons name="camera-outline" size={18} color="#fff" />
+            <Text style={frm.imagePreviewChangeText}>Tap to change</Text>
+          </View>
+        </TouchableOpacity>
+      ) : (
+        <TouchableOpacity style={frm.imageUploadSlot} onPress={() => pickImage(slot)} activeOpacity={0.8}>
+          <View style={frm.imageUploadIcon}>
+            <Ionicons name="cloud-upload-outline" size={22} color={T.teal} />
+          </View>
+          <Text style={frm.imageUploadText}>Tap to upload</Text>
+          <Text style={frm.imageUploadSub}>JPG or PNG only · Max 5MB</Text>
+        </TouchableOpacity>
+      )}
+    </View>
+  );
 
   return (
     <View style={{ flex: 1, backgroundColor: '#1a3a2a' }}>
@@ -85,16 +238,16 @@ export default function RegisterScreen() {
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
 
+          {/* ── Header ── */}
           <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={hdr.wrap}>
             <TouchableOpacity style={hdr.back} onPress={() => router.back()}>
               <View style={hdr.backCircle}>
                 <Ionicons name="arrow-back" size={18} color="#fff" />
               </View>
             </TouchableOpacity>
-
             <View style={hdr.heroRow}>
               <View style={hdr.logoMark}>
-                <Image source={require('../../../assets/images/logo_opol.png')} style={{ width: 52, height: 52 }} contentFit="contain" />
+                <Image source={require('../../../assets/images/logo_opol.png')} style={{ width: 52, height: 52 }} resizeMode="contain" />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={hdr.wonderfulLine}>
@@ -102,17 +255,94 @@ export default function RegisterScreen() {
                   <Text style={hdr.wonderfulAccent}>Opol.</Text>
                 </Text>
                 <Text style={hdr.createLine}>Create Account</Text>
-                <Text style={hdr.heroSub}>Explore tourist spots, services{'\n'}and products in Opol.</Text>
+                <Text style={hdr.heroSub}>Join as a Tourist or Local Provider{'\n'}in Opol, Misamis Oriental.</Text>
               </View>
             </View>
           </LinearGradient>
 
+          {/* ── Form ── */}
           <View style={frm.wrap}>
+
+            {/* Role Dropdown */}
+            <Text style={frm.sectionLabel}>Register as</Text>
+            <View style={frm.roleDropdown}>
+              <TouchableOpacity
+                style={frm.roleDropdownBtn}
+                onPress={() => setShowRoleDropdown(p => !p)}
+                activeOpacity={0.85}
+              >
+                <View style={frm.roleDropdownLeft}>
+                  <View style={[frm.roleIconWrap, {
+                    backgroundColor: role === 'tourist' ? 'rgba(232,93,79,0.1)' : 'rgba(45,106,79,0.1)',
+                  }]}>
+                    <Ionicons
+                      name={role === 'tourist' ? 'person-outline' : 'storefront-outline'}
+                      size={18}
+                      color={role === 'tourist' ? T.coral : T.teal}
+                    />
+                  </View>
+                  <View>
+                    <Text style={frm.roleDropdownValue}>{role === 'tourist' ? 'Tourist' : 'Local Provider'}</Text>
+                    <Text style={frm.roleDropdownSub}>{role === 'tourist' ? "Explore Opol's attractions" : 'Offer services & products'}</Text>
+                  </View>
+                </View>
+                <Ionicons name={showRoleDropdown ? 'chevron-up' : 'chevron-down'} size={16} color={T.ink3} />
+              </TouchableOpacity>
+
+              {showRoleDropdown && (
+                <View style={frm.roleOptions}>
+                  {([
+                    { value: 'tourist',        label: 'Tourist',        sub: "Explore Opol's attractions",  icon: 'person-outline'     },
+                    { value: 'local_provider', label: 'Local Provider', sub: 'Offer services & products',   icon: 'storefront-outline' },
+                  ] as { value: Role; label: string; sub: string; icon: string }[]).map(opt => (
+                    <TouchableOpacity
+                      key={opt.value}
+                      style={[frm.roleOption, role === opt.value && frm.roleOptionActive]}
+                      onPress={() => { setRole(opt.value); setShowRoleDropdown(false); }}
+                      activeOpacity={0.8}
+                    >
+                      <View style={[frm.roleIconWrap, {
+                        backgroundColor: role === opt.value
+                          ? (opt.value === 'tourist' ? 'rgba(232,93,79,0.1)' : 'rgba(45,106,79,0.1)')
+                          : 'rgba(0,0,0,0.04)',
+                      }]}>
+                        <Ionicons
+                          name={opt.icon as any}
+                          size={18}
+                          color={role === opt.value ? (opt.value === 'tourist' ? T.coral : T.teal) : T.ink3}
+                        />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={[frm.roleOptionLabel, role === opt.value && { color: opt.value === 'tourist' ? T.coral : T.teal }]}>
+                          {opt.label}
+                        </Text>
+                        <Text style={frm.roleOptionSub}>{opt.sub}</Text>
+                      </View>
+                      {role === opt.value && (
+                        <Ionicons name="checkmark-circle" size={18} color={opt.value === 'tourist' ? T.coral : T.teal} />
+                      )}
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
+            </View>
+
+            {/* Divider */}
             <View style={frm.divider}>
               <View style={frm.dividerLine} />
-              <Text style={frm.dividerText}>Tourist Registration</Text>
+              <Text style={frm.dividerText}>{role === 'tourist' ? 'Tourist' : 'Local Provider'} Registration</Text>
               <View style={frm.dividerLine} />
             </View>
+
+            {/* Local Provider info banner */}
+            {role === 'local_provider' && (
+              <View style={frm.infoBanner}>
+                <Ionicons name="information-circle-outline" size={16} color={T.teal} />
+                <Text style={frm.infoBannerText}>
+                  Local Provider accounts require approval from your Barangay Staff before you can log in.
+                </Text>
+              </View>
+            )}
 
             {/* Full Name */}
             <View style={frm.fieldWrap}>
@@ -158,21 +388,26 @@ export default function RegisterScreen() {
 
             {/* Phone */}
             <View style={frm.fieldWrap}>
-              <Text style={frm.label}>Phone (optional)</Text>
+              <Text style={frm.label}>Phone Number *</Text>
               <View style={frm.inputRow}>
                 <Ionicons name="call-outline" size={15} color={T.ink3} style={{ marginRight: 8 }} />
                 <TextInput
                   ref={phoneRef}
                   style={[frm.input, { flex: 1 }]}
-                  placeholder="Phone (optional)"
+                  placeholder="11-digit phone number"
                   placeholderTextColor={T.ink3}
                   defaultValue=""
-                  onChangeText={v => { phoneVal.current = v; }}
-                  autoCapitalize="none"
+                  onChangeText={v => { phoneVal.current = v; setPhoneText(v); }}
                   keyboardType="phone-pad"
                   returnKeyType="next"
+                  maxLength={11}
                   onSubmitEditing={() => passwordRef.current?.focus()}
                 />
+                {phoneText.length > 0 && (
+                  <Text style={{ fontSize: 11, color: phoneText.length === 11 ? T.teal : T.ink3, marginLeft: 4 }}>
+                    {phoneText.length}/11
+                  </Text>
+                )}
               </View>
             </View>
 
@@ -184,7 +419,7 @@ export default function RegisterScreen() {
                 <TextInput
                   ref={passwordRef}
                   style={[frm.input, { flex: 1 }]}
-                  placeholder="Password"
+                  placeholder="Password (min 8 characters)"
                   placeholderTextColor={T.ink3}
                   defaultValue=""
                   onChangeText={v => { passwordVal.current = v; }}
@@ -226,37 +461,109 @@ export default function RegisterScreen() {
               </View>
             </View>
 
-            {/* Sex */}
-            <Text style={frm.sectionLabel}>Sex *</Text>
-            <View style={frm.sexRow}>
-              {(['male', 'female'] as const).map(opt => (
-                <TouchableOpacity key={opt} style={[frm.sexBtn, sex === opt && frm.sexBtnActive]} onPress={() => setSex(opt)} activeOpacity={0.8}>
-                  <Ionicons name={opt === 'male' ? 'man-outline' : 'woman-outline'} size={18} color={sex === opt ? T.coral : T.ink3} />
-                  <Text style={[frm.sexText, sex === opt && frm.sexTextActive]}>{opt === 'male' ? 'Male' : 'Female'}</Text>
-                  {sex === opt && <Ionicons name="checkmark-circle" size={14} color={T.coral} />}
-                </TouchableOpacity>
-              ))}
-            </View>
+            {/* ── Tourist-only fields ── */}
+            {role === 'tourist' && (
+              <>
+                <Text style={frm.sectionLabel}>Sex *</Text>
+                <View style={frm.sexRow}>
+                  {(['male', 'female'] as const).map(opt => (
+                    <TouchableOpacity key={opt} style={[frm.sexBtn, sex === opt && frm.sexBtnActive]} onPress={() => setSex(opt)} activeOpacity={0.8}>
+                      <Ionicons name={opt === 'male' ? 'man-outline' : 'woman-outline'} size={18} color={sex === opt ? T.coral : T.ink3} />
+                      <Text style={[frm.sexText, sex === opt && frm.sexTextActive]}>{opt === 'male' ? 'Male' : 'Female'}</Text>
+                      {sex === opt && <Ionicons name="checkmark-circle" size={14} color={T.coral} />}
+                    </TouchableOpacity>
+                  ))}
+                </View>
 
-            {/* Origin */}
-            <Text style={frm.sectionLabel}>Where are you from? *</Text>
-            <View style={frm.originWrap}>
-              {ORIGIN_OPTIONS.map(opt => (
-                <TouchableOpacity key={opt.value} style={[frm.originBtn, origin === opt.value && frm.originBtnActive]} onPress={() => setOrigin(opt.value)} activeOpacity={0.8}>
-                  <View style={[frm.originDot, { backgroundColor: origin === opt.value ? T.coral : T.border }]} />
-                  <Text style={[frm.originText, origin === opt.value && frm.originTextActive]}>{opt.label}</Text>
-                  {origin === opt.value && <Ionicons name="checkmark-circle" size={14} color={T.coral} />}
-                </TouchableOpacity>
-              ))}
-            </View>
+                <Text style={frm.sectionLabel}>Where are you from? *</Text>
+                <View style={frm.originWrap}>
+                  {ORIGIN_OPTIONS.map(opt => (
+                    <TouchableOpacity key={opt.value} style={[frm.originBtn, origin === opt.value && frm.originBtnActive]} onPress={() => setOrigin(opt.value)} activeOpacity={0.8}>
+                      <View style={[frm.originDot, { backgroundColor: origin === opt.value ? T.coral : T.border }]} />
+                      <Text style={[frm.originText, origin === opt.value && frm.originTextActive]}>{opt.label}</Text>
+                      {origin === opt.value && <Ionicons name="checkmark-circle" size={14} color={T.coral} />}
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </>
+            )}
 
+            {/* ── Local Provider-only fields ── */}
+            {role === 'local_provider' && (
+              <>
+                {/* Barangay Selector */}
+                <View style={frm.fieldWrap}>
+                  <Text style={frm.label}>Barangay *</Text>
+                  <TouchableOpacity style={frm.inputRow} onPress={() => setShowBarangay(!showBarangay)} activeOpacity={0.8}>
+                    <Ionicons name="location-outline" size={15} color={T.ink3} style={{ marginRight: 8 }} />
+                    <Text style={[frm.input, { flex: 1, paddingVertical: 2 }, !selectedBarangay && { color: T.ink3 }]}>
+                      {selectedBarangay ? selectedBarangay.name : 'Select Barangay'}
+                    </Text>
+                    <Ionicons name={showBarangay ? 'chevron-up' : 'chevron-down'} size={15} color={T.ink3} />
+                  </TouchableOpacity>
+
+                  {showBarangay && (
+                    <View style={frm.dropdown}>
+                      {BARANGAYS.map(b => (
+                        <TouchableOpacity
+                          key={b.id}
+                          style={[frm.dropdownItem, barangayId === b.id && frm.dropdownItemActive]}
+                          onPress={() => { setBarangayId(b.id); setShowBarangay(false); }}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={[frm.dropdownText, barangayId === b.id && frm.dropdownTextActive]}>{b.name}</Text>
+                          {barangayId === b.id && <Ionicons name="checkmark" size={14} color={T.coral} />}
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  )}
+                </View>
+
+                {/* Document Upload Slots */}
+                <View style={frm.fieldWrap}>
+                  <Text style={frm.label}>Required Documents *</Text>
+                  <Text style={frm.hint}>Upload one JPG or PNG image per document for identity verification</Text>
+
+                  {/* Status pills */}
+                  <View style={frm.docStatusRow}>
+                    <View style={[frm.docStatusPill, barangayClearance ? frm.docStatusPillDone : frm.docStatusPillPending]}>
+                      <Ionicons name={barangayClearance ? 'checkmark-circle' : 'ellipse-outline'} size={12} color={barangayClearance ? T.teal : T.ink3} />
+                      <Text style={[frm.docStatusText, barangayClearance && frm.docStatusTextDone]}>Barangay Clearance</Text>
+                    </View>
+                    <View style={[frm.docStatusPill, validId ? frm.docStatusPillDone : frm.docStatusPillPending]}>
+                      <Ionicons name={validId ? 'checkmark-circle' : 'ellipse-outline'} size={12} color={validId ? T.teal : T.ink3} />
+                      <Text style={[frm.docStatusText, validId && frm.docStatusTextDone]}>Valid ID</Text>
+                    </View>
+                  </View>
+
+                  <ImageSlot
+                    label="Barangay Clearance"
+                    sublabel="Official clearance from your barangay"
+                    icon="document-text-outline"
+                    slot="barangay_clearance"
+                    image={barangayClearance}
+                  />
+                  <ImageSlot
+                    label="Valid ID"
+                    sublabel="Government-issued ID (front side)"
+                    icon="card-outline"
+                    slot="valid_id"
+                    image={validId}
+                  />
+                </View>
+              </>
+            )}
+
+            {/* Submit Button */}
             <TouchableOpacity onPress={handleRegister} disabled={isLoading} activeOpacity={0.88} style={{ borderRadius: 12, overflow: 'hidden', marginTop: 8, marginBottom: 20 }}>
               <LinearGradient colors={[T.coral, T.coralDark]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={frm.btn}>
                 {isLoading
                   ? <ActivityIndicator color="#fff" />
                   : <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                      <Ionicons name="person-add-outline" size={17} color="#fff" />
-                      <Text style={frm.btnText}>Create Account</Text>
+                      <Ionicons name={role === 'local_provider' ? 'storefront-outline' : 'person-add-outline'} size={17} color="#fff" />
+                      <Text style={frm.btnText}>
+                        {role === 'local_provider' ? 'Submit for Approval' : 'Create Account'}
+                      </Text>
                     </View>
                 }
               </LinearGradient>
@@ -268,8 +575,8 @@ export default function RegisterScreen() {
                 <Text style={frm.loginLink}>Sign In</Text>
               </TouchableOpacity>
             </View>
-          </View>
 
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
     </View>
@@ -290,29 +597,75 @@ const hdr = StyleSheet.create({
 });
 
 const frm = StyleSheet.create({
-  wrap:             { backgroundColor: T.warmWhite, borderTopLeftRadius: 28, borderTopRightRadius: 28, marginTop: -OVERLAP, paddingHorizontal: 28, paddingTop: 28, paddingBottom: 48 },
-  divider:          { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 20 },
-  dividerLine:      { flex: 1, height: 1, backgroundColor: T.sand },
-  dividerText:      { fontSize: 10, color: T.ink3, letterSpacing: 0.8, textTransform: 'uppercase' },
-  fieldWrap:        { marginBottom: 12 },
-  label:            { fontSize: 10, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase', color: T.ink2, marginBottom: 6 },
-  inputRow:         { flexDirection: 'row', alignItems: 'center', borderWidth: 1.5, borderColor: T.border, borderRadius: 10, paddingHorizontal: 13, paddingVertical: 11, backgroundColor: '#fff' },
-  input:            { fontSize: 14, color: T.ink, paddingVertical: 0 },
-  sectionLabel:     { fontSize: 12, fontWeight: '700', color: T.ink, marginTop: 6, marginBottom: 10 },
-  sexRow:           { flexDirection: 'row', gap: 10, marginBottom: 14 },
-  sexBtn:           { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingVertical: 12, borderRadius: 10, borderWidth: 1.5, borderColor: T.border, backgroundColor: 'rgba(255,255,255,0.85)' },
-  sexBtnActive:     { borderColor: T.coral, backgroundColor: 'rgba(232,93,79,0.06)' },
-  sexText:          { fontSize: 13, fontWeight: '600', color: T.ink3 },
-  sexTextActive:    { color: T.coral },
-  originWrap:       { gap: 8, marginBottom: 18 },
-  originBtn:        { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 10, borderWidth: 1.5, borderColor: T.border, backgroundColor: 'rgba(255,255,255,0.85)' },
+  wrap:              { backgroundColor: T.warmWhite, borderTopLeftRadius: 28, borderTopRightRadius: 28, marginTop: -OVERLAP, paddingHorizontal: 28, paddingTop: 28, paddingBottom: 48 },
+  divider:           { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 20 },
+  dividerLine:       { flex: 1, height: 1, backgroundColor: T.sand },
+  dividerText:       { fontSize: 10, color: T.ink3, letterSpacing: 0.8, textTransform: 'uppercase' },
+  sectionLabel:      { fontSize: 12, fontWeight: '700', color: T.ink, marginTop: 6, marginBottom: 10 },
+
+  // Role Dropdown
+  roleDropdown:      { marginBottom: 20, borderWidth: 1.5, borderColor: T.border, borderRadius: 14, backgroundColor: '#fff', overflow: 'hidden' },
+  roleDropdownBtn:   { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 12 },
+  roleDropdownLeft:  { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  roleIconWrap:      { width: 38, height: 38, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
+  roleDropdownValue: { fontSize: 14, fontWeight: '700', color: T.ink },
+  roleDropdownSub:   { fontSize: 11, color: T.ink3, marginTop: 1 },
+  roleOptions:       { borderTopWidth: 1, borderTopColor: T.border },
+  roleOption:        { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: T.sand },
+  roleOptionActive:  { backgroundColor: 'rgba(0,0,0,0.02)' },
+  roleOptionLabel:   { fontSize: 14, fontWeight: '700', color: T.ink },
+  roleOptionSub:     { fontSize: 11, color: T.ink3, marginTop: 1 },
+
+  infoBanner:        { flexDirection: 'row', gap: 8, backgroundColor: 'rgba(45,106,79,0.08)', borderRadius: 10, padding: 12, marginBottom: 16, alignItems: 'flex-start' },
+  infoBannerText:    { flex: 1, fontSize: 12, color: T.teal, lineHeight: 18 },
+  fieldWrap:         { marginBottom: 12 },
+  label:             { fontSize: 10, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase', color: T.ink2, marginBottom: 6 },
+  hint:              { fontSize: 11, color: T.ink3, marginBottom: 8, lineHeight: 16 },
+  inputRow:          { flexDirection: 'row', alignItems: 'center', borderWidth: 1.5, borderColor: T.border, borderRadius: 10, paddingHorizontal: 13, paddingVertical: 11, backgroundColor: '#fff' },
+  input:             { fontSize: 14, color: T.ink, paddingVertical: 0 },
+  dropdown:          { borderWidth: 1.5, borderColor: T.border, borderRadius: 10, backgroundColor: '#fff', marginTop: 4, overflow: 'hidden' },
+  dropdownItem:      { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: T.sand },
+  dropdownItemActive:{ backgroundColor: 'rgba(232,93,79,0.05)' },
+  dropdownText:      { fontSize: 14, color: T.ink3 },
+  dropdownTextActive:{ color: T.coral, fontWeight: '700' },
+
+  // Doc status pills
+  docStatusRow:         { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  docStatusPill:        { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 20, borderWidth: 1 },
+  docStatusPillPending: { backgroundColor: 'rgba(0,0,0,0.03)', borderColor: T.border },
+  docStatusPillDone:    { backgroundColor: 'rgba(45,106,79,0.08)', borderColor: 'rgba(45,106,79,0.25)' },
+  docStatusText:        { fontSize: 11, color: T.ink3, fontWeight: '500' },
+  docStatusTextDone:    { color: T.teal, fontWeight: '600' },
+
+  // Image slots
+  imageSlotWrap:          { borderWidth: 1.5, borderColor: T.border, borderRadius: 12, backgroundColor: '#fff', marginBottom: 12, overflow: 'hidden' },
+  imageSlotHeader:        { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: T.sand },
+  imageSlotIconWrap:      { width: 30, height: 30, borderRadius: 8, backgroundColor: 'rgba(45,106,79,0.08)', justifyContent: 'center', alignItems: 'center' },
+  imageSlotLabel:         { fontSize: 13, fontWeight: '700', color: T.ink },
+  imageSlotSub:           { fontSize: 11, color: T.ink3, marginTop: 1 },
+  imageUploadSlot:        { paddingVertical: 24, alignItems: 'center', gap: 5 },
+  imageUploadIcon:        { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(45,106,79,0.06)', justifyContent: 'center', alignItems: 'center', marginBottom: 4 },
+  imageUploadText:        { fontSize: 13, fontWeight: '600', color: T.teal },
+  imageUploadSub:         { fontSize: 11, color: T.ink3, marginTop: 1 },
+  imagePreviewWrap:       { position: 'relative' },
+  imagePreview:           { width: '100%', height: 160, backgroundColor: T.sand },
+  imagePreviewOverlay:    { position: 'absolute', bottom: 0, left: 0, right: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 8, backgroundColor: 'rgba(0,0,0,0.45)' },
+  imagePreviewChangeText: { fontSize: 12, color: '#fff', fontWeight: '600' },
+
+  sexRow:        { flexDirection: 'row', gap: 10, marginBottom: 14 },
+  sexBtn:        { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingVertical: 12, borderRadius: 10, borderWidth: 1.5, borderColor: T.border, backgroundColor: 'rgba(255,255,255,0.85)' },
+  sexBtnActive:  { borderColor: T.coral, backgroundColor: 'rgba(232,93,79,0.06)' },
+  sexText:       { fontSize: 13, fontWeight: '600', color: T.ink3 },
+  sexTextActive: { color: T.coral },
+  originWrap:    { gap: 8, marginBottom: 18 },
+  originBtn:     { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 10, borderWidth: 1.5, borderColor: T.border, backgroundColor: 'rgba(255,255,255,0.85)' },
   originBtnActive:  { borderColor: T.coral, backgroundColor: 'rgba(232,93,79,0.06)' },
   originDot:        { width: 8, height: 8, borderRadius: 4 },
   originText:       { flex: 1, fontSize: 13, color: T.ink3, fontWeight: '500' },
   originTextActive: { color: T.coral, fontWeight: '700' },
-  btn:              { paddingVertical: 14, alignItems: 'center', justifyContent: 'center' },
-  btnText:          { color: '#fff', fontWeight: '700', fontSize: 15, letterSpacing: 0.3 },
-  loginRow:         { flexDirection: 'row', justifyContent: 'center' },
-  loginLabel:       { fontSize: 12, color: T.ink3 },
-  loginLink:        { fontSize: 12, fontWeight: '700', color: T.coral },
+  btn:           { paddingVertical: 14, alignItems: 'center', justifyContent: 'center' },
+  btnText:       { color: '#fff', fontWeight: '700', fontSize: 15, letterSpacing: 0.3 },
+  loginRow:      { flexDirection: 'row', justifyContent: 'center' },
+  loginLabel:    { fontSize: 12, color: T.ink3 },
+  loginLink:     { fontSize: 12, fontWeight: '700', color: T.coral },
 });

@@ -5,8 +5,9 @@ import React, {
 import {
   View, Text, StyleSheet, ActivityIndicator, TouchableOpacity,
   ScrollView, Linking, TextInput, FlatList, Animated,
-  Dimensions, Image, Alert, Modal,
+  Dimensions, Alert, Modal,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { WebView } from 'react-native-webview';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -33,6 +34,16 @@ interface MapItem {
   category?: { name: string }; price?: number;
   entrance_fee?: number; contact_phone?: string;
 }
+
+// Normalize image URL to always match current BASE_URL host
+const normalizeUrl = (url: string | null | undefined): string | null => {
+  if (!url) return null;
+  if (url.startsWith('http')) {
+    const apiHost = BASE_URL.replace(/\/api.*$/, '');
+    return url.replace(/^https?:\/\/[^/]+/, apiHost);
+  }
+  return `${BASE_URL.replace(/\/api.*$/, '')}/storage/${url}`;
+};
 
 function extractList(result: PromiseSettledResult<any>): any[] {
   if (result.status !== 'fulfilled') return [];
@@ -62,13 +73,28 @@ function generateMapHtml(
     #map { width: 100%; height: 100%; }
     .mapboxgl-ctrl-logo, .mapboxgl-ctrl-attrib { display: none !important; }
     .custom-marker {
-      width: 38px; height: 38px; border-radius: 19px;
+      width: 44px; height: 44px; border-radius: 22px;
       display: flex; align-items: center; justify-content: center;
       font-size: 18px; border: 2.5px solid #fff; cursor: pointer;
-      box-shadow: 0 2px 10px rgba(0,0,0,0.3);
-      transition: transform 0.1s ease;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.35);
+      transition: transform 0.15s ease;
+      overflow: hidden;
+      background-size: cover;
+      background-position: center;
     }
-    .custom-marker:hover { transform: scale(1.1); }
+    .custom-marker:active { transform: scale(0.92); }
+    .custom-marker .pin-emoji {
+      font-size: 20px;
+      line-height: 1;
+    }
+    .custom-marker .pin-type-dot {
+      position: absolute;
+      bottom: 0; right: 0;
+      width: 14px; height: 14px; border-radius: 7px;
+      border: 1.5px solid #fff;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 8px;
+    }
     .user-dot {
       width: 18px; height: 18px; border-radius: 9px;
       background: #3b82f6; border: 3px solid #fff;
@@ -95,22 +121,33 @@ function generateMapHtml(
     let currentRouteGeometry = null;
     let startMarker = null;
     let visibleTypes = { spot: true, service: true, product: true };
-    // Store last route params so we can re-draw after style change
     let lastRoute = null;
 
     function sendToRN(obj) {
       window.ReactNativeWebView.postMessage(JSON.stringify(obj));
     }
 
-    function createMarkerEl(color, icon) {
+    function createMarkerEl(color, icon, imageUrl) {
       const el = document.createElement('div');
       el.className = 'custom-marker';
-      el.style.backgroundColor = color;
-      el.innerHTML = icon;
+      el.style.borderColor = color;
+
+      if (imageUrl) {
+        // Show actual image as pin background — no badge
+        el.style.backgroundImage = 'url(' + imageUrl + ')';
+        el.style.backgroundColor = color;
+      } else {
+        // Fallback: colored circle with emoji
+        el.style.backgroundColor = color;
+        const emoji = document.createElement('span');
+        emoji.className = 'pin-emoji';
+        emoji.textContent = icon;
+        el.appendChild(emoji);
+      }
+
       return el;
     }
 
-    // filteredIds === null means "show all that match visibleTypes"
     let filteredIds = null;
 
     function shouldShow(pin) {
@@ -123,7 +160,7 @@ function generateMapHtml(
       allMarkers.forEach(m => m.remove());
       allMarkers = [];
       pinsData.forEach(pin => {
-        const el = createMarkerEl(pin.color, pin.icon);
+        const el = createMarkerEl(pin.color, pin.icon, pin.image_url);
         el.addEventListener('click', () => {
           sendToRN({ id: pin.id, type: pin.type });
         });
@@ -149,7 +186,6 @@ function generateMapHtml(
     }
 
     function updateFilteredIds(ids) {
-      // ids: array of "id|type" strings, or null to show all
       filteredIds = ids ? new Set(ids) : null;
       applyVisibility();
     }
@@ -184,7 +220,6 @@ function generateMapHtml(
       map.setStyle(style);
       map.once('style.load', () => {
         addMarkers();
-        // Restore route if one was active
         if (currentRouteGeometry && lastRoute) {
           addRouteToMap(currentRouteGeometry, lastRoute.mode);
         }
@@ -193,7 +228,6 @@ function generateMapHtml(
     }
 
     async function drawRoute(startLng, startLat, endLng, endLat, mode) {
-      // Save params for re-draw after style switch
       lastRoute = { startLng, startLat, endLng, endLat, mode };
 
       if (map.getLayer('route')) map.removeLayer('route');
@@ -259,7 +293,6 @@ function generateMapHtml(
           drawRoute(data.userLng, data.userLat, data.destLng, data.destLat, data.mode);
         }
       } else if (data.type === 'recalculateRoute') {
-        // Re-run with same start/dest but new mode
         if (lastRoute) {
           setStartMarker(lastRoute.startLng, lastRoute.startLat, true);
           drawRoute(lastRoute.startLng, lastRoute.startLat, lastRoute.endLng, lastRoute.endLat, data.mode);
@@ -287,10 +320,10 @@ function generateMapHtml(
 }
 
 // ─────────────────────────────────────────────────────────────
-// MapboxWebView — HTML is stable; filtering done via inject only
+// MapboxWebView
 // ─────────────────────────────────────────────────────────────
 const MapboxWebView = forwardRef(({
-  items,        // ALWAYS the full allItems list — never filtered subset
+  items,
   onPin,
   userLat,
   userLng,
@@ -305,7 +338,6 @@ const MapboxWebView = forwardRef(({
   onRouteReady?: (info: { distance: number; duration: number; mode: string } | null) => void;
 }, ref) => {
   const webRef = useRef<any>(null);
-  // Keep a live ref to items so handleMessage can look up without re-binding
   const itemsRef = useRef(items);
   useEffect(() => { itemsRef.current = items; }, [items]);
 
@@ -327,17 +359,14 @@ const MapboxWebView = forwardRef(({
     clearRoute: () => inject({ type: 'clearRoute' }),
     centerToUser: (lat: number, lng: number) => inject({ type: 'centerToUser', lat, lng }),
     toggleSatellite: (isSatellite: boolean) => inject({ type: 'toggleStyle', isSatellite }),
-    // Push type visibility (spot/service/product on|off)
     updateVisibleTypes: (vt: { spot: boolean; service: boolean; product: boolean }) => {
       inject({ type: 'updateVisibility', visibleTypes: vt });
     },
-    // Push filtered id set; null = show all that pass type filter
     updateFilteredIds: (ids: string[] | null) => {
       inject({ type: 'updateFilteredIds', ids });
     },
   }));
 
-  // Pins built once from the full item list — only changes if items truly change
   const pins = useMemo(() =>
     items
       .filter(i => i.latitude && i.longitude)
@@ -345,10 +374,10 @@ const MapboxWebView = forwardRef(({
         id: i.id, type: i.type, name: i.name,
         lat: i.latitude, lng: i.longitude,
         color: PIN_CFG[i.type].color, icon: PIN_CFG[i.type].icon,
+        image_url: i.image_url ?? null,
       })),
   [items]);
 
-  // HTML is stable — only rebuilds when token / GPS / full item list changes
   const html = useMemo(
     () => generateMapHtml(token, userLat, userLng, pins),
     [token, userLat, userLng, pins],
@@ -400,7 +429,10 @@ export default function MapScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
 
-  const { lat, lng, name: paramName } = useLocalSearchParams<{ lat?: string; lng?: string; name?: string }>();
+  // ── Added `getRoute` param ────────────────────────────────────────────────
+  const { lat, lng, name: paramName, getRoute } = useLocalSearchParams<{
+    lat?: string; lng?: string; name?: string; getRoute?: string;
+  }>();
 
   const [allItems, setAllItems]         = useState<MapItem[]>([]);
   const [filtered, setFiltered]         = useState<MapItem[]>([]);
@@ -420,13 +452,13 @@ export default function MapScreen() {
   const [search, setSearch]             = useState('');
   const [isSatellite, setIsSatellite]   = useState(false);
   const [routeInfo, setRouteInfo]       = useState<{ distance: number; duration: number; mode: string } | null>(null);
-  // Store last destination for recalculation when travel mode changes
   const [routeDest, setRouteDest]       = useState<{ lat: number; lng: number } | null>(null);
   const [travelMode, setTravelMode]     = useState<'driving' | 'walking' | 'cycling'>('driving');
   const [travelDropdownOpen, setTravelDropdownOpen] = useState(false);
 
   const popupAnim = useRef(new Animated.Value(0)).current;
   const mapWebViewRef = useRef<any>(null);
+  const getRouteTriggered = useRef(false); // ← prevents double-fire
 
   useEffect(() => {
     setLoading(true);
@@ -444,9 +476,9 @@ export default function MapScreen() {
 
         if (controller.signal.aborted) return;
 
-        const spots    = extractList(sR).map((x: any)  => ({ ...x, type: 'spot'    as PinType }));
-        const services = extractList(svR).map((x: any) => ({ ...x, type: 'service' as PinType }));
-        const products = extractList(pR).map((x: any)  => ({ ...x, type: 'product' as PinType }));
+        const spots    = extractList(sR).map((x: any)  => ({ ...x, type: 'spot'    as PinType, image_url: normalizeUrl(x.image_url) }));
+        const services = extractList(svR).map((x: any) => ({ ...x, type: 'service' as PinType, image_url: normalizeUrl(x.image_url) }));
+        const products = extractList(pR).map((x: any)  => ({ ...x, type: 'product' as PinType, image_url: normalizeUrl(x.image_url) }));
 
         if (cfgR.status === 'fulfilled') {
           setMapboxToken(cfgR.value?.mapbox_token ?? '');
@@ -488,19 +520,55 @@ export default function MapScreen() {
     })();
   }, []);
 
+  // ── Auto-open popup or auto-trigger route from params ─────────────────────
   useEffect(() => {
     if (!lat || !lng || allItems.length === 0) return;
+
+    const destLat = parseFloat(lat as string);
+    const destLng = parseFloat(lng as string);
+
+    // getRoute=true → skip popup, go straight to directions
+    if (getRoute === 'true') {
+      if (userLat && userLng && mapWebViewRef.current) {
+        getRouteTriggered.current = true;
+        setRouteDest({ lat: destLat, lng: destLng });
+        mapWebViewRef.current.requestRoute(userLat, userLng, destLat, destLng, travelMode);
+      }
+      // if GPS not ready yet, the effect below handles it
+      return;
+    }
+
+    // Normal: open pin popup
     const match = allItems.find(
       i => i.type === 'spot' &&
-      Math.abs((i.latitude ?? 0) - parseFloat(lat as string)) < 0.0001 &&
-      Math.abs((i.longitude ?? 0) - parseFloat(lng as string)) < 0.0001
+      Math.abs((i.latitude ?? 0) - destLat) < 0.0001 &&
+      Math.abs((i.longitude ?? 0) - destLng) < 0.0001
     );
     if (match) openPopup(match);
     else if (paramName) {
-      const byName = allItems.find(i => i.type === 'spot' && i.name === decodeURIComponent(paramName as string));
+      const byName = allItems.find(
+        i => i.type === 'spot' && i.name === decodeURIComponent(paramName as string)
+      );
       if (byName) openPopup(byName);
     }
   }, [lat, lng, allItems]);
+
+  // ── Fire route once GPS arrives if it wasn't ready on first effect ────────
+  useEffect(() => {
+    if (
+      getRoute !== 'true' ||
+      !lat || !lng ||
+      !userLat || !userLng ||
+      !mapWebViewRef.current ||
+      getRouteTriggered.current
+    ) return;
+
+    getRouteTriggered.current = true;
+    const destLat = parseFloat(lat as string);
+    const destLng = parseFloat(lng as string);
+    setRouteDest({ lat: destLat, lng: destLng });
+    mapWebViewRef.current.requestRoute(userLat, userLng, destLat, destLng, travelMode);
+  }, [userLat, userLng, getRoute, lat, lng]);
 
   useEffect(() => {
     let r = allItems;
@@ -509,7 +577,6 @@ export default function MapScreen() {
     if (search.trim())            r = r.filter(i => i.name.toLowerCase().includes(search.toLowerCase()));
     setFiltered(r);
 
-    // Push type visibility
     const vt = {
       spot:    typeFilter === 'all' || typeFilter === 'spot',
       service: typeFilter === 'all' || typeFilter === 'service',
@@ -517,7 +584,6 @@ export default function MapScreen() {
     };
     mapWebViewRef.current?.updateVisibleTypes(vt);
 
-    // Push filtered id set (only needed when barangay or search narrows beyond type)
     const needsIdFilter = barangayFilter !== 'all' || search.trim() !== '';
     if (needsIdFilter) {
       const ids = r.map(i => `${i.id}|${i.type}`);
@@ -539,10 +605,8 @@ export default function MapScreen() {
     });
   }, [popupAnim]);
 
-  // Directions: close popup first, then draw route
   const openDirections = useCallback((item: MapItem) => {
     if (!item.latitude || !item.longitude) return;
-    // Auto-close popup
     closePopup();
     if (userLat && userLng && mapWebViewRef.current) {
       setRouteDest({ lat: item.latitude, lng: item.longitude });
@@ -552,12 +616,10 @@ export default function MapScreen() {
     }
   }, [userLat, userLng, travelMode, closePopup]);
 
-  // When travel mode changes, recalculate active route
   const handleTravelModeChange = useCallback((mode: 'driving' | 'walking' | 'cycling') => {
     setTravelMode(mode);
     setTravelDropdownOpen(false);
     if (routeInfo && routeDest && userLat && userLng && mapWebViewRef.current) {
-      // Recalculate with new mode
       mapWebViewRef.current.requestRoute(userLat, userLng, routeDest.lat, routeDest.lng, mode);
     }
   }, [routeInfo, routeDest, userLat, userLng]);
@@ -585,7 +647,6 @@ export default function MapScreen() {
     const newVal = !isSatellite;
     setIsSatellite(newVal);
     mapWebViewRef.current?.toggleSatellite(newVal);
-    // Route is preserved inside the WebView via lastRoute + style.load restore
   }, [isSatellite]);
 
   const clearRoute = useCallback(() => {
@@ -783,21 +844,51 @@ export default function MapScreen() {
             const cfg = PIN_CFG[item.type];
             return (
               <TouchableOpacity style={s.listCard} onPress={() => openPopup(item)} activeOpacity={0.9}>
-                <View style={[s.listIconBox, { backgroundColor: cfg.color + '18' }]}>
-                  <Text style={{ fontSize: 22 }}>{cfg.icon}</Text>
-                </View>
+
+                {/* Thumbnail — expo-image caches across navigation */}
+                {item.image_url ? (
+                  <Image
+                    source={{ uri: item.image_url }}
+                    style={s.listImg}
+                    contentFit="cover"
+                    transition={300}
+                  />
+                ) : (
+                  <View style={[s.listImgFallback, { backgroundColor: cfg.color + '18' }]}>
+                    <Text style={{ fontSize: 28 }}>{cfg.icon}</Text>
+                  </View>
+                )}
+
+                {/* Info */}
                 <View style={{ flex: 1 }}>
-                  <Text style={s.listName} numberOfLines={1}>{item.name}</Text>
                   <View style={s.listMetaRow}>
-                    <Ionicons name="location-outline" size={11} color={COLORS.textMuted} />
-                    <Text style={s.listMeta}>{item.barangay ?? '—'}</Text>
                     <View style={[s.listTypeBadge, { backgroundColor: cfg.color + '18' }]}>
-                      <Text style={[s.listTypeTxt, { color: cfg.color }]}>{cfg.label}</Text>
+                      <Text style={[s.listTypeTxt, { color: cfg.color }]}>{cfg.icon} {cfg.label}</Text>
                     </View>
                   </View>
+                  <Text style={s.listName} numberOfLines={1}>{item.name}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                    <Ionicons name="location-outline" size={11} color={COLORS.textMuted} />
+                    <Text style={s.listMeta}>{item.barangay ?? '—'}</Text>
+                  </View>
+                  {(item.entrance_fee ?? 0) > 0 ? (
+                    <Text style={[s.listMeta, { color: COLORS.primary, fontWeight: '700', marginTop: 2 }]}>
+                      ₱{item.entrance_fee} entrance
+                    </Text>
+                  ) : null}
+                  {(item.price ?? 0) > 0 ? (
+                    <Text style={[s.listMeta, { color: COLORS.primary, fontWeight: '700', marginTop: 2 }]}>
+                      ₱{item.price}
+                    </Text>
+                  ) : null}
                 </View>
+
+                {/* Navigate */}
                 {item.latitude ? (
-                  <TouchableOpacity style={[s.navBtn, { borderColor: cfg.color + '60' }]} onPress={() => openDirections(item)}>
+                  <TouchableOpacity
+                    style={[s.navBtn, { borderColor: cfg.color + '60' }]}
+                    onPress={() => openDirections(item)}
+                  >
                     <Ionicons name="navigate" size={15} color={cfg.color} />
                   </TouchableOpacity>
                 ) : null}
@@ -832,11 +923,7 @@ export default function MapScreen() {
               onPress={toggleSatellite}
               activeOpacity={0.85}
             >
-              <Ionicons
-                name={isSatellite ? 'map' : 'globe-outline'}
-                size={20}
-                color={isSatellite ? '#fff' : COLORS.primary}
-              />
+              <Ionicons name={isSatellite ? 'map' : 'globe-outline'} size={20} color={isSatellite ? '#fff' : COLORS.primary} />
             </TouchableOpacity>
 
             {userLat && userLng ? (
@@ -850,11 +937,7 @@ export default function MapScreen() {
               onPress={() => setTravelDropdownOpen(v => !v)}
               activeOpacity={0.85}
             >
-              <Ionicons
-                name={travelModeIcon(travelMode)}
-                size={20}
-                color={travelDropdownOpen ? '#fff' : COLORS.primary}
-              />
+              <Ionicons name={travelModeIcon(travelMode)} size={20} color={travelDropdownOpen ? '#fff' : COLORS.primary} />
             </TouchableOpacity>
           </View>
 
@@ -868,15 +951,10 @@ export default function MapScreen() {
                   onPress={() => handleTravelModeChange(mode)}
                   activeOpacity={0.8}
                 >
-                  <Ionicons
-                    name={travelModeIcon(mode)}
-                    size={16}
-                    color={travelMode === mode ? '#fff' : COLORS.primary}
-                  />
+                  <Ionicons name={travelModeIcon(mode)} size={16} color={travelMode === mode ? '#fff' : COLORS.primary} />
                   <Text style={[s.travelOptTxt, travelMode === mode && s.travelOptTxtActive]}>
                     {travelModeLabel(mode)}
                   </Text>
-                  {/* Show recalculate badge if route active & this is a different mode */}
                   {routeInfo && travelMode !== mode ? (
                     <View style={s.recalcBadge}>
                       <Ionicons name="refresh-outline" size={10} color={COLORS.primary} />
@@ -887,27 +965,19 @@ export default function MapScreen() {
             </View>
           ) : null}
 
-          {/* ── Route info card ── */}
+          {/* Route info card */}
           {routeInfo ? (
             <View style={s.routeInfoCard}>
-              {/* Mode icon */}
               <View style={s.routeModeIcon}>
-                <Ionicons
-                  name={travelModeIcon(travelMode)}
-                  size={18}
-                  color="#fff"
-                />
+                <Ionicons name={travelModeIcon(travelMode)} size={18} color="#fff" />
               </View>
-              {/* Details */}
               <View style={s.routeDetails}>
                 <Text style={s.routeDistance}>{formatDistance(routeInfo.distance)}</Text>
                 <Text style={s.routeDuration}>{formatDuration(routeInfo.duration)}</Text>
               </View>
-              {/* Mode label chip */}
               <View style={s.routeModeChip}>
                 <Text style={s.routeModeChipTxt}>{travelModeLabel(travelMode)}</Text>
               </View>
-              {/* Clear button */}
               <TouchableOpacity onPress={clearRoute} style={s.clearRouteBtn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
                 <Ionicons name="close-circle" size={20} color="rgba(255,255,255,0.8)" />
               </TouchableOpacity>
@@ -916,7 +986,7 @@ export default function MapScreen() {
         </View>
       </View>
 
-      {/* ── Pin popup — clean redesign ── */}
+      {/* Pin popup */}
       {showPopup && selectedItem ? (
         <TouchableOpacity style={s.overlay} activeOpacity={1} onPress={closePopup}>
           <Animated.View style={[s.popup, {
@@ -924,19 +994,16 @@ export default function MapScreen() {
             opacity: popupAnim,
           }]}>
             <TouchableOpacity activeOpacity={1}>
-              {/* Drag handle */}
               <View style={s.popupHandle} />
 
-              {/* Hero image or gradient */}
               {selectedItem.image_url ? (
-                <Image source={{ uri: selectedItem.image_url }} style={s.popupImg} resizeMode="cover" />
+                <Image source={{ uri: selectedItem.image_url }} style={s.popupImg} contentFit="cover" />
               ) : (
                 <LinearGradient colors={COLORS.gradient} style={s.popupImgFallback}>
                   <Text style={{ fontSize: 48 }}>{PIN_CFG[selectedItem.type].icon}</Text>
                 </LinearGradient>
               )}
 
-              {/* Type badge over image */}
               <View style={[s.popupTypeBadgeFloat, { backgroundColor: PIN_CFG[selectedItem.type].color }]}>
                 <Text style={s.popupTypeBadgeFloatTxt}>
                   {PIN_CFG[selectedItem.type].icon} {PIN_CFG[selectedItem.type].label}
@@ -944,10 +1011,8 @@ export default function MapScreen() {
               </View>
 
               <View style={s.popupBody}>
-                {/* Name */}
                 <Text style={s.popupName} numberOfLines={2}>{selectedItem.name}</Text>
 
-                {/* Meta row */}
                 <View style={s.popupMetaRow}>
                   {selectedItem.barangay ? (
                     <View style={s.popupMetaChip}>
@@ -963,12 +1028,10 @@ export default function MapScreen() {
                   ) : null}
                 </View>
 
-                {/* Description */}
                 {selectedItem.description ? (
                   <Text style={s.popupDesc} numberOfLines={2}>{selectedItem.description}</Text>
                 ) : null}
 
-                {/* Price */}
                 {(selectedItem.entrance_fee ?? 0) > 0 ? (
                   <View style={s.popupPriceRow}>
                     <Ionicons name="ticket-outline" size={14} color={COLORS.primary} />
@@ -982,7 +1045,6 @@ export default function MapScreen() {
                   </View>
                 ) : null}
 
-                {/* Actions */}
                 <View style={s.popupActions}>
                   {selectedItem.latitude ? (
                     <TouchableOpacity style={s.actionBtnOutline} onPress={() => openDirections(selectedItem)} activeOpacity={0.8}>
@@ -1026,7 +1088,6 @@ const s = StyleSheet.create({
   retryBtnTxt: { color: '#fff', fontWeight: '700', fontSize: FONTS.sizes.md },
   backBtn:     { marginTop: SPACING.sm },
   backBtnTxt:  { color: COLORS.primary, fontWeight: '600', fontSize: FONTS.sizes.sm },
-
   header: { paddingHorizontal: SPACING.md, paddingBottom: SPACING.sm },
   hRow:   { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: SPACING.sm },
   hTitle: { color: '#fff', fontWeight: '800', fontSize: FONTS.sizes.xxl },
@@ -1059,71 +1120,43 @@ const s = StyleSheet.create({
   activeCount:  { fontWeight: '800', color: '#fff' },
   resetBtn:     { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: 'rgba(255,255,255,0.25)', paddingHorizontal: SPACING.sm, paddingVertical: 3, borderRadius: RADIUS.full },
   resetTxt:     { color: '#fff', fontSize: FONTS.sizes.xs, fontWeight: '700' },
-
-  // Controls
   ctrlStack: { position: 'absolute', right: 14, bottom: 170, alignItems: 'center', gap: 10 },
   ctrlBtn:       { width: 44, height: 44, borderRadius: 22, backgroundColor: '#fff', justifyContent: 'center', alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.18, shadowRadius: 4, elevation: 4, borderWidth: 0.5, borderColor: 'rgba(0,0,0,0.08)' },
   ctrlBtnActive: { backgroundColor: COLORS.primary },
-
-  // Travel dropdown
   travelDropdown: { position: 'absolute', right: 66, bottom: 170, backgroundColor: '#fff', borderRadius: 12, padding: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.15, shadowRadius: 8, elevation: 6, borderWidth: 0.5, borderColor: 'rgba(0,0,0,0.08)', minWidth: 120 },
   travelOpt:          { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 9, borderRadius: 8 },
   travelOptActive:    { backgroundColor: COLORS.primary },
   travelOptTxt:       { flex: 1, fontSize: 13, fontWeight: '600', color: COLORS.primary },
   travelOptTxtActive: { color: '#fff' },
   recalcBadge:        { width: 16, height: 16, borderRadius: 8, backgroundColor: COLORS.primary + '20', justifyContent: 'center', alignItems: 'center' },
-
-  // Route info card — redesigned
-  routeInfoCard: {
-    position: 'absolute', bottom: 24, left: 14, right: 14,
-    backgroundColor: COLORS.primary, borderRadius: 20,
-    paddingVertical: 12, paddingHorizontal: 14,
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.25, shadowRadius: 8, elevation: 6,
-  },
-  routeModeIcon: {
-    width: 36, height: 36, borderRadius: 18,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    justifyContent: 'center', alignItems: 'center',
-  },
-  routeDetails:   { flex: 1, gap: 1 },
-  routeDistance:  { color: '#fff', fontWeight: '800', fontSize: 15 },
-  routeDuration:  { color: 'rgba(255,255,255,0.75)', fontSize: 12, fontWeight: '500' },
-  routeModeChip:  { backgroundColor: 'rgba(255,255,255,0.22)', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 4 },
+  routeInfoCard: { position: 'absolute', bottom: 24, left: 14, right: 14, backgroundColor: COLORS.primary, borderRadius: 20, paddingVertical: 12, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 10, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.25, shadowRadius: 8, elevation: 6 },
+  routeModeIcon:    { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.2)', justifyContent: 'center', alignItems: 'center' },
+  routeDetails:     { flex: 1, gap: 1 },
+  routeDistance:    { color: '#fff', fontWeight: '800', fontSize: 15 },
+  routeDuration:    { color: 'rgba(255,255,255,0.75)', fontSize: 12, fontWeight: '500' },
+  routeModeChip:    { backgroundColor: 'rgba(255,255,255,0.22)', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 4 },
   routeModeChipTxt: { color: '#fff', fontSize: 11, fontWeight: '700' },
-  clearRouteBtn:  { padding: 2 },
-
-  // List view
+  clearRouteBtn:    { padding: 2 },
   listWrap:     { padding: SPACING.md, paddingBottom: 100 },
-  listCard:     { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderRadius: RADIUS.lg, padding: SPACING.md, marginBottom: SPACING.sm, gap: SPACING.sm, ...SHADOW },
-  listIconBox:  { width: 46, height: 46, borderRadius: RADIUS.md, justifyContent: 'center', alignItems: 'center' },
-  listName:     { fontWeight: '700', fontSize: FONTS.sizes.md, color: COLORS.text },
-  listMetaRow:  { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 },
+  listCard:     { flexDirection: 'row', alignItems: 'flex-start', backgroundColor: '#fff', borderRadius: RADIUS.lg, padding: SPACING.md, marginBottom: SPACING.sm, gap: SPACING.sm, ...SHADOW },
+  listImg:      { width: 74, height: 74, borderRadius: RADIUS.md, backgroundColor: '#f1f5f9' },
+  listImgFallback: { width: 74, height: 74, borderRadius: RADIUS.md, justifyContent: 'center', alignItems: 'center' },
+  listName:     { fontWeight: '700', fontSize: FONTS.sizes.md, color: COLORS.text, marginTop: 2 },
+  listMetaRow:  { flexDirection: 'row', alignItems: 'center', gap: 5 },
   listMeta:     { color: COLORS.textMuted, fontSize: FONTS.sizes.xs },
-  listTypeBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: RADIUS.full },
+  listTypeBadge: { paddingHorizontal: 7, paddingVertical: 3, borderRadius: RADIUS.full },
   listTypeTxt:   { fontSize: 10, fontWeight: '700' },
-  navBtn:        { width: 36, height: 36, borderRadius: RADIUS.md, borderWidth: 1.5, justifyContent: 'center', alignItems: 'center' },
+  navBtn:        { width: 36, height: 36, borderRadius: RADIUS.md, borderWidth: 1.5, justifyContent: 'center', alignItems: 'center', marginTop: 4 },
   emptyWrap:     { alignItems: 'center', marginTop: 60, gap: SPACING.sm },
   emptyTxt:      { color: COLORS.textMuted, fontSize: FONTS.sizes.md },
   emptyLink:     { color: COLORS.primary, fontWeight: '700', fontSize: FONTS.sizes.sm },
-
-  // Popup — clean redesign
   overlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end', zIndex: 100 },
   popup:   { backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24, overflow: 'hidden' },
   popupHandle: { width: 36, height: 4, borderRadius: 2, backgroundColor: '#e2e8f0', alignSelf: 'center', marginTop: 10, marginBottom: 2 },
   popupImg:         { width: '100%', height: 160 },
   popupImgFallback: { width: '100%', height: 160, justifyContent: 'center', alignItems: 'center' },
-
-  // Floating badge over image
-  popupTypeBadgeFloat: {
-    position: 'absolute', top: 30, left: 14,
-    flexDirection: 'row', alignItems: 'center', gap: 4,
-    paddingHorizontal: 10, paddingVertical: 4,
-    borderRadius: 20,
-  },
+  popupTypeBadgeFloat:    { position: 'absolute', top: 30, left: 14, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20 },
   popupTypeBadgeFloatTxt: { color: '#fff', fontSize: 11, fontWeight: '700' },
-
   popupBody:       { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 24 },
   popupName:       { fontSize: 18, fontWeight: '800', color: COLORS.text, marginBottom: 8, lineHeight: 24 },
   popupMetaRow:    { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 },
@@ -1132,7 +1165,6 @@ const s = StyleSheet.create({
   popupDesc:       { color: '#64748b', fontSize: 13, lineHeight: 19, marginBottom: 10 },
   popupPriceRow:   { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 4 },
   popupPrice:      { color: COLORS.primary, fontWeight: '700', fontSize: 14 },
-
   popupActions:        { flexDirection: 'row', gap: 8, marginTop: 14, flexWrap: 'wrap' },
   actionBtnOutline:    { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 14, paddingVertical: 10, borderWidth: 1.5, borderColor: COLORS.primary + '50', borderRadius: 12, backgroundColor: COLORS.primary + '08' },
   actionBtnOutlineTxt: { fontWeight: '700', fontSize: 13, color: COLORS.primary },

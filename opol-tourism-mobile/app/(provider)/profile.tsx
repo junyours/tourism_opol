@@ -32,6 +32,7 @@ export default function ProviderProfileScreen() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 40 }}>
 
+      {/* Header — coral gradient */}
       <LinearGradient colors={COLORS.gradient} style={styles.header}>
         <View style={styles.avatar}>
           <Text style={styles.avatarText}>
@@ -54,10 +55,11 @@ export default function ProviderProfileScreen() {
         </View>
       </LinearGradient>
 
+      {/* Info Cards */}
       <View style={styles.infoRow}>
         {[
-          { label: 'Status', value: 'Active',    icon: 'checkmark-circle', color: COLORS.success },
-          { label: 'Role',   value: 'Provider',  icon: 'storefront',       color: COLORS.primary },
+          { label: 'Status', value: 'Active',   icon: 'checkmark-circle', color: COLORS.success   },
+          { label: 'Role',   value: 'Provider', icon: 'storefront',       color: COLORS.secondary },
         ].map(item => (
           <View key={item.label} style={styles.infoCard}>
             <Ionicons name={item.icon as any} size={20} color={item.color} />
@@ -67,6 +69,7 @@ export default function ProviderProfileScreen() {
         ))}
       </View>
 
+      {/* Notifications Toggle */}
       <View style={styles.section}>
         <View style={styles.menuItem}>
           <View style={styles.menuLeft}>
@@ -84,6 +87,7 @@ export default function ProviderProfileScreen() {
         </View>
       </View>
 
+      {/* Menu Items */}
       <View style={styles.section}>
         {menuItems.map((item, i) => (
           <TouchableOpacity
@@ -102,6 +106,7 @@ export default function ProviderProfileScreen() {
         ))}
       </View>
 
+      {/* Logout */}
       <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
         <Ionicons name="log-out-outline" size={20} color={COLORS.danger} />
         <Text style={styles.logoutText}>Logout</Text>
@@ -114,25 +119,33 @@ export default function ProviderProfileScreen() {
 
 const styles = StyleSheet.create({
   container:      { flex: 1, backgroundColor: COLORS.background },
+
+  // Header
   header:         { paddingTop: 70, paddingBottom: 32, alignItems: 'center', gap: 6 },
-  avatar:         { width: 80, height: 80, borderRadius: 40, backgroundColor: 'rgba(255,255,255,0.3)', justifyContent: 'center', alignItems: 'center', marginBottom: 8 },
+  avatar:         { width: 80, height: 80, borderRadius: 40, backgroundColor: 'rgba(255,255,255,0.28)', justifyContent: 'center', alignItems: 'center', marginBottom: 8 },
   avatarText:     { color: COLORS.white, fontSize: FONTS.sizes.h1, fontWeight: '700' },
   name:           { color: COLORS.white, fontSize: FONTS.sizes.xl, fontWeight: '700' },
-  email:          { color: 'rgba(255,255,255,0.8)', fontSize: FONTS.sizes.sm },
+  email:          { color: 'rgba(255,255,255,0.82)', fontSize: FONTS.sizes.sm },
   badgeRow:       { flexDirection: 'row', gap: 8, marginTop: 4 },
-  badge:          { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(255,255,255,0.2)', borderRadius: RADIUS.full, paddingHorizontal: 10, paddingVertical: 4 },
+  badge:          { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(255,255,255,0.22)', borderRadius: RADIUS.full, paddingHorizontal: 10, paddingVertical: 4 },
   badgeText:      { color: COLORS.white, fontSize: FONTS.sizes.xs },
+
+  // Info Cards
   infoRow:        { flexDirection: 'row', gap: 12, padding: SPACING.md, marginTop: -16 },
   infoCard:       { flex: 1, backgroundColor: COLORS.white, borderRadius: RADIUS.lg, padding: SPACING.md, alignItems: 'center', gap: 4, ...SHADOW },
   infoValue:      { fontSize: FONTS.sizes.md, fontWeight: '700', color: COLORS.text },
   infoLabel:      { fontSize: FONTS.sizes.xs, color: COLORS.textMuted },
+
+  // Menu
   section:        { backgroundColor: COLORS.white, borderRadius: RADIUS.lg, marginHorizontal: SPACING.md, marginBottom: SPACING.md, ...SHADOW },
   menuItem:       { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: SPACING.md },
   menuItemBorder: { borderBottomWidth: 1, borderBottomColor: COLORS.border },
   menuLeft:       { flexDirection: 'row', alignItems: 'center', gap: 12 },
   menuIcon:       { width: 36, height: 36, borderRadius: 18, justifyContent: 'center', alignItems: 'center' },
   menuLabel:      { fontSize: FONTS.sizes.sm, fontWeight: '600', color: COLORS.text },
-  logoutBtn:      { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginHorizontal: SPACING.md, marginBottom: SPACING.md, backgroundColor: COLORS.danger + '15', borderWidth: 1, borderColor: COLORS.danger + '40', borderRadius: RADIUS.lg, paddingVertical: 14 },
+
+  // Logout
+  logoutBtn:      { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginHorizontal: SPACING.md, marginBottom: SPACING.md, backgroundColor: COLORS.danger + '12', borderWidth: 1, borderColor: COLORS.danger + '35', borderRadius: RADIUS.lg, paddingVertical: 14 },
   logoutText:     { color: COLORS.danger, fontSize: FONTS.sizes.md, fontWeight: '700' },
   version:        { textAlign: 'center', color: COLORS.textMuted, fontSize: FONTS.sizes.xs, marginBottom: SPACING.md },
 });

@@ -15,7 +15,7 @@ use App\Http\Controllers\BarangayStaff\MapController as BarangayMapController;
 use App\Http\Controllers\BarangayStaff\CategoryController;
 use App\Http\Controllers\Admin\SlideshowController;
 
-// ── Root ─────────────────────────────────────────────────────
+// ── Root ──────────────────────────────────────────────────────
 Route::get('/', fn() => redirect()->route('login'));
 
 // ── Auth (guests only) ────────────────────────────────────────
@@ -31,6 +31,12 @@ Route::middleware('guest')->group(function () {
 });
 
 Route::post('/logout', [AuthController::class, 'logout'])->name('logout')->middleware('auth');
+
+// ── Change Password (First Login) ─────────────────────────────
+Route::middleware('auth')->group(function () {
+    Route::get('/change-password',  [\App\Http\Controllers\PasswordChangeController::class, 'showForm'])->name('password.change.form');
+    Route::post('/change-password', [\App\Http\Controllers\PasswordChangeController::class, 'update'])->name('password.change.update');
+});
 
 // ── Debug (remove in production) ──────────────────────────────
 Route::get('/debug-role', function () {
@@ -50,19 +56,16 @@ Route::middleware(['auth', 'role:admin'])
     ->name('admin.')
     ->group(function () {
 
-    // Dashboard
     Route::get('/dashboard', [AdminDashboardController::class, 'adminDashboard'])->name('dashboard');
     Route::get('/settings',  [AdminDashboardController::class, 'settings'])->name('settings');
     Route::put('/settings',  [AdminDashboardController::class, 'updateSettings'])->name('settings.update');
     Route::get('/logs',      [AdminDashboardController::class, 'activityLogs'])->name('logs');
     Route::get('/analytics', [AdminDashboardController::class, 'analytics'])->name('analytics');
 
-    // Map
     Route::get('/map', [AdminMapController::class, 'index'])->name('map.index');
 
     // ── Tourist Spots ─────────────────────────────────────────
-    // ⚠️  Static routes MUST come before wildcard {id} routes.
-    Route::get('/spots/check-name', [AdminSpotsController::class, 'checkName'])->name('spots.checkName'); // ✅ ADDED
+    Route::get('/spots/check-name',           [AdminSpotsController::class, 'checkName'])->name('spots.checkName');
     Route::get('/spots',                      [AdminSpotsController::class, 'index'])->name('spots.index');
     Route::get('/spots/archived',             [AdminSpotsController::class, 'archived'])->name('spots.archived');
     Route::get('/spots/create',               [AdminSpotsController::class, 'create'])->name('spots.create');
@@ -106,19 +109,14 @@ Route::middleware(['auth', 'role:admin'])
         Route::get('/',                        [ReportController::class, 'index'])->name('index');
         Route::get('/saved',                   [ReportController::class, 'savedReports'])->name('saved');
         Route::delete('/saved/{id}',           [ReportController::class, 'deleteReport'])->name('saved.delete');
-
         Route::get('/visitors',                [ReportController::class, 'visitors'])->name('visitors');
         Route::get('/visitors/export',         [ReportController::class, 'exportVisitors'])->name('visitors.export');
-
         Route::get('/spots',                   [ReportController::class, 'spots'])->name('spots');
         Route::get('/spots/export',            [ReportController::class, 'exportSpots'])->name('spots.export');
-
         Route::get('/demographics',            [ReportController::class, 'demographics'])->name('demographics');
         Route::get('/demographics/export',     [ReportController::class, 'exportDemographics'])->name('demographics.export');
-
         Route::get('/bookings',                [ReportController::class, 'bookings'])->name('bookings');
         Route::get('/bookings/export',         [ReportController::class, 'exportBookings'])->name('bookings.export');
-
         Route::get('/salary',                  [ReportController::class, 'salary'])->name('salary');
         Route::get('/salary/export',           [ReportController::class, 'exportSalary'])->name('salary.export');
         Route::post('/salary/generate',        [ReportController::class, 'generateSalary'])->name('salary.generate');
@@ -146,35 +144,34 @@ Route::middleware(['auth', 'role:barangay_staff'])
     ->name('barangay.')
     ->group(function () {
 
-    // Dashboard
     Route::get('/dashboard', [BarangayDashboardController::class, 'index'])->name('dashboard');
-
-    // Map
-    Route::get('/map', [BarangayMapController::class, 'index'])->name('map.index');
+    Route::get('/map',       [BarangayMapController::class, 'index'])->name('map.index');
 
     // ── Listings ──────────────────────────────────────────────
     Route::get('/listings', [ListingController::class, 'index'])->name('listings.index');
 
-    // ── Services ──────────────────────────────────────────────
-    Route::post('/services',                     [ListingController::class, 'storeService'])->name('services.store');
-    Route::put('/services/{id}',                 [ListingController::class, 'updateService'])->name('services.update');
-    Route::delete('/services/{id}',              [ListingController::class, 'destroyService'])->name('services.destroy');
-    Route::post('/services/{id}/toggle',         [ListingController::class, 'toggleService'])->name('services.toggle');
-    Route::post('/services/{id}/restore',        [ListingController::class, 'restoreService'])->name('services.restore');
+    // Services — staff can only update GPS + toggle/archive
+    Route::put('/services/{id}',                 [ListingController::class, 'updateService'])    ->name('services.update');
+    Route::post('/services/{id}/toggle',         [ListingController::class, 'toggleService'])   ->name('services.toggle');
+    Route::delete('/services/{id}',              [ListingController::class, 'destroyService'])  ->name('services.destroy');
+    Route::patch('/services/{id}/restore',       [ListingController::class, 'restoreService'])  ->name('services.restore');
     Route::delete('/services/{id}/force-delete', [ListingController::class, 'forceDeleteService'])->name('services.forceDelete');
 
-    // ── Products ──────────────────────────────────────────────
-    Route::post('/products',                     [ListingController::class, 'storeProduct'])->name('products.store');
-    Route::put('/products/{id}',                 [ListingController::class, 'updateProduct'])->name('products.update');
-    Route::delete('/products/{id}',              [ListingController::class, 'destroyProduct'])->name('products.destroy');
-    Route::post('/products/{id}/toggle',         [ListingController::class, 'toggleProduct'])->name('products.toggle');
-    Route::post('/products/{id}/restore',        [ListingController::class, 'restoreProduct'])->name('products.restore');
+    // Products — full CRUA
+    Route::post('/products',                     [ListingController::class, 'storeProduct'])      ->name('products.store');
+    Route::put('/products/{id}',                 [ListingController::class, 'updateProduct'])     ->name('products.update');
+    Route::post('/products/{id}/toggle',         [ListingController::class, 'toggleProduct'])     ->name('products.toggle');
+    Route::delete('/products/{id}',              [ListingController::class, 'destroyProduct'])    ->name('products.destroy');
+    Route::patch('/products/{id}/restore',       [ListingController::class, 'restoreProduct'])    ->name('products.restore');
     Route::delete('/products/{id}/force-delete', [ListingController::class, 'forceDeleteProduct'])->name('products.forceDelete');
 
     // ── Approvals ─────────────────────────────────────────────
-    Route::get('/approvals',               [ApprovalController::class, 'index'])->name('approvals.index');
-    Route::post('/approvals/{id}/approve', [ApprovalController::class, 'approve'])->name('approvals.approve');
-    Route::post('/approvals/{id}/reject',  [ApprovalController::class, 'reject'])->name('approvals.reject');
+    Route::get('/approvals', [ApprovalController::class, 'index'])->name('approvals.index');
+
+    Route::patch('/approvals/accounts/{id}/approve', [ApprovalController::class, 'approve'])        ->name('approvals.accounts.approve');
+    Route::patch('/approvals/accounts/{id}/reject',  [ApprovalController::class, 'reject'])         ->name('approvals.accounts.reject');
+    Route::patch('/approvals/accounts/{id}/archive', [ApprovalController::class, 'archiveAccount']) ->name('approvals.accounts.archive');
+    Route::patch('/approvals/accounts/{id}/restore', [ApprovalController::class, 'restoreAccount']) ->name('approvals.accounts.restore');
 
     // ── Categories ────────────────────────────────────────────
     Route::post('/categories', [CategoryController::class, 'store'])->name('categories.store');

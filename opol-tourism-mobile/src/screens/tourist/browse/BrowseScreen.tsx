@@ -15,7 +15,7 @@ type Tab = 'products' | 'services';
 const { height: SH } = Dimensions.get('window');
 
 // ─────────────────────────────────────────────────────────────
-// View Detail Modal
+// Detail Modal
 // ─────────────────────────────────────────────────────────────
 function DetailModal({ item, type, visible, onClose }: {
   item: any; type: Tab; visible: boolean; onClose: () => void;
@@ -31,7 +31,7 @@ function DetailModal({ item, type, visible, onClose }: {
     );
   };
 
-  const openPhone = () => Linking.openURL(`tel:${item.contact_phone}`);
+  const openPhone   = () => Linking.openURL(`tel:${item.contact_phone}`);
   const openWhatsApp = () => Linking.openURL(`https://wa.me/${item.contact_phone?.replace(/\D/g, '')}`);
 
   return (
@@ -141,23 +141,142 @@ function DetailModal({ item, type, visible, onClose }: {
 }
 
 // ─────────────────────────────────────────────────────────────
+// Shared Row Card (used by both Products & Services)
+// ─────────────────────────────────────────────────────────────
+function RowCard({ item, type, onView, onCall }: {
+  item: any; type: Tab;
+  onView: () => void;
+  onCall?: () => void;
+}) {
+  const outOfStock = type === 'products' && item.stock_quantity === 0;
+
+  const priceText = type === 'products'
+    ? `₱${Number(item.price).toLocaleString()}${item.unit ? ' / ' + item.unit : ''}`
+    : `₱${item.price_min ?? '—'}${item.price_max ? ` – ₱${item.price_max}` : ''}${item.unit ? ' / ' + item.unit : ''}`;
+
+  const categoryName = type === 'products'
+    ? item.category?.name
+    : item.category;   // services returns category as string
+
+  return (
+    <View style={b.rowCard}>
+      {/* Image */}
+      <View style={b.rowImgBox}>
+        {item.image_url
+          ? <Image source={{ uri: item.image_url }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+          : <LinearGradient colors={COLORS.gradient} style={StyleSheet.absoluteFillObject}>
+              <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+                <Text style={{ fontSize: 32 }}>{type === 'products' ? '🛍️' : '🛎️'}</Text>
+              </View>
+            </LinearGradient>
+        }
+        {outOfStock && (
+          <View style={b.outOfStockOverlay}>
+            <Text style={b.outOfStockTxt}>Out of Stock</Text>
+          </View>
+        )}
+      </View>
+
+      {/* Body */}
+      <View style={b.rowBody}>
+        <Text style={b.itemName} numberOfLines={1}>{item.name}</Text>
+
+        {categoryName ? (
+          <View style={b.catBadge}>
+            <Text style={b.catBadgeTxt}>{categoryName}</Text>
+          </View>
+        ) : null}
+
+        {(type === 'services' ? (item.price_min || item.price_max) : item.price > 0) ? (
+          <Text style={b.price}>{priceText}</Text>
+        ) : null}
+
+        <View style={b.metaRow}>
+          <Ionicons name="location-outline" size={10} color={COLORS.textMuted} />
+          <Text style={b.metaTxt} numberOfLines={1}>{item.barangay ?? '—'}</Text>
+        </View>
+
+        <View style={b.rowBtns}>
+          <TouchableOpacity style={b.viewBtn} onPress={onView} activeOpacity={0.85}>
+            <Ionicons name="eye-outline" size={12} color={COLORS.primary} />
+            <Text style={b.viewBtnTxt}>View</Text>
+          </TouchableOpacity>
+          {item.contact_phone ? (
+            <TouchableOpacity
+              style={[b.callBtn, outOfStock && b.callBtnDisabled]}
+              disabled={outOfStock}
+              onPress={onCall}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="call-outline" size={12} color="#fff" />
+              <Text style={b.callBtnTxt}>Call</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
+// Shared Header (search + category chips)
+// ─────────────────────────────────────────────────────────────
+function ListHeader({ search, onSearch, categories, selectedCat, onSelectCat, placeholder }: {
+  search: string; onSearch: (v: string) => void;
+  categories: string[]; selectedCat: string; onSelectCat: (c: string) => void;
+  placeholder: string;
+}) {
+  return (
+    <View>
+      <View style={b.tabSearch}>
+        <Ionicons name="search-outline" size={15} color={COLORS.textMuted} />
+        <TextInput
+          style={b.tabSearchInput}
+          placeholder={placeholder}
+          placeholderTextColor={COLORS.textMuted}
+          value={search}
+          onChangeText={onSearch}
+        />
+        {search ? (
+          <TouchableOpacity onPress={() => onSearch('')}>
+            <Ionicons name="close-circle" size={15} color={COLORS.textMuted} />
+          </TouchableOpacity>
+        ) : null}
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={b.chipRow}>
+        {categories.map(cat => (
+          <TouchableOpacity
+            key={cat}
+            style={[b.chip, selectedCat === cat && b.chipActive]}
+            onPress={() => onSelectCat(cat)}
+            activeOpacity={0.8}
+          >
+            <Text style={[b.chipTxt, selectedCat === cat && b.chipTxtActive]}>{cat}</Text>
+          </TouchableOpacity>
+        ))}
+      </ScrollView>
+    </View>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
 // Products Tab
 // ─────────────────────────────────────────────────────────────
 function ProductsTab() {
-  const [products, setProducts]       = useState<any[]>([]);
-  const [filtered, setFiltered]       = useState<any[]>([]);
-  const [categories, setCategories]   = useState<string[]>([]);
-  const [selectedCat, setSelectedCat] = useState('All');
-  const [search, setSearch]           = useState('');
-  const [loading, setLoading]         = useState(true);
-  const [refreshing, setRefreshing]   = useState(false);
+  const [products, setProducts]         = useState<any[]>([]);
+  const [filtered, setFiltered]         = useState<any[]>([]);
+  const [categories, setCategories]     = useState<string[]>([]);
+  const [selectedCat, setSelectedCat]   = useState('All');
+  const [search, setSearch]             = useState('');
+  const [loading, setLoading]           = useState(true);
+  const [refreshing, setRefreshing]     = useState(false);
   const [selectedItem, setSelectedItem] = useState<any>(null);
-  const [showModal, setShowModal]     = useState(false);
+  const [showModal, setShowModal]       = useState(false);
 
   const load = useCallback(async () => {
     try {
       const res  = await productsApi.list({ per_page: 100 });
-      const data = res.data.data ?? [];
+      const data = res.data.data ?? res.data ?? [];
       setProducts(data);
       setFiltered(data);
       const cats = ['All', ...Array.from(new Set<string>(
@@ -177,46 +296,24 @@ function ProductsTab() {
     setFiltered(r);
   }, [selectedCat, search, products]);
 
-  const openItem = (item: any) => { setSelectedItem(item); setShowModal(true); };
-
   if (loading) return <View style={b.center}><ActivityIndicator size="large" color={COLORS.primary} /></View>;
 
   return (
     <>
       <FlatList
         data={filtered}
-        keyExtractor={i => i.id}
-        numColumns={2}
-        columnWrapperStyle={{ gap: SPACING.sm }}
-        contentContainerStyle={b.list}
+        keyExtractor={i => String(i.id)}
+        contentContainerStyle={[b.list, { paddingHorizontal: SPACING.md }]}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={COLORS.primary} />}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={COLORS.primary} />
+        }
         ListHeaderComponent={
-          <View>
-            <View style={b.tabSearch}>
-              <Ionicons name="search-outline" size={15} color={COLORS.textMuted} />
-              <TextInput
-                style={b.tabSearchInput}
-                placeholder="Search products…"
-                placeholderTextColor={COLORS.textMuted}
-                value={search}
-                onChangeText={setSearch}
-              />
-              {search ? <TouchableOpacity onPress={() => setSearch('')}><Ionicons name="close-circle" size={15} color={COLORS.textMuted} /></TouchableOpacity> : null}
-            </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={b.chipRow}>
-              {categories.map(cat => (
-                <TouchableOpacity
-                  key={cat}
-                  style={[b.chip, selectedCat === cat && b.chipActive]}
-                  onPress={() => setSelectedCat(cat)}
-                  activeOpacity={0.8}
-                >
-                  <Text style={[b.chipTxt, selectedCat === cat && b.chipTxtActive]}>{cat}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          </View>
+          <ListHeader
+            search={search} onSearch={setSearch}
+            categories={categories} selectedCat={selectedCat} onSelectCat={setSelectedCat}
+            placeholder="Search products…"
+          />
         }
         ListEmptyComponent={
           <View style={b.empty}>
@@ -225,54 +322,16 @@ function ProductsTab() {
             <Text style={b.emptySub}>Check back soon!</Text>
           </View>
         }
-        renderItem={({ item }) => {
-          const outOfStock = item.stock_quantity === 0;
-          return (
-            <View style={b.card}>
-              <View style={b.cardImg}>
-                {item.image_url
-                  ? <Image source={{ uri: item.image_url }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
-                  : <Text style={{ fontSize: 36 }}>🛍️</Text>
-                }
-                {outOfStock && (
-                  <View style={b.outOfStock}>
-                    <Text style={b.outOfStockTxt}>Out of Stock</Text>
-                  </View>
-                )}
-                {item.category?.name && (
-                  <View style={b.imgCatBadge}>
-                    <Text style={b.imgCatTxt}>{item.category.name}</Text>
-                  </View>
-                )}
-              </View>
-              <View style={b.cardBody}>
-                <Text style={b.itemName} numberOfLines={1}>{item.name}</Text>
-                <Text style={b.price}>₱{Number(item.price).toLocaleString()}{item.unit ? <Text style={b.unit}> /{item.unit}</Text> : null}</Text>
-                <View style={b.metaRow}>
-                  <Ionicons name="location-outline" size={10} color={COLORS.textMuted} />
-                  <Text style={b.metaTxt} numberOfLines={1}>{item.barangay ?? '—'}</Text>
-                </View>
-                <View style={b.cardBtns}>
-                  <TouchableOpacity style={b.viewBtn} onPress={() => openItem(item)} activeOpacity={0.85}>
-                    <Ionicons name="eye-outline" size={12} color={COLORS.primary} />
-                    <Text style={b.viewBtnTxt}>View</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[b.callBtn, outOfStock && b.callBtnDisabled]}
-                    disabled={outOfStock}
-                    onPress={() => item.contact_phone
-                      ? Linking.openURL(`tel:${item.contact_phone}`)
-                      : Alert.alert('No contact info')}
-                    activeOpacity={0.85}
-                  >
-                    <Ionicons name="call-outline" size={12} color="#fff" />
-                    <Text style={b.callBtnTxt}>Call</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-            </View>
-          );
-        }}
+        renderItem={({ item }) => (
+          <RowCard
+            item={item}
+            type="products"
+            onView={() => { setSelectedItem(item); setShowModal(true); }}
+            onCall={() => item.contact_phone
+              ? Linking.openURL(`tel:${item.contact_phone}`)
+              : Alert.alert('No contact info')}
+          />
+        )}
       />
       <DetailModal item={selectedItem} type="products" visible={showModal} onClose={() => setShowModal(false)} />
     </>
@@ -283,24 +342,24 @@ function ProductsTab() {
 // Services Tab
 // ─────────────────────────────────────────────────────────────
 function ServicesTab() {
-  const [services, setServices]       = useState<any[]>([]);
-  const [filtered, setFiltered]       = useState<any[]>([]);
-  const [categories, setCategories]   = useState<string[]>([]);
-  const [selectedCat, setSelectedCat] = useState('All');
-  const [search, setSearch]           = useState('');
-  const [loading, setLoading]         = useState(true);
-  const [refreshing, setRefreshing]   = useState(false);
+  const [services, setServices]         = useState<any[]>([]);
+  const [filtered, setFiltered]         = useState<any[]>([]);
+  const [categories, setCategories]     = useState<string[]>([]);
+  const [selectedCat, setSelectedCat]   = useState('All');
+  const [search, setSearch]             = useState('');
+  const [loading, setLoading]           = useState(true);
+  const [refreshing, setRefreshing]     = useState(false);
   const [selectedItem, setSelectedItem] = useState<any>(null);
-  const [showModal, setShowModal]     = useState(false);
+  const [showModal, setShowModal]       = useState(false);
 
   const load = useCallback(async () => {
     try {
       const res  = await servicesApi.list({ per_page: 100 });
-      const data = res.data.data ?? [];
+      const data = res.data.data ?? res.data ?? [];
       setServices(data);
       setFiltered(data);
       const cats = ['All', ...Array.from(new Set<string>(
-        data.map((s: any) => s.category?.name).filter(Boolean)
+        data.map((s: any) => s.category).filter(Boolean)
       ))];
       setCategories(cats);
     } catch {}
@@ -311,12 +370,10 @@ function ServicesTab() {
 
   useEffect(() => {
     let r = services;
-    if (selectedCat !== 'All') r = r.filter(s => s.category?.name === selectedCat);
+    if (selectedCat !== 'All') r = r.filter(s => s.category === selectedCat);
     if (search.trim()) r = r.filter(s => s.name?.toLowerCase().includes(search.toLowerCase()));
     setFiltered(r);
   }, [selectedCat, search, services]);
-
-  const openItem = (item: any) => { setSelectedItem(item); setShowModal(true); };
 
   if (loading) return <View style={b.center}><ActivityIndicator size="large" color={COLORS.primary} /></View>;
 
@@ -324,36 +381,18 @@ function ServicesTab() {
     <>
       <FlatList
         data={filtered}
-        keyExtractor={i => i.id}
+        keyExtractor={i => String(i.id)}
         contentContainerStyle={[b.list, { paddingHorizontal: SPACING.md }]}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={COLORS.primary} />}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={COLORS.primary} />
+        }
         ListHeaderComponent={
-          <View>
-            <View style={[b.tabSearch, { marginHorizontal: 0 }]}>
-              <Ionicons name="search-outline" size={15} color={COLORS.textMuted} />
-              <TextInput
-                style={b.tabSearchInput}
-                placeholder="Search services…"
-                placeholderTextColor={COLORS.textMuted}
-                value={search}
-                onChangeText={setSearch}
-              />
-              {search ? <TouchableOpacity onPress={() => setSearch('')}><Ionicons name="close-circle" size={15} color={COLORS.textMuted} /></TouchableOpacity> : null}
-            </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={b.chipRow}>
-              {categories.map(cat => (
-                <TouchableOpacity
-                  key={cat}
-                  style={[b.chip, selectedCat === cat && b.chipActive]}
-                  onPress={() => setSelectedCat(cat)}
-                  activeOpacity={0.8}
-                >
-                  <Text style={[b.chipTxt, selectedCat === cat && b.chipTxtActive]}>{cat}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          </View>
+          <ListHeader
+            search={search} onSearch={setSearch}
+            categories={categories} selectedCat={selectedCat} onSelectCat={setSelectedCat}
+            placeholder="Search services…"
+          />
         }
         ListEmptyComponent={
           <View style={b.empty}>
@@ -363,48 +402,12 @@ function ServicesTab() {
           </View>
         }
         renderItem={({ item }) => (
-          <View style={b.serviceCard}>
-            <View style={b.serviceImgBox}>
-              {item.image_url
-                ? <Image source={{ uri: item.image_url }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
-                : <LinearGradient colors={COLORS.gradient} style={StyleSheet.absoluteFillObject}>
-                    <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-                      <Text style={{ fontSize: 32 }}>🛎️</Text>
-                    </View>
-                  </LinearGradient>
-              }
-            </View>
-            <View style={b.serviceBody}>
-              <Text style={b.itemName} numberOfLines={1}>{item.name}</Text>
-              {item.category?.name && (
-                <View style={b.catBadge}>
-                  <Text style={b.catBadgeTxt}>{item.category.name}</Text>
-                </View>
-              )}
-              {(item.price_min || item.price_max) && (
-                <Text style={b.price}>
-                  ₱{item.price_min ?? '—'}{item.price_max ? ` – ₱${item.price_max}` : ''}
-                  {item.unit ? <Text style={b.unit}> /{item.unit}</Text> : null}
-                </Text>
-              )}
-              <View style={b.metaRow}>
-                <Ionicons name="location-outline" size={10} color={COLORS.textMuted} />
-                <Text style={b.metaTxt} numberOfLines={1}>{item.barangay ?? '—'}</Text>
-              </View>
-              <View style={b.serviceCardBtns}>
-                <TouchableOpacity style={b.viewBtn} onPress={() => openItem(item)} activeOpacity={0.85}>
-                  <Ionicons name="eye-outline" size={12} color={COLORS.primary} />
-                  <Text style={b.viewBtnTxt}>View</Text>
-                </TouchableOpacity>
-                {item.contact_phone && (
-                  <TouchableOpacity style={b.callBtn} onPress={() => Linking.openURL(`tel:${item.contact_phone}`)} activeOpacity={0.85}>
-                    <Ionicons name="call-outline" size={12} color="#fff" />
-                    <Text style={b.callBtnTxt}>Call</Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-            </View>
-          </View>
+          <RowCard
+            item={item}
+            type="services"
+            onView={() => { setSelectedItem(item); setShowModal(true); }}
+            onCall={() => Linking.openURL(`tel:${item.contact_phone}`)}
+          />
         )}
       />
       <DetailModal item={selectedItem} type="services" visible={showModal} onClose={() => setShowModal(false)} />
@@ -413,18 +416,16 @@ function ServicesTab() {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Main Screen — reads ?tab=products|services from URL
+// Main Screen
 // ─────────────────────────────────────────────────────────────
 export default function BrowseScreen() {
   const insets = useSafeAreaInsets();
   const { tab } = useLocalSearchParams<{ tab?: string }>();
 
-  // If navigated with ?tab=services, open services. Default: products.
   const [activeTab, setActiveTab] = useState<Tab>(
     tab === 'services' ? 'services' : 'products'
   );
 
-  // Also react if the param changes while the screen is mounted
   useEffect(() => {
     if (tab === 'services') setActiveTab('services');
     else if (tab === 'products') setActiveTab('products');
@@ -487,49 +488,45 @@ const dm = StyleSheet.create({
 // Main Styles
 // ─────────────────────────────────────────────────────────────
 const b = StyleSheet.create({
-  root:            { flex: 1, backgroundColor: COLORS.background },
-  center:          { flex: 1, justifyContent: 'center', alignItems: 'center', paddingTop: 60 },
-  header:          { paddingHorizontal: SPACING.md, paddingBottom: 0 },
-  headerTitle:     { color: '#fff', fontWeight: '800', fontSize: FONTS.sizes.xl },
-  headerSub:       { color: 'rgba(255,255,255,0.72)', fontSize: FONTS.sizes.xs, marginTop: 2, marginBottom: SPACING.sm },
-  tabBar:          { flexDirection: 'row' },
-  tabBtn:          { flex: 1, alignItems: 'center', paddingVertical: SPACING.sm, position: 'relative' },
-  tabTxt:          { color: 'rgba(255,255,255,0.65)', fontWeight: '600', fontSize: FONTS.sizes.sm },
-  tabTxtActive:    { color: '#fff', fontWeight: '800' },
-  tabIndicator:    { position: 'absolute', bottom: 0, left: '20%', right: '20%', height: 3, backgroundColor: '#fff', borderRadius: 2 },
-  tabSearch:       { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.white, borderRadius: RADIUS.lg, paddingHorizontal: SPACING.md, paddingVertical: 8, gap: SPACING.sm, margin: SPACING.md, marginBottom: SPACING.sm, ...SHADOW },
-  tabSearchInput:  { flex: 1, fontSize: FONTS.sizes.sm, color: COLORS.text, paddingVertical: 0 },
-  chipRow:         { paddingHorizontal: SPACING.md, gap: 8, paddingBottom: SPACING.sm },
-  chip:            { paddingHorizontal: 14, paddingVertical: 6, borderRadius: RADIUS.full, backgroundColor: COLORS.white, borderWidth: 1.5, borderColor: COLORS.border },
-  chipActive:      { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
-  chipTxt:         { fontSize: FONTS.sizes.xs, color: COLORS.textMuted, fontWeight: '600' },
-  chipTxtActive:   { color: '#fff', fontWeight: '700' },
-  list:            { paddingBottom: 100 },
-  card:            { flex: 1, backgroundColor: COLORS.white, borderRadius: RADIUS.lg, overflow: 'hidden', marginBottom: SPACING.sm, marginHorizontal: SPACING.xs, ...SHADOW },
-  cardImg:         { height: 115, backgroundColor: COLORS.primary + '10', justifyContent: 'center', alignItems: 'center' },
-  outOfStock:      { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center' },
-  outOfStockTxt:   { color: '#fff', fontWeight: '700', fontSize: FONTS.sizes.xs },
-  imgCatBadge:     { position: 'absolute', bottom: 6, left: 6, backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: RADIUS.full, paddingHorizontal: 6, paddingVertical: 2 },
-  imgCatTxt:       { color: '#fff', fontSize: 9, fontWeight: '700' },
-  cardBody:        { padding: SPACING.sm },
-  itemName:        { fontWeight: '700', fontSize: FONTS.sizes.sm, color: COLORS.text, marginBottom: 2 },
-  price:           { fontSize: FONTS.sizes.md, fontWeight: '800', color: COLORS.primary, marginBottom: 2 },
-  unit:            { fontSize: FONTS.sizes.xs, color: COLORS.textMuted, fontWeight: '400' },
-  metaRow:         { flexDirection: 'row', alignItems: 'center', gap: 3, marginBottom: SPACING.xs },
-  metaTxt:         { color: COLORS.textMuted, fontSize: 10, flex: 1 },
-  cardBtns:        { flexDirection: 'row', gap: SPACING.xs, marginTop: SPACING.xs },
-  serviceCardBtns: { flexDirection: 'row', gap: SPACING.xs, marginTop: SPACING.xs },
-  viewBtn:         { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, borderRadius: RADIUS.md, paddingVertical: 7, borderWidth: 1.5, borderColor: COLORS.primary + '50' },
-  viewBtnTxt:      { color: COLORS.primary, fontSize: FONTS.sizes.xs, fontWeight: '700' },
-  callBtn:         { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, backgroundColor: COLORS.primary, borderRadius: RADIUS.md, paddingVertical: 7 },
-  callBtnDisabled: { backgroundColor: COLORS.textMuted },
-  callBtnTxt:      { color: '#fff', fontSize: FONTS.sizes.xs, fontWeight: '700' },
-  serviceCard:     { flexDirection: 'row', backgroundColor: COLORS.white, borderRadius: RADIUS.lg, overflow: 'hidden', marginBottom: SPACING.sm, ...SHADOW },
-  serviceImgBox:   { width: 100, height: 120, backgroundColor: COLORS.primary + '10', justifyContent: 'center', alignItems: 'center' },
-  serviceBody:     { flex: 1, padding: SPACING.sm },
-  catBadge:        { alignSelf: 'flex-start', backgroundColor: '#f59e0b18', borderRadius: RADIUS.full, paddingHorizontal: 6, paddingVertical: 2, marginBottom: 3 },
-  catBadgeTxt:     { color: '#f59e0b', fontSize: 10, fontWeight: '700' },
-  empty:           { alignItems: 'center', paddingTop: 60, gap: SPACING.sm },
-  emptyTitle:      { fontSize: FONTS.sizes.lg, fontWeight: '700', color: COLORS.text },
-  emptySub:        { color: COLORS.textMuted, fontSize: FONTS.sizes.sm },
-});
+  root:             { flex: 1, backgroundColor: COLORS.background },
+  center:           { flex: 1, justifyContent: 'center', alignItems: 'center', paddingTop: 60 },
+  header:           { paddingHorizontal: SPACING.md, paddingBottom: 0 },
+  headerTitle:      { color: '#fff', fontWeight: '800', fontSize: FONTS.sizes.xl },
+  headerSub:        { color: 'rgba(255,255,255,0.72)', fontSize: FONTS.sizes.xs, marginTop: 2, marginBottom: SPACING.sm },
+  tabBar:           { flexDirection: 'row' },
+  tabBtn:           { flex: 1, alignItems: 'center', paddingVertical: SPACING.sm, position: 'relative' },
+  tabTxt:           { color: 'rgba(255,255,255,0.65)', fontWeight: '600', fontSize: FONTS.sizes.sm },
+  tabTxtActive:     { color: '#fff', fontWeight: '800' },
+  tabIndicator:     { position: 'absolute', bottom: 0, left: '20%', right: '20%', height: 3, backgroundColor: '#fff', borderRadius: 2 },
+  tabSearch:        { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.white, borderRadius: RADIUS.lg, paddingHorizontal: SPACING.md, paddingVertical: 8, gap: SPACING.sm, marginVertical: SPACING.md, ...SHADOW },
+  tabSearchInput:   { flex: 1, fontSize: FONTS.sizes.sm, color: COLORS.text, paddingVertical: 0 },
+  chipRow:          { gap: 8, paddingBottom: SPACING.sm },
+  chip:             { paddingHorizontal: 14, paddingVertical: 6, borderRadius: RADIUS.full, backgroundColor: COLORS.white, borderWidth: 1.5, borderColor: COLORS.border },
+  chipActive:       { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
+  chipTxt:          { fontSize: FONTS.sizes.xs, color: COLORS.textMuted, fontWeight: '600' },
+  chipTxtActive:    { color: '#fff', fontWeight: '700' },
+  list:             { paddingBottom: 100 },
+
+  // ── Shared row card ───────────────────────────────────────
+  rowCard:          { flexDirection: 'row', backgroundColor: COLORS.white, borderRadius: RADIUS.lg, overflow: 'hidden', marginBottom: SPACING.sm, ...SHADOW },
+  rowImgBox:        { width: 100, height: 120, backgroundColor: COLORS.primary + '10', justifyContent: 'center', alignItems: 'center' },
+  outOfStockOverlay:{ ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center' },
+  outOfStockTxt:    { color: '#fff', fontWeight: '700', fontSize: FONTS.sizes.xs },
+  rowBody:          { flex: 1, padding: SPACING.sm },
+  itemName:         { fontWeight: '700', fontSize: FONTS.sizes.sm, color: COLORS.text, marginBottom: 3 },
+  catBadge:         { alignSelf: 'flex-start', backgroundColor: '#f59e0b18', borderRadius: RADIUS.full, paddingHorizontal: 6, paddingVertical: 2, marginBottom: 3 },
+  catBadgeTxt:      { color: '#f59e0b', fontSize: 10, fontWeight: '700' },
+  price:            { fontSize: FONTS.sizes.sm, fontWeight: '800', color: COLORS.primary, marginBottom: 2 },
+  unit:             { fontSize: FONTS.sizes.xs, color: COLORS.textMuted, fontWeight: '400' },
+  metaRow:          { flexDirection: 'row', alignItems: 'center', gap: 3, marginBottom: SPACING.xs },
+  metaTxt:          { color: COLORS.textMuted, fontSize: 10, flex: 1 },
+  rowBtns:          { flexDirection: 'row', gap: SPACING.xs, marginTop: SPACING.xs },
+  viewBtn:          { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, borderRadius: RADIUS.md, paddingVertical: 7, borderWidth: 1.5, borderColor: COLORS.primary + '50' },
+  viewBtnTxt:       { color: COLORS.primary, fontSize: FONTS.sizes.xs, fontWeight: '700' },
+  callBtn:          { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, backgroundColor: COLORS.primary, borderRadius: RADIUS.md, paddingVertical: 7 },
+  callBtnDisabled:  { backgroundColor: COLORS.textMuted },
+  callBtnTxt:       { color: '#fff', fontSize: FONTS.sizes.xs, fontWeight: '700' },
+  empty:            { alignItems: 'center', paddingTop: 60, gap: SPACING.sm },
+  emptyTitle:       { fontSize: FONTS.sizes.lg, fontWeight: '700', color: COLORS.text },
+  emptySub:         { color: COLORS.textMuted, fontSize: FONTS.sizes.sm },
+});8

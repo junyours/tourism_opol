@@ -1,18 +1,18 @@
 @php
     $roleMenus = [
         'admin' => [
-            ['route' => 'admin.dashboard',          'icon' => 'speedometer2',   'label' => 'Dashboard'],
-            ['route' => 'admin.users.index',        'icon' => 'people',         'label' => 'Users'],
-            ['route' => 'admin.spots.index',        'icon' => 'geo-alt',        'label' => 'Tourist Attractions'],
-            ['route' => 'admin.map.index',          'icon' => 'map',            'label' => 'Map'],
-            ['route' => 'admin.tourguides.index',   'icon' => 'person-badge',   'label' => 'Tour Guides'],
-            ['route' => 'admin.reports.index',      'icon' => 'bar-chart-line', 'label' => 'Reports'],
-            ['route' => 'admin.slideshow.index',    'icon' => 'images',         'label' => 'Slideshow Manager'],
+            ['route' => 'admin.dashboard',         'icon' => 'speedometer2',   'label' => 'Dashboard'],
+            ['route' => 'admin.users.index',       'icon' => 'people',         'label' => 'Users'],
+            ['route' => 'admin.spots.index',       'icon' => 'geo-alt',        'label' => 'Tourist Attractions'],
+            ['route' => 'admin.map.index',         'icon' => 'map',            'label' => 'Map'],
+            ['route' => 'admin.reports.index',     'icon' => 'bar-chart-line', 'label' => 'Reports'],
+            ['route' => 'admin.slideshow.index',   'icon' => 'images',         'label' => 'Slideshow Manager'],
         ],
         'barangay_staff' => [
-            ['route' => 'barangay.dashboard',       'icon' => 'speedometer2',  'label' => 'Dashboard'],
-            ['route' => 'barangay.map.index',       'icon' => 'map',           'label' => 'Map'],
-            ['route' => 'barangay.listings.index',  'icon' => 'grid',          'label' => 'Listing Management'],
+            ['route' => 'barangay.dashboard',      'icon' => 'speedometer2',  'label' => 'Dashboard',          'badge' => null],
+            ['route' => 'barangay.map.index',      'icon' => 'map',           'label' => 'Map',                'badge' => null],
+            ['route' => 'barangay.listings.index', 'icon' => 'grid',          'label' => 'Listing Management', 'badge' => null],
+            ['route' => 'barangay.approvals.index','icon' => 'person-check',  'label' => 'Provider Approvals', 'badge' => 'pending_providers'],
         ],
     ];
 
@@ -32,6 +32,17 @@
         'barangay_staff' => 'Barangay Staff - ' . ($user->barangay?->name ?? ''),
         default          => 'User',
     };
+
+    // Pending count: providers in this barangay awaiting approval
+    $pendingProviders = 0;
+    if ($currentRole === 'barangay_staff' && $user->barangay_id) {
+        $pendingProviders = \App\Models\User::where('barangay_id', $user->barangay_id)
+            ->whereIn('role', ['local_provider'])
+            ->where('approval_status', 'pending')
+            ->where('is_archived', false)
+            ->whereNull('deleted_at')
+            ->count();
+    }
 @endphp
 
 <div class="sidebar">
@@ -52,15 +63,31 @@
             @foreach($menuItems as $item)
                 @if(Route::has($item['route']))
                     @php
-                        // Extract the group prefix (first 2 segments, e.g. 'admin.spots')
-                        // so that sub-routes like .create / .edit / .show stay highlighted.
                         $routeParts  = explode('.', $item['route']);
                         $groupPrefix = implode('.', array_slice($routeParts, 0, 2));
+
+                        $badgeCount = 0;
+                        if (!empty($item['badge']) && $item['badge'] === 'pending_providers') {
+                            $badgeCount = $pendingProviders;
+                        }
+
+                        // Default href — no status param; filtering is handled client-side
+                        $href = route($item['route']);
+
+                        // For approvals, only pass the tab so it lands on accounts
+                        if (!empty($item['badge']) && $item['badge'] === 'pending_providers') {
+                            $href = route($item['route'], ['tab' => 'accounts']);
+                        }
                     @endphp
                     <a class="nav-link {{ request()->routeIs($groupPrefix . '.*') || request()->routeIs($item['route']) ? 'active' : '' }}"
-                       href="{{ route($item['route']) }}">
+                       href="{{ $href }}">
                         <i class="bi bi-{{ $item['icon'] }} me-2"></i>
                         {{ $item['label'] }}
+                        @if($badgeCount > 0)
+                            <span class="badge bg-warning text-dark ms-auto" style="font-size:0.7rem;">
+                                {{ $badgeCount > 99 ? '99+' : $badgeCount }}
+                            </span>
+                        @endif
                     </a>
                 @else
                     <a class="nav-link disabled text-white-50" href="#" onclick="return false;">

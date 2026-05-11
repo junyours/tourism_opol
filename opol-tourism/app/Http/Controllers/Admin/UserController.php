@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Models\TourGuideRating;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -14,9 +15,6 @@ class UserController extends Controller
 {
     /**
      * Get allowed roles based on authenticated user's role.
-     * Admin can only create barangay_staff and tour_guide.
-     * - Only one admin is allowed (registered at system setup).
-     * - Tourists self-register via the mobile app only.
      */
     private function getAllowedRoles(string $authRole): array
     {
@@ -50,7 +48,19 @@ class UserController extends Controller
             });
         }
 
-        $users = $query->with('barangay')->orderBy('created_at', 'desc')->paginate(20)->withQueryString();
+        $users = $query->with('barangay')->orderBy('created_at', 'desc')->paginate(15)->withQueryString();
+
+        // Attach avg_rating to tour guide users
+        if (in_array($tab, ['tour_guide', 'all'])) {
+            $users->getCollection()->transform(function ($user) {
+                if ($user->role === 'tour_guide') {
+                    $user->avg_rating = TourGuideRating::whereHas('booking', fn($q) =>
+                        $q->where('tour_guide_id', $user->id)
+                    )->avg('rating') ?? 0;
+                }
+                return $user;
+            });
+        }
 
         $allRoleNames = ['admin', 'barangay_staff', 'tour_guide', 'tourist'];
 
@@ -113,17 +123,18 @@ class UserController extends Controller
         $role = $request->role;
 
         User::create([
-            'id'             => Str::uuid(),
-            'email'          => $request->email,
-            'full_name'      => $request->name,
-            'role'           => $role,
-            'barangay_id'    => $role === 'barangay_staff' ? $request->barangay_id : null,
-            'phone'          => $request->phone,
-            'password'       => Hash::make($request->password),
-            'is_active'      => true,
-            'is_archived'    => false,
-            'email_verified' => true,
-        ]);
+    'id'                   => Str::uuid(),
+    'email'                => $request->email,
+    'full_name'            => $request->name,
+    'role'                 => $role,
+    'barangay_id'          => $role === 'barangay_staff' ? $request->barangay_id : null,
+    'phone'                => $request->phone,
+    'password'             => Hash::make($request->password),
+    'is_active'            => true,
+    'is_archived'          => false,
+    'email_verified'       => true,
+    'must_change_password' => true,
+]);
 
         return redirect()->route('admin.users.index')
             ->with('success', "User {$request->name} created successfully.");
@@ -137,8 +148,6 @@ class UserController extends Controller
         $authUser     = auth()->user();
         $allowedRoles = $this->getAllowedRoles($authUser->role);
 
-        // When editing, also allow the user's current role in case it's outside
-        // the create-allowed set (e.g. admin editing an admin or tourist account).
         $editableRoles = array_unique(array_merge($allowedRoles, [$user->role]));
 
         $validator = Validator::make($request->all(), [
@@ -159,9 +168,10 @@ class UserController extends Controller
             'role'        => $request->role,
             'phone'       => $request->phone,
             'barangay_id' => $request->role === 'barangay_staff' ? $request->barangay_id : null,
+            'is_active'   => $request->boolean('is_active'),
         ]);
 
-        return redirect()->route('admin.users.index')
+        return redirect()->route('admin.users.index', ['tab' => $request->input('tab', 'all')])
             ->with('success', "User {$user->full_name} updated successfully.");
     }
 
@@ -185,14 +195,17 @@ class UserController extends Controller
      * Reset user password.
      */
     public function resetPassword(User $user)
-    {
-        abort_unless(auth()->user()->isAdmin(), 403);
+{
+    abort_unless(auth()->user()->isAdmin(), 403);
 
-        $tempPassword = Str::random(10);
-        $user->update(['password' => Hash::make($tempPassword)]);
+    $tempPassword = Str::random(10);
+    $user->update([
+        'password'             => Hash::make($tempPassword),
+        'must_change_password' => true,
+    ]);
 
-        return back()->with('success', "Password reset for {$user->full_name}. Temporary password: {$tempPassword}");
-    }
+    return back()->with('success', "Password reset for {$user->full_name}. Temporary password: {$tempPassword}");
+}
 
     /**
      * Get archived users (AJAX).
@@ -212,6 +225,8 @@ class UserController extends Controller
                 'phone'       => $u->phone,
                 'sex'         => $u->sex,
                 'origin'      => $u->origin,
+                'avatar'      => $u->avatar_url
+                                   ?? 'https://ui-avatars.com/api/?name=' . urlencode($u->full_name) . '&background=667eea&color=fff&size=128',
                 'created_at'  => $u->created_at?->format('F d, Y \a\t h:i A'),
                 'updated_at'  => $u->updated_at?->format('F d, Y \a\t h:i A'),
                 'archived_at' => $u->updated_at?->format('M d, Y'),

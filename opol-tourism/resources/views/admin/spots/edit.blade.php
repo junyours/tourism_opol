@@ -5,9 +5,10 @@
 @section('content')
 <div class="d-flex">
     @include('components.sidebar')
-    
+
     <div class="main-content flex-grow-1">
         <div class="container-fluid py-4">
+
             <!-- Header -->
             <div class="d-flex justify-content-between align-items-center mb-4">
                 <div>
@@ -15,10 +16,7 @@
                     <p class="text-muted mb-0">Update details for: <strong>{{ $spot->name }}</strong></p>
                 </div>
                 <div class="d-flex gap-2">
-                    <!-- Active Toggle Button -->
-                    @php
-                        $isActive = old('is_active', $spot->is_active);
-                    @endphp
+                    @php $isActive = old('is_active', $spot->is_active); @endphp
                     <button type="button" id="toggleActiveBtn"
                             class="btn {{ $isActive ? 'btn-success' : 'btn-outline-secondary' }}"
                             data-active="{{ $isActive ? '1' : '0' }}">
@@ -50,126 +48,148 @@
                 @csrf
                 @method('PUT')
 
-                <!-- Hidden status & active fields -->
-                <input type="hidden" name="status" value="{{ $spot->status }}">
+                <input type="hidden" name="status"    value="{{ $spot->status }}">
                 <input type="hidden" name="is_active" id="is_active" value="{{ $isActive ? '1' : '0' }}">
 
-                <div class="row">
-                    <!-- Full‑width column (no right sidebar) -->
-                    <div class="col-lg-12">
+                {{-- Hidden file inputs — JS populates via DataTransfer for new uploads --}}
+                <input type="file" id="_newFeatInput" name="featured_image"   class="d-none" accept="image/jpeg,image/jpg,image/png">
+                <input type="file" id="_newGalInput"  name="gallery_images[]" class="d-none" accept="image/jpeg,image/jpg,image/png" multiple>
 
-                        <!-- Image Upload Section -->
-                        <div class="card mb-4">
-                            <div class="card-header">
-                                <h5 class="mb-0">📸 Images</h5>
+                {{--
+                    PROTOCOL (sent on every submit):
+                    keep_featured_image         "1" = original featured unchanged, "0" = changed
+                    featured_from_gallery_index origIndex of gallery item promoted to featured, or ""
+                    demote_featured_to_gallery  "1" = old featured must be moved into gallery (swap),
+                                                "0" = old featured is discarded (direct replace)
+                    demoted_featured_path       storage path of the old featured image being demoted
+                                                (only meaningful when demote_featured_to_gallery="1")
+                    gallery_order[]             ordered list of slots; each value is either:
+                                                  an origIndex integer string  → existing kept gallery image
+                                                  "__demoted__"               → slot for the demoted featured
+                                                  "__new__"                   → slot for a new file upload
+                    remove_gallery[]            origIndex values to delete from DB gallery
+                    gallery_images[] (files)    new gallery file uploads
+                    featured_image (file)       new featured file upload (if any)
+                --}}
+                <input type="hidden" name="keep_featured_image"         id="keepFeaturedImage"    value="1">
+                <input type="hidden" name="featured_from_gallery_index" id="featFromGalleryIndex" value="">
+                <input type="hidden" name="demote_featured_to_gallery"  id="demoteFeatToGallery"  value="0">
+                <input type="hidden" name="demoted_featured_path"       id="demotedFeatPath"      value="">
+                <div id="removeGalleryInputs"></div>
+                <div id="galleryOrderInputs"></div>
+
+                <div class="row">
+
+                    <!-- ═══ LEFT COLUMN ═══ -->
+                    <div class="col-lg-8">
+
+                        <!-- ─── IMAGES CARD ─────────────────────────────── -->
+                        <div class="card mb-4" id="imgCard">
+                            <div class="card-header d-flex align-items-center justify-content-between py-2 px-3">
+                                <div class="d-flex align-items-center gap-2">
+                                    <i class="bi bi-images text-muted" style="font-size:15px;"></i>
+                                    <span class="fw-semibold" style="font-size:14px;">Photos</span>
+                                </div>
+                                <span class="badge bg-light text-secondary border" id="imgCount" style="font-size:11px;font-weight:500;">0 / 11</span>
                             </div>
-                            <div class="card-body">
-                                <!-- Featured Image -->
-                                <div class="mb-4">
-                                    <label class="form-label">Featured Image <span class="text-danger">*</span></label>
-                                    @if($spot->image_url)
-                                        <div class="mb-3" id="currentFeaturedWrapper">
-                                            <p class="text-muted small mb-2">Current featured image:</p>
-                                            <div class="position-relative d-inline-block">
-                                                <img src="{{ $spot->image_url }}" alt="Current featured image"
-                                                     class="img-fluid rounded" style="max-height: 200px; object-fit: cover;">
-                                                <button type="button" class="btn btn-sm btn-danger position-absolute top-0 end-0 m-1"
-                                                        onclick="showReplaceFeatureImage()" title="Replace image">
-                                                    <i class="bi bi-pencil"></i> Replace
-                                                </button>
-                                            </div>
-                                            <input type="hidden" name="keep_featured_image" id="keepFeaturedImage" value="1">
-                                        </div>
-                                        <div id="featuredReplaceWrapper" class="d-none">
-                                            <p class="text-muted small mb-2">Upload a new featured image to replace the current one:</p>
-                                            <div class="border-2 border-dashed rounded p-4 text-center"
-                                                 style="border-color: #dee2e6; cursor: pointer;" id="featuredDropZone">
-                                                <input type="file" name="featured_image" id="featuredImage"
-                                                       class="d-none" accept="image/jpeg,image/jpg,image/png">
-                                                <div id="featuredPlaceholder">
-                                                    <i class="bi bi-cloud-upload" style="font-size: 3rem; color: #6c757d;"></i>
-                                                    <p class="mb-1"><strong>Click to browse</strong> or drag & drop</p>
-                                                    <small class="text-muted">JPG or PNG, max 5MB (1200x800px recommended)</small>
-                                                </div>
-                                                <div id="featuredPreview" class="d-none">
-                                                    <img id="featuredPreviewImg" src="" alt="Preview"
-                                                         class="img-fluid rounded" style="max-height: 300px;">
-                                                    <button type="button" class="btn btn-sm btn-danger mt-2" onclick="removeFeaturedImage()">
-                                                        <i class="bi bi-trash"></i> Remove
-                                                    </button>
-                                                </div>
-                                            </div>
-                                            <button type="button" class="btn btn-sm btn-outline-secondary mt-2" onclick="cancelReplaceFeatureImage()">
-                                                <i class="bi bi-x"></i> Cancel Replace
-                                            </button>
-                                        </div>
-                                    @else
-                                        <div class="border-2 border-dashed rounded p-4 text-center"
-                                             style="border-color: #dee2e6; cursor: pointer;" id="featuredDropZone">
-                                            <input type="file" name="featured_image" id="featuredImage"
-                                                   class="d-none" accept="image/jpeg,image/jpg,image/png" required>
-                                            <div id="featuredPlaceholder">
-                                                <i class="bi bi-cloud-upload" style="font-size: 3rem; color: #6c757d;"></i>
-                                                <p class="mb-1"><strong>Click to browse</strong> or drag & drop</p>
-                                                <small class="text-muted">JPG or PNG, max 5MB (1200x800px recommended)</small>
-                                            </div>
-                                            <div id="featuredPreview" class="d-none">
-                                                <img id="featuredPreviewImg" src="" alt="Preview"
-                                                     class="img-fluid rounded" style="max-height: 300px;">
-                                                <button type="button" class="btn btn-sm btn-danger mt-2" onclick="removeFeaturedImage()">
-                                                    <i class="bi bi-trash"></i> Remove
-                                                </button>
-                                            </div>
-                                        </div>
-                                    @endif
-                                    @error('featured_image')
-                                        <div class="text-danger small mt-1">{{ $message }}</div>
-                                    @enderror
+
+                            <div class="card-body p-3">
+
+                                {{-- EMPTY STATE --}}
+                                <div id="imgDropZone"
+                                     class="rounded-3 text-center py-5 px-3"
+                                     style="border:1.5px dashed #ced4da;cursor:pointer;transition:border-color .18s,background .18s;display:none;">
+                                    <div class="mx-auto mb-3 rounded-circle bg-light d-flex align-items-center justify-content-center"
+                                         style="width:52px;height:52px;">
+                                        <i class="bi bi-cloud-arrow-up text-secondary" style="font-size:22px;"></i>
+                                    </div>
+                                    <p class="mb-1 fw-semibold" style="font-size:14px;">Click to browse or drag &amp; drop</p>
+                                    <small class="text-muted">JPG or PNG &middot; First photo becomes the featured image &middot; Up to 11 total</small>
                                 </div>
 
-                                <!-- Gallery Images -->
-                                <div class="mb-0">
-                                    <label class="form-label">Gallery Images <span class="text-muted">(Optional - up to 10)</span></label>
-                                    @if($spot->images && count($spot->images) > 0)
-                                        <p class="text-muted small mb-2">Current gallery images (check to remove):</p>
-                                        <div class="row mb-3" id="currentGalleryImages">
-                                            @foreach($spot->images as $index => $imageUrl)
-                                                <div class="col-md-3 mb-2" id="currentGallery{{ $index }}">
-                                                    <div class="position-relative">
-                                                        <img src="{{ $imageUrl }}" alt="Gallery image"
-                                                             class="img-fluid rounded" style="height: 100px; object-fit: cover; width: 100%;">
-                                                        <div class="form-check position-absolute top-0 start-0 m-1">
-                                                            <input class="form-check-input" type="checkbox"
-                                                                   name="remove_gallery[]" value="{{ $index }}"
-                                                                   id="removeGallery{{ $index }}"
-                                                                   onchange="toggleGalleryRemove({{ $index }})">
-                                                            <label class="form-check-label text-white fw-bold small"
-                                                                   for="removeGallery{{ $index }}"
-                                                                   style="text-shadow: 1px 1px 2px black;">Remove</label>
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            @endforeach
+                                {{-- HAS-IMAGES LAYOUT --}}
+                                <div id="imgHasImages">
+
+                                    {{-- FEATURED SLOT --}}
+                                    <div class="mb-1">
+                                        <div class="d-flex align-items-center justify-content-between mb-2">
+                                            <span class="text-uppercase fw-semibold text-muted" style="font-size:10px;letter-spacing:.6px;">
+                                                <i class="bi bi-star-fill me-1" style="color:#185FA5;font-size:9px;"></i>Featured photo
+                                            </span>
+                                            <div class="d-flex gap-1">
+                                                <button type="button" id="featChangeBtn"
+                                                        class="btn btn-sm btn-light border"
+                                                        style="font-size:11px;padding:2px 8px;">
+                                                    <i class="bi bi-arrow-repeat me-1"></i>Change
+                                                </button>
+                                                <button type="button" id="featRemoveBtn"
+                                                        class="btn btn-sm btn-light border text-danger"
+                                                        style="font-size:11px;padding:2px 8px;"
+                                                        onclick="imgRemove(0)">
+                                                    <i class="bi bi-trash3 me-1"></i>Remove
+                                                </button>
+                                            </div>
                                         </div>
-                                    @endif
-                                    <p class="text-muted small mb-2">Add new gallery images:</p>
-                                    <div class="border-2 border-dashed rounded p-4 text-center"
-                                         style="border-color: #dee2e6; cursor: pointer;" id="galleryDropZone">
-                                        <input type="file" name="gallery_images[]" id="galleryImages"
-                                               class="d-none" accept="image/jpeg,image/jpg,image/png" multiple>
-                                        <div id="galleryPlaceholder">
-                                            <i class="bi bi-images" style="font-size: 3rem; color: #6c757d;"></i>
-                                            <p class="mb-1"><strong>Click to browse</strong> or drag & drop</p>
-                                            <small class="text-muted">JPG or PNG, max 2MB each, up to 10 images</small>
+
+                                        <div id="featuredBox"
+                                             class="position-relative rounded-3 overflow-hidden"
+                                             style="width:100%;aspect-ratio:16/9;background:#f1f3f5;border:2px solid #378ADD;">
+                                            <div id="featPlaceholder"
+                                                 class="d-flex flex-column align-items-center justify-content-center h-100 gap-2"
+                                                 style="color:#85B7EB;display:none!important;">
+                                                <i class="bi bi-image" style="font-size:2rem;opacity:.5;"></i>
+                                                <span style="font-size:12px;opacity:.7;">Featured photo</span>
+                                            </div>
+                                            <img id="featImg" src=""
+                                                 style="width:100%;height:100%;object-fit:cover;pointer-events:none;position:absolute;top:0;left:0;"
+                                                 alt="Featured">
+                                            <span id="featBadge"
+                                                  style="position:absolute;top:10px;left:10px;
+                                                         background:rgba(24,95,165,.92);color:#fff;
+                                                         font-size:10px;font-weight:600;letter-spacing:.5px;text-transform:uppercase;
+                                                         padding:3px 10px;border-radius:20px;z-index:2;">
+                                                <i class="bi bi-star-fill me-1" style="font-size:8px;"></i>Featured
+                                            </span>
+                                            <span id="featDragHint"
+                                                  style="position:absolute;bottom:8px;left:50%;transform:translateX(-50%);
+                                                         background:rgba(0,0,0,.48);color:#fff;font-size:10px;
+                                                         padding:2px 10px;border-radius:20px;white-space:nowrap;z-index:2;">
+                                                <i class="bi bi-grip-horizontal me-1"></i>Drag gallery photo here to swap
+                                            </span>
                                         </div>
                                     </div>
-                                    <div id="galleryPreviews" class="row mt-3 g-2"></div>
-                                    @error('gallery_images.*')
-                                        <div class="text-danger small mt-1">{{ $message }}</div>
-                                    @enderror
+
+                                    <hr class="my-3" style="border-color:rgba(0,0,0,.07);">
+
+                                    {{-- GALLERY SECTION --}}
+                                    <div class="d-flex align-items-center mb-2">
+                                        <span class="text-uppercase fw-semibold text-muted" style="font-size:10px;letter-spacing:.6px;">
+                                            <i class="bi bi-grid me-1" style="font-size:9px;"></i>Gallery photos
+                                        </span>
+                                    </div>
+
+                                    <div id="galleryGrid"
+                                         class="d-grid gap-2"
+                                         style="grid-template-columns:repeat(auto-fill,minmax(110px,1fr));">
+                                    </div>
+
+                                    <p class="text-center text-muted mt-2 mb-0" style="font-size:11px;">
+                                        <i class="bi bi-grip-horizontal me-1"></i>
+                                        Drag to reorder &middot; Click a gallery photo to make it featured
+                                    </p>
+
                                 </div>
+
+                                @error('featured_image')
+                                    <div class="text-danger small mt-2"><i class="bi bi-exclamation-circle me-1"></i>{{ $message }}</div>
+                                @enderror
+                                @error('gallery_images.*')
+                                    <div class="text-danger small mt-2"><i class="bi bi-exclamation-circle me-1"></i>{{ $message }}</div>
+                                @enderror
+
                             </div>
                         </div>
+                        <!-- ─── END IMAGES CARD ─────────────────────────── -->
 
                         <!-- Basic Information -->
                         <div class="card mb-4">
@@ -180,20 +200,19 @@
                                 <div class="row">
                                     <div class="col-md-12 mb-3">
                                         <label class="form-label">Spot Name <span class="text-danger">*</span></label>
-                                        <input type="text" name="name" class="form-control @error('name') is-invalid @enderror"
+                                        <input type="text" name="name"
+                                               class="form-control @error('name') is-invalid @enderror"
                                                value="{{ old('name', $spot->name) }}" required>
-                                        @error('name')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        @error('name')<div class="invalid-feedback">{{ $message }}</div>@enderror
                                     </div>
 
                                     <div class="col-md-12 mb-3">
                                         <label class="form-label">Description <span class="text-danger">*</span></label>
-                                        <textarea name="description" rows="5" class="form-control @error('description') is-invalid @enderror"
+                                        <textarea name="description" rows="5"
+                                                  class="form-control @error('description') is-invalid @enderror"
                                                   required>{{ old('description', $spot->description) }}</textarea>
-                                        @error('description')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        @error('description')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                                        <small class="text-muted">Provide a detailed description to help tourists know what to expect.</small>
                                     </div>
 
                                     <div class="col-md-6 mb-3">
@@ -207,9 +226,7 @@
                                                 </option>
                                             @endforeach
                                         </select>
-                                        @error('category_id')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        @error('category_id')<div class="invalid-feedback">{{ $message }}</div>@enderror
                                     </div>
 
                                     <div class="col-md-6 mb-3">
@@ -223,15 +240,13 @@
                                                 </option>
                                             @endforeach
                                         </select>
-                                        @error('barangay_id')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        @error('barangay_id')<div class="invalid-feedback">{{ $message }}</div>@enderror
                                     </div>
                                 </div>
                             </div>
                         </div>
 
-                        <!-- Location Information -->
+                        <!-- Location -->
                         <div class="card mb-4">
                             <div class="card-header">
                                 <h5 class="mb-0">📍 Location</h5>
@@ -240,33 +255,32 @@
                                 <div class="row">
                                     <div class="col-md-12 mb-3">
                                         <label class="form-label">Address <span class="text-danger">*</span></label>
-                                        <input type="text" name="address" class="form-control @error('address') is-invalid @enderror"
+                                        <input type="text" name="address"
+                                               class="form-control @error('address') is-invalid @enderror"
                                                value="{{ old('address', $spot->address) }}" required>
-                                        @error('address')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        @error('address')<div class="invalid-feedback">{{ $message }}</div>@enderror
                                     </div>
                                     <div class="col-md-6 mb-3">
                                         <label class="form-label">Latitude</label>
-                                        <input type="number" step="any" name="latitude" class="form-control @error('latitude') is-invalid @enderror"
+                                        <input type="number" step="any" name="latitude"
+                                               class="form-control @error('latitude') is-invalid @enderror"
                                                value="{{ old('latitude', $spot->latitude) }}" placeholder="e.g., 8.5333">
-                                        @error('latitude')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        @error('latitude')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                                        <small class="text-muted">Optional - for map integration</small>
                                     </div>
                                     <div class="col-md-6 mb-3">
                                         <label class="form-label">Longitude</label>
-                                        <input type="number" step="any" name="longitude" class="form-control @error('longitude') is-invalid @enderror"
+                                        <input type="number" step="any" name="longitude"
+                                               class="form-control @error('longitude') is-invalid @enderror"
                                                value="{{ old('longitude', $spot->longitude) }}" placeholder="e.g., 124.5667">
-                                        @error('longitude')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        @error('longitude')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                                        <small class="text-muted">Optional - for map integration</small>
                                     </div>
                                 </div>
                             </div>
                         </div>
 
-                        <!-- Contact Information -->
+                        <!-- Contact -->
                         <div class="card mb-4">
                             <div class="card-header">
                                 <h5 class="mb-0">📞 Contact Information</h5>
@@ -275,27 +289,24 @@
                                 <div class="row">
                                     <div class="col-md-4 mb-3">
                                         <label class="form-label">Contact Person</label>
-                                        <input type="text" name="contact_person" class="form-control @error('contact_person') is-invalid @enderror"
-                                               value="{{ old('contact_person', $spot->contact_person) }}">
-                                        @error('contact_person')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        <input type="text" name="contact_person"
+                                               class="form-control @error('contact_person') is-invalid @enderror"
+                                               value="{{ old('contact_person', $spot->contact_person) }}" placeholder="Full name">
+                                        @error('contact_person')<div class="invalid-feedback">{{ $message }}</div>@enderror
                                     </div>
                                     <div class="col-md-4 mb-3">
                                         <label class="form-label">Phone Number</label>
-                                        <input type="text" name="contact_phone" class="form-control @error('contact_phone') is-invalid @enderror"
-                                               value="{{ old('contact_phone', $spot->contact_phone) }}">
-                                        @error('contact_phone')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        <input type="text" name="contact_phone"
+                                               class="form-control @error('contact_phone') is-invalid @enderror"
+                                               value="{{ old('contact_phone', $spot->contact_phone) }}" placeholder="09XX-XXX-XXXX">
+                                        @error('contact_phone')<div class="invalid-feedback">{{ $message }}</div>@enderror
                                     </div>
                                     <div class="col-md-4 mb-3">
                                         <label class="form-label">Email Address</label>
-                                        <input type="email" name="contact_email" class="form-control @error('contact_email') is-invalid @enderror"
-                                               value="{{ old('contact_email', $spot->contact_email) }}">
-                                        @error('contact_email')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        <input type="email" name="contact_email"
+                                               class="form-control @error('contact_email') is-invalid @enderror"
+                                               value="{{ old('contact_email', $spot->contact_email) }}" placeholder="email@example.com">
+                                        @error('contact_email')<div class="invalid-feedback">{{ $message }}</div>@enderror
                                     </div>
                                 </div>
                             </div>
@@ -310,11 +321,10 @@
                                 <div class="row">
                                     <div class="col-md-12 mb-3">
                                         <label class="form-label">Entrance Fee (PHP)</label>
-                                        <input type="number" step="0.01" name="entrance_fee" class="form-control @error('entrance_fee') is-invalid @enderror"
-                                               value="{{ old('entrance_fee', $spot->entrance_fee ?? 0) }}">
-                                        @error('entrance_fee')
-                                            <div class="invalid-feedback">{{ $message }}</div>
-                                        @enderror
+                                        <input type="number" step="0.01" name="entrance_fee"
+                                               class="form-control @error('entrance_fee') is-invalid @enderror"
+                                               value="{{ old('entrance_fee', $spot->entrance_fee ?? 0) }}" placeholder="0.00">
+                                        @error('entrance_fee')<div class="invalid-feedback">{{ $message }}</div>@enderror
                                         <small class="text-muted">Enter 0 if free entrance</small>
                                     </div>
 
@@ -326,9 +336,7 @@
                                             </button>
                                         </div>
                                         <div class="row" id="amenitiesList">
-                                            @php
-                                                $selectedAmenities = old('amenities', $spot->amenities->pluck('name')->toArray() ?? []);
-                                            @endphp
+                                            @php $selectedAmenities = old('amenities', $spot->amenities->pluck('name')->toArray() ?? []); @endphp
                                             @foreach($amenitiesList as $amenity)
                                                 <div class="col-md-3 mb-2">
                                                     <div class="form-check">
@@ -336,9 +344,7 @@
                                                                name="amenities[]" value="{{ $amenity->name }}"
                                                                id="amenity{{ $amenity->id }}"
                                                                {{ in_array($amenity->name, $selectedAmenities) ? 'checked' : '' }}>
-                                                        <label class="form-check-label" for="amenity{{ $amenity->id }}">
-                                                            {{ $amenity->name }}
-                                                        </label>
+                                                        <label class="form-check-label" for="amenity{{ $amenity->id }}">{{ $amenity->name }}</label>
                                                     </div>
                                                 </div>
                                             @endforeach
@@ -353,9 +359,7 @@
                                             </button>
                                         </div>
                                         <div class="row" id="activitiesList">
-                                            @php
-                                                $selectedActivities = old('activities', $spot->activities->pluck('name')->toArray() ?? []);
-                                            @endphp
+                                            @php $selectedActivities = old('activities', $spot->activities->pluck('name')->toArray() ?? []); @endphp
                                             @foreach($activitiesList as $activity)
                                                 <div class="col-md-3 mb-2">
                                                     <div class="form-check">
@@ -363,16 +367,14 @@
                                                                name="activities[]" value="{{ $activity->name }}"
                                                                id="activity{{ $activity->id }}"
                                                                {{ in_array($activity->name, $selectedActivities) ? 'checked' : '' }}>
-                                                        <label class="form-check-label" for="activity{{ $activity->id }}">
-                                                            {{ $activity->name }}
-                                                        </label>
+                                                        <label class="form-check-label" for="activity{{ $activity->id }}">{{ $activity->name }}</label>
                                                     </div>
                                                 </div>
                                             @endforeach
                                         </div>
                                     </div>
 
-                                    <!-- Operating Hours — Improved UI from Create View -->
+                                    <!-- Operating Hours -->
                                     <div class="col-md-12 mb-0">
                                         <div class="d-flex justify-content-between align-items-center mb-3">
                                             <label class="form-label mb-0">🕐 Operating Hours</label>
@@ -381,50 +383,47 @@
                                                     <i class="bi bi-sun"></i> Set All Daytime
                                                 </button>
                                                 <button type="button" class="btn btn-sm btn-outline-info" onclick="setAllHours('Open 24 hours')">
-                                                         <i class="bi bi-clock"> </i> Set All 24 Hours
+                                                    <i class="bi bi-clock"></i> Set All 24 Hours
                                                 </button>
                                                 <button type="button" class="btn btn-sm btn-outline-secondary" onclick="clearAllHours()">
                                                     <i class="bi bi-x-circle"></i> Clear All
                                                 </button>
                                             </div>
                                         </div>
-
                                         <div class="border rounded overflow-hidden">
                                             @php
                                                 $days = [
-                                                    'monday'    => ['label' => 'Monday',    'short' => 'Mon', 'icon' => '📅'],
-                                                    'tuesday'   => ['label' => 'Tuesday',   'short' => 'Tue', 'icon' => '📅'],
-                                                    'wednesday' => ['label' => 'Wednesday', 'short' => 'Wed', 'icon' => '📅'],
-                                                    'thursday'  => ['label' => 'Thursday',  'short' => 'Thu', 'icon' => '📅'],
-                                                    'friday'    => ['label' => 'Friday',    'short' => 'Fri', 'icon' => '📅'],
-                                                    'saturday'  => ['label' => 'Saturday',  'short' => 'Sat', 'icon' => '🌅'],
-                                                    'sunday'    => ['label' => 'Sunday',    'short' => 'Sun', 'icon' => '🌅'],
+                                                    'monday'    => ['label' => 'Monday'],
+                                                    'tuesday'   => ['label' => 'Tuesday'],
+                                                    'wednesday' => ['label' => 'Wednesday'],
+                                                    'thursday'  => ['label' => 'Thursday'],
+                                                    'friday'    => ['label' => 'Friday'],
+                                                    'saturday'  => ['label' => 'Saturday'],
+                                                    'sunday'    => ['label' => 'Sunday'],
                                                 ];
                                                 $existingHours = $spot->operating_hours ?? [];
                                             @endphp
-
                                             @foreach($days as $key => $day)
                                                 @php
-                                                    $currentVal = old('operating_hours.' . $key, $existingHours[$key] ?? '');
-                                                    $isWeekend = in_array($key, ['saturday', 'sunday']);
+                                                    $currentVal    = old('operating_hours.' . $key, $existingHours[$key] ?? '');
+                                                    $isWeekend     = in_array($key, ['saturday', 'sunday']);
                                                     $closedChecked = ($currentVal === 'Closed');
                                                 @endphp
                                                 <div class="d-flex align-items-center gap-3 px-3 py-2 {{ !$loop->last ? 'border-bottom' : '' }} {{ $isWeekend ? 'bg-light' : '' }}">
-                                                    <div style="width: 110px; flex-shrink: 0;">
+                                                    <div style="width:110px;flex-shrink:0;">
                                                         <span class="fw-semibold" style="color:#2d1f1c;">{{ $day['label'] }}</span>
                                                         @if($isWeekend)
-                                                            <span class="badge ms-1" style="font-size:9px; background-color:#e8f5e9; color:#2d6a4f;">Weekend</span>
+                                                            <span class="badge ms-1" style="font-size:9px;background-color:#e8f5e9;color:#2d6a4f;">Weekend</span>
                                                         @endif
                                                     </div>
                                                     <div class="form-check form-switch mb-0" style="flex-shrink:0;">
-                                                        <input class="form-check-input"
-                                                               type="checkbox"
+                                                        <input class="form-check-input" type="checkbox"
                                                                id="closed_{{ $key }}"
                                                                onchange="toggleDay('{{ $key }}', this.checked)"
                                                                {{ $closedChecked ? 'checked' : '' }}>
-                                                       <label class="form-check-label small fw-semibold" style="color:#495057;" for="closed_{{ $key }}">Closed</label>
+                                                        <label class="form-check-label small fw-semibold text-secondary" for="closed_{{ $key }}">Closed</label>
                                                     </div>
-                                                    <div class="flex-grow-1" id="hours_wrap_{{ $key }}">
+                                                    <div class="flex-grow-1">
                                                         <input type="text"
                                                                name="operating_hours[{{ $key }}]"
                                                                id="hours_{{ $key }}"
@@ -434,37 +433,70 @@
                                                                {{ $closedChecked ? 'disabled' : '' }}>
                                                     </div>
                                                     <div class="d-flex gap-1" id="presets_{{ $key }}" {{ $closedChecked ? 'style=opacity:.3;pointer-events:none' : '' }}>
-                                                        <button type="button"
-                                                                class="btn btn-outline-secondary btn-sm py-0 px-2"
-                                                                style="font-size:11px;"
-                                                                onclick="setHour('{{ $key }}', '8:00 AM - 5:00 PM')">8–5</button>
-                                                        <button type="button"
-                                                                class="btn btn-outline-secondary btn-sm py-0 px-2"
-                                                                style="font-size:11px;"
-                                                                onclick="setHour('{{ $key }}', '9:00 AM - 6:00 PM')">9–6</button>
-                                                        <button type="button"
-                                                                class="btn btn-outline-secondary btn-sm py-0 px-2"
-                                                                style="font-size:11px;"
-                                                                onclick="setHour('{{ $key }}', 'Open 24 hours')">24hr</button>
+                                                        <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size:11px;"
+                                                                onclick="setHour('{{ $key }}','8:00 AM - 5:00 PM')">8–5</button>
+                                                        <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size:11px;"
+                                                                onclick="setHour('{{ $key }}','9:00 AM - 6:00 PM')">9–6</button>
+                                                        <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size:11px;"
+                                                                onclick="setHour('{{ $key }}','Open 24 hours')">24hr</button>
                                                     </div>
                                                 </div>
                                             @endforeach
                                         </div>
                                         <small class="text-muted mt-1 d-block">Leave blank if hours are not applicable for that day.</small>
                                     </div>
+
                                 </div>
                             </div>
                         </div>
+
                     </div>
+                    <!-- ═══ END LEFT COLUMN ═══ -->
+
+                    <!-- ═══ RIGHT COLUMN ═══ -->
+                    <div class="col-lg-4">
+                        <div class="card mb-4">
+                            <div class="card-header">
+                                <h5 class="mb-0">⚙️ Status &amp; Settings</h5>
+                            </div>
+                            <div class="card-body">
+                                <div class="mb-0">
+                                    <p class="text-muted small mb-1">Use the <strong>Active / Inactive</strong> toggle in the header to change status.</p>
+                                </div>
+                                <hr>
+                                <div class="alert alert-info mb-0">
+                                    <h6 class="alert-heading"><i class="bi bi-qr-code me-2"></i>QR Code</h6>
+                                    <p class="small mb-0">The QR code for this spot was generated when it was created and will not change on update.</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-header">
+                                <h5 class="mb-0">💡 Tips</h5>
+                            </div>
+                            <div class="card-body">
+                                <ul class="small mb-0">
+                                    <li class="mb-2">Click <strong>Change</strong> next to the featured photo to replace only the cover image</li>
+                                    <li class="mb-2">Click any gallery photo to instantly promote it to featured</li>
+                                    <li class="mb-2">Drag gallery thumbnails to reorder them</li>
+                                    <li class="mb-2">Click the <strong>×</strong> on any thumbnail to remove it</li>
+                                    <li class="mb-0">Use the <strong>+ Add photo</strong> tile to upload more images</li>
+                                </ul>
+                            </div>
+                        </div>
+                    </div>
+                    <!-- ═══ END RIGHT COLUMN ═══ -->
+
                 </div>
 
-                <!-- Action Buttons (full width) -->
+                <!-- Action Buttons -->
                 <div class="row mt-2">
-                    <div class="col-12">
+                    <div class="col-lg-8">
                         <div class="card">
                             <div class="card-body py-3">
                                 <div class="d-flex justify-content-center gap-3">
-                                    <button type="submit" class="btn btn-primary px-5" id="submitBtn">
+                                    <button type="button" class="btn btn-primary px-5" id="submitBtn" onclick="handleSubmit(this)">
                                         <i class="bi bi-check-circle"></i> Save Changes
                                     </button>
                                     <a href="{{ route('admin.spots.index') }}" class="btn btn-outline-secondary px-5">
@@ -475,7 +507,40 @@
                         </div>
                     </div>
                 </div>
+
             </form>
+        </div>
+    </div>
+</div>
+
+{{-- ══════════════════════════════════════════════════════
+     "SAVE FIRST" MODAL — shown when user tries to promote
+     an unsaved (newly added) gallery photo to featured.
+     No alert() — clean Bootstrap modal with two actions.
+══════════════════════════════════════════════════════ --}}
+<div class="modal fade" id="saveFirstModal" tabindex="-1" aria-labelledby="saveFirstModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered" style="max-width:400px;">
+        <div class="modal-content border-0 shadow-sm rounded-3">
+            <div class="modal-body text-center px-4 pt-4 pb-2">
+                <div class="mx-auto mb-3 d-flex align-items-center justify-content-center rounded-circle"
+                     style="width:56px;height:56px;background:#fff3cd;">
+                    <i class="bi bi-cloud-upload" style="font-size:24px;color:#856404;"></i>
+                </div>
+                <h5 class="fw-semibold mb-2" id="saveFirstModalLabel">Photo not uploaded yet</h5>
+                <p class="text-muted mb-0" style="font-size:13.5px;line-height:1.55;">
+                    This photo hasn't been saved to the server yet.<br>
+                    <strong>Save your changes first</strong>, then you can promote it to the featured slot.
+                </p>
+            </div>
+            <div class="modal-footer justify-content-center border-0 pt-3 pb-4 gap-2">
+                <button type="button" class="btn btn-primary px-4"
+                        onclick="bootstrap.Modal.getInstance(document.getElementById('saveFirstModal')).hide(); handleSubmit(document.getElementById('submitBtn'));">
+                    <i class="bi bi-check-circle me-1"></i> Save Now
+                </button>
+                <button type="button" class="btn btn-light border px-4" data-bs-dismiss="modal">
+                    <i class="bi bi-x me-1"></i> Dismiss
+                </button>
+            </div>
         </div>
     </div>
 </div>
@@ -498,7 +563,7 @@
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
                 <button type="button" class="btn btn-primary" onclick="saveAmenity()">
-                    <i class="bi bi-check-circle"></i> Add & Use
+                    <i class="bi bi-check-circle"></i> Add &amp; Use
                 </button>
             </div>
         </div>
@@ -523,282 +588,565 @@
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
                 <button type="button" class="btn btn-primary" onclick="saveActivity()">
-                    <i class="bi bi-check-circle"></i> Add & Use
+                    <i class="bi bi-check-circle"></i> Add &amp; Use
                 </button>
             </div>
         </div>
     </div>
 </div>
 
+{{-- ════════════════════════════════════════════════════
+     STYLES  (identical to the working version you sent,
+     plus one new class for the amber drag-over ring)
+════════════════════════════════════════════════════ --}}
+<style>
+#imgDropZone:hover             { border-color:#378ADD !important; background:#f0f7ff; }
+#imgDropZone.img-drag-over     { border-color:#0d6efd !important; background:#e8f1ff; }
+#featuredBox.img-feat-dragover { box-shadow:inset 0 0 0 3px #0d6efd; }
+
+/* NEW — amber warning ring when an unsaved item is dragged over the featured box */
+#featuredBox.img-feat-dragover-warn { box-shadow:inset 0 0 0 3px #ffc107; }
+
+.gal-item {
+    position:relative; aspect-ratio:4/3; border-radius:8px; overflow:hidden;
+    background:#f1f3f5; cursor:grab; border:0.5px solid rgba(0,0,0,.1);
+    transition:box-shadow .15s, transform .1s;
+}
+.gal-item:hover              { box-shadow:0 0 0 2px #378ADD; }
+.gal-item.img-dragging       { opacity:.4; transform:scale(.96); cursor:grabbing; }
+.gal-item.img-drag-target    { box-shadow:inset 0 0 0 3px #0d6efd; }
+.gal-item img { width:100%; height:100%; object-fit:cover; display:block; pointer-events:none; }
+
+.gal-badge {
+    position:absolute; bottom:4px; left:4px; background:rgba(0,0,0,.42); color:#fff;
+    font-size:9px; padding:1px 5px; border-radius:10px; pointer-events:none;
+}
+.gal-num {
+    position:absolute; bottom:4px; right:4px; background:rgba(0,0,0,.42); color:#fff;
+    font-size:9px; padding:1px 5px; border-radius:10px; pointer-events:none;
+}
+.gal-make-feat {
+    position:absolute; top:4px; left:4px;
+    background:rgba(24,95,165,.85); color:#fff; border:none;
+    font-size:9px; padding:2px 6px; border-radius:10px; cursor:pointer;
+    display:none; align-items:center; gap:3px; transition:background .15s;
+}
+.gal-item:hover .gal-make-feat { display:flex; }
+.gal-make-feat:hover            { background:rgba(24,95,165,1); }
+
+.gal-rm {
+    position:absolute; top:4px; right:4px; width:22px; height:22px;
+    border-radius:50%; background:rgba(0,0,0,.48); color:#fff; border:none;
+    font-size:12px; display:flex; align-items:center; justify-content:center;
+    cursor:pointer; opacity:0; transition:opacity .15s, background .15s;
+}
+.gal-item:hover .gal-rm { opacity:1; }
+.gal-rm:hover            { background:rgba(210,38,38,.9); }
+
+.gal-add-tile {
+    aspect-ratio:4/3; border-radius:8px; border:1.5px dashed rgba(0,0,0,.18);
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    cursor:pointer; gap:4px; transition:border-color .15s, background .15s; color:#aaa;
+}
+.gal-add-tile:hover { border-color:#378ADD; background:#f0f7ff; color:#185FA5; }
+
+/* New (unsaved) gallery items — visually distinct */
+.gal-item--new { border: 1.5px dashed #f0ad4e !important; }
+.gal-item--new::after {
+    content: ''; position:absolute; inset:0;
+    background:rgba(255,165,0,.06); pointer-events:none;
+}
+.gal-badge--new { background:rgba(240,113,30,.72) !important; }
+</style>
+
+{{-- ════════════════════════════════════════════════════
+     SCRIPTS  (identical to the working version you sent,
+     with ONLY the 4 small changes marked NEW below)
+════════════════════════════════════════════════════ --}}
 <script>
-function btnSpinner(btn, label = '') {
-    btn.disabled = true;
-    btn.innerHTML = `<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>${label ? ' ' + label : ''}`;
-}
+// ─── Image manager ────────────────────────────────────────────────────────────
+(function () {
+    'use strict';
 
-function showReplaceFeatureImage() {
-    document.getElementById('currentFeaturedWrapper').classList.add('d-none');
-    document.getElementById('featuredReplaceWrapper').classList.remove('d-none');
-    document.getElementById('keepFeaturedImage').value = '0';
-    setupFeaturedDropZone();
-}
+    const MAX = 11;
 
-function cancelReplaceFeatureImage() {
-    document.getElementById('currentFeaturedWrapper').classList.remove('d-none');
-    document.getElementById('featuredReplaceWrapper').classList.add('d-none');
-    document.getElementById('keepFeaturedImage').value = '1';
-    const input = document.getElementById('featuredImage');
-    if (input) input.value = '';
-    document.getElementById('featuredPlaceholder').classList.remove('d-none');
-    document.getElementById('featuredPreview').classList.add('d-none');
-}
+    // ── Build initial state from server-rendered data ─────────────────────────
+    @php
+        // image_url is already converted to a full URL by edit() before passing to view.
+        // We also need the raw storage path for the controller protocol.
+        $jsFeaturedUrl  = $spot->image_url ?? null;          // full URL (for display)
+        $jsFeaturedPath = $spot->getRawOriginal('image_url') // storage path (for protocol)
+                          ?? $spot->image_url
+                          ?? null;
+        $jsGallery      = $spot->images ?? [];               // array of full URLs
+        // Raw storage paths for the gallery (parallel to $jsGallery)
+        $jsGalleryRaw   = $spot->getRawOriginal('images')
+                          ? json_decode($spot->getRawOriginal('images'), true)
+                          : ($spot->images ?? []);
+    @endphp
 
-function setupFeaturedDropZone() {
-    const dropZone = document.getElementById('featuredDropZone');
-    const input = document.getElementById('featuredImage');
-    if (!dropZone || !input) return;
+    let items = [];
 
-    dropZone.onclick = () => input.click();
-    dropZone.ondragover = (e) => { e.preventDefault(); dropZone.style.borderColor = '#0d6efd'; };
-    dropZone.ondragleave = () => { dropZone.style.borderColor = '#dee2e6'; };
-    dropZone.ondrop = (e) => {
+    @if($jsFeaturedUrl)
+    items.push({
+        type: 'existing',
+        src:  @json($jsFeaturedUrl),
+        path: @json($jsFeaturedPath),
+        role: 'featured'
+        // origIndex intentionally absent — featured comes from image_url, not images[]
+    });
+    @endif
+
+    @foreach($jsGallery as $idx => $imgUrl)
+    items.push({
+        type:      'existing',
+        src:       @json($imgUrl),
+        path:      @json($jsGalleryRaw[$idx] ?? $imgUrl),
+        role:      'gallery',
+        origIndex: {{ $idx }}
+    });
+    @endforeach
+
+    // ── DOM refs ──────────────────────────────────────────────────────────────
+    const dropZone   = document.getElementById('imgDropZone');
+    const hasImages  = document.getElementById('imgHasImages');
+    const featBox    = document.getElementById('featuredBox');
+    const featImgEl  = document.getElementById('featImg');
+    const featBadge  = document.getElementById('featBadge');
+    const featHint   = document.getElementById('featDragHint');
+    const featPH     = document.getElementById('featPlaceholder');
+    const featChgBtn = document.getElementById('featChangeBtn');
+    const galGrid    = document.getElementById('galleryGrid');
+    const countPill  = document.getElementById('imgCount');
+    const newFeatIn  = document.getElementById('_newFeatInput');
+    const newGalIn   = document.getElementById('_newGalInput');
+
+    // ── Drop zone ─────────────────────────────────────────────────────────────
+    dropZone.addEventListener('click', openAddPicker);
+    dropZone.addEventListener('dragover',  e => { e.preventDefault(); dropZone.classList.add('img-drag-over'); });
+    dropZone.addEventListener('dragleave', ()  => dropZone.classList.remove('img-drag-over'));
+    dropZone.addEventListener('drop', e => {
         e.preventDefault();
-        dropZone.style.borderColor = '#dee2e6';
-        if (e.dataTransfer.files.length > 0) {
-            input.files = e.dataTransfer.files;
-            previewFeaturedImage(e.dataTransfer.files[0]);
-        }
-    };
-    input.onchange = (e) => { if (e.target.files.length > 0) previewFeaturedImage(e.target.files[0]); };
-}
+        dropZone.classList.remove('img-drag-over');
+        addFiles(Array.from(e.dataTransfer.files));
+    });
 
-function previewFeaturedImage(file) {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-        document.getElementById('featuredPreviewImg').src = e.target.result;
-        document.getElementById('featuredPlaceholder').classList.add('d-none');
-        document.getElementById('featuredPreview').classList.remove('d-none');
-    };
-    reader.readAsDataURL(file);
-}
-
-function removeFeaturedImage() {
-    document.getElementById('featuredImage').value = '';
-    document.getElementById('featuredPlaceholder').classList.remove('d-none');
-    document.getElementById('featuredPreview').classList.add('d-none');
-}
-
-function toggleGalleryRemove(index) {
-    const wrapper = document.getElementById('currentGallery' + index);
-    const checked = document.getElementById('removeGallery' + index).checked;
-    if (wrapper) {
-        wrapper.style.opacity = checked ? '0.4' : '1';
-        const img = wrapper.querySelector('img');
-        if (img) img.style.filter = checked ? 'grayscale(100%)' : '';
-    }
-}
-
-// Gallery upload handling
-const galleryDropZone = document.getElementById('galleryDropZone');
-const galleryInput   = document.getElementById('galleryImages');
-const galleryPreviews = document.getElementById('galleryPreviews');
-let galleryFiles = [];
-
-if (galleryDropZone) {
-    galleryDropZone.onclick = () => galleryInput.click();
-    galleryDropZone.ondragover = (e) => { e.preventDefault(); galleryDropZone.style.borderColor = '#0d6efd'; };
-    galleryDropZone.ondragleave = () => { galleryDropZone.style.borderColor = '#dee2e6'; };
-    galleryDropZone.ondrop = (e) => {
+    // ── Featured box: drag-over ───────────────────────────────────────────────
+    // CHANGED: new items now show an amber ring instead of blocking the drag;
+    // the actual intercept happens in the 'drop' handler below.
+    featBox.addEventListener('dragover', e => {
         e.preventDefault();
-        galleryDropZone.style.borderColor = '#dee2e6';
-        addGalleryImages(Array.from(e.dataTransfer.files));
-    };
-}
-
-if (galleryInput) {
-    galleryInput.onchange = (e) => addGalleryImages(Array.from(e.target.files));
-}
-
-function addGalleryImages(files) {
-    files.forEach(file => {
-        if (galleryFiles.length < 10 && file.type.startsWith('image/')) {
-            galleryFiles.push(file);
+        if (dragSrc === null || dragSrc === 0) return;
+        if (items[dragSrc] && items[dragSrc].type === 'new') {
+            // [NEW] unsaved item — amber warning ring
+            featBox.classList.remove('img-feat-dragover');
+            featBox.classList.add('img-feat-dragover-warn');
+        } else if (items[dragSrc] && items[dragSrc].type === 'existing') {
+            // saved item — normal blue ring
+            featBox.classList.remove('img-feat-dragover-warn');
+            featBox.classList.add('img-feat-dragover');
         }
     });
-    updateGalleryPreviews();
-    updateGalleryInput();
-}
+    featBox.addEventListener('dragleave', () => {
+        featBox.classList.remove('img-feat-dragover');
+        featBox.classList.remove('img-feat-dragover-warn'); // [NEW]
+    });
+    featBox.addEventListener('drop', e => {
+        e.preventDefault();
+        featBox.classList.remove('img-feat-dragover');
+        featBox.classList.remove('img-feat-dragover-warn'); // [NEW]
+        if (dragSrc === null || dragSrc === 0) return;
+        if (items[dragSrc] && items[dragSrc].type === 'new') {
+            // [NEW] unsaved item dropped on featured — show modal, do NOT swap
+            new bootstrap.Modal(document.getElementById('saveFirstModal')).show();
+        } else if (items[dragSrc] && items[dragSrc].type === 'existing') {
+            swapToFeatured(dragSrc);
+        }
+    });
 
-function updateGalleryPreviews() {
-    if (!galleryPreviews) return;
-    galleryPreviews.innerHTML = '';
-    galleryFiles.forEach((file, index) => {
-        const reader = new FileReader();
-        reader.onload = (e) => {
-            const col = document.createElement('div');
-            col.className = 'col-md-3';
-            col.innerHTML = `
-                <div class="position-relative">
-                    <img src="${e.target.result}" class="img-fluid rounded" style="height:100px;object-fit:cover;width:100%;">
-                    <button type="button" class="btn btn-sm btn-danger position-absolute top-0 end-0 m-1"
-                            onclick="removeNewGalleryImage(${index})"><i class="bi bi-x"></i></button>
-                    <span class="badge bg-primary position-absolute bottom-0 start-0 m-1">New</span>
-                </div>`;
-            galleryPreviews.appendChild(col);
+    // ── Change button: replace ONLY the featured photo (discard old) ──────────
+    featChgBtn.addEventListener('click', () => {
+        const tmp = document.createElement('input');
+        tmp.type = 'file'; tmp.accept = 'image/jpeg,image/jpg,image/png'; tmp.multiple = false;
+        tmp.onchange = e => {
+            const f = e.target.files[0];
+            if (!f || !f.type.startsWith('image/')) return;
+            if (items[0] && items[0]._url) { URL.revokeObjectURL(items[0]._url); }
+            items[0] = { type: 'new', file: f, role: 'featured' };
+            render(); sync();
         };
-        reader.readAsDataURL(file);
+        tmp.click();
+    });
+
+    // ── Add picker ────────────────────────────────────────────────────────────
+    function openAddPicker() {
+        const tmp = document.createElement('input');
+        tmp.type = 'file'; tmp.accept = 'image/jpeg,image/jpg,image/png'; tmp.multiple = true;
+        tmp.onchange = e => addFiles(Array.from(e.target.files));
+        tmp.click();
+    }
+    window.imgOpenPicker = openAddPicker;
+
+    function addFiles(newFiles) {
+        const slots = MAX - items.length;
+        newFiles.slice(0, slots).forEach(f => {
+            if (f.type.startsWith('image/')) items.push({ type: 'new', file: f, role: 'gallery' });
+        });
+        render(); sync();
+    }
+
+    // ── Remove ────────────────────────────────────────────────────────────────
+    window.imgRemove = function (idx) {
+        if (items[idx] && items[idx]._url) { URL.revokeObjectURL(items[idx]._url); }
+        items.splice(idx, 1);
+        render(); sync();
+    };
+
+    // ── Swap a saved gallery item into the featured slot (TRUE SWAP) ──────────
+    function swapToFeatured(idx) {
+        const promoted = items.splice(idx, 1)[0];
+        delete promoted._wasFeatured;
+
+        if (items[0]) {
+            items[0].role = 'gallery';
+            items[0]._wasFeatured = true;
+            const demoted = items.splice(0, 1)[0];
+            items.splice(idx - 1, 0, demoted);
+        }
+
+        items.unshift(promoted);
+        render(); sync();
+    }
+
+    // ── galMakeFeat — called from the hover button on each gallery thumbnail ──
+    // CHANGED: new items show the modal; saved items perform the swap as before.
+    window.galMakeFeat = function (idx) {
+        if (items[idx] && items[idx].type === 'new') {
+            // [NEW] unsaved — show the "save first" modal
+            new bootstrap.Modal(document.getElementById('saveFirstModal')).show();
+        } else {
+            swapToFeatured(idx);
+        }
+    };
+
+    // ── Resolve a display URL for an item ─────────────────────────────────────
+    function srcOf(item) {
+        if (item.type === 'existing') return item.src;
+        if (!item._url) item._url = URL.createObjectURL(item.file);
+        return item._url;
+    }
+
+    // ── sync() — write hidden inputs so the controller knows the full desired state
+    function sync() {
+        const feat = items[0] || null;
+
+        const demotedItem = items.slice(1).find(i => i._wasFeatured === true && i.type === 'existing');
+        document.getElementById('demoteFeatToGallery').value = demotedItem ? '1' : '0';
+        document.getElementById('demotedFeatPath').value     = demotedItem ? (demotedItem.path || '') : '';
+
+        const clearFeatFile = () => { const fd = new DataTransfer(); newFeatIn.files = fd.files; };
+
+        if (!feat) {
+            clearFeatFile();
+            document.getElementById('keepFeaturedImage').value    = '0';
+            document.getElementById('featFromGalleryIndex').value = '';
+        } else if (feat.type === 'new') {
+            const fd = new DataTransfer(); fd.items.add(feat.file); newFeatIn.files = fd.files;
+            document.getElementById('keepFeaturedImage').value    = '0';
+            document.getElementById('featFromGalleryIndex').value = '';
+        } else if (feat.type === 'existing' && feat.origIndex === undefined && !feat._wasFeatured) {
+            clearFeatFile();
+            document.getElementById('keepFeaturedImage').value    = '1';
+            document.getElementById('featFromGalleryIndex').value = '';
+        } else if (feat.type === 'existing' && feat.origIndex !== undefined && feat.origIndex !== null) {
+            clearFeatFile();
+            document.getElementById('keepFeaturedImage').value    = '0';
+            document.getElementById('featFromGalleryIndex').value = String(feat.origIndex);
+        } else {
+            clearFeatFile();
+            document.getElementById('keepFeaturedImage').value    = '0';
+            document.getElementById('featFromGalleryIndex').value = '';
+        }
+
+        const gd = new DataTransfer();
+        items.slice(1).filter(i => i.type === 'new').forEach(i => gd.items.add(i.file));
+        newGalIn.files = gd.files;
+
+        @php $originalGalleryIndexes = array_keys($jsGallery); @endphp
+        const originalIndexes = @json($originalGalleryIndexes);
+        const keptOrigIndexes  = items
+            .filter(i => i.type === 'existing' && i.origIndex !== undefined && i.origIndex !== null)
+            .map(i => i.origIndex);
+
+        const removeContainer = document.getElementById('removeGalleryInputs');
+        removeContainer.innerHTML = '';
+        originalIndexes.forEach(oi => {
+            if (!keptOrigIndexes.includes(oi)) {
+                const inp = document.createElement('input');
+                inp.type = 'hidden'; inp.name = 'remove_gallery[]'; inp.value = oi;
+                removeContainer.appendChild(inp);
+            }
+        });
+
+        const orderContainer = document.getElementById('galleryOrderInputs');
+        orderContainer.innerHTML = '';
+        items.slice(1).forEach(item => {
+            const inp = document.createElement('input');
+            inp.type = 'hidden'; inp.name = 'gallery_order[]';
+            if (item._wasFeatured === true) {
+                inp.value = '__demoted__';
+            } else if (item.type === 'existing' && item.origIndex !== undefined && item.origIndex !== null) {
+                inp.value = String(item.origIndex);
+            } else {
+                inp.value = '__new__';
+            }
+            orderContainer.appendChild(inp);
+        });
+    }
+
+    // ── Render ────────────────────────────────────────────────────────────────
+    function render() {
+        countPill.textContent = items.length + ' / ' + MAX;
+
+        if (items.length === 0) {
+            dropZone.style.display  = '';
+            hasImages.style.display = 'none';
+            return;
+        }
+
+        dropZone.style.display  = 'none';
+        hasImages.style.display = 'block';
+
+        featImgEl.src           = srcOf(items[0]);
+        featImgEl.style.display = 'block';
+        featPH.style.display    = 'none';
+        featBadge.style.display = 'inline-block';
+        featHint.style.display  = 'block';
+
+        galGrid.innerHTML = '';
+        items.slice(1).forEach((item, i) => {
+            const ri    = i + 1;
+            const src   = srcOf(item);
+            const isNew = item.type === 'new';
+            const div   = document.createElement('div');
+            div.className   = 'gal-item' + (isNew ? ' gal-item--new' : '');
+            div.dataset.idx = ri;
+
+            // New (unsaved) items show a different badge and NO blue "Featured" button.
+            // Instead they show a cursor-pointer hint; clicking calls galMakeFeat which
+            // now shows the modal rather than performing a swap.
+            const featBtn = isNew
+                ? `<button class="gal-make-feat" type="button"
+                        style="background:rgba(133,100,4,.82);"
+                        title="Save changes first to set as featured"
+                        onclick="event.stopPropagation();galMakeFeat(${ri})">
+                        <i class="bi bi-cloud-upload" style="font-size:9px;"></i>&nbsp;Save first
+                   </button>`
+                : `<button class="gal-make-feat" type="button"
+                        onclick="event.stopPropagation();galMakeFeat(${ri})">
+                        <i class="bi bi-star" style="font-size:9px;"></i>&nbsp;Featured
+                   </button>`;
+
+            const badge = isNew
+                ? `<span class="gal-badge gal-badge--new">Unsaved</span>`
+                : `<span class="gal-badge">Gallery</span>`;
+
+            div.innerHTML = `
+                <img src="${src}" alt="">
+                ${badge}
+                <span class="gal-num">${ri + 1}</span>
+                ${featBtn}
+                <button class="gal-rm" type="button"
+                        onclick="event.stopPropagation();imgRemove(${ri})">
+                    <i class="bi bi-x"></i>
+                </button>`;
+
+            attachDrag(div, ri);
+            galGrid.appendChild(div);
+        });
+
+        if (items.length < MAX) {
+            const tile     = document.createElement('div');
+            tile.className = 'gal-add-tile';
+            tile.innerHTML = `<i class="bi bi-plus-circle" style="font-size:18px;"></i><span style="font-size:10px;">Add photo</span>`;
+            tile.onclick   = openAddPicker;
+            galGrid.appendChild(tile);
+        }
+    }
+
+    // ── Drag-to-reorder within gallery ────────────────────────────────────────
+    let dragSrc = null;
+
+    function attachDrag(el, idx) {
+        el.draggable = true;
+
+        el.addEventListener('dragstart', e => {
+            dragSrc = idx;
+            el.classList.add('img-dragging');
+            e.dataTransfer.effectAllowed = 'move';
+        });
+        el.addEventListener('dragend', () => {
+            el.classList.remove('img-dragging');
+            document.querySelectorAll('.gal-item').forEach(w => w.classList.remove('img-drag-target'));
+            // [NEW] always clean up both ring classes on drag end
+            featBox.classList.remove('img-feat-dragover');
+            featBox.classList.remove('img-feat-dragover-warn');
+            dragSrc = null;
+        });
+        el.addEventListener('dragover', e => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            if (dragSrc !== null && dragSrc !== idx) el.classList.add('img-drag-target');
+        });
+        el.addEventListener('dragleave', () => el.classList.remove('img-drag-target'));
+        el.addEventListener('drop', e => {
+            e.preventDefault();
+            el.classList.remove('img-drag-target');
+            const dest = parseInt(el.dataset.idx);
+            if (dragSrc === null || dragSrc === dest) return;
+            const moved = items.splice(dragSrc, 1)[0];
+            items.splice(dest, 0, moved);
+            dragSrc = null;
+            render(); sync();
+        });
+
+        // Touch reorder
+        let ts = null;
+        el.addEventListener('touchstart', e => {
+            ts = { x: e.touches[0].clientX, y: e.touches[0].clientY, idx };
+        }, { passive: true });
+        el.addEventListener('touchend', e => {
+            if (!ts) return;
+            const dx = Math.abs(e.changedTouches[0].clientX - ts.x);
+            const dy = Math.abs(e.changedTouches[0].clientY - ts.y);
+            if (dx < 10 && dy < 10) { ts = null; return; }
+            const target = document.elementFromPoint(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+            const dest   = target ? target.closest('.gal-item') : null;
+            // [NEW] touch drag onto featured box
+            const onFeat = target ? target.closest('#featuredBox') : null;
+            if (onFeat) {
+                if (items[ts.idx] && items[ts.idx].type === 'new') {
+                    new bootstrap.Modal(document.getElementById('saveFirstModal')).show();
+                } else if (items[ts.idx] && items[ts.idx].type === 'existing') {
+                    swapToFeatured(ts.idx);
+                }
+                ts = null; return;
+            }
+            if (dest) {
+                const di = parseInt(dest.dataset.idx);
+                if (ts.idx !== di) {
+                    const m = items.splice(ts.idx, 1)[0];
+                    items.splice(di, 0, m);
+                    render(); sync();
+                }
+            }
+            ts = null;
+        }, { passive: true });
+    }
+
+    // ── Initial render ────────────────────────────────────────────────────────
+    render();
+    sync();
+})();
+
+// ─── Submit ───────────────────────────────────────────────────────────────────
+function handleSubmit(btn) {
+    btn.disabled  = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Saving...';
+    document.getElementById('editSpotForm').submit();
+}
+
+// ─── Operating Hours ──────────────────────────────────────────────────────────
+function toggleDay(day, isClosed) {
+    const i = document.getElementById('hours_' + day);
+    const p = document.getElementById('presets_' + day);
+    if (isClosed) { i.value = 'Closed'; i.disabled = true;  p.style.opacity = '.3'; p.style.pointerEvents = 'none'; }
+    else          { i.value = '';       i.disabled = false; p.style.opacity = '1';  p.style.pointerEvents = 'auto'; }
+}
+function setHour(day, val) {
+    const c = document.getElementById('closed_' + day);
+    if (c.checked) { c.checked = false; toggleDay(day, false); }
+    document.getElementById('hours_' + day).value = val;
+}
+function setAllHours(val) {
+    ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'].forEach(d => setHour(d, val));
+}
+function clearAllHours() {
+    ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'].forEach(d => {
+        const c = document.getElementById('closed_' + d);
+        const p = document.getElementById('presets_' + d);
+        const i = document.getElementById('hours_' + d);
+        c.checked = false; i.disabled = false; i.value = '';
+        p.style.opacity = '1'; p.style.pointerEvents = 'auto';
     });
 }
 
-function removeNewGalleryImage(index) {
-    galleryFiles.splice(index, 1);
-    updateGalleryPreviews();
-    updateGalleryInput();
+// ─── Active Toggle ────────────────────────────────────────────────────────────
+const toggleBtn   = document.getElementById('toggleActiveBtn');
+const activeInput = document.getElementById('is_active');
+if (toggleBtn) {
+    toggleBtn.addEventListener('click', function () {
+        const newActive     = this.dataset.active !== '1';
+        this.className      = `btn ${newActive ? 'btn-success' : 'btn-outline-secondary'}`;
+        this.innerHTML      = `<i class="bi bi-toggle-${newActive ? 'on' : 'off'} me-1"></i> ${newActive ? 'Active' : 'Inactive'}`;
+        this.dataset.active = newActive ? '1' : '0';
+        activeInput.value   = newActive ? '1' : '0';
+    });
 }
 
-function updateGalleryInput() {
-    const dt = new DataTransfer();
-    galleryFiles.forEach(f => dt.items.add(f));
-    if (galleryInput) galleryInput.files = dt.files;
-}
-
+// ─── Amenity modal ────────────────────────────────────────────────────────────
 function openAddAmenityModal() {
     document.getElementById('newAmenityName').value = '';
     document.getElementById('amenityError').style.display = 'none';
     new bootstrap.Modal(document.getElementById('addAmenityModal')).show();
 }
-
-function openAddActivityModal() {
-    document.getElementById('newActivityName').value = '';
-    document.getElementById('activityError').style.display = 'none';
-    new bootstrap.Modal(document.getElementById('addActivityModal')).show();
-}
-
 function saveAmenity() {
     const name = document.getElementById('newAmenityName').value.trim();
-    const errorDiv = document.getElementById('amenityError');
-    if (!name) { errorDiv.textContent = 'Please enter an amenity name'; errorDiv.style.display = 'block'; return; }
+    const err  = document.getElementById('amenityError');
+    if (!name) { err.textContent = 'Please enter an amenity name'; err.style.display = 'block'; return; }
     fetch('{{ route("admin.amenities.store") }}', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
         body: JSON.stringify({ name })
-    }).then(r => r.json()).then(data => {
-        if (data.success) {
-            const a = data.amenity;
-            document.getElementById('amenitiesList').insertAdjacentHTML('beforeend', `
-                <div class="col-md-3 mb-2"><div class="form-check">
+    }).then(r => r.json()).then(d => {
+        if (d.success) {
+            const a = d.amenity;
+            document.getElementById('amenitiesList').insertAdjacentHTML('beforeend',
+                `<div class="col-md-3 mb-2"><div class="form-check">
                     <input class="form-check-input" type="checkbox" name="amenities[]" value="${a.name}" id="amenity${a.id}" checked>
                     <label class="form-check-label" for="amenity${a.id}">${a.name}</label>
                 </div></div>`);
             bootstrap.Modal.getInstance(document.getElementById('addAmenityModal')).hide();
         }
-    }).catch(e => { errorDiv.textContent = 'Error: ' + e.message; errorDiv.style.display = 'block'; });
+    }).catch(e => { err.textContent = 'Error: ' + e.message; err.style.display = 'block'; });
 }
 
+// ─── Activity modal ───────────────────────────────────────────────────────────
+function openAddActivityModal() {
+    document.getElementById('newActivityName').value = '';
+    document.getElementById('activityError').style.display = 'none';
+    new bootstrap.Modal(document.getElementById('addActivityModal')).show();
+}
 function saveActivity() {
     const name = document.getElementById('newActivityName').value.trim();
-    const errorDiv = document.getElementById('activityError');
-    if (!name) { errorDiv.textContent = 'Please enter an activity name'; errorDiv.style.display = 'block'; return; }
+    const err  = document.getElementById('activityError');
+    if (!name) { err.textContent = 'Please enter an activity name'; err.style.display = 'block'; return; }
     fetch('{{ route("admin.activities.store") }}', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
         body: JSON.stringify({ name })
-    }).then(r => r.json()).then(data => {
-        if (data.success) {
-            const a = data.activity;
-            document.getElementById('activitiesList').insertAdjacentHTML('beforeend', `
-                <div class="col-md-3 mb-2"><div class="form-check">
+    }).then(r => r.json()).then(d => {
+        if (d.success) {
+            const a = d.activity;
+            document.getElementById('activitiesList').insertAdjacentHTML('beforeend',
+                `<div class="col-md-3 mb-2"><div class="form-check">
                     <input class="form-check-input" type="checkbox" name="activities[]" value="${a.name}" id="activity${a.id}" checked>
                     <label class="form-check-label" for="activity${a.id}">${a.name}</label>
                 </div></div>`);
             bootstrap.Modal.getInstance(document.getElementById('addActivityModal')).hide();
         }
-    }).catch(e => { errorDiv.textContent = 'Error: ' + e.message; errorDiv.style.display = 'block'; });
+    }).catch(e => { err.textContent = 'Error: ' + e.message; err.style.display = 'block'; });
 }
-
-// ─── Operating Hours functions ───────────────────────────────────────────────
-function toggleDay(day, isClosed) {
-    const input   = document.getElementById('hours_' + day);
-    const presets = document.getElementById('presets_' + day);
-    if (isClosed) {
-        input.value    = 'Closed';
-        input.disabled = true;
-        presets.style.opacity       = '0.3';
-        presets.style.pointerEvents = 'none';
-    } else {
-        input.value    = '';
-        input.disabled = false;
-        presets.style.opacity       = '1';
-        presets.style.pointerEvents = 'auto';
-    }
-}
-
-function setHour(day, value) {
-    const input   = document.getElementById('hours_' + day);
-    const closed  = document.getElementById('closed_' + day);
-    if (closed.checked) { closed.checked = false; toggleDay(day, false); }
-    input.value = value;
-}
-
-function setAllHours(value) {
-    ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'].forEach(day => {
-        setHour(day, value);
-    });
-}
-
-function clearAllHours() {
-    ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'].forEach(day => {
-        const input  = document.getElementById('hours_' + day);
-        const closed = document.getElementById('closed_' + day);
-        closed.checked = false;
-        input.disabled = false;
-        input.value    = '';
-        const presets  = document.getElementById('presets_' + day);
-        presets.style.opacity       = '1';
-        presets.style.pointerEvents = 'auto';
-    });
-}
-
-// ─── Active Toggle Button ──────────────────────────────────────────────────
-const toggleBtn = document.getElementById('toggleActiveBtn');
-const activeInput = document.getElementById('is_active');
-
-if (toggleBtn) {
-    toggleBtn.addEventListener('click', function() {
-        const isActive = this.dataset.active === '1';
-        const newActive = !isActive;
-        
-        // Update button appearance
-        if (newActive) {
-            this.classList.remove('btn-outline-secondary');
-            this.classList.add('btn-success');
-            this.innerHTML = '<i class="bi bi-toggle-on me-1"></i> <span id="toggleActiveLabel">Active</span>';
-        } else {
-            this.classList.remove('btn-success');
-            this.classList.add('btn-outline-secondary');
-            this.innerHTML = '<i class="bi bi-toggle-off me-1"></i> <span id="toggleActiveLabel">Inactive</span>';
-        }
-        
-        this.dataset.active = newActive ? '1' : '0';
-        activeInput.value = newActive ? '1' : '0';
-    });
-}
-
-// Form submission
-document.getElementById('submitBtn')?.addEventListener('click', function(e) {
-    e.preventDefault();
-    this.disabled = true;
-    this.innerHTML = '<span class="spinner-border spinner-border-sm" role="status"></span> Saving...';
-    document.getElementById('editSpotForm').submit();
-});
-
-// Initialize featured drop zone on page load (when no existing image)
-document.addEventListener('DOMContentLoaded', () => {
-    const dropZone = document.getElementById('featuredDropZone');
-    const input = document.getElementById('featuredImage');
-    if (dropZone && input && !document.getElementById('currentFeaturedWrapper')) {
-        setupFeaturedDropZone();
-    }
-});
 </script>
+
 @endsection

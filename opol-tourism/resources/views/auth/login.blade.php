@@ -37,7 +37,6 @@ html, body {
     padding: 20px;
     position: relative;
     overflow: hidden;
-    /* Full screen background image */
     background-image: url("{{ asset('storage/images/tribal_bg3.PNG') }}");
     background-size: cover;
     background-position: center;
@@ -45,7 +44,6 @@ html, body {
     background-attachment: fixed;
 }
 
-/* Dark overlay for better card readability */
 .lp-wrap::before {
     content: '';
     position: absolute;
@@ -77,7 +75,6 @@ html, body {
     to   { opacity:1; transform:translateY(0) scale(1); }
 }
 
-/* LEFT - Slideshow 60% */
 .lp-left {
     position: relative;
     width: 60%;
@@ -96,7 +93,6 @@ html, body {
     background: linear-gradient(to top, rgba(0,0,0,.75) 0%, rgba(0,0,0,.15) 50%, transparent 74%);
 }
 
-/* Circular Logo on Slideshow - FIXED */
 .lp-brand { position:absolute; top:22px; left:22px; z-index:20; display:flex; align-items:center; gap:10px; }
 .lp-brand-mark { 
     width: 44px; 
@@ -126,7 +122,6 @@ html, body {
 .lp-dot.active { height:18px; background:var(--coral); }
 .lp-progress { position:absolute; left:0; bottom:0; height:2px; background:var(--coral); z-index:20; width:0%; }
 
-/* RIGHT - Login Form 40% — logo pushed to top */
 .lp-right {
     width: 40%;
     background: #fffef8;
@@ -165,7 +160,6 @@ html, body {
     padding: 0 10px;
 }
 
-/* Logo */
 .lp-right-logo { text-align: center; margin: 0; padding: 0; }
 .lp-right-logo-icon { 
     width: 220px;
@@ -183,7 +177,6 @@ html, body {
     object-fit: contain; 
 }
 
-/* Welcome heading */
 .lp-wonderful { text-align: center; margin-bottom: 10px; margin-top: 0; }
 .lp-wonderful-title { 
     font-family: 'Playfair Display', serif; 
@@ -197,7 +190,6 @@ html, body {
 }
 .lp-wonderful-sub { font-size: 13px; color: var(--ink-3); }
 
-/* Forgot password heading - MATCHING LOGIN SIZE (34px) */
 .lp-forgot-heading {
     font-family: 'Playfair Display', serif;
     font-size: 34px;
@@ -210,13 +202,30 @@ html, body {
     margin-bottom: 8px;
 }
 
-/* Form fields */
 .lp-field { margin-bottom: 8px; }
 .lp-label { display:block; font-size:11px; font-weight:600; text-transform:uppercase; color:var(--ink-2); margin-bottom: 4px; }
 .lp-input-wrap { position:relative; display:flex; align-items:center; }
-.lp-input-icon { position:absolute; left:12px; color:var(--ink-3); font-size:14px; }
-.lp-input { width:100%; padding:10px 12px 10px 36px; border:1.5px solid var(--border); border-radius:10px; font-family:'Outfit',sans-serif; font-size:14px; outline:none; transition:all .2s; background:#fff; }
+.lp-input-icon { position:absolute; left:12px; color:var(--ink-3); font-size:14px; pointer-events:none; }
+.lp-input { width:100%; padding:10px 36px 10px 36px; border:1.5px solid var(--border); border-radius:10px; font-family:'Outfit',sans-serif; font-size:14px; outline:none; transition:all .2s; background:#fff; }
 .lp-input:focus { border-color:var(--coral); box-shadow:0 0 0 3px var(--coral-glow); }
+
+/* Eye toggle button */
+.lp-eye-toggle {
+    position: absolute;
+    right: 10px;
+    background: none;
+    border: none;
+    color: var(--ink-3);
+    font-size: 14px;
+    cursor: pointer;
+    padding: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: color .2s;
+    z-index: 2;
+}
+.lp-eye-toggle:hover { color: var(--coral); }
 
 .lp-extras { display:flex; justify-content:space-between; margin-bottom: 10px; margin-top: 4px; }
 .lp-remember { display:flex; align-items:center; gap:5px; font-size:12px; color:var(--ink-3); cursor:pointer; }
@@ -237,7 +246,6 @@ html, body {
 .lp-staff-badge i { color: var(--coral); }
 .lp-mobile-brand { display: none; }
 
-/* Error message - compact */
 .alert-danger {
     font-size: 11px;
     border-radius: 8px;
@@ -318,7 +326,6 @@ html, body {
                         {{-- Welcome text --}}
                         <div class="lp-wonderful">
                             <h1 class="lp-wonderful-title">Opol Tourism</h1>
-                        
                         </div>
 
                         @if(session('error'))
@@ -333,15 +340,18 @@ html, body {
                             <div class="lp-field">
                                 <label class="lp-label">Email Address</label>
                                 <div class="lp-input-wrap">
-                                    <input type="email" name="email" class="lp-input" placeholder="admin@opol.gov.ph" value="{{ old('email') }}" required>
                                     <span class="lp-input-icon"><i class="bi bi-envelope"></i></span>
+                                    <input type="email" name="email" class="lp-input" placeholder="admin@opol.gov.ph" value="{{ old('email') }}" required>
                                 </div>
                             </div>
                             <div class="lp-field">
                                 <label class="lp-label">Password</label>
                                 <div class="lp-input-wrap">
-                                    <input type="password" name="password" id="password" class="lp-input" placeholder="••••••••" required>
                                     <span class="lp-input-icon"><i class="bi bi-lock"></i></span>
+                                    <input type="password" name="password" id="password" class="lp-input" placeholder="••••••••" required>
+                                    <button type="button" class="lp-eye-toggle" id="togglePassword" tabindex="-1">
+                                        <i class="bi bi-eye" id="eyeIcon"></i>
+                                    </button>
                                 </div>
                             </div>
                             <div class="lp-extras">
@@ -374,8 +384,8 @@ html, body {
                             <div class="lp-field">
                                 <label class="lp-label">Email Address</label>
                                 <div class="lp-input-wrap">
-                                    <input type="email" name="email" id="forgotEmail" class="lp-input" placeholder="your@email.com" required>
                                     <span class="lp-input-icon"><i class="bi bi-envelope"></i></span>
+                                    <input type="email" name="email" id="forgotEmail" class="lp-input" placeholder="your@email.com" required>
                                 </div>
                             </div>
                             <button type="submit" class="lp-submit" id="forgotSubmitBtn">Send Reset Link</button>
@@ -418,12 +428,19 @@ document.getElementById('loginForm')?.addEventListener('submit', function() {
     btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span> Signing in...';
 });
 
+// ── Password eye toggle ──
+document.getElementById('togglePassword')?.addEventListener('click', function () {
+    const input   = document.getElementById('password');
+    const icon    = document.getElementById('eyeIcon');
+    const isHidden = input.type === 'password';
+    input.type    = isHidden ? 'text' : 'password';
+    icon.className = isHidden ? 'bi bi-eye-slash' : 'bi bi-eye';
+});
+
 // Custom popup functions
 function showCustomPopup(title, message, isSuccess = true, redirectUrl = null) {
     const existingModal = document.querySelector('.custom-popup-modal');
-    if (existingModal) {
-        existingModal.remove();
-    }
+    if (existingModal) existingModal.remove();
     
     const modalHtml = `
         <div class="custom-popup-modal" style="position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);z-index:9999;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(4px);">
@@ -450,16 +467,11 @@ function showCustomPopup(title, message, isSuccess = true, redirectUrl = null) {
 
 function closeCustomPopup(redirectUrl) {
     const modal = document.querySelector('.custom-popup-modal');
-    if (modal) {
-        modal.remove();
-    }
+    if (modal) modal.remove();
     document.body.style.overflow = '';
-    if (redirectUrl) {
-        window.location.href = redirectUrl;
-    }
+    if (redirectUrl) window.location.href = redirectUrl;
 }
 
-// Display error message in the forgot form
 function displayForgotMessage(message, isError = true) {
     const msgDiv = document.getElementById('forgotMessage');
     if (msgDiv) {
@@ -467,21 +479,16 @@ function displayForgotMessage(message, isError = true) {
         setTimeout(() => {
             if (msgDiv.firstChild) {
                 msgDiv.firstChild.style.opacity = '0';
-                setTimeout(() => {
-                    msgDiv.innerHTML = '';
-                }, 500);
+                setTimeout(() => { msgDiv.innerHTML = ''; }, 500);
             }
         }, 5000);
     }
 }
 
-// Start countdown timer on button
 function startCountdown(seconds, btn) {
     if (countdownInterval) clearInterval(countdownInterval);
-    
     btn.disabled = true;
     let remaining = seconds;
-    
     function updateButton() {
         if (remaining <= 0) {
             clearInterval(countdownInterval);
@@ -493,18 +500,14 @@ function startCountdown(seconds, btn) {
             remaining--;
         }
     }
-    
     updateButton();
     countdownInterval = setInterval(updateButton, 1000);
 }
 
-// Handle forgot password form with custom popup and countdown
 document.getElementById('forgotForm')?.addEventListener('submit', async function(e) {
     e.preventDefault();
     const btn = document.getElementById('forgotSubmitBtn');
     const originalText = btn.innerHTML;
-
-    // ── FIX: show spinner immediately ──
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span> Sending...';
     
@@ -524,7 +527,6 @@ document.getElementById('forgotForm')?.addEventListener('submit', async function
         const data = await response.json();
         
         if (response.ok && data.status) {
-            // Success - show custom popup
             showCustomPopup(
                 'Reset Link Sent!', 
                 'Password reset link has been sent to your email. Please check your inbox and spam folder.',
@@ -532,11 +534,8 @@ document.getElementById('forgotForm')?.addEventListener('submit', async function
                 '{{ route("login") }}'
             );
         } else if (data.message) {
-            // Check if it's a cooldown message (contains "seconds" or "minutes")
             const message = data.message;
             displayForgotMessage(message, true);
-            
-            // Extract seconds from message if present
             const secondsMatch = message.match(/(\d+)\s*seconds?/);
             if (secondsMatch) {
                 startCountdown(parseInt(secondsMatch[1]), btn);

@@ -18,7 +18,6 @@ use App\Models\Activity;
 
 class AdminSpotsController extends Controller
 {
-    // Helper method to convert relative paths to full URLs for web display
     private function getImageUrl($path)
     {
         if (!$path) return null;
@@ -26,20 +25,26 @@ class AdminSpotsController extends Controller
         return asset('storage/' . ltrim($path, '/'));
     }
 
+    private function toStoragePath(?string $url): ?string
+    {
+        if (!$url) return null;
+        if (!str_starts_with($url, 'http')) return ltrim($url, '/');
+        $storageUrl = rtrim(asset('storage'), '/') . '/';
+        if (str_starts_with($url, $storageUrl)) {
+            return substr($url, strlen($storageUrl));
+        }
+        return ltrim(parse_url($url, PHP_URL_PATH), '/storage/');
+    }
+
     public function index(Request $request)
     {
-        // Handle live visits AJAX polling
         if ($request->filled('live_visits') && $request->wantsJson()) {
             $totalVisits = DB::table('visit_history')->count();
             $spotVisits  = DB::table('visit_history')
                 ->select('tourist_spot_id', DB::raw('COUNT(*) as count'))
                 ->groupBy('tourist_spot_id')
                 ->pluck('count', 'tourist_spot_id');
-
-            return response()->json([
-                'totalVisits' => $totalVisits,
-                'spotVisits'  => $spotVisits,
-            ]);
+            return response()->json(['totalVisits' => $totalVisits, 'spotVisits' => $spotVisits]);
         }
 
         $query = TouristAttraction::with(['category', 'creator', 'barangay'])
@@ -52,40 +57,21 @@ class AdminSpotsController extends Controller
             )
             ->where('is_archived', false);
 
-        if ($request->filled('search')) {
-            $query->search($request->search);
-        }
-
-        if ($request->filled('category')) {
-            $query->where('category_id', $request->category);
-        }
-
-        if ($request->filled('barangay_id')) {
-            $query->where('barangay_id', $request->barangay_id);
-        }
-
+        if ($request->filled('search'))      $query->search($request->search);
+        if ($request->filled('category'))    $query->where('category_id', $request->category);
+        if ($request->filled('barangay_id')) $query->where('barangay_id', $request->barangay_id);
         if ($request->filled('status')) {
-            if ($request->status === 'active') {
-                $query->where('is_active', true);
-            } elseif ($request->status === 'inactive') {
-                $query->where('is_active', false);
-            }
+            if ($request->status === 'active')       $query->where('is_active', true);
+            elseif ($request->status === 'inactive') $query->where('is_active', false);
         }
 
         $spots = $query->orderBy('created_at', 'desc')->paginate(15);
-
         foreach ($spots as $spot) {
             $spot->image_url = $this->getImageUrl($spot->image_url);
         }
 
-        $categories = Category::where('type', 'tourist_spot')
-            ->orderBy('name')
-            ->get();
-
-        $barangays = DB::table('barangays')
-            ->where('is_active', true)
-            ->orderBy('display_order')
-            ->get(['id', 'name']);
+        $categories = Category::where('type', 'tourist_spot')->orderBy('name')->get();
+        $barangays  = DB::table('barangays')->where('is_active', true)->orderBy('display_order')->get(['id', 'name']);
 
         $stats = [
             'total'    => TouristAttraction::where('is_archived', false)->count(),
@@ -103,16 +89,14 @@ class AdminSpotsController extends Controller
             ->selectRaw('COUNT(visit_history.id) as visits_count')
             ->where('tourist_attractions.is_archived', false)
             ->groupBy('tourist_attractions.id', 'tourist_attractions.name')
-            ->orderBy('visits_count', 'desc')
-            ->first();
+            ->orderBy('visits_count', 'desc')->first();
 
         $highestRatedSpot = TouristAttraction::select('tourist_attractions.id', 'tourist_attractions.name')
             ->leftJoin('reviews', 'tourist_attractions.id', '=', 'reviews.tourist_spot_id')
             ->selectRaw('AVG(reviews.rating) as average_rating')
             ->where('tourist_attractions.is_archived', false)
             ->groupBy('tourist_attractions.id', 'tourist_attractions.name')
-            ->orderBy('average_rating', 'desc')
-            ->first();
+            ->orderBy('average_rating', 'desc')->first();
 
         return view('admin.spots.index', compact(
             'spots', 'categories', 'barangays', 'stats',
@@ -124,9 +108,7 @@ class AdminSpotsController extends Controller
     {
         if ($request->wantsJson() || $request->ajax()) {
             $archivedSpots = TouristAttraction::with(['category', 'barangay'])
-                ->where('is_archived', true)
-                ->orderBy('updated_at', 'desc')
-                ->get()
+                ->where('is_archived', true)->orderBy('updated_at', 'desc')->get()
                 ->map(function ($spot) {
                     return [
                         'id'          => $spot->id,
@@ -137,37 +119,21 @@ class AdminSpotsController extends Controller
                         'archived_at' => $spot->updated_at ? $spot->updated_at->format('M d, Y') : 'N/A',
                     ];
                 });
-
             return response()->json(['success' => true, 'spots' => $archivedSpots]);
         }
 
-        $query = TouristAttraction::with(['category', 'creator', 'barangay'])
-            ->where('is_archived', true);
-
-        if ($request->filled('search')) {
-            $query->search($request->search);
-        }
-
+        $query = TouristAttraction::with(['category', 'creator', 'barangay'])->where('is_archived', true);
+        if ($request->filled('search')) $query->search($request->search);
         $spots = $query->orderBy('updated_at', 'desc')->paginate(15);
-
         return view('admin.spots.archived', compact('spots'));
     }
 
     public function create()
     {
-        $categories = Category::where('type', 'tourist_spot')
-            ->where('is_active', true)
-            ->orderBy('name')
-            ->get();
-
-        $barangays = DB::table('barangays')
-            ->where('is_active', true)
-            ->orderBy('display_order')
-            ->get(['id', 'name']);
-
+        $categories     = Category::where('type', 'tourist_spot')->where('is_active', true)->orderBy('name')->get();
+        $barangays      = DB::table('barangays')->where('is_active', true)->orderBy('display_order')->get(['id', 'name']);
         $amenitiesList  = Amenity::active()->ordered()->get();
         $activitiesList = Activity::active()->ordered()->get();
-
         return view('admin.spots.create', compact('categories', 'barangays', 'amenitiesList', 'activitiesList'));
     }
 
@@ -175,131 +141,71 @@ class AdminSpotsController extends Controller
     {
         $exists = TouristAttraction::where('name', $request->name)
             ->where('is_archived', false)
-            ->when(
-                $request->filled('ignore_id'),
-                fn ($q) => $q->where('id', '!=', $request->ignore_id)
-            )
+            ->when($request->filled('ignore_id'), fn ($q) => $q->where('id', '!=', $request->ignore_id))
             ->exists();
-
         return response()->json(['exists' => $exists]);
     }
 
     public function storeAmenity(Request $request)
     {
-        $validated = $request->validate([
-            'name' => 'required|string|max:100|unique:amenities,name',
-        ]);
-
-        $amenity = Amenity::create([
-            'name'          => $validated['name'],
-            'display_order' => Amenity::max('display_order') + 1,
-        ]);
-
+        $validated = $request->validate(['name' => 'required|string|max:100|unique:amenities,name']);
+        $amenity   = Amenity::create(['name' => $validated['name'], 'display_order' => Amenity::max('display_order') + 1]);
         return response()->json(['success' => true, 'amenity' => $amenity]);
     }
 
     public function storeActivity(Request $request)
     {
-        $validated = $request->validate([
-            'name' => 'required|string|max:100|unique:activities,name',
-        ]);
-
-        $activity = Activity::create([
-            'name'          => $validated['name'],
-            'display_order' => Activity::max('display_order') + 1,
-        ]);
-
+        $validated = $request->validate(['name' => 'required|string|max:100|unique:activities,name']);
+        $activity  = Activity::create(['name' => $validated['name'], 'display_order' => Activity::max('display_order') + 1]);
         return response()->json(['success' => true, 'activity' => $activity]);
     }
 
-    /**
-     * Archive a spot.
-     * Returns JSON when called via fetch/AJAX, redirect otherwise.
-     */
     public function archive(Request $request, $id)
     {
         try {
             $spot = TouristAttraction::where('is_archived', false)->findOrFail($id);
             $spot->archive();
-
             if ($request->wantsJson() || $request->ajax()) {
-                return response()->json([
-                    'success' => true,
-                    'message' => 'Tourist spot archived successfully!',
-                ]);
+                return response()->json(['success' => true, 'message' => 'Tourist spot archived successfully!']);
             }
-
-            return redirect()->route('admin.spots.index')
-                ->with('success', 'Tourist spot archived successfully!');
-
+            return redirect()->route('admin.spots.index')->with('success', 'Tourist spot archived successfully!');
         } catch (\Exception $e) {
             if ($request->wantsJson() || $request->ajax()) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Failed to archive spot. Please try again.',
-                ], 500);
+                return response()->json(['success' => false, 'message' => 'Failed to archive spot. Please try again.'], 500);
             }
-
-            return redirect()->route('admin.spots.index')
-                ->with('error', 'Failed to archive spot.');
+            return redirect()->route('admin.spots.index')->with('error', 'Failed to archive spot.');
         }
     }
 
-    /**
-     * Restore an archived spot.
-     * Returns JSON when called via fetch/AJAX, redirect otherwise.
-     */
     public function restore(Request $request, $id)
     {
         try {
             $spot = TouristAttraction::where('is_archived', true)->findOrFail($id);
             $spot->restore();
-
             if ($request->wantsJson() || $request->ajax()) {
-                return response()->json([
-                    'success' => true,
-                    'message' => 'Spot restored successfully!',
-                ]);
+                return response()->json(['success' => true, 'message' => 'Spot restored successfully!']);
             }
-
-            return redirect()->route('admin.spots.index')
-                ->with('success', 'Tourist spot restored successfully!');
-
+            return redirect()->route('admin.spots.index')->with('success', 'Tourist spot restored successfully!');
         } catch (\Exception $e) {
             if ($request->wantsJson() || $request->ajax()) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Failed to restore spot. Please try again.',
-                ], 500);
+                return response()->json(['success' => false, 'message' => 'Failed to restore spot. Please try again.'], 500);
             }
-
-            return redirect()->route('admin.spots.index')
-                ->with('error', 'Failed to restore spot.');
+            return redirect()->route('admin.spots.index')->with('error', 'Failed to restore spot.');
         }
     }
 
     public function forceDelete($id)
     {
         $spot = TouristAttraction::where('is_archived', true)->findOrFail($id);
-
-        if ($spot->image_url) {
-            Storage::disk('public')->delete($spot->image_url);
-        }
-
+        if ($spot->image_url) Storage::disk('public')->delete($this->toStoragePath($spot->image_url));
         if ($spot->images && is_array($spot->images)) {
-            foreach ($spot->images as $imagePath) {
-                Storage::disk('public')->delete($imagePath);
-            }
+            foreach ($spot->images as $imagePath) Storage::disk('public')->delete($this->toStoragePath($imagePath));
         }
-
         $spot->forceDelete();
-
         if (request()->wantsJson() || request()->ajax()) {
             return response()->json(['success' => true, 'message' => 'Spot permanently deleted']);
         }
-
-        return redirect()->route('admin.spots.archived')
-            ->with('success', 'Tourist spot permanently deleted!');
+        return redirect()->route('admin.spots.archived')->with('success', 'Tourist spot permanently deleted!');
     }
 
     public function store(Request $request)
@@ -322,9 +228,7 @@ class AdminSpotsController extends Controller
             'is_active'          => 'boolean',
             'featured_image'     => 'required|image|mimes:jpeg,jpg,png|max:51200',
             'gallery_images.*'   => 'nullable|image|mimes:jpeg,jpg,png|max:20480',
-        ], [
-            'name.unique' => 'A tourist spot with this name already exists. Please choose a different name.',
-        ]);
+        ], ['name.unique' => 'A tourist spot with this name already exists. Please choose a different name.']);
 
         $validated['id']           = Str::uuid();
         $validated['created_by']   = Auth::id();
@@ -332,22 +236,15 @@ class AdminSpotsController extends Controller
         $validated['qr_code_data'] = 'SPOT-' . $validated['id'];
 
         if ($request->hasFile('featured_image')) {
-            $featuredImage    = $request->file('featured_image');
             $featuredFileName = 'spots/' . $validated['id'] . '/featured.jpg';
-
-            $manager      = new ImageManager(new Driver());
-            $img          = $manager->read($featuredImage);
+            $manager          = new ImageManager(new Driver());
+            $img              = $manager->read($request->file('featured_image'));
             $img->scale(width: 1000);
-
-            $imageContent = $img->toJpeg(60);
-            $path         = Storage::disk('public')->put($featuredFileName, $imageContent);
-
+            $path = Storage::disk('public')->put($featuredFileName, $img->toJpeg(60));
             if ($path) {
                 $validated['image_url'] = $featuredFileName;
             } else {
-                return back()
-                    ->withErrors(['featured_image' => 'Failed to upload featured image.'])
-                    ->withInput();
+                return back()->withErrors(['featured_image' => 'Failed to upload featured image.'])->withInput();
             }
         }
 
@@ -355,16 +252,11 @@ class AdminSpotsController extends Controller
         if ($request->hasFile('gallery_images')) {
             foreach ($request->file('gallery_images') as $index => $galleryImage) {
                 $galleryFileName = 'spots/' . $validated['id'] . '/gallery_' . ($index + 1) . '.jpg';
-
-                $manager = new ImageManager(new Driver());
-                $img     = $manager->read($galleryImage);
+                $manager         = new ImageManager(new Driver());
+                $img             = $manager->read($galleryImage);
                 $img->scale(width: 800);
-
                 $path = Storage::disk('public')->put($galleryFileName, $img->toJpeg(65));
-
-                if ($path) {
-                    $galleryPaths[] = $galleryFileName;
-                }
+                if ($path) $galleryPaths[] = $galleryFileName;
             }
         }
         $validated['images'] = $galleryPaths;
@@ -379,9 +271,7 @@ class AdminSpotsController extends Controller
             $validated['approved_at'] = null;
         }
 
-        if (!isset($validated['is_active'])) {
-            $validated['is_active'] = true;
-        }
+        if (!isset($validated['is_active'])) $validated['is_active'] = true;
 
         $spot = TouristAttraction::create($validated);
         $this->generateQRCode($spot);
@@ -395,14 +285,10 @@ class AdminSpotsController extends Controller
 
     public function show($id)
     {
-        $spot = TouristAttraction::with(['category', 'creator', 'approver', 'barangay'])
-            ->findOrFail($id);
-
+        $spot = TouristAttraction::with(['category', 'creator', 'approver', 'barangay'])->findOrFail($id);
         $spot->image_url = $this->getImageUrl($spot->image_url);
         if ($spot->images) {
-            $spot->images = collect($spot->images)
-                ->map(fn ($img) => $this->getImageUrl($img))
-                ->toArray();
+            $spot->images = collect($spot->images)->map(fn ($img) => $this->getImageUrl($img))->toArray();
         }
 
         $stats = [
@@ -417,8 +303,7 @@ class AdminSpotsController extends Controller
             ->where('visit_history.tourist_spot_id', $spot->id)
             ->select('visit_history.*', 'profiles.full_name')
             ->orderBy('visit_history.visited_at', 'desc')
-            ->limit(10)
-            ->get();
+            ->limit(10)->get();
 
         return view('admin.spots.show', compact('spot', 'stats', 'recentVisits'));
     }
@@ -426,24 +311,13 @@ class AdminSpotsController extends Controller
     public function edit($id)
     {
         $spot = TouristAttraction::with(['amenities', 'activities'])->findOrFail($id);
-
         $spot->image_url = $this->getImageUrl($spot->image_url);
         if ($spot->images) {
-            $spot->images = collect($spot->images)
-                ->map(fn ($img) => $this->getImageUrl($img))
-                ->toArray();
+            $spot->images = collect($spot->images)->map(fn ($img) => $this->getImageUrl($img))->toArray();
         }
 
-        $categories = Category::where('type', 'tourist_spot')
-            ->where('is_active', true)
-            ->orderBy('name')
-            ->get();
-
-        $barangays = DB::table('barangays')
-            ->where('is_active', true)
-            ->orderBy('display_order')
-            ->get(['id', 'name']);
-
+        $categories     = Category::where('type', 'tourist_spot')->where('is_active', true)->orderBy('name')->get();
+        $barangays      = DB::table('barangays')->where('is_active', true)->orderBy('display_order')->get(['id', 'name']);
         $amenitiesList  = Amenity::active()->ordered()->get();
         $activitiesList = Activity::active()->ordered()->get();
 
@@ -455,83 +329,307 @@ class AdminSpotsController extends Controller
         $spot = TouristAttraction::findOrFail($id);
 
         $validated = $request->validate([
-            'name'                => 'required|string|max:255|unique:tourist_attractions,name,' . $id,
-            'description'         => 'required|string',
-            'category_id'         => 'required|integer|exists:categories,id',
-            'barangay_id'         => 'required|integer|exists:barangays,id',
-            'address'             => 'required|string',
-            'latitude'            => 'nullable|numeric',
-            'longitude'           => 'nullable|numeric',
-            'contact_person'      => 'nullable|string|max:255',
-            'contact_phone'       => 'nullable|string|max:50',
-            'contact_email'       => 'nullable|email',
-            'entrance_fee'        => 'nullable|numeric|min:0',
-            'amenities'           => 'nullable|array',
-            'activities'          => 'nullable|array',
-            'operating_hours'     => 'nullable|array',
-            'status'              => 'required|in:pending,approved,rejected',
-            'is_active'           => 'boolean',
-            'featured_image'      => 'nullable|image|mimes:jpeg,jpg,png|max:51200',
-            'gallery_images.*'    => 'nullable|image|mimes:jpeg,jpg,png|max:20480',
-            'remove_gallery'      => 'nullable|array',
-            'keep_featured_image' => 'nullable|boolean',
-        ], [
-            'name.unique' => 'A tourist spot with this name already exists. Please choose a different name.',
-        ]);
+            'name'                        => 'required|string|max:255|unique:tourist_attractions,name,' . $id,
+            'description'                 => 'required|string',
+            'category_id'                 => 'required|integer|exists:categories,id',
+            'barangay_id'                 => 'required|integer|exists:barangays,id',
+            'address'                     => 'required|string',
+            'latitude'                    => 'nullable|numeric',
+            'longitude'                   => 'nullable|numeric',
+            'contact_person'              => 'nullable|string|max:255',
+            'contact_phone'               => 'nullable|string|max:50',
+            'contact_email'               => 'nullable|email',
+            'entrance_fee'                => 'nullable|numeric|min:0',
+            'amenities'                   => 'nullable|array',
+            'activities'                  => 'nullable|array',
+            'operating_hours'             => 'nullable|array',
+            'status'                      => 'required|in:pending,approved,rejected',
+            'is_active'                   => 'boolean',
+            'featured_image'              => 'nullable|image|mimes:jpeg,jpg,png|max:51200',
+            'gallery_images.*'            => 'nullable|image|mimes:jpeg,jpg,png|max:20480',
+            'remove_gallery'              => 'nullable|array',
+            'keep_featured_image'         => 'nullable|string',
+            'featured_from_gallery_index' => 'nullable|string',
+            'demote_featured_to_gallery'  => 'nullable|string',
+            'demoted_featured_path'       => 'nullable|string',
+        ], ['name.unique' => 'A tourist spot with this name already exists. Please choose a different name.']);
 
-        if ($request->hasFile('featured_image')) {
-            if ($spot->image_url) {
-                Storage::disk('public')->delete($spot->image_url);
-            }
+        // ── Re-read raw storage paths from DB ─────────────────────────────────
+        // edit() converts paths to full URLs for the view; we need raw paths here.
+        $currentFeatured = $this->toStoragePath(
+            $spot->getRawOriginal('image_url') ?? $spot->image_url
+        );
 
-            $featuredImage    = $request->file('featured_image');
-            $featuredFileName = 'spots/' . $spot->id . '/featured.jpg';
+        $rawImagesJson  = $spot->getRawOriginal('images');
+        $existingImages = $rawImagesJson
+            ? json_decode($rawImagesJson, true)
+            : ($spot->images ?? []);
+        // Normalise to storage paths (strip any accidentally-stored full URLs)
+        $existingImages = array_values(array_map(fn($p) => $this->toStoragePath($p), $existingImages));
 
-            $manager      = new ImageManager(new Driver());
-            $img          = $manager->read($featuredImage);
-            $img->scale(width: 1000);
+        // ── Parse control flags from JS ────────────────────────────────────────
+        //
+        // featured_from_gallery_index can be "0" (first gallery image promoted).
+        // PHP's filled() returns false for "0", so we check has() + !== '' instead.
+        $featFromGalleryRaw    = $request->input('featured_from_gallery_index', '');
+        $hasGalleryPromotion   = $request->has('featured_from_gallery_index')
+                                 && $featFromGalleryRaw !== ''
+                                 && $featFromGalleryRaw !== null;
 
-            $imageContent = $img->toJpeg(60);
-            $path         = Storage::disk('public')->put($featuredFileName, $imageContent);
+        $demoteFeaturedToGallery = (string) $request->input('demote_featured_to_gallery') === '1';
 
-            if ($path) {
-                $validated['image_url'] = $featuredFileName;
+        // The storage path of the old featured image being demoted to gallery.
+        // Sent by JS as demoted_featured_path; we validate it matches the DB path
+        // to prevent path-injection attacks.
+        $demotedFeaturedPath = null;
+        if ($demoteFeaturedToGallery) {
+            $sentPath = (string) $request->input('demoted_featured_path', '');
+            // Only trust it if it matches the actual current featured path.
+            // The JS always sends the path it read from the Blade-rendered data.
+            if ($sentPath !== '' && $sentPath === $currentFeatured) {
+                $demotedFeaturedPath = $sentPath;
             } else {
-                return back()
-                    ->withErrors(['featured_image' => 'Failed to upload featured image.'])
-                    ->withInput();
+                // Fallback: use the DB value directly (safe default)
+                $demotedFeaturedPath = $currentFeatured;
             }
         }
 
-        $existingImages = $spot->images ?? [];
+        // ──────────────────────────────────────────────────────────────────────
+        // BRANCH 1: New featured image file uploaded
+        //
+        // Triggered when JS sends a file via featured_image input.
+        // Two sub-cases:
+        //   1a. User clicked "Change" → old featured is discarded (demoteFeaturedToGallery=false)
+        //   1b. User swapped a NEW gallery image to featured → old featured must be
+        //       copied into the gallery (demoteFeaturedToGallery=true)
+        // ──────────────────────────────────────────────────────────────────────
+        if ($request->hasFile('featured_image')) {
 
+            $featuredFileName = 'spots/' . $spot->id . '/featured.jpg';
+            $manager = new ImageManager(new Driver());
+            $img     = $manager->read($request->file('featured_image'));
+            $img->scale(width: 1000);
+            $stored  = Storage::disk('public')->put($featuredFileName, $img->toJpeg(60));
+
+            if (!$stored) {
+                return back()->withErrors(['featured_image' => 'Failed to upload featured image.'])->withInput();
+            }
+
+            if ($currentFeatured && Storage::disk('public')->exists($currentFeatured)) {
+                if ($demoteFeaturedToGallery && $demotedFeaturedPath) {
+                    // ── Sub-case 1b: TRUE SWAP ────────────────────────────────
+                    // The old featured becomes a gallery image. We do NOT delete it;
+                    // instead we rename/move it to a new gallery path and track it.
+                    // We DON'T use array_unshift here to avoid shifting origIndexes.
+                    // Instead we append it and let gallery_order[] position it.
+                    $demotedGalleryPath = 'spots/' . $spot->id . '/gallery_' . time() . '_demoted.jpg';
+                    Storage::disk('public')->move($currentFeatured, $demotedGalleryPath);
+                    // Add to existingImages so gallery_order[] processing can find it
+                    // using the '__demoted__' sentinel. We store it at a known key.
+                    // We'll resolve it during gallery_order processing below.
+                    // Mark in a variable for use in the ordering loop.
+                    $demotedGalleryPath = $demotedGalleryPath; // already set
+                } else {
+                    // ── Sub-case 1a: DIRECT REPLACE ──────────────────────────
+                    // User clicked "Change" — old featured is simply discarded.
+                    Storage::disk('public')->delete($currentFeatured);
+                    $demotedGalleryPath = null;
+                }
+            } else {
+                $demotedGalleryPath = null;
+            }
+
+            $validated['image_url'] = $featuredFileName;
+
+        // ──────────────────────────────────────────────────────────────────────
+        // BRANCH 2: Promote an existing gallery image to featured (TRUE SWAP)
+        //
+        // Triggered when JS sends featured_from_gallery_index (can be "0").
+        // The promoted image is already on disk; we:
+        //   1. Re-encode it to featured.jpg
+        //   2. Move the old featured into the slot vacated by the promoted image
+        //   3. Remove the original promoted gallery file
+        // ──────────────────────────────────────────────────────────────────────
+        } elseif ($hasGalleryPromotion && (string) $request->input('keep_featured_image') === '0') {
+
+            $galleryIdx = (int) $featFromGalleryRaw;
+            $demotedGalleryPath = null; // branch 2 handles its own demotion inline
+
+            if (isset($existingImages[$galleryIdx])) {
+                $promotedPath   = $existingImages[$galleryIdx];
+                $ts             = time();
+                $spotDir        = 'spots/' . $spot->id;
+                $promotedExists = Storage::disk('public')->exists($promotedPath);
+
+                if ($promotedExists) {
+                    // Step 1: re-encode promoted image → temp featured file
+                    $newFeaturedTmp = $spotDir . '/featured_new_' . $ts . '.jpg';
+                    $manager = new ImageManager(new Driver());
+                    $img     = $manager->read(Storage::disk('public')->get($promotedPath));
+                    $img->scale(width: 1000);
+                    Storage::disk('public')->put($newFeaturedTmp, $img->toJpeg(60));
+
+                    // Step 2: move old featured into the slot vacated by promoted image
+                    if ($currentFeatured && Storage::disk('public')->exists($currentFeatured)) {
+                        $demotedInlineGalleryPath = $spotDir . '/gallery_' . $ts . '_demoted.jpg';
+                        Storage::disk('public')->move($currentFeatured, $demotedInlineGalleryPath);
+                        // Replace the promoted slot with the demoted featured path
+                        $existingImages[$galleryIdx] = $demotedInlineGalleryPath;
+                    } else {
+                        // No old featured — just remove the promoted slot
+                        unset($existingImages[$galleryIdx]);
+                    }
+                    $existingImages = array_values($existingImages);
+
+                    // Step 3: delete original promoted gallery file
+                    Storage::disk('public')->delete($promotedPath);
+
+                    // Step 4: rename temp → canonical featured.jpg
+                    $finalFeatured = $spotDir . '/featured.jpg';
+                    Storage::disk('public')->move($newFeaturedTmp, $finalFeatured);
+
+                    $validated['image_url'] = $finalFeatured;
+                }
+            }
+
+        // ──────────────────────────────────────────────────────────────────────
+        // BRANCH 3: Keep existing featured image unchanged
+        // ──────────────────────────────────────────────────────────────────────
+        } else {
+            $demotedGalleryPath = null;
+            // $validated['image_url'] not set → DB value preserved by update() below
+        }
+
+        // ── Remove gallery images marked for deletion ──────────────────────────
         if ($request->has('remove_gallery') && is_array($request->remove_gallery)) {
             foreach ($request->remove_gallery as $removeIndex) {
-                if (isset($existingImages[$removeIndex])) {
-                    Storage::disk('public')->delete($existingImages[$removeIndex]);
-                    unset($existingImages[$removeIndex]);
+                $ri = (int) $removeIndex;
+                if (isset($existingImages[$ri])) {
+                    Storage::disk('public')->delete($existingImages[$ri]);
+                    unset($existingImages[$ri]);
                 }
             }
             $existingImages = array_values($existingImages);
         }
 
-        if ($request->hasFile('gallery_images')) {
-            foreach ($request->file('gallery_images') as $index => $galleryImage) {
-                $galleryFileName = 'spots/' . $spot->id . '/gallery_' . time() . '_' . ($index + 1) . '.jpg';
+        // ── Build a lookup map: origIndex → current storage path ───────────────
+        // After removals, existingImages is a re-indexed array. We need to map
+        // the original JS origIndex values back to paths without off-by-one errors
+        // caused by any array_unshift or unset operations above.
+        //
+        // Strategy: the JS sends origIndex values that correspond to the array
+        // positions BEFORE any mutations in this request. We captured $existingImages
+        // from the DB at the top, then only removed items via remove_gallery.
+        // Branch 2 may have replaced one slot in-place. We rebuild the lookup
+        // from the original DB snapshot, applying only removals and branch-2 swap.
+        //
+        // Rebuild original-index → current path map:
+        $rawImagesOriginal = $rawImagesJson
+            ? array_values(array_map(fn($p) => $this->toStoragePath($p), json_decode($rawImagesJson, true)))
+            : [];
 
-                $manager = new ImageManager(new Driver());
-                $img     = $manager->read($galleryImage);
-                $img->scale(width: 800);
+        $removeIndexes = [];
+        if ($request->has('remove_gallery') && is_array($request->remove_gallery)) {
+            $removeIndexes = array_map('intval', $request->remove_gallery);
+        }
 
-                $path = Storage::disk('public')->put($galleryFileName, $img->toJpeg(65));
-
-                if ($path) {
-                    $existingImages[] = $galleryFileName;
+        // origIndex → resolved current path (accounting for branch-2 slot swap)
+        $origIndexToPath = [];
+        foreach ($rawImagesOriginal as $origIdx => $origPath) {
+            if (in_array($origIdx, $removeIndexes, true)) continue; // was deleted
+            if ($hasGalleryPromotion && (int)$featFromGalleryRaw === $origIdx) {
+                // This slot was promoted; branch 2 replaced it with the demoted featured.
+                // $existingImages already has the updated path for this slot.
+                // Find it by scanning (it was set to $demotedInlineGalleryPath).
+                // We rely on $existingImages being correctly set by branch 2.
+                // Map via the current $existingImages array at the same index.
+                // Since branch 2 did array_values after unset, the index shifted.
+                // The safest approach: look for the demoted path in $existingImages.
+                // (If no old featured existed, the slot was removed, so skip.)
+                // We store the branch-2 demoted path in $existingImages already.
+                // Just scan $existingImages for a '_demoted.jpg' that wasn't in the original.
+                foreach ($existingImages as $ep) {
+                    if (!in_array($ep, $rawImagesOriginal) && str_contains($ep, '_demoted.jpg')) {
+                        $origIndexToPath[$origIdx] = $ep;
+                        break;
+                    }
                 }
+            } else {
+                $origIndexToPath[$origIdx] = $origPath;
             }
         }
 
-        $validated['images'] = $existingImages;
+        // ── Apply gallery_order[] to build final ordered gallery array ─────────
+        //
+        // gallery_order[] contains one entry per gallery slot in visual order:
+        //   integer string  → origIndex of a kept existing gallery image
+        //   "__demoted__"   → slot for the old featured image demoted by branch 1
+        //   "__new__"       → placeholder for new file uploads (appended after)
+        //
+        // We iterate the order array and build $finalGallery in the user's
+        // desired order. New uploads are collected separately and appended at the end.
+        if ($request->has('gallery_order')) {
+            $orderSlots  = (array) $request->input('gallery_order');
+            $finalGallery = [];
+
+            foreach ($orderSlots as $slot) {
+                $slot = (string) $slot;
+
+                if ($slot === '__demoted__') {
+                    // Insert the demoted featured image (branch 1b only).
+                    // $demotedGalleryPath was set during branch 1b processing.
+                    if ($demotedGalleryPath && Storage::disk('public')->exists($demotedGalleryPath)) {
+                        $finalGallery[] = $demotedGalleryPath;
+                    }
+
+                } elseif ($slot === '__new__') {
+                    // Skip — new uploads appended below after this loop.
+                    continue;
+
+                } else {
+                    // Existing gallery image by origIndex.
+                    $origIdx = (int) $slot;
+                    if (isset($origIndexToPath[$origIdx])) {
+                        $finalGallery[] = $origIndexToPath[$origIdx];
+                    }
+                }
+            }
+
+            // Safety net: append any existing paths not yet included
+            // (handles edge cases where JS didn't emit a slot for them)
+            foreach ($existingImages as $ep) {
+                if (!in_array($ep, $finalGallery)) {
+                    $finalGallery[] = $ep;
+                }
+            }
+            // Also include the demoted path if branch 1b ran but __demoted__ was
+            // missing from gallery_order[] (should never happen, but defensive)
+            if ($demotedGalleryPath && !in_array($demotedGalleryPath, $finalGallery)) {
+                $finalGallery[] = $demotedGalleryPath;
+            }
+
+            $existingImages = $finalGallery;
+
+        } else {
+            // No gallery_order sent — if branch 1b ran, append demoted at the end
+            if ($demotedGalleryPath && !in_array($demotedGalleryPath, $existingImages)) {
+                $existingImages[] = $demotedGalleryPath;
+            }
+        }
+
+        // ── Add new gallery uploads ────────────────────────────────────────────
+        if ($request->hasFile('gallery_images')) {
+            foreach ($request->file('gallery_images') as $index => $galleryImage) {
+                $galleryFileName = 'spots/' . $spot->id . '/gallery_' . time() . '_' . ($index + 1) . '.jpg';
+                $manager = new ImageManager(new Driver());
+                $img     = $manager->read($galleryImage);
+                $img->scale(width: 800);
+                $stored  = Storage::disk('public')->put($galleryFileName, $img->toJpeg(65));
+                if ($stored) $existingImages[] = $galleryFileName;
+            }
+        }
+
+        $validated['images'] = array_values($existingImages);
 
         if ($spot->name !== $validated['name']) {
             $validated['slug'] = Str::slug($validated['name']);
@@ -542,9 +640,16 @@ class AdminSpotsController extends Controller
             $validated['approved_at'] = now();
         }
 
-        if (!isset($validated['is_active'])) {
-            $validated['is_active'] = false;
-        }
+        if (!isset($validated['is_active'])) $validated['is_active'] = false;
+
+        // Strip UI-only control fields before saving to DB
+        unset(
+            $validated['keep_featured_image'],
+            $validated['featured_from_gallery_index'],
+            $validated['demote_featured_to_gallery'],
+            $validated['demoted_featured_path'],
+            $validated['remove_gallery']
+        );
 
         $spot->update($validated);
 
@@ -555,15 +660,9 @@ class AdminSpotsController extends Controller
     private function generateQRCode($spot)
     {
         try {
-            $qrContent = QrCode::format('svg')
-                ->size(300)
-                ->margin(1)
-                ->errorCorrection('H')
-                ->generate($spot->qr_code_data);
-
-            $dataUri = 'data:image/svg+xml;base64,' . base64_encode($qrContent);
+            $qrContent = QrCode::format('svg')->size(300)->margin(1)->errorCorrection('H')->generate($spot->qr_code_data);
+            $dataUri   = 'data:image/svg+xml;base64,' . base64_encode($qrContent);
             $spot->update(['qr_code_url' => $dataUri]);
-
             return true;
         } catch (\Exception $e) {
             \Log::error('QR Code generation failed: ' . $e->getMessage());
@@ -575,8 +674,6 @@ class AdminSpotsController extends Controller
     {
         $spot = TouristAttraction::findOrFail($id);
         $this->generateQRCode($spot);
-
-        return redirect()->route('admin.spots.show', $spot->id)
-            ->with('success', 'QR code regenerated successfully!');
+        return redirect()->route('admin.spots.show', $spot->id)->with('success', 'QR code regenerated successfully!');
     }
 }

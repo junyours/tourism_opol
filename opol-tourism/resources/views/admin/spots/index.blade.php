@@ -12,7 +12,7 @@
             <!-- Header -->
             <div class="d-flex justify-content-between align-items-center mb-4">
                 <div>
-                    <h2 class="mb-1">🏝️ Tourist Spots</h2>
+                    <h2 class="mb-1">Tourist Spots</h2>
                     <p class="text-muted mb-0">Manage tourist destinations in Opol</p>
                 </div>
                 <div class="d-flex gap-2">

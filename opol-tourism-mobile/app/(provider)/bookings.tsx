@@ -14,20 +14,20 @@ const STATUS_COLORS: Record<string, string> = {
   pending:   COLORS.warning,
   confirmed: COLORS.success,
   cancelled: COLORS.danger,
-  completed: COLORS.primary,
+  completed: COLORS.secondary,
 };
 
 export default function BookingsScreen() {
-  const [activeTab, setActiveTab]   = useState<BookingTab>('all');
-  const [bookings, setBookings]     = useState<any[]>([]);
-  const [loading, setLoading]       = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [activeTab, setActiveTab]           = useState<BookingTab>('all');
+  const [bookings, setBookings]             = useState<any[]>([]);
+  const [loading, setLoading]               = useState(true);
+  const [refreshing, setRefreshing]         = useState(false);
   const [detailModal, setDetailModal]       = useState(false);
   const [selectedBooking, setSelectedBooking] = useState<any>(null);
-  const [cancelModal, setCancelModal]   = useState(false);
-  const [cancelReason, setCancelReason] = useState('');
-  const [cancelId, setCancelId]         = useState('');
-  const [cancelling, setCancelling]     = useState(false);
+  const [cancelModal, setCancelModal]       = useState(false);
+  const [cancelReason, setCancelReason]     = useState('');
+  const [cancelId, setCancelId]             = useState('');
+  const [cancelling, setCancelling]         = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -105,9 +105,7 @@ export default function BookingsScreen() {
         <View style={styles.cardInfo}>
           <Text style={styles.touristName}>{item.tourist_name ?? 'Tourist'}</Text>
           <Text style={styles.listingName} numberOfLines={1}>{item.listing_name ?? 'Booking'}</Text>
-          <Text style={styles.bookingDate}>
-            {item.booking_date ?? 'No date set'}
-          </Text>
+          <Text style={styles.bookingDate}>{item.booking_date ?? 'No date set'}</Text>
         </View>
         <View style={[styles.statusBadge, { backgroundColor: (STATUS_COLORS[item.status] ?? COLORS.textMuted) + '20' }]}>
           <Text style={[styles.statusText, { color: STATUS_COLORS[item.status] ?? COLORS.textMuted }]}>
@@ -133,11 +131,11 @@ export default function BookingsScreen() {
             <Text style={[styles.quickBtnText, { color: COLORS.danger }]}>Decline</Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.quickBtn, { backgroundColor: COLORS.primary + '15', borderColor: COLORS.primary }]}
+            style={[styles.quickBtn, { backgroundColor: COLORS.secondary + '15', borderColor: COLORS.secondary }]}
             onPress={() => { setSelectedBooking(item); setDetailModal(true); }}
           >
-            <Ionicons name="eye-outline" size={14} color={COLORS.primary} />
-            <Text style={[styles.quickBtnText, { color: COLORS.primary }]}>Details</Text>
+            <Ionicons name="eye-outline" size={14} color={COLORS.secondary} />
+            <Text style={[styles.quickBtnText, { color: COLORS.secondary }]}>Details</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -146,10 +144,12 @@ export default function BookingsScreen() {
 
   return (
     <View style={styles.container}>
+      {/* Header */}
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Bookings</Text>
       </View>
 
+      {/* Tab Row */}
       <View style={styles.tabRow}>
         {tabs.map(tab => (
           <TouchableOpacity
@@ -179,7 +179,7 @@ export default function BookingsScreen() {
           keyExtractor={item => item.id}
           renderItem={renderBooking}
           contentContainerStyle={{ padding: SPACING.md, paddingBottom: 32 }}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={COLORS.primary} />}
           ListEmptyComponent={
             <View style={styles.empty}>
               <Ionicons name="receipt-outline" size={48} color={COLORS.textMuted} />
@@ -231,7 +231,7 @@ export default function BookingsScreen() {
                   )}
                   {selectedBooking.tourist_email && (
                     <TouchableOpacity
-                      style={[styles.contactBtn, { backgroundColor: COLORS.primaryDark }]}
+                      style={[styles.contactBtn, { backgroundColor: COLORS.secondary }]}
                       onPress={() => Linking.openURL(`mailto:${selectedBooking.tourist_email}`)}
                     >
                       <Ionicons name="mail" size={18} color={COLORS.white} />
@@ -243,10 +243,10 @@ export default function BookingsScreen() {
                 {/* Booking Info */}
                 <View style={styles.detailSection}>
                   {[
-                    { icon: 'cube-outline',     label: 'Listing',  value: selectedBooking.listing_name ?? '—' },
-                   { icon: 'layers-outline',   label: 'Type',     value: selectedBooking?.listing_type ? selectedBooking.listing_type.charAt(0).toUpperCase() + selectedBooking.listing_type.slice(1) : '—' },
-                    { icon: 'calendar-outline', label: 'Date',     value: selectedBooking.booking_date ?? '—' },
-                    { icon: 'people-outline',   label: 'Guests',   value: selectedBooking.number_of_guests ?? 1 },
+                    { icon: 'cube-outline',     label: 'Listing', value: selectedBooking.listing_name ?? '—' },
+                    { icon: 'layers-outline',   label: 'Type',    value: selectedBooking?.listing_type ? selectedBooking.listing_type.charAt(0).toUpperCase() + selectedBooking.listing_type.slice(1) : '—' },
+                    { icon: 'calendar-outline', label: 'Date',    value: selectedBooking.booking_date ?? '—' },
+                    { icon: 'people-outline',   label: 'Guests',  value: selectedBooking.number_of_guests ?? 1 },
                   ].map(row => (
                     <View key={row.label} style={styles.detailRow}>
                       <Ionicons name={row.icon as any} size={16} color={COLORS.textMuted} />
@@ -309,6 +309,7 @@ export default function BookingsScreen() {
             <TextInput
               style={styles.reasonInput}
               placeholder="e.g. Fully booked on that date, item out of stock..."
+              placeholderTextColor={COLORS.textMuted}
               value={cancelReason}
               onChangeText={setCancelReason}
               multiline
@@ -338,9 +339,13 @@ export default function BookingsScreen() {
 const styles = StyleSheet.create({
   container:          { flex: 1, backgroundColor: COLORS.background },
   center:             { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  header:             { paddingTop: 60, paddingHorizontal: SPACING.md, paddingBottom: SPACING.md, backgroundColor: COLORS.white, borderBottomWidth: 1, borderBottomColor: COLORS.border },
+
+  // Header
+  header:             { paddingTop: 60, paddingHorizontal: SPACING.md, paddingBottom: SPACING.md, backgroundColor: COLORS.warmWhite, borderBottomWidth: 1, borderBottomColor: COLORS.border },
   headerTitle:        { fontSize: FONTS.sizes.xl, fontWeight: '700', color: COLORS.text },
-  tabRow:             { flexDirection: 'row', backgroundColor: COLORS.white, borderBottomWidth: 1, borderBottomColor: COLORS.border },
+
+  // Tabs
+  tabRow:             { flexDirection: 'row', backgroundColor: COLORS.warmWhite, borderBottomWidth: 1, borderBottomColor: COLORS.border },
   tab:                { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: 12, borderBottomWidth: 2, borderBottomColor: 'transparent' },
   tabActive:          { borderBottomColor: COLORS.primary },
   tabText:            { fontSize: FONTS.sizes.xs, fontWeight: '600', color: COLORS.textMuted },
@@ -349,9 +354,11 @@ const styles = StyleSheet.create({
   tabBadgeActive:     { backgroundColor: COLORS.primary + '20' },
   tabBadgeText:       { fontSize: 10, color: COLORS.textMuted, fontWeight: '600' },
   tabBadgeTextActive: { color: COLORS.primary },
+
+  // Cards
   card:               { backgroundColor: COLORS.white, borderRadius: RADIUS.lg, marginBottom: 12, padding: SPACING.md, ...SHADOW },
   cardHeader:         { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  avatarCircle:       { width: 44, height: 44, borderRadius: 22, backgroundColor: COLORS.primary + '20', justifyContent: 'center', alignItems: 'center' },
+  avatarCircle:       { width: 44, height: 44, borderRadius: 22, backgroundColor: COLORS.primary + '18', justifyContent: 'center', alignItems: 'center' },
   avatarText:         { fontSize: FONTS.sizes.lg, fontWeight: '700', color: COLORS.primary },
   cardInfo:           { flex: 1 },
   touristName:        { fontSize: FONTS.sizes.md, fontWeight: '700', color: COLORS.text },
@@ -362,10 +369,14 @@ const styles = StyleSheet.create({
   quickActions:       { flexDirection: 'row', gap: 8, marginTop: SPACING.sm },
   quickBtn:           { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, borderWidth: 1, borderRadius: RADIUS.md, paddingVertical: 7 },
   quickBtnText:       { fontSize: FONTS.sizes.xs, fontWeight: '600' },
+
+  // Empty
   empty:              { alignItems: 'center', paddingTop: 60 },
   emptyText:          { fontSize: FONTS.sizes.lg, color: COLORS.textMuted, marginTop: 12 },
-  modalOverlay:       { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-  modalCard:          { backgroundColor: COLORS.white, borderTopLeftRadius: RADIUS.xl, borderTopRightRadius: RADIUS.xl, padding: SPACING.lg, paddingBottom: 40, maxHeight: '90%' },
+
+  // Modals
+  modalOverlay:       { flex: 1, backgroundColor: 'rgba(45,31,28,0.5)', justifyContent: 'flex-end' },
+  modalCard:          { backgroundColor: COLORS.warmWhite, borderTopLeftRadius: RADIUS.xl, borderTopRightRadius: RADIUS.xl, padding: SPACING.lg, paddingBottom: 40, maxHeight: '90%' },
   modalHeader:        { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: SPACING.md },
   modalTitle:         { fontSize: FONTS.sizes.lg, fontWeight: '700', color: COLORS.text },
   touristCard:        { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: COLORS.background, borderRadius: RADIUS.lg, padding: SPACING.md, marginBottom: SPACING.sm },

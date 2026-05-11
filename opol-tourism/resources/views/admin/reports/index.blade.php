@@ -96,10 +96,10 @@
                             </div>
                             <div>
                                 <h5 class="fw-bold mb-0">Demographics</h5>
-                                <small class="text-muted">Tourist origin, sex & registration</small>
+                                <small class="text-muted">Tourist origin, gender & registration</small>
                             </div>
                         </div>
-                        <p class="text-muted small">Understand tourist demographics — origin, sex, local vs non-local.</p>
+                        <p class="text-muted small">Understand tourist demographics — origin, gender, local vs non-local.</p>
                         <a href="{{ route('admin.reports.demographics') }}" class="btn btn-info text-white w-100">
                             <i class="bi bi-arrow-right me-1"></i> Generate Report
                         </a>

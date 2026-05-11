@@ -3,91 +3,147 @@
 namespace App\Http\Controllers\BarangayStaff;
 
 use App\Http\Controllers\Controller;
-use App\Models\PendingApproval;
-use App\Models\Service;
-use App\Models\Product;
+use App\Mail\ProviderStatusMail;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Mail;
 
 class ApprovalController extends Controller
-{   public function index()
 {
-    return redirect()->route('barangay.listings.index')
-        ->with('error', 'Approvals are currently disabled.');
-}
-    // public function index()
-    // {
-    //     $user = Auth::user();
-
-    //     $approvals = PendingApproval::with(['submitter', 'reviewer'])
-    //         ->whereHas('submitter', function($q) use ($user) {
-    //             $q->where('barangay', $user->barangay);
-    //         })
-    //         ->orderBy('created_at', 'desc')
-    //         ->get();
-
-    //     return view('barangay-staff.approvals.index', compact('approvals'));
-    // }
-
-    public function approve($id)
+    // ── Index ─────────────────────────────────────────────────
+    public function index(Request $request)
     {
-        $approval = PendingApproval::findOrFail($id);
-        $user     = Auth::user();
+        $staff = Auth::user();
 
-        // Check if approval belongs to same barangay
-        if ($approval->submitter->barangay !== $user->barangay) {
-            abort(403, 'You do not have permission to approve this submission.');
-        }
+        $accounts = User::with('barangay')
+            ->where('role', 'local_provider')
+            ->where('barangay_id', $staff->barangay_id)
+            ->where('is_archived', false)
+            ->whereNull('deleted_at')
+            ->orderByRaw("FIELD(approval_status, 'pending', 'rejected', 'approved')")
+            ->orderBy('created_at', 'desc')
+            ->get();
 
-        $approval->approve($user->id);
+        $accountBase = User::where('role', 'local_provider')
+            ->where('barangay_id', $staff->barangay_id)
+            ->where('is_archived', false)
+            ->whereNull('deleted_at');
 
-        // Update the actual entity status
-        if ($approval->entity_type === 'service') {
-            Service::where('id', $approval->entity_id)->update([
-                'status'      => 'approved',
-                'approved_by' => $user->id,
-                'approved_at' => now(),
-            ]);
-        } elseif ($approval->entity_type === 'product') {
-            Product::where('id', $approval->entity_id)->update([
-                'status'      => 'approved',
-                'approved_by' => $user->id,
-                'approved_at' => now(),
-            ]);
-        }
+        $counts = (object)[
+            'pending'  => (clone $accountBase)->where('approval_status', 'pending')->count(),
+            'approved' => (clone $accountBase)->where('approval_status', 'approved')->count(),
+            'rejected' => (clone $accountBase)->where('approval_status', 'rejected')->count(),
+        ];
 
-        return redirect()->route('barangay.approvals.index')
-            ->with('success', 'Submission approved successfully!');
+        $archivedAccounts = User::where('role', 'local_provider')
+            ->where('barangay_id', $staff->barangay_id)
+            ->where('is_archived', true)
+            ->whereNull('deleted_at')
+            ->orderBy('updated_at', 'desc')
+            ->get();
+
+        $archivedProviderCount = $archivedAccounts->count();
+
+        return view('barangay-staff.providers.index', compact(
+            'accounts', 'counts',
+            'archivedAccounts',
+            'archivedProviderCount'
+        ));
     }
 
-    public function reject(Request $request, $id)
+    // ── Approve Account ───────────────────────────────────────
+    public function approve(Request $request, $id)
     {
-        $request->validate([
-            'rejection_reason' => 'nullable|string|max:500',
+        $staff    = Auth::user();
+        $provider = User::where('role', 'local_provider')
+            ->where('barangay_id', $staff->barangay_id)
+            ->whereNull('deleted_at')
+            ->findOrFail($id);
+
+        $provider->update([
+            'approval_status'  => 'approved',
+            'rejection_reason' => null,
+            'is_active'        => true,
         ]);
 
-        $approval = PendingApproval::findOrFail($id);
-        $user     = Auth::user();
-
-        // Check if approval belongs to same barangay
-        if ($approval->submitter->barangay !== $user->barangay) {
-            abort(403, 'You do not have permission to reject this submission.');
+        if ($request->boolean('notify_email') && $provider->email) {
+            try {
+                Mail::to($provider->email)
+                    ->send(new ProviderStatusMail($provider->full_name, 'approved'));
+            } catch (\Exception $e) {
+                \Log::warning("Could not send approval email to {$provider->email}: " . $e->getMessage());
+            }
         }
 
-        $approval->reject($user->id, $request->rejection_reason);
-
-        // Update the actual entity status
-        if ($approval->entity_type === 'service') {
-            Service::where('id', $approval->entity_id)->update([
-                'status' => 'rejected',
-            ]);
-        } elseif ($approval->entity_type === 'product') {
-            Product::where('id', $approval->entity_id)->update([
-                'status' => 'rejected',
-            ]);
+        if ($request->ajax() || $request->wantsJson()) {
+            return response()->json(['success' => true, 'message' => "{$provider->full_name}'s account has been approved."]);
         }
 
         return redirect()->route('barangay.approvals.index')
-            ->with('success', 'Submission rejected.');
+            ->with('success', "{$provider->full_name}'s account has been approved.");
+    }
+
+    // ── Reject Account ────────────────────────────────────────
+    public function reject(Request $request, $id)
+    {
+        $request->validate(['rejection_reason' => 'required|string|min:10|max:500']);
+
+        $staff    = Auth::user();
+        $provider = User::where('role', 'local_provider')
+            ->where('barangay_id', $staff->barangay_id)
+            ->whereNull('deleted_at')
+            ->findOrFail($id);
+
+        $provider->update([
+            'approval_status'  => 'rejected',
+            'rejection_reason' => $request->rejection_reason,
+            'is_active'        => false,
+        ]);
+
+        if ($request->boolean('notify_email') && $provider->email) {
+            try {
+                Mail::to($provider->email)
+                    ->send(new ProviderStatusMail($provider->full_name, 'rejected', $request->rejection_reason));
+            } catch (\Exception $e) {
+                \Log::warning("Could not send rejection email to {$provider->email}: " . $e->getMessage());
+            }
+        }
+
+        if ($request->ajax() || $request->wantsJson()) {
+            return response()->json(['success' => true, 'message' => "{$provider->full_name}'s account has been rejected."]);
+        }
+
+        return redirect()->route('barangay.approvals.index')
+            ->with('success', "{$provider->full_name}'s account has been rejected.");
+    }
+
+    // ── Archive Account ───────────────────────────────────────
+    public function archiveAccount(Request $request, $id)
+    {
+        $staff    = Auth::user();
+        $provider = User::where('role', 'local_provider')
+            ->where('barangay_id', $staff->barangay_id)
+            ->findOrFail($id);
+
+        $provider->update(['is_archived' => true, 'is_active' => false]);
+
+        return redirect()->route('barangay.approvals.index', [
+            'filter' => $request->input('filter', 'pending'),
+        ])->with('success', 'Account archived.');
+    }
+
+    // ── Restore Account ───────────────────────────────────────
+    public function restoreAccount(Request $request, $id)
+    {
+        $staff    = Auth::user();
+        $provider = User::where('role', 'local_provider')
+            ->where('barangay_id', $staff->barangay_id)
+            ->findOrFail($id);
+
+        $provider->update(['is_archived' => false, 'is_active' => true]);
+
+        return redirect()->route('barangay.approvals.index')
+            ->with('success', 'Account restored.');
     }
 }

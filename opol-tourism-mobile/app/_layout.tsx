@@ -26,20 +26,29 @@ function AuthGuard() {
     if (!isAuthenticated && !inAuth) {
       router.replace('/(auth)/login');
     } else if (isAuthenticated && inAuth) {
-  switch (user?.role) {
-    case 'tour_guide':
-      router.replace('/(guide)');
-      break;
-    case 'local_provider':
-      router.replace('/(provider)');
-      break;
-    case 'tourist':
-    default:
-      router.replace('/(tourist)');
-      break;
-  }
-}
- }, [booting, isAuthenticated, user, segments]);
+      // ── Whitelist these screens — don't redirect away from them ──
+      const allowedAuthScreens = ['change-password', 'reset-password', 'verify-otp'];
+      if (allowedAuthScreens.includes(segments[1] as string)) return;
+
+      switch (user?.role) {
+        case 'tour_guide':
+          router.replace('/(guide)');
+          break;
+        case 'local_provider':
+          router.replace('/(provider)');
+          break;
+        case 'tourist':
+        default:
+          router.replace('/(tourist)');
+          break;
+      }
+    } else if (isAuthenticated && !inAuth) {
+      // ── If must change password, force back to change-password ──
+      if (user?.must_change_password) {
+        router.replace('/(auth)/change-password');
+      }
+    }
+  }, [booting, isAuthenticated, user, segments]);
 
   if (booting) {
     return (
@@ -53,20 +62,19 @@ function AuthGuard() {
 }
 
 export default function RootLayout() {
- if (Platform.OS === 'web') {
+  if (Platform.OS === 'web') {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
         <Text style={{ fontSize: 20, fontWeight: '500' }}>
           This experienced is restricted on web.
         </Text>
         <Text style={{ color: 'gray', marginTop: 8, textAlign: 'center' }}>
- Please open this app on a mobile device to explore the features of Opol Tourism!
+          Please open this app on a mobile device to explore the features of Opol Tourism!
         </Text>
       </View>
     );
   }
 
-  
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>

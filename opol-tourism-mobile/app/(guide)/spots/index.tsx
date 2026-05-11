@@ -1,2 +1,2 @@
-import GuideMapScreen from '../../../src/screens/tourguide/map/GuideMapScreen';
-export default GuideMapScreen;
+import GuideSpotsScreen from '../../../src/screens/tourguide/spots/GuideSpotsScreen';
+export default GuideSpotsScreen;

@@ -274,11 +274,11 @@ export default function LoginScreen() {
               </LinearGradient>
             </TouchableOpacity>
 
-            <View style={card.divider}>
+            {/* <View style={card.divider}>
               <View style={card.dividerLine} />
               <Text style={card.dividerText}>Tourist & Tour Guide Portal</Text>
               <View style={card.dividerLine} />
-            </View>
+            </View> */}
 
             <View style={card.registerRow}>
               <Text style={card.registerLabel}>Don't have an account? </Text>
@@ -289,7 +289,7 @@ export default function LoginScreen() {
 
             <View style={card.footer}>
               <Ionicons name="shield-checkmark-outline" size={12} color={T.coral} />
-              <Text style={card.footerText}>{'  '}Authorized users only · Opol Tourism</Text>
+              <Text style={card.footerText}>{'  '}Tourist, Tour Guide  and Local Provider Portal</Text>
             </View>
 
           </View>
@@ -337,7 +337,7 @@ const card = StyleSheet.create({
   btnText:         { color: '#fff', fontWeight: '700', fontSize: 15, letterSpacing: 0.3 },
   registerRow:     { flexDirection: 'row', justifyContent: 'center', marginBottom: 14, marginTop: 8 },
   registerLabel:   { fontSize: 12, color: T.ink3 },
-  registerLink:    { fontSize: 12, fontWeight: '700', color: T.coral },
+  registerLink:    { fontSize: 12, fontWeight: '700', color: T.coral , marginTop: -2 },
   footer:          { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 4 },
   footerText:      { fontSize: 10, color: T.ink3, textAlign: 'center' },
 });

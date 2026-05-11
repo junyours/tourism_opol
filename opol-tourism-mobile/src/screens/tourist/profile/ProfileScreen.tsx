@@ -3,7 +3,7 @@ import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet,
   Alert, ActivityIndicator, RefreshControl, Modal,
   TextInput, KeyboardAvoidingView, Platform,
-  TouchableWithoutFeedback, Keyboard, Dimensions, FlatList,
+  TouchableWithoutFeedback, Keyboard, Dimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -12,14 +12,25 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuthStore } from '../../../stores/authStore';
-import { profileApi, authApi } from '../../../services/api';
-import FootprintDetailModal from '../../../components/FootprintDetailModal'; // ✅ imported from components
+import { profileApi, authApi, BASE_URL } from '../../../services/api';
+import FootprintDetailModal from '../../../components/FootprintDetailModal';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 
 dayjs.extend(relativeTime);
 
 const { width: SW, height: SH } = Dimensions.get('window');
+
+// ── derive base server URL from BASE_URL (strips /api suffix) ─
+const SERVER = BASE_URL.replace(/\/api\/?$/, '');
+
+// ── resolve avatar_url to a full http URL ─────────────────────
+function resolveAvatar(url?: string | null): string | null {
+  if (!url) return null;
+  if (url.startsWith('http')) return url;
+  // relative like /storage/avatars/xxx.jpg
+  return `${SERVER}${url.startsWith('/') ? '' : '/'}${url}`;
+}
 
 const T = {
   coral:     '#e85d4f',
@@ -443,7 +454,9 @@ async function pickImage(): Promise<ImagePicker.ImagePickerAsset | null> {
 }
 
 // ── Edit Profile Modal ────────────────────────────────────────
-function EditProfileModal({ visible, user, onClose, onSaved }: { visible: boolean; user: any; onClose: () => void; onSaved: (updated: any) => void }) {
+function EditProfileModal({ visible, user, onClose, onSaved }: {
+  visible: boolean; user: any; onClose: () => void; onSaved: (updated: any) => void;
+}) {
   const [fullName, setFullName]               = useState('');
   const [phone, setPhone]                     = useState('');
   const [bio, setBio]                         = useState('');
@@ -454,8 +467,12 @@ function EditProfileModal({ visible, user, onClose, onSaved }: { visible: boolea
 
   useEffect(() => {
     if (visible && user) {
-      setFullName(user.full_name ?? ''); setPhone(user.phone ?? '');
-      setBio(user.bio ?? ''); setAvatarUri(user.avatar_url ?? null); setAvatarAsset(null);
+      setFullName(user.full_name ?? '');
+      setPhone(user.phone ?? '');
+      setBio(user.bio ?? '');
+      // ✅ resolve URL so the preview also works correctly
+      setAvatarUri(resolveAvatar(user.avatar_url));
+      setAvatarAsset(null);
     }
   }, [visible, user]);
 
@@ -475,11 +492,13 @@ function EditProfileModal({ visible, user, onClose, onSaved }: { visible: boolea
         const form = new FormData();
         form.append('avatar', { uri: avatarAsset.uri, name: avatarAsset.fileName ?? 'avatar.jpg', type: avatarAsset.mimeType ?? 'image/jpeg' } as any);
         const avatarRes = await profileApi.uploadAvatar(form);
-        updatedUser = avatarRes.data.user; setUploadingAvatar(false);
+        updatedUser = avatarRes.data.user;
+        setUploadingAvatar(false);
       }
       const profileRes = await profileApi.update({ full_name: fullName.trim(), phone: phone.trim(), bio: bio.trim() });
       updatedUser = profileRes.data.user;
-      onSaved(updatedUser); onClose();
+      onSaved(updatedUser);
+      onClose();
     } catch (err: any) {
       setUploadingAvatar(false);
       Alert.alert('Error', err?.response?.data?.message ?? 'Could not save profile.');
@@ -590,6 +609,9 @@ export default function ProfileScreen() {
   const [footprintSpotId, setFootprintSpotId] = useState<string | null>(null);
   const [footprintVisible, setFootprintVisible] = useState(false);
 
+  // ✅ Always a full http URL — fixes the /storage/... relative path from Laravel accessor
+  const avatarUrl = resolveAvatar(user?.avatar_url);
+
   const load = useCallback(async () => {
     try {
       const res = await profileApi.show();
@@ -621,7 +643,9 @@ export default function ProfileScreen() {
       const form = new FormData();
       form.append('avatar', { uri: asset.uri, name: asset.fileName ?? 'avatar.jpg', type: asset.mimeType ?? 'image/jpeg' } as any);
       const res = await profileApi.uploadAvatar(form);
-      updateUser({ avatar_url: res.data.avatar_url }); load();
+      // ✅ use full user object from response
+      updateUser(res.data.user);
+      load();
     } catch {
       Alert.alert('Error', 'Could not upload photo. Please try again.');
     } finally { setAvatarUploading(false); }
@@ -629,10 +653,6 @@ export default function ProfileScreen() {
 
   const initials = user?.full_name?.split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase() ?? '?';
   const { stats, recent_visits, recent_activity } = profile ?? {};
-  const visitedSpots = stats?.visited_spots      ?? 0;
-  const totalSpots   = stats?.total_spots        ?? 0;
-  const completion   = stats?.completion_percent ?? 0;
-  const remaining    = Math.max(totalSpots - visitedSpots, 0);
 
   if (loading) return (
     <View style={p.center}><ActivityIndicator size="large" color={T.teal} /></View>
@@ -648,13 +668,22 @@ export default function ProfileScreen() {
         <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={[p.header, { paddingTop: insets.top + 12 }]}>
           <View style={p.avatarWrap}>
             {avatarUploading ? (
-              <View style={p.avatarCircle}><ActivityIndicator color={T.white} /></View>
-            ) : user?.avatar_url ? (
+              <View style={p.avatarCircle}>
+                <ActivityIndicator color={T.white} />
+              </View>
+            ) : avatarUrl ? (
+              // ✅ avatarUrl is always a full http URL — will load correctly after login
               <TouchableOpacity onPress={() => setViewerVisible(true)} activeOpacity={0.85}>
-                <Image source={{ uri: user.avatar_url }} style={p.avatarImg} contentFit="cover" />
+                <Image
+                  source={{ uri: avatarUrl }}
+                  style={p.avatarImg}
+                  contentFit="cover"
+                />
               </TouchableOpacity>
             ) : (
-              <View style={p.avatarCircle}><Text style={p.avatarText}>{initials}</Text></View>
+              <View style={p.avatarCircle}>
+                <Text style={p.avatarText}>{initials}</Text>
+              </View>
             )}
             <TouchableOpacity style={p.avatarEditBtn} onPress={handleQuickAvatarPick} disabled={avatarUploading}>
               <Ionicons name="camera" size={12} color={T.white} />
@@ -673,9 +702,9 @@ export default function ProfileScreen() {
 
           <View style={p.statsBar}>
             {[
-              { label: 'Visited',   value: visitedSpots },
-              { label: 'Check-ins', value: stats?.total_visits  ?? 0 },
-              { label: 'Reviews',   value: stats?.total_reviews ?? 0 },
+              { label: 'Visited',   value: stats?.visited_spots  ?? 0 },
+              { label: 'Check-ins', value: stats?.total_visits   ?? 0 },
+              { label: 'Reviews',   value: stats?.total_reviews  ?? 0 },
             ].map((st, i) => (
               <View key={st.label} style={[p.statPill, i < 2 && p.statPillBorder]}>
                 <Text style={p.statValue}>{st.value}</Text>
@@ -686,28 +715,6 @@ export default function ProfileScreen() {
         </LinearGradient>
 
         <View style={p.body}>
-
-          {/* Exploration Progress */}
-          <View style={p.card}>
-            <View style={p.rowBetween}>
-              <Text style={p.sectionTitle}>🏆 Exploration Progress</Text>
-              <Text style={p.progressCount}>{visitedSpots}/{totalSpots}</Text>
-            </View>
-            <View style={p.progressTrack}>
-              <LinearGradient
-                colors={[T.coral, T.teal]}
-                style={[p.progressFill, { width: `${Math.max(completion, 2)}%` as any }]}
-                start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
-              >
-                {completion > 10 && <Text style={p.progressLabel}>{completion}%</Text>}
-              </LinearGradient>
-            </View>
-            <Text style={p.progressHint}>
-              {totalSpots === 0 ? 'Loading spot data...'
-                : completion === 100 ? '🎉 You\'ve visited all spots in Opol!'
-                : `Visit ${remaining} more spot(s) to complete!`}
-            </Text>
-          </View>
 
           {/* ── Spot Footprints ── */}
           <View style={p.card}>
@@ -795,7 +802,7 @@ export default function ProfileScreen() {
             </View>
           )}
 
-          {/* Account Settings */}
+          {/* ── Account Settings ── */}
           <View style={p.card}>
             <Text style={[p.sectionTitle, { marginBottom: 4 }]}>⚙️ Account Settings</Text>
             {[
@@ -817,7 +824,7 @@ export default function ProfileScreen() {
             ))}
           </View>
 
-          {/* Logout */}
+          {/* ── Logout ── */}
           <TouchableOpacity style={p.logoutBtn} onPress={handleLogout} activeOpacity={0.85}>
             <Ionicons name="log-out-outline" size={20} color={T.white} />
             <Text style={p.logoutText}>Logout</Text>
@@ -828,11 +835,11 @@ export default function ProfileScreen() {
         </View>
       </ScrollView>
 
-      <ImageViewerModal uri={user?.avatar_url ?? null} visible={viewerVisible} onClose={() => setViewerVisible(false)} />
+      {/* ✅ avatarUrl passed here too so full-screen viewer works */}
+      <ImageViewerModal uri={avatarUrl} visible={viewerVisible} onClose={() => setViewerVisible(false)} />
       <EditProfileModal visible={editModal} user={user} onClose={() => setEditModal(false)} onSaved={handleProfileSaved} />
       <ChangePasswordModal visible={cpModal} user={user} onClose={() => setCpModal(false)} />
 
-      {/* ✅ Now uses the shared FootprintDetailModal from components — same UI as logs screen */}
       <FootprintDetailModal
         spotId={footprintSpotId}
         visible={footprintVisible}
@@ -867,11 +874,6 @@ const p = StyleSheet.create({
   rowBetween:       { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
   sectionTitle:     { fontWeight: '700', fontSize: 14, color: T.ink },
   seeAll:           { color: T.coral, fontSize: 13, fontWeight: '600' },
-  progressCount:    { fontSize: 12, color: T.ink3, fontWeight: '600' },
-  progressTrack:    { height: 10, backgroundColor: T.sand, borderRadius: 999, overflow: 'hidden', marginBottom: 6 },
-  progressFill:     { height: '100%', borderRadius: 999, justifyContent: 'center', alignItems: 'center', minWidth: 20 },
-  progressLabel:    { color: T.white, fontSize: 8, fontWeight: '700' },
-  progressHint:     { fontSize: 11, color: T.ink3 },
   emptyBox:         { alignItems: 'center', paddingVertical: 24, gap: 6 },
   emptyTitle:       { fontWeight: '700', fontSize: 14, color: T.ink },
   emptySub:         { color: T.ink3, fontSize: 12, textAlign: 'center' },

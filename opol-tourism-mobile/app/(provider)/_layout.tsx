@@ -2,44 +2,67 @@ import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, FONTS } from '../../src/constants/theme';
 
-const TABS = [
-  { name: 'index',    title: 'Home',     icon: ['home',    'home-outline']    },
-  { name: 'listings', title: 'Listings', icon: ['grid',    'grid-outline']    },
-  { name: 'bookings', title: 'Bookings', icon: ['receipt', 'receipt-outline'] },
-  { name: 'profile',  title: 'Profile',  icon: ['person',  'person-outline']  },
-] as const;
-
 export default function ProviderLayout() {
   return (
     <Tabs
-      screenOptions={({ route }) => {
-        const tab = TABS.find(t => t.name === route.name);
+      screenOptions={({ route }: { route: { name: string } }) => {
+        const icons: Record<string, [string, string]> = {
+          index:    ['home',    'home-outline'   ],
+          listings: ['grid',    'grid-outline'   ],
+          bookings: ['receipt', 'receipt-outline'],
+          profile:  ['person',  'person-outline' ],
+        };
+        const titles: Record<string, string> = {
+          index: 'Home', listings: 'Listings', bookings: 'Bookings', profile: 'Profile',
+        };
+        const [active, inactive] = icons[route.name] ?? ['ellipse', 'ellipse-outline'];
         return {
           headerShown: false,
+          title: titles[route.name] ?? route.name,
           tabBarStyle: {
-            backgroundColor: COLORS.white,
-            borderTopColor:  COLORS.border,
-            paddingBottom:   8,
-            paddingTop:      4,
-            height:          60,
+            backgroundColor: '#ffffff',
+            borderTopColor: COLORS.border,
+            borderTopWidth: 1,
+            paddingBottom: 8,
+            paddingTop: 4,
+            height: 60,
           },
-          tabBarActiveTintColor:   COLORS.primary,
+          tabBarActiveTintColor: COLORS.primary,
           tabBarInactiveTintColor: COLORS.textMuted,
-          tabBarLabelStyle: { fontSize: FONTS.sizes.xs, fontWeight: '600' },
-          tabBarIcon: ({ focused, color, size }) => {
-            const [active, inactive] = tab?.icon ?? ['ellipse', 'ellipse-outline'];
-            return <Ionicons name={(focused ? active : inactive) as any} size={size} color={color} />;
+          tabBarLabelStyle: {
+            fontSize: FONTS.sizes.xs,
+            fontWeight: '600' as const,
           },
+          tabBarIcon: ({ focused, color, size }: { focused: boolean; color: string; size: number }) => (
+            <Ionicons
+              name={(focused ? active : inactive) as any}
+              size={size}
+              color={color}
+            />
+          ),
         };
       }}
     >
-      {TABS.map(tab => (
-        <Tabs.Screen key={tab.name} name={tab.name} options={{ title: tab.title }} />
-      ))}
-      <Tabs.Screen name="listings/add-product" options={{ href: null }} />
-      <Tabs.Screen name="listings/add-service" options={{ href: null }} />
-      <Tabs.Screen name="listings/edit-product" options={{ href: null }} />
-      <Tabs.Screen name="listings/edit-service" options={{ href: null }} />
+      <Tabs.Screen name="index" />
+      <Tabs.Screen name="listings" />
+      <Tabs.Screen name="bookings" />
+      <Tabs.Screen name="profile" />
+      <Tabs.Screen
+        name="listings/add-service"
+        options={{ href: null, tabBarStyle: { display: 'none' } }}
+      />
+      <Tabs.Screen
+        name="listings/edit-service"
+        options={{ href: null, tabBarStyle: { display: 'none' } }}
+      />
+      <Tabs.Screen
+        name="listings/archived"
+        options={{ href: null, tabBarStyle: { display: 'none' } }}
+      />
+      <Tabs.Screen
+        name="listings/service-detail"
+        options={{ href: null, tabBarStyle: { display: 'none' } }}
+      />
     </Tabs>
   );
 }

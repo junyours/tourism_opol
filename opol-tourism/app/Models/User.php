@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Str;
 
 class User extends Authenticatable
 {
@@ -21,44 +22,46 @@ class User extends Authenticatable
         'id', 'email', 'full_name', 'phone', 'barangay_id', 'address',
         'bio', 'avatar_url', 'password', 'remember_token', 'role',
         'is_active', 'is_archived', 'email_verified', 'last_login', 'sex', 'origin',
+        'must_change_password', 'approval_status', 'rejection_reason',
     ];
 
     protected $hidden = ['password', 'remember_token'];
 
     protected $casts = [
-        'last_login'     => 'datetime',
-        'is_active'      => 'boolean',
-        'is_archived'    => 'boolean',
-        'email_verified' => 'boolean',
-        'created_at'     => 'datetime',
-        'updated_at'     => 'datetime',
-        'deleted_at'     => 'datetime',
+        'last_login'           => 'datetime',
+        'is_active'            => 'boolean',
+        'is_archived'          => 'boolean',
+        'email_verified'       => 'boolean',
+        'must_change_password' => 'boolean',
+        'created_at'           => 'datetime',
+        'updated_at'           => 'datetime',
+        'deleted_at'           => 'datetime',
     ];
 
     // ── Role helpers ──────────────────────────────────────────
-    public function hasRole(string $role): bool  
-    { 
-        return $this->role === $role; 
+    public function hasRole(string $role): bool
+    {
+        return $this->role === $role;
     }
-    
-    public function isAdmin(): bool              
-    { 
-        return $this->role === 'admin'; 
+
+    public function isAdmin(): bool
+    {
+        return $this->role === 'admin';
     }
-    
-    public function isBarangayStaff(): bool      
-    { 
-        return $this->role === 'barangay_staff'; 
+
+    public function isBarangayStaff(): bool
+    {
+        return $this->role === 'barangay_staff';
     }
-    
-    public function isTourist(): bool            
-    { 
-        return $this->role === 'tourist'; 
+
+    public function isTourist(): bool
+    {
+        return $this->role === 'tourist';
     }
-    
-    public function isTourGuide(): bool          
-    { 
-        return $this->role === 'tour_guide'; 
+
+    public function isTourGuide(): bool
+    {
+        return $this->role === 'tour_guide';
     }
 
     public function isSystemUser(): bool
@@ -70,6 +73,11 @@ class User extends Authenticatable
     public function barangay()
     {
         return $this->belongsTo(Barangay::class, 'barangay_id');
+    }
+
+    public function providerDocuments()
+    {
+        return $this->hasMany(ProviderDocument::class, 'provider_id');
     }
 
     public function visitHistory()
@@ -118,6 +126,20 @@ class User extends Authenticatable
     public function getBarangayNameAttribute(): string
     {
         return $this->barangay?->name ?? '';
+    }
+
+    // ── Avatar URL accessor ───────────────────────────────────
+    public function getAvatarUrlAttribute(?string $value): ?string
+    {
+        if (!$value) {
+            return null;
+        }
+
+        if (str_contains($value, '/storage/')) {
+            return '/storage/' . Str::after($value, '/storage/');
+        }
+
+        return $value;
     }
 
     // ── Avatar / Initials ─────────────────────────────────────

@@ -16,18 +16,20 @@ return Application::configure(basePath: dirname(__DIR__))
             'reset-password',
         ]);
 
-       $middleware->redirectUsersTo(function ($request) {
-    $user = auth()->user();
-    return match($user->role) {
-        'admin'          => '/admin/dashboard',
-        'barangay_staff' => '/barangay/dashboard',
-        default          => '/login',
-    };
-});
+        $middleware->appendToGroup('web', \App\Http\Middleware\CheckPasswordChange::class);
+
+        $middleware->redirectUsersTo(function ($request) {
+            $user = auth()->user();
+            return match($user->role) {
+                'admin'          => '/admin/dashboard',
+                'barangay_staff' => '/barangay/dashboard',
+                default          => '/login',
+            };
+        });
 
         $middleware->alias([
             'role'     => \App\Http\Middleware\RoleMiddleware::class,
-            'api.role' => \App\Http\Middleware\ApiRoleMiddleware::class, 
+            'api.role' => \App\Http\Middleware\ApiRoleMiddleware::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
