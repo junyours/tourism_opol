@@ -1,10 +1,10 @@
 import axios from 'axios';
 import * as SecureStore from 'expo-secure-store';
 
-export const BASE_URL = 'http://192.168.254.105:8000/api'; // ← balay wifi
-// export const BASE_URL = 'http://10.233.148.74:8000/api'; // ← dabdab wifi
-// export const BASE_URL = 'http://192.168.8.109:8000/api'; // ← klikay wifi
-
+// export const BASE_URL = 'http://192.168.254.105:8000/api'; // ← balay wifi
+// export const BASE_URL = 'http://10.41.219.74:8000/api'; // ← dabdab wifi
+// // export const BASE_URL = 'http://10.0.1.107:8000/api'; // ← 
+export const BASE_URL = 'http://192.168.254.131:8000/api'; // ← wifi
 const api = axios.create({
   baseURL: BASE_URL,
   headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -33,33 +33,16 @@ export const authApi = {
   logout:           ()                         => api.post('/auth/logout'),
   me:               ()                         => api.get('/auth/me'),
   forgotPassword:   (data: { email: string })  => api.post('/auth/forgot-password', data),
-
   sendOtp:          (data: { email: string })  => api.post('/auth/send-otp', data),
   verifyOtp:        (data: { email: string; otp: string }) => api.post('/auth/verify-otp', data),
-  resetPasswordOtp: (data: {
-    email: string;
-    otp: string;
-    password: string;
-    password_confirmation: string;
-  }) => api.post('/auth/reset-password-otp', data),
-
-  changePasswordWithOtp: (data: {
-    email: string;
-    otp: string;
-    password: string;
-    password_confirmation: string;
-  }) => api.post('/auth/change-password/otp', data),
-
-  changePasswordWithCurrent: (data: {
-    current_password: string;
-    password: string;
-    password_confirmation: string;
-  }) => api.post('/auth/change-password/current', data),
-
-  changePasswordFirstLogin: (data: {
-    password: string;
-    password_confirmation: string;
-  }) => api.post('/auth/change-password/first-login', data),
+  resetPasswordOtp: (data: { email: string; otp: string; password: string; password_confirmation: string }) =>
+    api.post('/auth/reset-password-otp', data),
+  changePasswordWithOtp: (data: { email: string; otp: string; password: string; password_confirmation: string }) =>
+    api.post('/auth/change-password/otp', data),
+  changePasswordWithCurrent: (data: { current_password: string; password: string; password_confirmation: string }) =>
+    api.post('/auth/change-password/current', data),
+  changePasswordFirstLogin: (data: { password: string; password_confirmation: string }) =>
+    api.post('/auth/change-password/first-login', data),
 };
 
 export const spotsApi = {
@@ -98,8 +81,8 @@ export const productsApi = {
 };
 
 export const eventsApi = {
-  list: ()             => api.get('/events'),
-  show: (id: string)   => api.get(`/events/${id}`),
+  list: ()           => api.get('/events'),
+  show: (id: string) => api.get(`/events/${id}`),
 };
 
 export const notificationsApi = {
@@ -115,12 +98,42 @@ export const servicesApi = {
   show: (id: string)   => api.get(`/services/${id}`),
 };
 
+// ── Packages (public) ─────────────────────────────────────────
+export const packagesApi = {
+  list: (params?: any) => api.get('/packages', { params }),
+  show: (id: string)   => api.get(`/packages/${id}`),
+};
+
+// ── Bookings ──────────────────────────────────────────────────
 export const bookingApi = {
-  guides:          ()                      => api.get('/guides'),
-  create:          (data: any)             => api.post('/bookings', data),
-  mine:            ()                      => api.get('/bookings/mine'),
-  confirmComplete: (id: string)            => api.post(`/bookings/${id}/confirm`),
-  rate:            (id: string, data: any) => api.post(`/bookings/${id}/rate`, data),
+  // Guides
+  guides: () => api.get('/guides'),
+
+  // Get blocked dates for a specific guide (used to filter unavailable dates)
+  guideBlockedDates: (guideId: string) => api.get(`/guides/${guideId}/blocked-dates`),
+
+  // My bookings list
+  mine: () => api.get('/bookings/mine'),
+
+  // Create — 3 separate endpoints
+  createPackage:     (data: any) => api.post('/bookings/package',      data),
+  createCustom:      (data: any) => api.post('/bookings/custom',       data),
+  createServiceOnly: (data: any) => api.post('/bookings/service-only', data),
+
+  // confirmPayment — sets booking status → 'paid'
+  // Package:      called right after createPackage (mock, skips guide approval)
+  // Custom:       called after guide + providers approve, tourist pays
+  // Service Only: called after provider approves, tourist pays
+  confirmPayment: (id: string, data?: any) =>
+    api.post(`/bookings/${id}/confirm-payment`, data ?? {}),
+
+  // Actions
+  confirm:  (id: string)            => api.post(`/bookings/${id}/confirm`),
+  resubmit: (id: string)            => api.post(`/bookings/${id}/resubmit`),
+  rate:     (id: string, data: any) => api.post(`/bookings/${id}/rate`, data),
+
+  // Keep old create for backward compat
+  create: (data: any) => api.post('/bookings', data),
 };
 
 export default api;

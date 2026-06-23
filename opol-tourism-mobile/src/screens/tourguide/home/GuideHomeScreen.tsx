@@ -32,19 +32,17 @@ function formatTime(timeStr: string) {
 }
 
 export default function GuideHomeScreen() {
-  const insets       = useSafeAreaInsets();
-  const router       = useRouter();
-  const { user }     = useAuthStore();
+  const insets   = useSafeAreaInsets();
+  const router   = useRouter();
+  const { user } = useAuthStore();
 
-  const [summary,       setSummary]       = useState<any>(null);
-  const [upcoming,      setUpcoming]      = useState<any[]>([]);
-  const [pendingCount,  setPendingCount]  = useState(0);
-  const [loading,       setLoading]       = useState(true);
-  const [refreshing,    setRefreshing]    = useState(false);
+  const [summary,      setSummary]      = useState<any>(null);
+  const [upcoming,     setUpcoming]     = useState<any[]>([]);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [loading,      setLoading]      = useState(true);
+  const [refreshing,   setRefreshing]   = useState(false);
 
   const firstName = user?.full_name?.split(' ')[0] ?? 'Guide';
-  const initials  = user?.full_name
-    ?.split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase() ?? '?';
 
   const load = useCallback(async () => {
     try {
@@ -91,7 +89,7 @@ export default function GuideHomeScreen() {
               <Text style={s.headerSub}>Welcome back, {firstName}!</Text>
             </View>
 
-            {/* Notification Bell */}
+            {/* Notification Bell only — avatar removed */}
             <TouchableOpacity
               style={s.notifBtn}
               onPress={() => router.push('/(guide)/bookings' as any)}
@@ -105,15 +103,6 @@ export default function GuideHomeScreen() {
                   </Text>
                 </View>
               )}
-            </TouchableOpacity>
-
-            {/* Avatar */}
-            <TouchableOpacity
-              style={s.avatarBtn}
-              onPress={() => router.push('/(guide)/profile' as any)}
-              activeOpacity={0.85}
-            >
-              <Text style={s.avatarText}>{initials}</Text>
             </TouchableOpacity>
           </View>
 
@@ -165,7 +154,7 @@ export default function GuideHomeScreen() {
           )}
         </View>
 
-        {/* ── Quick actions (Profile removed) ── */}
+        {/* ── Quick actions ── */}
         <View style={s.section}>
           <Text style={s.sectionTitle}>Quick Actions</Text>
           <View style={s.actionGrid}>
@@ -180,13 +169,13 @@ export default function GuideHomeScreen() {
               icon="map"
               label="Map"
               color="#667eea"
-              onPress={() => router.push('/(guide)/spots' as any)}
+              onPress={() => router.push('/(guide)/map' as any)}
             />
             <ActionBtn
               icon="list"
-              label="Spots"
+              label="Attractions"
               color={COLORS.success}
-              onPress={() => router.push('/(guide)/map' as any)}
+              onPress={() => router.push('/(guide)/spots' as any)}
             />
           </View>
         </View>
@@ -306,9 +295,6 @@ const s = StyleSheet.create({
   badge:         { position: 'absolute', top: -4, right: -4, backgroundColor: COLORS.danger, borderRadius: RADIUS.full, minWidth: 18, height: 18, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 4, borderWidth: 2, borderColor: COLORS.primaryDark },
   badgeTxt:      { color: '#fff', fontSize: 9, fontWeight: '800' },
 
-  avatarBtn:     { width: 40, height: 40, borderRadius: RADIUS.full, backgroundColor: 'rgba(255,255,255,0.25)', justifyContent: 'center', alignItems: 'center' },
-  avatarText:    { color: '#fff', fontWeight: '800', fontSize: FONTS.sizes.md },
-
   statsBar:      { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: RADIUS.lg, padding: SPACING.sm },
   statItem:      { flex: 1, alignItems: 'center' },
   statValue:     { fontSize: FONTS.sizes.md, fontWeight: '800', color: '#fff' },
@@ -346,4 +332,4 @@ const s = StyleSheet.create({
   emptyCard:     { backgroundColor: '#fff', borderRadius: RADIUS.xl, padding: SPACING.xl, alignItems: 'center', gap: SPACING.sm, ...SHADOW },
   emptyTitle:    { fontWeight: '700', fontSize: FONTS.sizes.md, color: COLORS.text },
   emptySub:      { color: COLORS.textMuted, fontSize: FONTS.sizes.sm, textAlign: 'center' },
-});
+}); 

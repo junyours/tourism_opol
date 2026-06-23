@@ -7,15 +7,159 @@ use App\Models\User;
 use App\Models\TourGuideBooking;
 use App\Models\TourGuideRating;
 use App\Models\SalaryRequest;
+use App\Models\Package;
+use App\Models\TouristAttraction;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Carbon\Carbon;
 
 class TourGuideController extends Controller
 {
-    // ── Index — list all tour guides ──────────────────────────
-    public function index()
+    // ── Packages Page ─────────────────────────────────────────
+    public function packages()
+    {
+        $packages = Package::with('creator')
+            ->orderByDesc('created_at')
+            ->get();
+
+        $spots = TouristAttraction::where('is_archived', false)
+            ->get(['id', 'name']);
+
+        return view('admin.tourguides.packages', compact('packages', 'spots'));
+    }
+
+    public function storePackage(Request $request)
+    {
+        $request->validate([
+            'name'          => 'required|string|max:255',
+            'description'   => 'nullable|string',
+            'price'         => 'required|numeric|min:0',
+            'spot_ids'      => 'nullable|array',
+            'spot_ids.*'    => 'exists:tourist_attractions,id',
+            'inclusions'    => 'nullable|string',
+            'duration_days' => 'required|integer|min:1',
+            'max_pax'       => 'nullable|integer|min:1',
+            'image_url'     => 'nullable|image|mimes:jpeg,png,jpg,webp|max:4096',
+            'images.*'      => 'nullable|image|mimes:jpeg,png,jpg,webp|max:4096',
+        ]);
+
+        try {
+            $imageUrl = null;
+            if ($request->hasFile('image_url')) {
+                $imageUrl = $request->file('image_url')->store('packages', 'public');
+            }
+
+            $galleryImages = [];
+            if ($request->hasFile('images')) {
+                foreach ($request->file('images') as $file) {
+                    if ($file->isValid()) {
+                        $galleryImages[] = $file->store('packages/gallery', 'public');
+                    }
+                }
+            }
+
+            Package::create([
+                'id'            => Str::uuid(),
+                'name'          => $request->name,
+                'description'   => $request->description,
+                'price'         => $request->price,
+                'image_url'     => $imageUrl,
+                'images'        => !empty($galleryImages) ? $galleryImages : null,
+                'spot_ids'      => $request->spot_ids ?? [],
+                'inclusions'    => $request->inclusions,
+                'duration_days' => $request->duration_days,
+                'max_pax'       => $request->max_pax,
+                'is_archived'   => false,
+                'created_by'    => auth()->id(),
+            ]);
+
+            return response()->json(['success' => true, 'message' => 'Package created successfully.']);
+
+        } catch (\Exception $e) {
+            return response()->json(['success' => false, 'message' => 'Failed to create package: ' . $e->getMessage()], 500);
+        }
+    }
+
+    public function updatePackage(Request $request, $id)
+    {
+        $package = Package::findOrFail($id);
+
+        $request->validate([
+            'name'          => 'required|string|max:255',
+            'description'   => 'nullable|string',
+            'price'         => 'required|numeric|min:0',
+            'spot_ids'      => 'nullable|array',
+            'spot_ids.*'    => 'exists:tourist_attractions,id',
+            'inclusions'    => 'nullable|string',
+            'duration_days' => 'required|integer|min:1',
+            'max_pax'       => 'nullable|integer|min:1',
+            'image_url'     => 'nullable|image|mimes:jpeg,png,jpg,webp|max:4096',
+            'images.*'      => 'nullable|image|mimes:jpeg,png,jpg,webp|max:4096',
+        ]);
+
+        try {
+            $imageUrl = $package->image_url;
+            if ($request->hasFile('image_url')) {
+                if ($imageUrl) Storage::disk('public')->delete($imageUrl);
+                $imageUrl = $request->file('image_url')->store('packages', 'public');
+            }
+
+            $galleryImages = $package->images ?? [];
+            if ($request->hasFile('images')) {
+                foreach ($request->file('images') as $file) {
+                    if ($file->isValid()) {
+                        $galleryImages[] = $file->store('packages/gallery', 'public');
+                    }
+                }
+            }
+
+            $package->update([
+                'name'          => $request->name,
+                'description'   => $request->description,
+                'price'         => $request->price,
+                'image_url'     => $imageUrl,
+                'images'        => !empty($galleryImages) ? $galleryImages : null,
+                'spot_ids'      => $request->spot_ids ?? [],
+                'inclusions'    => $request->inclusions,
+                'duration_days' => $request->duration_days,
+                'max_pax'       => $request->max_pax,
+            ]);
+
+            return response()->json(['success' => true, 'message' => 'Package updated successfully.']);
+
+        } catch (\Exception $e) {
+            return response()->json(['success' => false, 'message' => 'Failed to update package: ' . $e->getMessage()], 500);
+        }
+    }
+
+    public function archivePackage($id)
+    {
+        try {
+            Package::findOrFail($id)->update(['is_archived' => true]);
+            return redirect()->route('admin.tourguides.packages')
+                ->with('success', 'Package archived successfully.');
+        } catch (\Exception $e) {
+            return redirect()->route('admin.tourguides.packages')
+                ->with('error', 'Failed to archive package: ' . $e->getMessage());
+        }
+    }
+
+    public function restorePackage($id)
+    {
+        try {
+            Package::findOrFail($id)->update(['is_archived' => false]);
+            return redirect()->route('admin.tourguides.packages')
+                ->with('success', 'Package restored successfully.');
+        } catch (\Exception $e) {
+            return redirect()->route('admin.tourguides.packages')
+                ->with('error', 'Failed to restore package: ' . $e->getMessage());
+        }
+    }
+
+    // ── Tour Guides JSON (for modal) ──────────────────────────
+    public function guidesJson()
     {
         $guides = User::where('role', 'tour_guide')
             ->where('is_archived', false)
@@ -27,9 +171,11 @@ class TourGuideController extends Controller
                 $guide->pending_bookings = TourGuideBooking::where('tour_guide_id', $guide->id)
                     ->where('status', 'pending')->count();
 
-                $guide->average_rating = TourGuideRating::whereHas('booking', fn($q) =>
-                    $q->where('tour_guide_id', $guide->id)
-                )->avg('rating') ?? 0;
+                $guide->average_rating = round(
+                    TourGuideRating::whereHas('booking', fn($q) =>
+                        $q->where('tour_guide_id', $guide->id)
+                    )->avg('rating') ?? 0, 1
+                );
 
                 $guide->this_month_earnings = TourGuideBooking::where('tour_guide_id', $guide->id)
                     ->where('status', 'completed')
@@ -40,40 +186,31 @@ class TourGuideController extends Controller
                 return $guide;
             });
 
-        $totalGuides   = $guides->count();
-        $totalEarnings = TourGuideBooking::where('status', 'completed')
-            ->whereMonth('booking_date', now()->month)
-            ->whereYear('booking_date', now()->year)
-            ->sum('total_price');
-
-        $totalBookings = TourGuideBooking::where('status', 'completed')
-            ->whereMonth('booking_date', now()->month)
-            ->whereYear('booking_date', now()->year)
-            ->count();
-
-        return view('admin.tourguides.index', compact('guides', 'totalGuides', 'totalEarnings', 'totalBookings'));
+        return response()->json($guides);
     }
 
-    // ── Show single tour guide detail ─────────────────────────
-    public function show($id)
+    // ── Guide Detail JSON (for modal) ─────────────────────────
+    public function guideDetailJson($id)
     {
         $guide = User::where('role', 'tour_guide')->findOrFail($id);
 
         $ratings = TourGuideRating::whereHas('booking', fn($q) =>
                 $q->where('tour_guide_id', $id)
             )
-            ->with('tourist', 'booking')
+            ->with('tourist', 'booking.package')
             ->orderByDesc('created_at')
             ->get();
 
         $bookings = TourGuideBooking::where('tour_guide_id', $id)
-            ->with('tourist', 'spot')
+            ->with(['tourist', 'package'])
             ->orderByDesc('booking_date')
-            ->paginate(10);
+            ->limit(20)
+            ->get();
 
-        $avgRating     = $ratings->avg('rating') ?? 0;
+        $avgRating     = round($ratings->avg('rating') ?? 0, 1);
         $totalEarnings = TourGuideBooking::where('tour_guide_id', $id)
-            ->where('status', 'completed')->sum('total_price');
+            ->where('status', 'completed')
+            ->sum('total_price');
 
         $monthlyStats = TourGuideBooking::where('tour_guide_id', $id)
             ->where('status', 'completed')
@@ -91,14 +228,34 @@ class TourGuideController extends Controller
                     ->select('si.is_paid', 'si.paid_at')
                     ->first();
 
-                $stat->is_paid = $salaryItem?->is_paid ?? false;
-                $stat->paid_at = $salaryItem?->paid_at ?? null;
+                $stat->is_paid    = $salaryItem?->is_paid ?? false;
+                $stat->paid_at    = $salaryItem?->paid_at ?? null;
+                $stat->month_name = Carbon::create($stat->year, $stat->month)->format('F Y');
                 return $stat;
             });
 
-        return view('admin.tourguides.show', compact(
-            'guide', 'ratings', 'bookings', 'avgRating', 'totalEarnings', 'monthlyStats'
-        ));
+        return response()->json([
+            'guide'          => $guide,
+            'avg_rating'     => $avgRating,
+            'total_earnings' => $totalEarnings,
+            'total_bookings' => $bookings->count(),
+            'ratings'        => $ratings->take(10)->map(fn($r) => [
+                'tourist_name' => $r->tourist->full_name ?? '—',
+                'package_name' => $r->booking->package->name ?? '—',
+                'rating'       => $r->rating,
+                'comment'      => $r->comment,
+                'created_at'   => Carbon::parse($r->created_at)->format('M d, Y'),
+            ]),
+            'bookings'       => $bookings->map(fn($b) => [
+                'tourist_name' => $b->tourist->full_name ?? '—',
+                'package_name' => $b->package->name ?? '—',
+                'booking_date' => $b->booking_date?->format('M d, Y'),
+                'group_size'   => $b->group_size,
+                'total_price'  => $b->total_price,
+                'status'       => $b->status,
+            ]),
+            'monthly_stats'  => $monthlyStats,
+        ]);
     }
 
     // ── Salary Requests ───────────────────────────────────────
@@ -192,10 +349,7 @@ class TourGuideController extends Controller
     {
         DB::table('salary_request_items')
             ->where('id', $itemId)
-            ->update([
-                'is_paid' => true,
-                'paid_at' => now(),
-            ]);
+            ->update(['is_paid' => true, 'paid_at' => now()]);
 
         return back()->with('success', 'Tour guide marked as paid.');
     }

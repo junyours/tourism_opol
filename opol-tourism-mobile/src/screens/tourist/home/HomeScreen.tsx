@@ -17,16 +17,17 @@ const { width: W } = Dimensions.get('window');
 const T = {
   coral:     '#e85d4f',
   coralDark: '#c73e2f',
-  teal:      '#2d6a4f',
-  tealLight: '#40916c',
+  teal:      '#c73e2f',   // ← red
+  tealLight: '#e85d4f',   // ← coral
   ink:       '#2d1f1c',
   ink2:      '#5c4038',
   ink3:      '#9b7b6e',
   warmWhite: '#fefcf8',
-  sand:      '#f0ebe0',
-  border:    '#f0e4dc',
+  sand:      '#fff0ee',   // ← red-tinted
+  border:    '#fce4e1',   // ← red-tinted
   success:   '#0e9f6e',
   white:     '#ffffff',
+  bg:        '#fff8f7',
 };
 
 const CARD_W = W - 48;
@@ -124,12 +125,11 @@ function EventsBanner({ events }: { events: any[] }) {
 
   return (
     <View style={ev.wrap}>
-      {/* Header row */}
       <View style={ev.headerRow}>
         <View style={ev.headerLeft}>
           <Text style={ev.emoji}>🎉</Text>
           <View>
-            <Text style={ev.sectionTitle}>Events & Fiesta Calendar</Text>
+            <Text style={ev.sectionTitle}>Calendar of Activity</Text>
             <Text style={ev.sectionSub}>Upcoming celebrations in Opol</Text>
           </View>
         </View>
@@ -139,23 +139,14 @@ function EventsBanner({ events }: { events: any[] }) {
         </TouchableOpacity>
       </View>
 
-      {/* Featured event or placeholder */}
       {upcoming ? (
         <TouchableOpacity style={ev.featuredCard} activeOpacity={0.88}>
           {upcoming.poster_url ? (
-            <Image
-              source={{ uri: upcoming.poster_url }}
-              style={StyleSheet.absoluteFillObject}
-              contentFit="cover"
-            />
+            <Image source={{ uri: upcoming.poster_url }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
           ) : (
-            <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={StyleSheet.absoluteFillObject} />
+            <LinearGradient colors={['#7a1a1a', '#c73e2f']} style={StyleSheet.absoluteFillObject} />
           )}
-          <LinearGradient
-            colors={['transparent', 'rgba(0,0,0,0.82)']}
-            locations={[0.3, 1]}
-            style={StyleSheet.absoluteFillObject}
-          />
+          <LinearGradient colors={['transparent', 'rgba(0,0,0,0.82)']} locations={[0.3, 1]} style={StyleSheet.absoluteFillObject} />
           <View style={ev.featuredContent}>
             <View style={ev.dateBadge}>
               <Text style={ev.dateText}>
@@ -173,7 +164,7 @@ function EventsBanner({ events }: { events: any[] }) {
         </TouchableOpacity>
       ) : (
         <View style={ev.placeholderCard}>
-          <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={StyleSheet.absoluteFillObject} />
+          <LinearGradient colors={['#7a1a1a', '#c73e2f']} style={StyleSheet.absoluteFillObject} />
           <View style={ev.deco1} />
           <View style={ev.deco2} />
           <View style={ev.deco3} />
@@ -191,14 +182,10 @@ function EventsBanner({ events }: { events: any[] }) {
         </View>
       )}
 
-      {/* Mini upcoming list */}
       {events.length > 1 && (
         <View style={ev.miniList}>
           {events.slice(1, 3).map((ev2, i) => (
-            <View
-              key={ev2.id}
-              style={[ev.miniItem, i < events.slice(1, 3).length - 1 && ev.miniItemBorder]}
-            >
+            <View key={ev2.id} style={[ev.miniItem, i < events.slice(1, 3).length - 1 && ev.miniItemBorder]}>
               <View style={ev.miniDateBox}>
                 <Text style={ev.miniMonth}>
                   {new Date(ev2.start_date).toLocaleDateString('en-PH', { month: 'short' })}
@@ -254,8 +241,8 @@ const ev = StyleSheet.create({
   miniDay:           { fontSize: 18, fontWeight: '800', color: T.ink, lineHeight: 20 },
   miniName:          { fontSize: 13, fontWeight: '700', color: T.ink, marginBottom: 2 },
   miniLoc:           { fontSize: 11, color: T.ink3 },
-  miniStatusBadge:   { backgroundColor: T.teal + '15', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
-  miniStatusText:    { fontSize: 10, fontWeight: '700', color: T.teal, textTransform: 'capitalize' },
+  miniStatusBadge:   { backgroundColor: T.coral + '15', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
+  miniStatusText:    { fontSize: 10, fontWeight: '700', color: T.coral, textTransform: 'capitalize' },
 });
 
 // ── Main Home Screen ──────────────────────────────────────────
@@ -276,45 +263,28 @@ export default function HomeScreen() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    // Public endpoints — each loads independently so one failure never blocks others
     await Promise.allSettled([
       spotsApi.list({ per_page: 8 }).then(res => {
-        console.log('[HOME] spots raw:', JSON.stringify(res.data).slice(0, 200));
         const data = res.data?.data ?? res.data ?? [];
         setSuggested(Array.isArray(data) ? data : []);
-        console.log('[HOME] spots count:', Array.isArray(data) ? data.length : 'not array');
-      }).catch(e => console.error('[HOME] spots error:', e?.message ?? e)),
-
+      }).catch(() => {}),
       productsApi.list({ per_page: 6 }).then(res => {
-        console.log('[HOME] products raw:', JSON.stringify(res.data).slice(0, 200));
         const data = res.data?.data ?? res.data ?? [];
         setProducts(Array.isArray(data) ? data : []);
-        console.log('[HOME] products count:', Array.isArray(data) ? data.length : 'not array');
-      }).catch(e => console.error('[HOME] products error:', e?.message ?? e)),
-
+      }).catch(() => {}),
       servicesApi.list({ per_page: 5 }).then(res => {
-        console.log('[HOME] services raw:', JSON.stringify(res.data).slice(0, 200));
         const data = res.data?.data ?? res.data ?? [];
         setServices(Array.isArray(data) ? data : []);
-        console.log('[HOME] services count:', Array.isArray(data) ? data.length : 'not array');
-      }).catch(e => console.error('[HOME] services error:', e?.message ?? e)),
-
+      }).catch(() => {}),
       eventsApi.list().then(res => {
-        console.log('[HOME] events raw:', JSON.stringify(res.data).slice(0, 200));
         const data = res.data?.data ?? res.data ?? [];
         setEvents(Array.isArray(data) ? data : []);
-        console.log('[HOME] events count:', Array.isArray(data) ? data.length : 'not array');
-      }).catch(e => console.error('[HOME] events error:', e?.message ?? e)),
+      }).catch(() => {}),
     ]);
-
-    // Auth-required stats — non-fatal, header shows 0s if it fails
     try {
       const statsRes = await visitsApi.stats();
       setStats(statsRes.data);
-    } catch (e: any) {
-      console.error('[HOME] stats error:', e?.message ?? e);
-    }
-
+    } catch {}
     setLoading(false);
     setRefreshing(false);
   }, []);
@@ -378,9 +348,7 @@ export default function HomeScreen() {
   const handleMarkAsRead = async (id: string) => {
     try {
       await notificationsApi.markRead(id);
-      const updated = notifs.map(n =>
-        n.id === id ? { ...n, read_at: new Date().toISOString() } : n
-      );
+      const updated = notifs.map(n => n.id === id ? { ...n, read_at: new Date().toISOString() } : n);
       setNotifs(updated);
       setHasUnread(updated.some(n => !n.read_at));
     } catch {}
@@ -428,7 +396,7 @@ export default function HomeScreen() {
       >
         {/* ── Header ── */}
         <LinearGradient
-          colors={['#1a3a2a', '#2d5a40']}
+          colors={['#7a1a1a', '#c73e2f']}
           style={[s.header, { paddingTop: insets.top + 12 }]}
         >
           <View style={s.headerTop}>
@@ -441,7 +409,7 @@ export default function HomeScreen() {
               <View>
                 <Text style={s.brandLine}>
                   <Text style={{ fontWeight: '800', color: T.white }}>Wonderful </Text>
-                  <Text style={{ fontStyle: 'italic', color: T.coral }}>Opol.</Text>
+                  <Text style={{ fontStyle: 'italic', color: 'rgba(255,255,255,0.75)' }}>Opol.</Text>
                 </Text>
                 <Text style={s.brandSub}>{firstName}'s Journey</Text>
               </View>
@@ -452,7 +420,6 @@ export default function HomeScreen() {
             </TouchableOpacity>
           </View>
 
-          {/* Stats row */}
           <View style={s.statRow}>
             {[
               { label: 'Visited',   value: stats?.visited_spots ?? 0, icon: 'location' },
@@ -469,7 +436,6 @@ export default function HomeScreen() {
         </LinearGradient>
 
         <View style={s.body}>
-          {/* Weather */}
           <WeatherWidget />
 
           {/* ── Suggested Spots ── */}
@@ -499,11 +465,7 @@ export default function HomeScreen() {
                       ? <Image source={{ uri: spot.image_url }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
                       : <View style={s.imgPlaceholder}><Text style={{ fontSize: 40 }}>🏖️</Text></View>
                     }
-                    <LinearGradient
-                      colors={['transparent', 'rgba(0,0,0,0.75)']}
-                      locations={[0.35, 1]}
-                      style={StyleSheet.absoluteFillObject}
-                    />
+                    <LinearGradient colors={['transparent', 'rgba(0,0,0,0.75)']} locations={[0.35, 1]} style={StyleSheet.absoluteFillObject} />
                     {Number(spot.average_rating) > 0 && (
                       <View style={s.ratingBadge}>
                         <Ionicons name="star" size={10} color="#fbbf24" />
@@ -552,11 +514,7 @@ export default function HomeScreen() {
                       ? <Image source={{ uri: product.image_url }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
                       : <View style={s.imgPlaceholder}><Text style={{ fontSize: 28 }}>📦</Text></View>
                     }
-                    <LinearGradient
-                      colors={['transparent', 'rgba(0,0,0,0.75)']}
-                      locations={[0.3, 1]}
-                      style={StyleSheet.absoluteFillObject}
-                    />
+                    <LinearGradient colors={['transparent', 'rgba(0,0,0,0.75)']} locations={[0.3, 1]} style={StyleSheet.absoluteFillObject} />
                     <View style={s.serviceBottom}>
                       <Text style={s.serviceName} numberOfLines={1}>{product.name}</Text>
                       <Text style={s.serviceLoc} numberOfLines={1}>📍 {product.barangay}</Text>
@@ -601,11 +559,7 @@ export default function HomeScreen() {
                       ? <Image source={{ uri: service.image_url }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
                       : <View style={s.imgPlaceholder}><Text style={{ fontSize: 28 }}>🛠️</Text></View>
                     }
-                    <LinearGradient
-                      colors={['transparent', 'rgba(0,0,0,0.75)']}
-                      locations={[0.3, 1]}
-                      style={StyleSheet.absoluteFillObject}
-                    />
+                    <LinearGradient colors={['transparent', 'rgba(0,0,0,0.75)']} locations={[0.3, 1]} style={StyleSheet.absoluteFillObject} />
                     <View style={s.serviceBottom}>
                       <Text style={s.serviceName} numberOfLines={1}>{service.name}</Text>
                       <Text style={s.serviceLoc} numberOfLines={1}>📍 {service.barangay}</Text>
@@ -621,10 +575,8 @@ export default function HomeScreen() {
             </View>
           )}
 
-          {/* ── Events ── */}
           <EventsBanner events={events} />
 
-          {/* ── Footer ── */}
           <View style={s.footer}>
             <Image
               source={require('../../../../assets/images/logo_opol.png')}
@@ -686,12 +638,8 @@ export default function HomeScreen() {
                         </View>
                         <View style={s.notifContent}>
                           <Text style={s.notifTitle}>{item.title ?? 'Notification'}</Text>
-                          <Text style={s.notifMessage} numberOfLines={isExpanded ? undefined : 2}>
-                            {item.body ?? ''}
-                          </Text>
-                          <Text style={s.notifTime}>
-                            {item.created_at ? new Date(item.created_at).toLocaleDateString() : ''}
-                          </Text>
+                          <Text style={s.notifMessage} numberOfLines={isExpanded ? undefined : 2}>{item.body ?? ''}</Text>
+                          <Text style={s.notifTime}>{item.created_at ? new Date(item.created_at).toLocaleDateString() : ''}</Text>
                         </View>
                         {isUnread && <View style={s.unreadDot} />}
                         <TouchableOpacity onPress={() => handleDeleteOne(item.id)} style={{ padding: 4, marginLeft: 8 }}>
@@ -728,7 +676,7 @@ export default function HomeScreen() {
 }
 
 const s = StyleSheet.create({
-  container:        { flex: 1, backgroundColor: '#f5f0eb' },
+  container:        { flex: 1, backgroundColor: T.bg },
   center:           { flex: 1, justifyContent: 'center', alignItems: 'center' },
   header:           { paddingHorizontal: 20, paddingBottom: 20 },
   headerTop:        { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
@@ -736,8 +684,8 @@ const s = StyleSheet.create({
   brandLine:        { fontSize: 20, lineHeight: 24 },
   brandSub:         { fontSize: 11, color: 'rgba(255,255,255,0.6)', marginTop: 1 },
   iconBtn:          { width: 38, height: 38, borderRadius: 19, backgroundColor: 'rgba(255,255,255,0.15)', justifyContent: 'center', alignItems: 'center', overflow: 'hidden' },
-  redDot:           { position: 'absolute', top: 4, right: 4, width: 10, height: 10, borderRadius: 5, backgroundColor: T.coral, borderWidth: 1, borderColor: T.white },
-  statRow:          { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 14, padding: 10 },
+  redDot:           { position: 'absolute', top: 4, right: 4, width: 10, height: 10, borderRadius: 5, backgroundColor: T.white, borderWidth: 1, borderColor: T.coral },
+  statRow:          { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 14, padding: 10 },
   statPill:         { flex: 1, alignItems: 'center', gap: 2 },
   statValue:        { fontSize: 18, fontWeight: '800', color: T.white },
   statLabel:        { fontSize: 10, color: 'rgba(255,255,255,0.65)' },
@@ -747,31 +695,27 @@ const s = StyleSheet.create({
   sectionHeader:    { fontWeight: '700', fontSize: 16, color: T.ink },
   seeAll:           { color: T.coral, fontSize: 13, fontWeight: '600' },
 
-  // Spot cards
   spotCard:         { width: CARD_W, height: CARD_H, borderRadius: 16, overflow: 'hidden', backgroundColor: T.sand },
   imgPlaceholder:   { ...StyleSheet.absoluteFillObject, justifyContent: 'center', alignItems: 'center', backgroundColor: T.sand },
   ratingBadge:      { position: 'absolute', top: 10, right: 10, flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3 },
   ratingText:       { color: '#fbbf24', fontSize: 11, fontWeight: '700' },
-  feeBadge:         { position: 'absolute', top: 10, left: 10, backgroundColor: 'rgba(14,159,110,0.9)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
+  feeBadge:         { position: 'absolute', top: 10, left: 10, backgroundColor: 'rgba(232,93,79,0.9)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
   feeText:          { color: T.white, fontSize: 10, fontWeight: '700' },
   spotBottom:       { position: 'absolute', bottom: 0, left: 0, right: 0, padding: 12 },
   spotName:         { color: T.white, fontWeight: '800', fontSize: 15, marginBottom: 2 },
   spotLoc:          { color: 'rgba(255,255,255,0.8)', fontSize: 11 },
 
-  // Product / service cards
   serviceCard:      { width: ITEM_W, height: 160, borderRadius: 16, overflow: 'hidden', backgroundColor: T.sand },
   serviceBottom:    { position: 'absolute', bottom: 0, left: 0, right: 0, padding: 12 },
   serviceName:      { color: T.white, fontWeight: '700', fontSize: 13, marginBottom: 2 },
   serviceLoc:       { color: 'rgba(255,255,255,0.8)', fontSize: 10, marginBottom: 4 },
   servicePrice:     { fontSize: 11, fontWeight: '700', color: 'rgba(255,255,255,0.9)', backgroundColor: 'rgba(0,0,0,0.3)', alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 },
 
-  // Footer
   footer:           { alignItems: 'center', paddingVertical: 32, borderTopWidth: 1, borderTopColor: T.border, marginTop: 20 },
   footerTitle:      { fontSize: 15, fontWeight: '800', color: T.ink, marginTop: 8, marginBottom: 4 },
   footerSub:        { fontSize: 12, color: T.ink3, textAlign: 'center', lineHeight: 18, marginBottom: 8 },
   footerCopy:       { fontSize: 10, color: T.ink3, opacity: 0.6 },
 
-  // Notification modal
   modalOverlay:     { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
   modalCard:        { backgroundColor: T.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 40, maxHeight: '80%' },
   modalHeader:      { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },

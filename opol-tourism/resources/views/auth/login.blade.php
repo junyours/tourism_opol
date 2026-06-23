@@ -286,12 +286,12 @@ html, body {
         {{-- LEFT: Slideshow with fixed logo --}}
         <div class="lp-left">
             <div class="lp-brand">
-                <div class="lp-brand-mark">
+                <!-- <div class="lp-brand-mark">
                     <img src="{{ asset('storage/images/logo_opol.png') }}" alt="Opol Tourism Logo">
-                </div>
+                </div> -->
                 <div>
-                    <div class="lp-brand-name">Opol Tourism</div>
-                    <div class="lp-brand-sub">Monitoring System</div>
+                    <div class="lp-brand-name"></div>
+                    <div class="lp-brand-sub"></div>
                 </div>
             </div>
             <div class="lp-slide-wrap" id="lpSlides">
@@ -325,7 +325,7 @@ html, body {
 
                         {{-- Welcome text --}}
                         <div class="lp-wonderful">
-                            <h1 class="lp-wonderful-title">Opol Tourism</h1>
+                            <h1 class="lp-wonderful-title">Welcome Back!</h1>
                         </div>
 
                         @if(session('error'))

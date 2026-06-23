@@ -7,11 +7,295 @@ use App\Models\Service;
 use App\Models\Product;
 use App\Models\TouristAttraction;
 use App\Models\Barangay;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
+use Carbon\Carbon;
 
 class DashboardController extends Controller
 {
+    // ─────────────────────────────────────────────────────────────
+    //  Helpers
+    // ─────────────────────────────────────────────────────────────
+
+    /**
+     * Apply period-based date filter to a query.
+     * Supports: overall (no filter), monthly, weekly.
+     */
+    private function applyDateFilter($query, Request $request, string $column): void
+    {
+        $period = $request->input('period', 'overall');
+
+        if ($period === 'monthly') {
+            $month = (int) $request->input('month', now()->month);
+            $year  = (int) $request->input('year',  now()->year);
+            $query->whereMonth($column, $month)->whereYear($column, $year);
+            return;
+        }
+
+        if ($period === 'weekly') {
+            [$monday, $sunday] = $this->parseWeekRange($request);
+            $query->whereBetween($column, [$monday, $sunday]);
+        }
+        // 'overall' → no additional filter
+    }
+
+    private function parseWeekRange(Request $request): array
+    {
+        $weekStr = $request->input('week', now()->format('Y-\WW'));
+        try {
+            [$yearPart, $weekPart] = explode('-W', $weekStr);
+            $monday = Carbon::now()->setISODate((int) $yearPart, (int) $weekPart)->startOfDay();
+            $sunday = $monday->copy()->addDays(6)->endOfDay();
+        } catch (\Throwable $e) {
+            $monday = now()->startOfWeek()->startOfDay();
+            $sunday = now()->endOfWeek()->endOfDay();
+        }
+        return [$monday, $sunday];
+    }
+
+    private function buildLabel(Request $request): string
+    {
+        $period = $request->input('period', 'overall');
+
+        switch ($period) {
+            case 'monthly':
+                $month = (int) $request->input('month', now()->month);
+                $year  = (int) $request->input('year',  now()->year);
+                return Carbon::create($year, $month)->format('F Y');
+            case 'weekly':
+                [$monday, $sunday] = $this->parseWeekRange($request);
+                return 'Week of ' . $monday->format('M d') . '–' . $sunday->format('M d, Y');
+            default:
+                return 'Overall';
+        }
+    }
+
+    private function buildTrendLabel(Request $request): string
+    {
+        return match ($request->input('period', 'overall')) {
+            'monthly' => 'Daily breakdown',
+            'weekly'  => 'Day-by-day',
+            default   => 'Last 6 months',
+        };
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    //  Period-aware chart builders (scoped to barangay)
+    // ─────────────────────────────────────────────────────────────
+
+    private function buildVisitsChart(Request $request, int $barangayId): \Illuminate\Support\Collection
+    {
+        $period = $request->input('period', 'overall');
+
+        $base = DB::table('visit_history as vh')
+            ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
+            ->where('ta.barangay_id', $barangayId);
+
+        if ($period === 'overall') {
+            return (clone $base)
+                ->selectRaw("DATE_FORMAT(vh.visited_at, '%b') as month, MONTH(vh.visited_at) as month_num, COUNT(*) as count")
+                ->whereRaw("vh.visited_at >= NOW() - INTERVAL 6 MONTH")
+                ->groupByRaw("MONTH(vh.visited_at), DATE_FORMAT(vh.visited_at, '%b')")
+                ->orderByRaw("MONTH(vh.visited_at)")
+                ->get();
+        }
+
+        if ($period === 'monthly') {
+            $month = (int) $request->input('month', now()->month);
+            $year  = (int) $request->input('year',  now()->year);
+            return (clone $base)
+                ->selectRaw("DATE_FORMAT(vh.visited_at, '%e %b') as month, DAY(vh.visited_at) as month_num, COUNT(*) as count")
+                ->whereMonth('vh.visited_at', $month)
+                ->whereYear('vh.visited_at', $year)
+                ->groupByRaw("DAY(vh.visited_at), DATE_FORMAT(vh.visited_at, '%e %b')")
+                ->orderByRaw("DAY(vh.visited_at)")
+                ->get();
+        }
+
+        // weekly
+        [$monday, $sunday] = $this->parseWeekRange($request);
+        return (clone $base)
+            ->selectRaw("DATE_FORMAT(vh.visited_at, '%a') as month, DAYOFWEEK(vh.visited_at) as month_num, COUNT(*) as count")
+            ->whereBetween('vh.visited_at', [$monday, $sunday])
+            ->groupByRaw("DAYOFWEEK(vh.visited_at), DATE_FORMAT(vh.visited_at, '%a')")
+            ->orderByRaw("DAYOFWEEK(vh.visited_at)")
+            ->get();
+    }
+
+    private function buildNewListingsChart(Request $request, int $barangayId): \Illuminate\Support\Collection
+    {
+        $period = $request->input('period', 'overall');
+
+        $unionQuery = DB::table('tourist_attractions')
+            ->selectRaw("created_at")
+            ->where('barangay_id', $barangayId)->where('is_archived', false)
+            ->unionAll(
+                DB::table('services')->selectRaw("created_at")
+                    ->where('barangay_id', $barangayId)->where('is_archived', false)
+            )
+            ->unionAll(
+                DB::table('products')->selectRaw("created_at")
+                    ->where('barangay_id', $barangayId)->where('is_archived', false)
+            );
+
+        $base = DB::table(DB::raw("({$unionQuery->toSql()}) as all_listings"))
+            ->mergeBindings($unionQuery);
+
+        if ($period === 'overall') {
+            return (clone $base)
+                ->selectRaw("DATE_FORMAT(created_at, '%b') as month, MONTH(created_at) as month_num, COUNT(*) as count")
+                ->whereRaw("created_at >= NOW() - INTERVAL 6 MONTH")
+                ->groupByRaw("MONTH(created_at), DATE_FORMAT(created_at, '%b')")
+                ->orderByRaw("MONTH(created_at)")
+                ->get();
+        }
+
+        if ($period === 'monthly') {
+            $month = (int) $request->input('month', now()->month);
+            $year  = (int) $request->input('year',  now()->year);
+            return (clone $base)
+                ->selectRaw("DATE_FORMAT(created_at, '%e %b') as month, DAY(created_at) as month_num, COUNT(*) as count")
+                ->whereMonth('created_at', $month)
+                ->whereYear('created_at', $year)
+                ->groupByRaw("DAY(created_at), DATE_FORMAT(created_at, '%e %b')")
+                ->orderByRaw("DAY(created_at)")
+                ->get();
+        }
+
+        [$monday, $sunday] = $this->parseWeekRange($request);
+        return (clone $base)
+            ->selectRaw("DATE_FORMAT(created_at, '%a') as month, DAYOFWEEK(created_at) as month_num, COUNT(*) as count")
+            ->whereBetween('created_at', [$monday, $sunday])
+            ->groupByRaw("DAYOFWEEK(created_at), DATE_FORMAT(created_at, '%a')")
+            ->orderByRaw("DAYOFWEEK(created_at)")
+            ->get();
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    //  Period-aware stat builders (scoped to barangay)
+    // ─────────────────────────────────────────────────────────────
+
+    private function buildVisitCount(Request $request, int $barangayId): int
+    {
+        $q = DB::table('visit_history as vh')
+            ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
+            ->where('ta.barangay_id', $barangayId);
+        $this->applyDateFilter($q, $request, 'vh.visited_at');
+        return $q->count();
+    }
+
+    private function buildGenderData(Request $request, int $barangayId): array
+    {
+        $q = DB::table('visit_history as vh')
+            ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
+            ->where('ta.barangay_id', $barangayId)
+            ->whereNotNull('vh.sex');
+        $this->applyDateFilter($q, $request, 'vh.visited_at');
+        return $q->selectRaw('vh.sex, COUNT(*) as count')
+                 ->groupBy('vh.sex')
+                 ->pluck('count', 'sex')
+                 ->toArray();
+    }
+
+    private function buildOriginData(Request $request, int $barangayId): \Illuminate\Support\Collection
+    {
+        $q = DB::table('visit_history as vh')
+            ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
+            ->where('ta.barangay_id', $barangayId)
+            ->whereNotNull('vh.origin');
+        $this->applyDateFilter($q, $request, 'vh.visited_at');
+        return $q->selectRaw('vh.origin, COUNT(*) as count')
+                 ->groupBy('vh.origin')
+                 ->orderByDesc('count')
+                 ->get();
+    }
+
+    private function buildTopSpots(Request $request, int $barangayId, int $limit = 3): \Illuminate\Support\Collection
+    {
+        $q = DB::table('visit_history as vh')
+            ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
+            ->where('ta.barangay_id', $barangayId)
+            ->where('ta.is_archived', false)
+            ->selectRaw('ta.id, ta.name, ta.image_url, ta.images, COUNT(*) as visit_count');
+        $this->applyDateFilter($q, $request, 'vh.visited_at');
+        return $q->groupBy('ta.id', 'ta.name', 'ta.image_url', 'ta.images')
+                 ->orderByDesc('visit_count')
+                 ->limit($limit)
+                 ->get();
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    //  Top rated spots — scoped to barangay
+    //  Condition: 10+ visits (all-time) + at least 1 visible review.
+    // ─────────────────────────────────────────────────────────────
+
+    private function buildTopRatedSpots(int $barangayId): \Illuminate\Support\Collection
+    {
+        // All-time visit totals per spot in this barangay
+        $visitCounts = DB::table('visit_history as vh')
+            ->join('tourist_attractions as ta_vc', 'vh.tourist_spot_id', '=', 'ta_vc.id')
+            ->where('ta_vc.barangay_id', $barangayId)
+            ->selectRaw('vh.tourist_spot_id, COUNT(*) as total_visits')
+            ->groupBy('vh.tourist_spot_id');
+
+        // Review stats (visible, non-archived)
+        $reviewStats = DB::table('reviews')
+            ->where('is_archived', false)
+            ->where('is_visible', true)
+            ->selectRaw('tourist_spot_id, ROUND(AVG(rating),1) as avg_rating, COUNT(*) as rating_count')
+            ->groupBy('tourist_spot_id');
+
+        return DB::table('tourist_attractions as ta')
+            ->joinSub($visitCounts, 'vc', 'ta.id', '=', 'vc.tourist_spot_id')
+            ->joinSub($reviewStats, 'rs', 'ta.id', '=', 'rs.tourist_spot_id')
+            ->where('ta.barangay_id', $barangayId)
+            ->where('ta.is_archived', false)
+            ->where('vc.total_visits', '>=', 10)
+            ->selectRaw('
+                ta.id,
+                ta.name,
+                ta.image_url,
+                ta.images,
+                vc.total_visits  AS visit_count,
+                rs.avg_rating,
+                rs.rating_count
+            ')
+            ->orderByDesc('rs.avg_rating')
+            ->orderByDesc('vc.total_visits')
+            ->limit(3)
+            ->get();
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    //  Enrich spots with img URL + review stats (if not present)
+    // ─────────────────────────────────────────────────────────────
+
+    private function enrichSpots(\Illuminate\Support\Collection $spots): \Illuminate\Support\Collection
+    {
+        return $spots->map(function ($spot) {
+            $images    = json_decode($spot->images ?? '[]', true);
+            $raw       = $spot->image_url ?? ($images[0] ?? null);
+            $spot->img = $raw ? (str_starts_with($raw, 'http') ? $raw : asset('storage/' . $raw)) : null;
+
+            if (!isset($spot->avg_rating)) {
+                $rq = DB::table('reviews')
+                    ->where('tourist_spot_id', $spot->id)
+                    ->where('is_archived', false)
+                    ->where('is_visible', true);
+                $avg = $rq->avg('rating');
+                $spot->avg_rating   = $avg ? round((float) $avg, 1) : null;
+                $spot->rating_count = $rq->count();
+            }
+
+            return $spot;
+        });
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    //  Main Dashboard (GET)
+    // ─────────────────────────────────────────────────────────────
+
     public function index()
     {
         $user     = Auth::user();
@@ -26,7 +310,7 @@ class DashboardController extends Controller
         $barangayName        = $barangay->name;
         $barangayDisplayName = $barangay->name;
 
-        // ── Single aggregate per model ─────────────────────────
+        // ── Aggregate counts ──────────────────────────────────────
         $spotStats = DB::table('tourist_attractions')
             ->where('barangay_id', $barangayId)
             ->where('is_archived', false)
@@ -54,7 +338,7 @@ class DashboardController extends Controller
                 SUM(CASE WHEN is_active = 0 THEN 1 ELSE 0 END) as inactive
             ')->first();
 
-        // ── Visit stats via join ───────────────────────────────
+        // ── Visit stats ───────────────────────────────────────────
         $visitStats = DB::table('visit_history as vh')
             ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
             ->where('ta.barangay_id', $barangayId)
@@ -68,17 +352,17 @@ class DashboardController extends Controller
         $inactiveTotal = $spotStats->inactive + $serviceStats->inactive + $productStats->inactive;
 
         $stats = [
-            'total_spots'    => $spotStats->total,
-            'total_services' => $serviceStats->total,
-            'total_products' => $productStats->total,
-            'total_visits'   => $visitStats->total ?? 0,
-            'active_services'=> $activeTotal,
+            'total_spots'     => $spotStats->total,
+            'total_services'  => $serviceStats->total,
+            'total_products'  => $productStats->total,
+            'total_visits'    => $visitStats->total ?? 0,
+            'active_services' => $activeTotal,
         ];
 
         $listingTypes    = ['spots' => $spotStats->total, 'services' => $serviceStats->total, 'products' => $productStats->total];
         $listingStatuses = ['active' => $activeTotal, 'inactive' => $inactiveTotal];
 
-        // ── This month new listings ────────────────────────────
+        // ── This month new listings ───────────────────────────────
         $thisMonthCounts = DB::table(function ($q) use ($barangayId) {
             $q->selectRaw("'spot' as type, created_at")->from('tourist_attractions')
                 ->where('barangay_id', $barangayId)->where('is_archived', false)
@@ -99,7 +383,7 @@ class DashboardController extends Controller
             'new_products' => $thisMonthCounts['product'] ?? 0,
         ];
 
-        // ── Visits Per Month ───────────────────────────────────
+        // ── Charts (initial = overall / last 6 months) ────────────
         $visitsPerMonth = DB::table('visit_history as vh')
             ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
             ->where('ta.barangay_id', $barangayId)
@@ -110,7 +394,6 @@ class DashboardController extends Controller
             ->get();
         $visitsPerMonth = $this->fillMissingMonths($visitsPerMonth, 'count');
 
-        // ── New Listings Per Month ─────────────────────────────
         $newListingsPerMonth = DB::table(function ($q) use ($barangayId) {
             $q->selectRaw("created_at")->from('tourist_attractions')
                 ->where('barangay_id', $barangayId)->where('is_archived', false)
@@ -126,17 +409,22 @@ class DashboardController extends Controller
             ->get();
         $newListingsPerMonth = $this->fillMissingMonths($newListingsPerMonth, 'count');
 
-        // ── Top Visited Spots ──────────────────────────────────
-        $topSpots = DB::table('visit_history as vh')
-            ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
-            ->where('ta.barangay_id', $barangayId)
-            ->where('ta.is_archived', false)
-            ->selectRaw('ta.id, ta.name, COUNT(*) as visit_count')
-            ->groupBy('ta.id', 'ta.name')
-            ->orderByDesc('visit_count')
-            ->limit(5)->get();
+        // ── Top Visited Spots (all-time, enriched with ratings) ───
+        $topSpots = $this->enrichSpots(
+            DB::table('visit_history as vh')
+                ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
+                ->where('ta.barangay_id', $barangayId)
+                ->where('ta.is_archived', false)
+                ->selectRaw('ta.id, ta.name, ta.image_url, ta.images, COUNT(*) as visit_count')
+                ->groupBy('ta.id', 'ta.name', 'ta.image_url', 'ta.images')
+                ->orderByDesc('visit_count')
+                ->limit(3)->get()
+        );
 
-        // ── Visitor Sex ────────────────────────────────────────
+        // ── Top Rated Spots (barangay-scoped, 10+ visits) ─────────
+        $topRatedSpots = $this->enrichSpots($this->buildTopRatedSpots($barangayId));
+
+        // ── Visitor demographics (all-time) ───────────────────────
         $visitorSex = DB::table('visit_history as vh')
             ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
             ->where('ta.barangay_id', $barangayId)
@@ -146,7 +434,6 @@ class DashboardController extends Controller
             ->pluck('count', 'sex')
             ->toArray();
 
-        // ── Visitor Origin ─────────────────────────────────────
         $visitorOrigin = DB::table('visit_history as vh')
             ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
             ->where('ta.barangay_id', $barangayId)
@@ -154,9 +441,18 @@ class DashboardController extends Controller
             ->selectRaw('vh.origin, COUNT(*) as count')
             ->groupBy('vh.origin')
             ->orderByDesc('count')
-            ->limit(6)->get();
+            ->get();
 
-        // ── Recent Activity ────────────────────────────────────
+        // ── Recent visits ─────────────────────────────────────────
+        $recentVisits = DB::table('visit_history as vh')
+            ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
+            ->leftJoin('profiles as p', 'vh.tourist_id', '=', 'p.id')
+            ->where('ta.barangay_id', $barangayId)
+            ->select('p.full_name', 'ta.name as spot_name', 'vh.visited_at', 'vh.origin', 'vh.sex')
+            ->orderByDesc('vh.visited_at')
+            ->limit(10)->get();
+
+        // ── Recent activity (kept for potential future use) ───────
         $recentActivities = DB::table(function ($q) use ($barangayId) {
             $q->select('ta.id', 'ta.name as item_name', 'ta.created_at as activity_date', DB::raw("'spot' as type"))
                 ->from('tourist_attractions as ta')
@@ -171,22 +467,49 @@ class DashboardController extends Controller
             ->orderByDesc('activity_date')
             ->limit(10)->get();
 
-        // ── Recent Visits ──────────────────────────────────────
-        $recentVisits = DB::table('visit_history as vh')
-            ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
-            ->leftJoin('profiles as p', 'vh.tourist_id', '=', 'p.id')
-            ->where('ta.barangay_id', $barangayId)
-            ->select('p.full_name', 'ta.name as spot_name', 'vh.visited_at', 'vh.origin', 'vh.sex')
-            ->orderByDesc('vh.visited_at')
-            ->limit(10)->get();
-
         return view('barangay-staff.dashboard', compact(
             'barangayName', 'barangayDisplayName', 'stats', 'listingTypes',
-            'visitsPerMonth', 'newListingsPerMonth', 'topSpots',
+            'visitsPerMonth', 'newListingsPerMonth', 'topSpots', 'topRatedSpots',
             'visitorSex', 'visitorOrigin', 'recentActivities',
             'recentVisits', 'thisMonth', 'listingStatuses'
         ));
     }
+
+    // ─────────────────────────────────────────────────────────────
+    //  AJAX filter endpoint  →  GET /barangay/dashboard/filter
+    // ─────────────────────────────────────────────────────────────
+
+    public function filterData(Request $request)
+    {
+        $user     = Auth::user();
+        $profile  = DB::table('profiles')->where('id', $user->id)->first();
+        $barangay = $profile ? Barangay::find($profile->barangay_id) : null;
+
+        if (!$barangay) {
+            return response()->json(['error' => 'No barangay assigned'], 403);
+        }
+
+        $barangayId = $barangay->id;
+
+        $topSpots = $this->enrichSpots($this->buildTopSpots($request, $barangayId, 3));
+
+        return response()->json([
+            'stats' => [
+                'total_visits' => $this->buildVisitCount($request, $barangayId),
+            ],
+            'visitsPerMonth'      => $this->buildVisitsChart($request, $barangayId),
+            'newListingsPerMonth' => $this->buildNewListingsChart($request, $barangayId),
+            'topSpots'            => $topSpots,
+            'genderData'          => $this->buildGenderData($request, $barangayId),
+            'originData'          => $this->buildOriginData($request, $barangayId),
+            'label'               => $this->buildLabel($request),
+            'trendLabel'          => $this->buildTrendLabel($request),
+        ]);
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    //  Utilities
+    // ─────────────────────────────────────────────────────────────
 
     private function emptyDashboardData(): array
     {
@@ -199,6 +522,7 @@ class DashboardController extends Controller
             'visitsPerMonth'      => collect([]),
             'newListingsPerMonth' => collect([]),
             'topSpots'            => collect([]),
+            'topRatedSpots'       => collect([]),
             'visitorSex'          => [],
             'visitorOrigin'       => collect([]),
             'recentActivities'    => collect([]),

@@ -23,6 +23,7 @@ export default function TouristLayout() {
         tabBarLabelStyle: { fontSize: FONTS.sizes.xs, fontWeight: '600' },
       }}
     >
+      {/* ── Visible tabs ── */}
       <Tabs.Screen
         name="index"
         options={{
@@ -71,7 +72,7 @@ export default function TouristLayout() {
         }}
       />
 
-      {/* Hidden screens — no tab bar entry */}
+      {/* ── Hidden screens ── */}
       <Tabs.Screen name="spots"    options={{ href: null }} />
       <Tabs.Screen name="browse"   options={{ href: null }} />
       <Tabs.Screen name="logs"     options={{ href: null }} />

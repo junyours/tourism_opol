@@ -55,14 +55,12 @@ export default function RegisterScreen() {
   const [role, setRole]                         = useState<Role>('tourist');
   const [showRoleDropdown, setShowRoleDropdown] = useState(false);
 
-  // Value refs — avoids re-render on every keystroke
   const fullNameVal = useRef('');
   const emailVal    = useRef('');
   const phoneVal    = useRef('');
   const passwordVal = useRef('');
   const confirmVal  = useRef('');
 
-  // Input refs — for focus chaining
   const fullNameRef = useRef<TextInput>(null);
   const emailRef    = useRef<TextInput>(null);
   const phoneRef    = useRef<TextInput>(null);
@@ -74,9 +72,8 @@ export default function RegisterScreen() {
   const [origin, setOrigin]             = useState('');
   const [barangayId, setBarangayId]     = useState<number | null>(null);
   const [showBarangay, setShowBarangay] = useState(false);
-  const [phoneText, setPhoneText]       = useState(''); // for live counter display
+  const [phoneText, setPhoneText]       = useState('');
 
-  // Two separate image slots
   const [barangayClearance, setBarangayClearance] = useState<DocImage>(null);
   const [validId, setValidId]                     = useState<DocImage>(null);
 
@@ -104,7 +101,7 @@ export default function RegisterScreen() {
     const mime = a.mimeType ?? 'image/jpeg';
 
     if (!ALLOWED_MIME.includes(mime.toLowerCase())) {
-      Alert.alert('Invalid File Type', 'Only JPG and PNG images are accepted. Please choose a photo from your gallery.');
+      Alert.alert('Invalid File Type', 'Only JPG and PNG images are accepted.');
       return;
     }
 
@@ -132,6 +129,9 @@ export default function RegisterScreen() {
 
     if (!full_name || !email || !password) {
       Alert.alert('Missing Fields', 'Please fill in all required fields.'); return;
+    }
+    if (!email.toLowerCase().endsWith('@gmail.com')) {
+      Alert.alert('Invalid Email', 'Only Gmail addresses are accepted (e.g. yourname@gmail.com).'); return;
     }
     if (password !== password_confirmation) {
       Alert.alert('Password Mismatch', 'Passwords do not match.'); return;
@@ -185,11 +185,17 @@ export default function RegisterScreen() {
         });
       }
     } catch (err: any) {
-      Alert.alert('Registration Failed', err.message ?? 'Something went wrong.');
+      const errors = err?.response?.data?.errors;
+      if (errors?.phone) {
+        Alert.alert('Phone Already Registered', 'This phone number is already linked to an existing account. Please use a different number.');
+      } else if (errors?.email) {
+        Alert.alert('Email Already Registered', 'This email address is already linked to an existing account.');
+      } else {
+        Alert.alert('Registration Failed', err?.response?.data?.message ?? err?.message ?? 'Something went wrong. Please try again.');
+      }
     }
   };
 
-  // Reusable image upload slot
   const ImageSlot = ({
     label, sublabel, icon, slot, image,
   }: {
@@ -238,7 +244,6 @@ export default function RegisterScreen() {
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
 
-          {/* ── Header ── */}
           <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={hdr.wrap}>
             <TouchableOpacity style={hdr.back} onPress={() => router.back()}>
               <View style={hdr.backCircle}>
@@ -260,10 +265,8 @@ export default function RegisterScreen() {
             </View>
           </LinearGradient>
 
-          {/* ── Form ── */}
           <View style={frm.wrap}>
 
-            {/* Role Dropdown */}
             <Text style={frm.sectionLabel}>Register as</Text>
             <View style={frm.roleDropdown}>
               <TouchableOpacity
@@ -327,14 +330,12 @@ export default function RegisterScreen() {
               )}
             </View>
 
-            {/* Divider */}
             <View style={frm.divider}>
               <View style={frm.dividerLine} />
               <Text style={frm.dividerText}>{role === 'tourist' ? 'Tourist' : 'Local Provider'} Registration</Text>
               <View style={frm.dividerLine} />
             </View>
 
-            {/* Local Provider info banner */}
             {role === 'local_provider' && (
               <View style={frm.infoBanner}>
                 <Ionicons name="information-circle-outline" size={16} color={T.teal} />
@@ -372,7 +373,7 @@ export default function RegisterScreen() {
                 <TextInput
                   ref={emailRef}
                   style={[frm.input, { flex: 1 }]}
-                  placeholder="Email Address"
+                  placeholder="yourname@gmail.com"
                   placeholderTextColor={T.ink3}
                   defaultValue=""
                   onChangeText={v => { emailVal.current = v; }}
@@ -384,6 +385,7 @@ export default function RegisterScreen() {
                   onSubmitEditing={() => phoneRef.current?.focus()}
                 />
               </View>
+              <Text style={frm.fieldHint}>Only Gmail addresses are accepted (@gmail.com)</Text>
             </View>
 
             {/* Phone */}
@@ -461,7 +463,7 @@ export default function RegisterScreen() {
               </View>
             </View>
 
-            {/* ── Tourist-only fields ── */}
+            {/* Tourist-only fields */}
             {role === 'tourist' && (
               <>
                 <Text style={frm.sectionLabel}>Sex *</Text>
@@ -488,10 +490,9 @@ export default function RegisterScreen() {
               </>
             )}
 
-            {/* ── Local Provider-only fields ── */}
+            {/* Local Provider-only fields */}
             {role === 'local_provider' && (
               <>
-                {/* Barangay Selector */}
                 <View style={frm.fieldWrap}>
                   <Text style={frm.label}>Barangay *</Text>
                   <TouchableOpacity style={frm.inputRow} onPress={() => setShowBarangay(!showBarangay)} activeOpacity={0.8}>
@@ -519,12 +520,10 @@ export default function RegisterScreen() {
                   )}
                 </View>
 
-                {/* Document Upload Slots */}
                 <View style={frm.fieldWrap}>
                   <Text style={frm.label}>Required Documents *</Text>
                   <Text style={frm.hint}>Upload one JPG or PNG image per document for identity verification</Text>
 
-                  {/* Status pills */}
                   <View style={frm.docStatusRow}>
                     <View style={[frm.docStatusPill, barangayClearance ? frm.docStatusPillDone : frm.docStatusPillPending]}>
                       <Ionicons name={barangayClearance ? 'checkmark-circle' : 'ellipse-outline'} size={12} color={barangayClearance ? T.teal : T.ink3} />
@@ -554,7 +553,6 @@ export default function RegisterScreen() {
               </>
             )}
 
-            {/* Submit Button */}
             <TouchableOpacity onPress={handleRegister} disabled={isLoading} activeOpacity={0.88} style={{ borderRadius: 12, overflow: 'hidden', marginTop: 8, marginBottom: 20 }}>
               <LinearGradient colors={[T.coral, T.coralDark]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={frm.btn}>
                 {isLoading
@@ -602,8 +600,6 @@ const frm = StyleSheet.create({
   dividerLine:       { flex: 1, height: 1, backgroundColor: T.sand },
   dividerText:       { fontSize: 10, color: T.ink3, letterSpacing: 0.8, textTransform: 'uppercase' },
   sectionLabel:      { fontSize: 12, fontWeight: '700', color: T.ink, marginTop: 6, marginBottom: 10 },
-
-  // Role Dropdown
   roleDropdown:      { marginBottom: 20, borderWidth: 1.5, borderColor: T.border, borderRadius: 14, backgroundColor: '#fff', overflow: 'hidden' },
   roleDropdownBtn:   { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 12 },
   roleDropdownLeft:  { flexDirection: 'row', alignItems: 'center', gap: 12 },
@@ -615,12 +611,12 @@ const frm = StyleSheet.create({
   roleOptionActive:  { backgroundColor: 'rgba(0,0,0,0.02)' },
   roleOptionLabel:   { fontSize: 14, fontWeight: '700', color: T.ink },
   roleOptionSub:     { fontSize: 11, color: T.ink3, marginTop: 1 },
-
   infoBanner:        { flexDirection: 'row', gap: 8, backgroundColor: 'rgba(45,106,79,0.08)', borderRadius: 10, padding: 12, marginBottom: 16, alignItems: 'flex-start' },
   infoBannerText:    { flex: 1, fontSize: 12, color: T.teal, lineHeight: 18 },
   fieldWrap:         { marginBottom: 12 },
   label:             { fontSize: 10, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase', color: T.ink2, marginBottom: 6 },
   hint:              { fontSize: 11, color: T.ink3, marginBottom: 8, lineHeight: 16 },
+  fieldHint:         { fontSize: 11, color: T.ink3, marginTop: 5, lineHeight: 16 },
   inputRow:          { flexDirection: 'row', alignItems: 'center', borderWidth: 1.5, borderColor: T.border, borderRadius: 10, paddingHorizontal: 13, paddingVertical: 11, backgroundColor: '#fff' },
   input:             { fontSize: 14, color: T.ink, paddingVertical: 0 },
   dropdown:          { borderWidth: 1.5, borderColor: T.border, borderRadius: 10, backgroundColor: '#fff', marginTop: 4, overflow: 'hidden' },
@@ -628,16 +624,12 @@ const frm = StyleSheet.create({
   dropdownItemActive:{ backgroundColor: 'rgba(232,93,79,0.05)' },
   dropdownText:      { fontSize: 14, color: T.ink3 },
   dropdownTextActive:{ color: T.coral, fontWeight: '700' },
-
-  // Doc status pills
   docStatusRow:         { flexDirection: 'row', gap: 8, marginBottom: 12 },
   docStatusPill:        { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 20, borderWidth: 1 },
   docStatusPillPending: { backgroundColor: 'rgba(0,0,0,0.03)', borderColor: T.border },
   docStatusPillDone:    { backgroundColor: 'rgba(45,106,79,0.08)', borderColor: 'rgba(45,106,79,0.25)' },
   docStatusText:        { fontSize: 11, color: T.ink3, fontWeight: '500' },
   docStatusTextDone:    { color: T.teal, fontWeight: '600' },
-
-  // Image slots
   imageSlotWrap:          { borderWidth: 1.5, borderColor: T.border, borderRadius: 12, backgroundColor: '#fff', marginBottom: 12, overflow: 'hidden' },
   imageSlotHeader:        { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: T.sand },
   imageSlotIconWrap:      { width: 30, height: 30, borderRadius: 8, backgroundColor: 'rgba(45,106,79,0.08)', justifyContent: 'center', alignItems: 'center' },
@@ -651,21 +643,20 @@ const frm = StyleSheet.create({
   imagePreview:           { width: '100%', height: 160, backgroundColor: T.sand },
   imagePreviewOverlay:    { position: 'absolute', bottom: 0, left: 0, right: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 8, backgroundColor: 'rgba(0,0,0,0.45)' },
   imagePreviewChangeText: { fontSize: 12, color: '#fff', fontWeight: '600' },
-
-  sexRow:        { flexDirection: 'row', gap: 10, marginBottom: 14 },
-  sexBtn:        { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingVertical: 12, borderRadius: 10, borderWidth: 1.5, borderColor: T.border, backgroundColor: 'rgba(255,255,255,0.85)' },
-  sexBtnActive:  { borderColor: T.coral, backgroundColor: 'rgba(232,93,79,0.06)' },
-  sexText:       { fontSize: 13, fontWeight: '600', color: T.ink3 },
-  sexTextActive: { color: T.coral },
-  originWrap:    { gap: 8, marginBottom: 18 },
-  originBtn:     { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 10, borderWidth: 1.5, borderColor: T.border, backgroundColor: 'rgba(255,255,255,0.85)' },
+  sexRow:           { flexDirection: 'row', gap: 10, marginBottom: 14 },
+  sexBtn:           { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingVertical: 12, borderRadius: 10, borderWidth: 1.5, borderColor: T.border, backgroundColor: 'rgba(255,255,255,0.85)' },
+  sexBtnActive:     { borderColor: T.coral, backgroundColor: 'rgba(232,93,79,0.06)' },
+  sexText:          { fontSize: 13, fontWeight: '600', color: T.ink3 },
+  sexTextActive:    { color: T.coral },
+  originWrap:       { gap: 8, marginBottom: 18 },
+  originBtn:        { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 10, borderWidth: 1.5, borderColor: T.border, backgroundColor: 'rgba(255,255,255,0.85)' },
   originBtnActive:  { borderColor: T.coral, backgroundColor: 'rgba(232,93,79,0.06)' },
   originDot:        { width: 8, height: 8, borderRadius: 4 },
   originText:       { flex: 1, fontSize: 13, color: T.ink3, fontWeight: '500' },
   originTextActive: { color: T.coral, fontWeight: '700' },
-  btn:           { paddingVertical: 14, alignItems: 'center', justifyContent: 'center' },
-  btnText:       { color: '#fff', fontWeight: '700', fontSize: 15, letterSpacing: 0.3 },
-  loginRow:      { flexDirection: 'row', justifyContent: 'center' },
-  loginLabel:    { fontSize: 12, color: T.ink3 },
-  loginLink:     { fontSize: 12, fontWeight: '700', color: T.coral },
+  btn:              { paddingVertical: 14, alignItems: 'center', justifyContent: 'center' },
+  btnText:          { color: '#fff', fontWeight: '700', fontSize: 15, letterSpacing: 0.3 },
+  loginRow:         { flexDirection: 'row', justifyContent: 'center' },
+  loginLabel:       { fontSize: 12, color: T.ink3 },
+  loginLink:        { fontSize: 12, fontWeight: '700', color: T.coral },
 });

@@ -7,6 +7,11 @@ export const guideApi = {
   updateProfile: (data: { full_name: string; phone?: string; bio?: string }) =>
     api.put('/guide/profile', data),
 
+  uploadAvatar: (form: FormData) =>
+    api.post('/guide/avatar', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }),
+
   getBookings: (status?: string) =>
     api.get('/guide/bookings', { params: status ? { status } : {} }),
 
@@ -15,7 +20,7 @@ export const guideApi = {
 
   updateBookingStatus: (
     id: string | number,
-    status: 'accepted' | 'rejected' | 'completed' | 'pending_confirmation',  // ← added
+    status: 'accepted' | 'rejected' | 'completed' | 'pending_confirmation',
     rejection_reason?: string,
   ) =>
     api.put(`/guide/bookings/${id}/status`, {
@@ -29,6 +34,6 @@ export const guideApi = {
   getEarningsHistory: () =>
     api.get('/guide/earnings/history'),
 
-  getMyRatings: () =>                    // ← added
+  getMyRatings: () =>
     api.get('/guide/ratings'),
 };

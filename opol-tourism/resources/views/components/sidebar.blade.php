@@ -1,18 +1,19 @@
 @php
     $roleMenus = [
         'admin' => [
-            ['route' => 'admin.dashboard',         'icon' => 'speedometer2',   'label' => 'Dashboard'],
-            ['route' => 'admin.users.index',       'icon' => 'people',         'label' => 'Users'],
-            ['route' => 'admin.spots.index',       'icon' => 'geo-alt',        'label' => 'Tourist Attractions'],
-            ['route' => 'admin.map.index',         'icon' => 'map',            'label' => 'Map'],
-            ['route' => 'admin.reports.index',     'icon' => 'bar-chart-line', 'label' => 'Reports'],
-            ['route' => 'admin.slideshow.index',   'icon' => 'images',         'label' => 'Slideshow Manager'],
+            ['route' => 'admin.dashboard',           'icon' => 'speedometer2',   'label' => 'Dashboard'],
+            ['route' => 'admin.users.index',         'icon' => 'people',         'label' => 'Users'],
+            ['route' => 'admin.spots.index',         'icon' => 'geo-alt',        'label' => 'Tourist Attractions'],
+            ['route' => 'admin.tourguides.packages', 'icon' => 'box-seam',       'label' => 'Bookings'],
+            ['route' => 'admin.map.index',           'icon' => 'map',            'label' => 'Map'],
+            ['route' => 'admin.reports.index',       'icon' => 'bar-chart-line', 'label' => 'Reports'],
+            ['route' => 'admin.slideshow.index',     'icon' => 'images',         'label' => 'Slideshow Manager'],
         ],
         'barangay_staff' => [
-            ['route' => 'barangay.dashboard',      'icon' => 'speedometer2',  'label' => 'Dashboard',          'badge' => null],
-            ['route' => 'barangay.map.index',      'icon' => 'map',           'label' => 'Map',                'badge' => null],
-            ['route' => 'barangay.listings.index', 'icon' => 'grid',          'label' => 'Listing Management', 'badge' => null],
-            ['route' => 'barangay.approvals.index','icon' => 'person-check',  'label' => 'Provider Approvals', 'badge' => 'pending_providers'],
+            ['route' => 'barangay.dashboard',       'icon' => 'speedometer2',  'label' => 'Dashboard',          'badge' => null],
+            ['route' => 'barangay.map.index',       'icon' => 'map',           'label' => 'Map',                'badge' => null],
+            ['route' => 'barangay.listings.index',  'icon' => 'grid',          'label' => 'Listing Management', 'badge' => null],
+            ['route' => 'barangay.approvals.index', 'icon' => 'person-check',  'label' => 'Provider Approvals', 'badge' => 'pending_providers'],
         ],
     ];
 
@@ -33,7 +34,6 @@
         default          => 'User',
     };
 
-    // Pending count: providers in this barangay awaiting approval
     $pendingProviders = 0;
     if ($currentRole === 'barangay_staff' && $user->barangay_id) {
         $pendingProviders = \App\Models\User::where('barangay_id', $user->barangay_id)
@@ -51,7 +51,7 @@
             <img src="{{ asset('storage/images/logo_opol.png') }}" alt="Opol Tourism"
                  style="width:100px;height:100px;object-fit:contain;">
         </div>
-        <h5 class="mb-1" style="font-family:'Playfair Display',serif;font-size:0.95rem;font-weight:700;">Opol Tourism</h5>
+        <h5 class="mb-1" style="font-family:'Playfair Display',serif;font-size:0.95rem;font-weight:700;"></h5>
         <p class="small mb-0" style="font-size:0.85rem;">{{ $user->full_name }}</p>
         <small class="text-white-50" style="font-size:0.75rem;">{{ $roleDisplay }}</small>
     </div>
@@ -65,16 +65,11 @@
                     @php
                         $routeParts  = explode('.', $item['route']);
                         $groupPrefix = implode('.', array_slice($routeParts, 0, 2));
-
-                        $badgeCount = 0;
+                        $badgeCount  = 0;
                         if (!empty($item['badge']) && $item['badge'] === 'pending_providers') {
                             $badgeCount = $pendingProviders;
                         }
-
-                        // Default href — no status param; filtering is handled client-side
                         $href = route($item['route']);
-
-                        // For approvals, only pass the tab so it lands on accounts
                         if (!empty($item['badge']) && $item['badge'] === 'pending_providers') {
                             $href = route($item['route'], ['tab' => 'accounts']);
                         }

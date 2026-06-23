@@ -39,7 +39,7 @@
     .opol-center-notification.show { opacity: 1; }
     .opol-center-notification .message { font-size: 13px; font-weight: 500; color: white; white-space: nowrap; }
 
-    /* ── Map control group — bottom-center, always visible ── */
+    /* ── Map control group ── */
     .map-ctrl-group {
         position: absolute;
         bottom: 32px;
@@ -55,67 +55,34 @@
         overflow: hidden;
     }
     .map-ctrl-btn {
-        width: 40px;
-        height: 40px;
-        border: none;
-        background: #ffffff;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        cursor: pointer;
-        font-size: 17px;
-        color: #1a1a1a;
-        transition: background 0.15s, color 0.15s;
-        padding: 0;
+        width: 40px; height: 40px; border: none; background: #ffffff;
+        display: flex; align-items: center; justify-content: center;
+        cursor: pointer; font-size: 17px; color: #1a1a1a;
+        transition: background 0.15s, color 0.15s; padding: 0;
     }
     .map-ctrl-btn:hover { background: #f0f0f0; color: #e85d4f; }
     .map-ctrl-btn.active { color: #4a90e2; background: #eef4fd; }
-    .map-ctrl-divider {
-        width: 1px;
-        height: 24px;
-        align-self: center;
-        background: rgba(0,0,0,0.1);
-        margin: 0;
-    }
+    .map-ctrl-divider { width: 1px; height: 24px; align-self: center; background: rgba(0,0,0,0.1); margin: 0; }
 
-    /* ── Route info floating pill (bottom-center, like Google/Apple Maps) ── */
+    /* ── Route info floating pill ── */
     .route-float-bar {
-        position: absolute;
-        bottom: 60px;
-        left: 50%;
+        position: absolute; bottom: 60px; left: 50%;
         transform: translateX(-50%) translateY(16px);
-        z-index: 200;
-        background: rgba(255,255,255,0.97);
-        backdrop-filter: blur(14px);
-        border-radius: 40px;
-        padding: 10px 18px;
-        box-shadow: 0 6px 24px rgba(0,0,0,0.16);
-        display: flex;
-        align-items: center;
-        gap: 14px;
-        opacity: 0;
-        pointer-events: none;
+        z-index: 200; background: rgba(255,255,255,0.97);
+        backdrop-filter: blur(14px); border-radius: 40px;
+        padding: 10px 18px; box-shadow: 0 6px 24px rgba(0,0,0,0.16);
+        display: flex; align-items: center; gap: 14px;
+        opacity: 0; pointer-events: none;
         transition: all 0.3s cubic-bezier(.4,0,.2,1);
-        white-space: nowrap;
-        border: 1px solid rgba(0,0,0,0.06);
+        white-space: nowrap; border: 1px solid rgba(0,0,0,0.06);
     }
-    .route-float-bar.show {
-        opacity: 1;
-        pointer-events: auto;
-        transform: translateX(-50%) translateY(0);
-    }
+    .route-float-bar.show { opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
     .route-float-bar .rmode  { font-size: 20px; line-height: 1; }
     .route-float-bar .ritem  { display: flex; flex-direction: column; align-items: center; gap: 1px; }
     .route-float-bar .rlabel { font-size: 9px; text-transform: uppercase; letter-spacing: 0.7px; color: #999; font-weight: 600; }
     .route-float-bar .rvalue { font-size: 14px; font-weight: 800; color: #1a1a1a; }
     .route-float-bar .rdivider { width: 1px; height: 28px; background: #e0e0e0; flex-shrink: 0; }
-    .route-float-bar .rclose {
-        width: 28px; height: 28px; border-radius: 50%;
-        background: #f0f0f0; border: none;
-        display: flex; align-items: center; justify-content: center;
-        cursor: pointer; font-size: 13px; color: #555;
-        transition: all 0.2s; flex-shrink: 0; padding: 0;
-    }
+    .route-float-bar .rclose { width: 28px; height: 28px; border-radius: 50%; background: #f0f0f0; border: none; display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 13px; color: #555; transition: all 0.2s; flex-shrink: 0; padding: 0; }
     .route-float-bar .rclose:hover { background: #e85d4f; color: white; }
 
     /* ── List items ── */
@@ -136,30 +103,18 @@
     .details-panel .type-badge { font-size: 10px; padding: 3px 10px; border-radius: 20px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
     #detailMeta .small { font-size: 11px; }
 
-    /* ── Travel mode — 3 equal icon-first buttons ── */
+    /* ── Travel mode ── */
     .travel-modes-row { display: flex; gap: 5px; width: 100%; }
-    .travel-mode-btn {
-        flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
-        gap: 3px; padding: 7px 2px; border-radius: 10px;
-        border: 1.5px solid var(--bs-border-color); background: var(--bs-body-bg);
-        cursor: pointer; transition: all 0.18s;
-        font-size: 10px; font-weight: 600; color: #888; line-height: 1;
-    }
+    .travel-mode-btn { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 7px 2px; border-radius: 10px; border: 1.5px solid var(--bs-border-color); background: var(--bs-body-bg); cursor: pointer; transition: all 0.18s; font-size: 10px; font-weight: 600; color: #888; line-height: 1; }
     .travel-mode-btn i { font-size: 17px; }
     .travel-mode-btn:hover { border-color: #aaa; color: #444; background: var(--bs-tertiary-bg); }
-    .travel-mode-btn.active.drive { border-color: #4a90e2; background: rgba(74,144,226,0.1);  color: #4a90e2; }
-    .travel-mode-btn.active.walk  { border-color: #2ecc71; background: rgba(46,204,113,0.1);  color: #2ecc71; }
-    .travel-mode-btn.active.cycle { border-color: #f39c12; background: rgba(243,156,18,0.1);  color: #f39c12; }
+    .travel-mode-btn.active.drive  { border-color: #4a90e2; background: rgba(74,144,226,0.1);  color: #4a90e2; }
+    .travel-mode-btn.active.walk   { border-color: #2ecc71; background: rgba(46,204,113,0.1);  color: #2ecc71; }
+    .travel-mode-btn.active.cycle  { border-color: #f39c12; background: rgba(243,156,18,0.1);  color: #f39c12; }
 
-    /* ── Direction source — 3 icon + tiny label buttons ── */
+    /* ── Direction source ── */
     .dir-row { display: flex; gap: 5px; width: 100%; margin-top: 6px; }
-    .dir-btn {
-        flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
-        gap: 4px; padding: 8px 2px; border-radius: 10px;
-        border: 1.5px solid var(--bs-border-color); background: var(--bs-body-bg);
-        cursor: pointer; transition: all 0.18s;
-        font-size: 9px; font-weight: 600; color: #888; line-height: 1.2; text-align: center;
-    }
+    .dir-btn { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 8px 2px; border-radius: 10px; border: 1.5px solid var(--bs-border-color); background: var(--bs-body-bg); cursor: pointer; transition: all 0.18s; font-size: 9px; font-weight: 600; color: #888; line-height: 1.2; text-align: center; }
     .dir-btn i { font-size: 18px; }
     .dir-btn.gps:hover  { border-color: #4a90e2; background: rgba(74,144,226,0.08); color: #4a90e2; }
     .dir-btn.addr:hover { border-color: #f39c12; background: rgba(243,156,18,0.08); color: #f39c12; }
@@ -174,7 +129,6 @@
     .pick-map-hint { display: none; margin-top: 6px; padding: 7px 10px; background: #fff3cd; border-radius: 8px; font-size: 11px; color: #856404; }
     .pick-map-hint.show { display: block; }
 
-    /* ── Mapbox ── */
     .mapboxgl-popup-content { border-radius: 10px; padding: 12px; min-width: 180px; box-shadow: 0 4px 20px rgba(0,0,0,0.15); }
 
     /* ── Barangay dropdown ── */
@@ -188,6 +142,20 @@
     .barangay-option.active { background: rgba(232,93,79,0.1); color: #e85d4f; font-weight: 600; }
     .barangay-option .dot { width: 8px; height: 8px; border-radius: 50%; background: #e85d4f; flex-shrink: 0; opacity: 0; }
     .barangay-option.active .dot { opacity: 1; }
+
+    /* ── Image marker ── */
+    .map-marker-wrap {
+        width: 44px; height: 44px; border-radius: 50%;
+        border: 3px solid white;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+        cursor: pointer; overflow: hidden;
+        display: flex; align-items: center; justify-content: center;
+        flex-shrink: 0;
+        transition: transform 0.15s;
+    }
+    .map-marker-wrap:hover { transform: scale(1.12); }
+    .map-marker-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .map-marker-wrap .marker-icon { color: white; font-size: 16px; }
 </style>
 @endpush
 
@@ -248,7 +216,7 @@
 
             <div class="map-wrapper" id="mapWrapper">
 
-                {{-- LEFT: List Panel — starts collapsed --}}
+                {{-- LEFT: List Panel --}}
                 <div class="map-list collapsed" id="mapList">
                     <div class="map-list-inner">
                         <div class="p-3 pb-2" style="flex-shrink:0;">
@@ -272,12 +240,10 @@
                             <code style="background:#e9ecef;padding:6px 12px;border-radius:6px;font-size:12px;color:#666;">MAPBOX_TOKEN=your_token</code>
                         </div>
 
-                        {{-- Notification --}}
                         <div id="opolCenterNotification" class="opol-center-notification">
                             <div class="message">Centering map...</div>
                         </div>
 
-                        {{-- Route info floating pill — bottom-center of map --}}
                         <div class="route-float-bar" id="routeFloatBar">
                             <span class="rmode" id="rfMode">🚗</span>
                             <div class="rdivider"></div>
@@ -295,9 +261,7 @@
                                 <i class="bi bi-x-lg"></i>
                             </button>
                         </div>
-
                     </div>
-
                 </div>
 
                 <div class="collapse-arrow-right" onclick="toggleRightPanel()" id="collapseArrowRight">
@@ -324,10 +288,8 @@
 
                         <hr class="my-2">
 
-                        {{-- Get Directions label --}}
                         <p class="fw-semibold mb-1" style="font-size:11px;"><i class="bi bi-signpost-2 me-1"></i>Get Directions</p>
 
-                        {{-- Travel mode: 3 icon buttons --}}
                         <div class="travel-modes-row mb-2">
                             <button class="travel-mode-btn drive active" onclick="setTravelMode('driving')" id="modeDriving">
                                 <i class="bi bi-car-front-fill"></i>Drive
@@ -340,7 +302,6 @@
                             </button>
                         </div>
 
-                        {{-- Direction source: 3 icon buttons --}}
                         <div class="dir-row">
                             <button class="dir-btn gps"  onclick="routeFromMyLocation()" id="dirGps"  title="Use my GPS">
                                 <i class="bi bi-crosshair2"></i>My GPS
@@ -484,7 +445,6 @@ if (!IS_TOKEN_SET) {
     map.addControl(new mapboxgl.NavigationControl(), 'top-left');
     map.addControl(new mapboxgl.ScaleControl(), 'bottom-left');
 
-    // Request location immediately — race with map load
     let pendingUserLocation = null;
     let mapLoaded = false;
 
@@ -508,6 +468,7 @@ if (!IS_TOKEN_SET) {
             pendingUserLocation = null;
         }
     });
+
     map.on('click', function(e) {
         if (!pickingOnMap) return;
         setStartMarker(e.lngLat.lng, e.lngLat.lat);
@@ -519,29 +480,60 @@ if (!IS_TOKEN_SET) {
     });
 }
 
+// ── ✅ FIXED: createMarkerEl — shows actual image if available ────────────────
+function createMarkerEl(color, icon, imageUrl) {
+    const el = document.createElement('div');
+    el.className = 'map-marker-wrap';
+    el.style.borderColor = color;
+    el.style.background  = color;
+
+    if (imageUrl) {
+        const img = document.createElement('img');
+        img.src = imageUrl;
+        img.alt = '';
+        img.onerror = function() {
+            // Fallback to icon if image fails to load
+            this.remove();
+            const i = document.createElement('i');
+            i.className = `bi bi-${icon} marker-icon`;
+            el.appendChild(i);
+        };
+        el.appendChild(img);
+    } else {
+        const i = document.createElement('i');
+        i.className = `bi bi-${icon} marker-icon`;
+        el.appendChild(i);
+    }
+
+    return el;
+}
+
 // ── Markers ───────────────────────────────────────────────────────────────────
 function addMarkers() {
     Object.values(markers).forEach(arr => arr.forEach(m => m.remove()));
     markers = { spots: [], services: [], products: [] };
     const { spots, services, products } = getFiltered();
 
+    // ✅ Pass item.image_url as third argument
     spots.forEach(item => {
         if (!item.latitude || !item.longitude) return;
-        const el = createMarkerEl('#e74c3c', 'geo-alt-fill');
+        const el = createMarkerEl('#e74c3c', 'geo-alt-fill', item.image_url);
         const m  = new mapboxgl.Marker(el).setLngLat([item.longitude, item.latitude]).addTo(map);
         el.addEventListener('click', () => selectItem(item, 'spot'));
         markers.spots.push(m);
     });
+
     services.forEach(item => {
         if (!item.latitude || !item.longitude) return;
-        const el = createMarkerEl('#3498db', 'wrench');
+        const el = createMarkerEl('#3498db', 'wrench', item.image_url);
         const m  = new mapboxgl.Marker(el).setLngLat([item.longitude, item.latitude]).addTo(map);
         el.addEventListener('click', () => selectItem(item, 'service'));
         markers.services.push(m);
     });
+
     products.forEach(item => {
         if (!item.latitude || !item.longitude) return;
-        const el = createMarkerEl('#2ecc71', 'bag');
+        const el = createMarkerEl('#2ecc71', 'bag', item.image_url);
         const m  = new mapboxgl.Marker(el).setLngLat([item.longitude, item.latitude]).addTo(map);
         el.addEventListener('click', () => selectItem(item, 'product'));
         markers.products.push(m);
@@ -550,16 +542,6 @@ function addMarkers() {
     ['spots', 'services', 'products'].forEach(type => {
         markers[type].forEach(m => m.getElement().style.display = filters[type] ? 'flex' : 'none');
     });
-}
-
-function createMarkerEl(color, icon) {
-    const el = document.createElement('div');
-    el.style.cssText = `width:36px;height:36px;background:${color};border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,0.3);cursor:pointer;display:flex;align-items:center;justify-content:center;`;
-    const i = document.createElement('i');
-    i.className = `bi bi-${icon}`;
-    i.style.cssText = 'transform:rotate(45deg);color:white;font-size:14px;';
-    el.appendChild(i);
-    return el;
 }
 
 // ── Select item ───────────────────────────────────────────────────────────────
@@ -589,7 +571,6 @@ function selectItem(item, type) {
     if (item.price_min)     meta += `<div class="small mb-1"><i class="bi bi-tag me-2 text-success"></i>₱${parseFloat(item.price_min).toLocaleString()} – ₱${parseFloat(item.price_max||0).toLocaleString()}</div>`;
     document.getElementById('detailMeta').innerHTML = meta;
 
-    // Reset direction UI
     document.getElementById('addressSearchBox').classList.remove('show');
     document.getElementById('pickMapHint').classList.remove('show');
     document.getElementById('clearRouteBtn').style.display = 'none';
@@ -625,7 +606,7 @@ function toggleRightPanel() {
     setTimeout(() => { if (map) map.resize(); }, 320);
 }
 
-// ── FIX 2 & 3: Map style toggle — re-draws route after style loads ────────────
+// ── Map style toggle ──────────────────────────────────────────────────────────
 function toggleMapStyle() {
     if (!map) return;
     isSatellite = !isSatellite;
@@ -633,13 +614,11 @@ function toggleMapStyle() {
         ? 'mapbox://styles/mapbox/satellite-v9'
         : 'mapbox://styles/mapbox/streets-v12');
 
-    // globe2 = "switch to satellite", map = "switch back to streets"
     document.getElementById('mapStyleIcon').className =
         isSatellite ? 'bi bi-map' : 'bi bi-globe2';
 
     map.once('style.load', () => {
         addMarkers();
-        // Re-place blue dot after style wipe
         if (myLocationMarker) {
             const lngLat = myLocationMarker.getLngLat();
             placeUserDot(lngLat.lng, lngLat.lat);
@@ -659,7 +638,7 @@ function centerToOpol() {
     setTimeout(() => n.classList.remove('show'), 1500);
 }
 
-// ── My location marker (persistent blue dot) ─────────────────────────────────
+// ── My location marker ────────────────────────────────────────────────────────
 let myLocationMarker = null;
 
 function placeUserDot(lng, lat) {
@@ -672,34 +651,15 @@ function placeUserDot(lng, lat) {
 function createMyLocationEl() {
     const wrapper = document.createElement('div');
     wrapper.style.cssText = 'position:relative;width:22px;height:22px;';
-
-    // Pulsing ring
     const pulse = document.createElement('div');
-    pulse.style.cssText = `
-        position:absolute;top:50%;left:50%;
-        transform:translate(-50%,-50%);
-        width:44px;height:44px;border-radius:50%;
-        background:rgba(66,133,244,0.2);
-        animation:locationPulse 2s ease-out infinite;
-    `;
-
-    // Blue dot
+    pulse.style.cssText = `position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:44px;height:44px;border-radius:50%;background:rgba(66,133,244,0.2);animation:locationPulse 2s ease-out infinite;`;
     const dot = document.createElement('div');
-    dot.style.cssText = `
-        position:absolute;top:50%;left:50%;
-        transform:translate(-50%,-50%);
-        width:18px;height:18px;border-radius:50%;
-        background:#4285F4;
-        border:3px solid #ffffff;
-        box-shadow:0 2px 8px rgba(66,133,244,0.6);
-    `;
-
+    dot.style.cssText = `position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:18px;height:18px;border-radius:50%;background:#4285F4;border:3px solid #ffffff;box-shadow:0 2px 8px rgba(66,133,244,0.6);`;
     wrapper.appendChild(pulse);
     wrapper.appendChild(dot);
     return wrapper;
 }
 
-// Inject the pulse keyframe once
 (function() {
     const style = document.createElement('style');
     style.textContent = `@keyframes locationPulse {
@@ -709,7 +669,6 @@ function createMyLocationEl() {
     document.head.appendChild(style);
 })();
 
-// ── Go to my location (map control button) ────────────────────────────────────
 function goToMyLocation() {
     if (!IS_TOKEN_SET)          { alert('Mapbox token required.'); return; }
     if (!navigator.geolocation) { alert('Geolocation not supported.'); return; }
@@ -717,16 +676,11 @@ function goToMyLocation() {
     btn.classList.add('active');
     navigator.geolocation.getCurrentPosition(
         pos => {
-            const lng = pos.coords.longitude;
-            const lat = pos.coords.latitude;
-            placeUserDot(lng, lat);
-            map.flyTo({ center: [lng, lat], zoom: 15, duration: 1200 });
+            placeUserDot(pos.coords.longitude, pos.coords.latitude);
+            map.flyTo({ center: [pos.coords.longitude, pos.coords.latitude], zoom: 15, duration: 1200 });
             btn.classList.remove('active');
         },
-        () => {
-            alert('Unable to get your location.');
-            btn.classList.remove('active');
-        }
+        () => { alert('Unable to get your location.'); btn.classList.remove('active'); }
     );
 }
 
@@ -771,10 +725,7 @@ function routeFromMyLocation() {
             if (selectedItem) drawRoute(pos.coords.longitude, pos.coords.latitude);
             btn.classList.remove('active-gps');
         },
-        () => {
-            alert('Unable to get your location.');
-            btn.classList.remove('active-gps');
-        }
+        () => { alert('Unable to get your location.'); btn.classList.remove('active-gps'); }
     );
 }
 

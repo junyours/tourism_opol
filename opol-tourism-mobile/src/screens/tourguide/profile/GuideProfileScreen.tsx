@@ -1,15 +1,43 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet,
-  Alert, ActivityIndicator, RefreshControl,
-  Modal, TextInput, KeyboardAvoidingView, Platform,
+  Alert, ActivityIndicator, RefreshControl, Modal,
+  TextInput, KeyboardAvoidingView, Platform,
+  TouchableWithoutFeedback, Keyboard, Dimensions,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as ImagePicker from 'expo-image-picker';
 import { useAuthStore } from '../../../stores/authStore';
 import { guideApi } from '../../../services/guideApi';
+import { authApi, BASE_URL } from '../../../services/api';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../../constants/theme';
+
+const { width: SW, height: SH } = Dimensions.get('window');
+const SERVER = BASE_URL.replace(/\/api\/?$/, '');
+
+function resolveAvatar(url?: string | null): string | null {
+  if (!url) return null;
+  if (url.startsWith('http')) return url;
+  return `${SERVER}${url.startsWith('/') ? '' : '/'}${url}`;
+}
+
+const T = {
+  coral:     '#e85d4f',
+  coralDark: '#c73e2f',
+  teal:      '#2d6a4f',
+  ink:       '#2d1f1c',
+  ink2:      '#5c4038',
+  ink3:      '#9b7b6e',
+  sand:      '#f0ebe0',
+  border:    '#f0e4dc',
+  success:   '#0e9f6e',
+  white:     '#ffffff',
+  warmWhite: '#fefcf8',
+  gold:      '#f59e0b',
+};
 
 const MONTH_NAMES = [
   'January','February','March','April','May','June',
@@ -17,36 +45,66 @@ const MONTH_NAMES = [
 ];
 
 type Review = {
-  id: string;
-  rating: number;
-  comment: string | null;
-  created_at: string;
-  tourist_name: string;
-  tourist_avatar: string | null;
-  package_name: string;
+  id: string; rating: number; comment: string | null;
+  created_at: string; tourist_name: string;
+  tourist_avatar: string | null; package_name: string;
 };
 
 type RatingsData = {
-  avg_rating: number;
-  total: number;
-  breakdown: Record<number, number>;
-  reviews: Review[];
+  avg_rating: number; total: number;
+  breakdown: Record<number, number>; reviews: Review[];
 };
 
+// ── helpers ───────────────────────────────────────────────────
+async function pickImage(): Promise<ImagePicker.ImagePickerAsset | null> {
+  const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+  if (status !== 'granted') {
+    Alert.alert('Permission needed', 'Please allow access to your photo library.');
+    return null;
+  }
+  const result = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: 'images', allowsEditing: true, aspect: [1, 1], quality: 0.8,
+  });
+  if (result.canceled) return null;
+  return result.assets[0];
+}
+
+// ── Full-screen Image Viewer ──────────────────────────────────
+function ImageViewerModal({ uri, visible, onClose }: { uri: string | null; visible: boolean; onClose: () => void }) {
+  if (!uri) return null;
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={iv.overlay}>
+        <TouchableOpacity style={iv.closeBtn} onPress={onClose}>
+          <Ionicons name="close-circle" size={36} color={T.white} />
+        </TouchableOpacity>
+        <Image source={{ uri }} style={iv.image} contentFit="contain" />
+      </View>
+    </Modal>
+  );
+}
+const iv = StyleSheet.create({
+  overlay:  { flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', justifyContent: 'center', alignItems: 'center' },
+  closeBtn: { position: 'absolute', top: 52, right: 20, zIndex: 10 },
+  image:    { width: SW, height: SH * 0.75 },
+});
+
+// ── Star bar row ──────────────────────────────────────────────
 function StarRow({ rating, count, total }: { rating: number; count: number; total: number }) {
   const pct = total > 0 ? (count / total) * 100 : 0;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-      <Text style={{ fontSize: 12, color: COLORS.textMuted, width: 14 }}>{rating}</Text>
-      <Ionicons name="star" size={12} color="#f59e0b" />
+      <Text style={{ fontSize: 12, color: T.ink3, width: 14 }}>{rating}</Text>
+      <Ionicons name="star" size={12} color={T.gold} />
       <View style={{ flex: 1, height: 6, backgroundColor: '#f3f4f6', borderRadius: 3, overflow: 'hidden' }}>
-        <View style={{ width: `${pct}%`, height: '100%', backgroundColor: '#f59e0b', borderRadius: 3 }} />
+        <View style={{ width: `${pct}%`, height: '100%', backgroundColor: T.gold, borderRadius: 3 }} />
       </View>
-      <Text style={{ fontSize: 12, color: COLORS.textMuted, width: 20, textAlign: 'right' }}>{count}</Text>
+      <Text style={{ fontSize: 12, color: T.ink3, width: 20, textAlign: 'right' }}>{count}</Text>
     </View>
   );
 }
 
+// ── Review card ───────────────────────────────────────────────
 function ReviewCard({ item }: { item: Review }) {
   const initials = item.tourist_name?.split(' ').map(n => n[0]).slice(0, 2).join('').toUpperCase() ?? '?';
   const date = new Date(item.created_at).toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' });
@@ -61,40 +119,520 @@ function ReviewCard({ item }: { item: Review }) {
           <Text style={rv.pkg}>{item.package_name}</Text>
         </View>
         <View style={{ alignItems: 'flex-end' }}>
-          <View style={rv.stars}>
+          <View style={{ flexDirection: 'row', gap: 1 }}>
             {[1,2,3,4,5].map(s => (
-              <Ionicons key={s} name="star" size={12} color={s <= item.rating ? '#f59e0b' : '#e5e7eb'} />
+              <Ionicons key={s} name="star" size={12} color={s <= item.rating ? T.gold : '#e5e7eb'} />
             ))}
           </View>
           <Text style={rv.date}>{date}</Text>
         </View>
       </View>
-      {item.comment ? (
-        <Text style={rv.comment}>"{item.comment}"</Text>
-      ) : null}
+      {item.comment ? <Text style={rv.comment}>"{item.comment}"</Text> : null}
     </View>
   );
 }
+const rv = StyleSheet.create({
+  card:       { backgroundColor: '#f8fafc', borderRadius: RADIUS.md, padding: SPACING.sm, marginBottom: SPACING.sm },
+  row:        { flexDirection: 'row', alignItems: 'flex-start', gap: SPACING.sm, marginBottom: 6 },
+  avatar:     { width: 36, height: 36, borderRadius: 18, backgroundColor: T.teal + '20', justifyContent: 'center', alignItems: 'center' },
+  avatarText: { fontSize: 13, fontWeight: '700', color: T.teal },
+  name:       { fontWeight: '700', fontSize: FONTS.sizes.sm, color: T.ink },
+  pkg:        { fontSize: 11, color: T.ink3, marginTop: 1 },
+  date:       { fontSize: 10, color: T.ink3, marginTop: 2 },
+  comment:    { fontSize: 13, color: T.ink, fontStyle: 'italic', lineHeight: 18, paddingLeft: 44 },
+});
 
+// ── Change Password Modal ─────────────────────────────────────
+type CPStep = 'method' | 'current' | 'otp' | 'newpass' | 'done';
+
+function ChangePasswordModal({ visible, user, onClose }: { visible: boolean; user: any; onClose: () => void }) {
+  const [step,        setStep]        = useState<CPStep>('method');
+  const [method,      setMethod]      = useState<'otp' | 'current' | null>(null);
+  const [currentPass, setCurrentPass] = useState('');
+  const [showCurrent, setShowCurrent] = useState(false);
+  const [otp,         setOtp]         = useState(['', '', '', '', '', '']);
+  const [newPass,     setNewPass]     = useState('');
+  const [confirmPass, setConfirmPass] = useState('');
+  const [showNew,     setShowNew]     = useState(false);
+  const [showConf,    setShowConf]    = useState(false);
+  const [loading,     setLoading]     = useState(false);
+  const [resending,   setResending]   = useState(false);
+  const [countdown,   setCountdown]   = useState(60);
+  const [canResend,   setCanResend]   = useState(false);
+  const otpInputs = React.useRef<(TextInput | null)[]>([]);
+
+  useEffect(() => {
+    if (visible) {
+      setStep('method'); setMethod(null);
+      setCurrentPass(''); setOtp(['', '', '', '', '', '']);
+      setNewPass(''); setConfirmPass('');
+      setShowCurrent(false); setShowNew(false); setShowConf(false);
+      setCountdown(60); setCanResend(false);
+    }
+  }, [visible]);
+
+  useEffect(() => {
+    if (step !== 'otp') return;
+    if (countdown <= 0) { setCanResend(true); return; }
+    const t = setTimeout(() => setCountdown(c => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [countdown, step]);
+
+  const handleSelectMethod = async (m: 'otp' | 'current') => {
+    setMethod(m);
+    if (m === 'otp') {
+      setLoading(true);
+      try {
+        await authApi.sendOtp({ email: user.email });
+        setStep('otp'); setCountdown(60); setCanResend(false);
+      } catch (err: any) {
+        Alert.alert('Error', err?.response?.data?.message ?? 'Failed to send OTP.');
+      } finally { setLoading(false); }
+    } else { setStep('current'); }
+  };
+
+  const handleVerifyCurrent = async () => {
+    if (!currentPass.trim()) { Alert.alert('Required', 'Please enter your current password.'); return; }
+    setLoading(true);
+    try {
+      await authApi.login({ email: user.email, password: currentPass });
+      setStep('newpass');
+    } catch { Alert.alert('Incorrect Password', 'Your current password is incorrect.'); }
+    finally { setLoading(false); }
+  };
+
+  const handleOtpChange = (val: string, idx: number) => {
+    const clean = val.replace(/[^0-9]/g, '');
+    const next = [...otp]; next[idx] = clean; setOtp(next);
+    if (clean && idx < 5) otpInputs.current[idx + 1]?.focus();
+  };
+
+  const handleOtpKeyPress = (e: any, idx: number) => {
+    if (e.nativeEvent.key === 'Backspace' && !otp[idx] && idx > 0) otpInputs.current[idx - 1]?.focus();
+  };
+
+  const handleVerifyOtp = async () => {
+    const code = otp.join('');
+    if (code.length < 6) { Alert.alert('Incomplete', 'Please enter the complete 6-digit OTP.'); return; }
+    setLoading(true);
+    try {
+      await authApi.verifyOtp({ email: user.email, otp: code });
+      setStep('newpass');
+    } catch (err: any) {
+      Alert.alert('Invalid OTP', err?.response?.data?.message ?? 'Invalid or expired OTP.');
+      setOtp(['', '', '', '', '', '']); otpInputs.current[0]?.focus();
+    } finally { setLoading(false); }
+  };
+
+  const handleResendOtp = async () => {
+    if (!canResend) return;
+    setResending(true);
+    try {
+      await authApi.sendOtp({ email: user.email });
+      setCanResend(false); setCountdown(60);
+      setOtp(['', '', '', '', '', '']); otpInputs.current[0]?.focus();
+      Alert.alert('OTP Sent', 'A new OTP has been sent to your email.');
+    } catch (err: any) {
+      Alert.alert('Error', err?.response?.data?.message ?? 'Failed to resend OTP.');
+    } finally { setResending(false); }
+  };
+
+  const handleSavePassword = async () => {
+    if (!newPass || !confirmPass) { Alert.alert('Required', 'Please fill in all fields.'); return; }
+    if (newPass.length < 8) { Alert.alert('Too Short', 'Password must be at least 8 characters.'); return; }
+    if (newPass !== confirmPass) { Alert.alert('Mismatch', 'Passwords do not match.'); return; }
+    setLoading(true);
+    try {
+      if (method === 'otp') {
+        await authApi.changePasswordWithOtp({ email: user.email, otp: otp.join(''), password: newPass, password_confirmation: confirmPass });
+      } else {
+        await authApi.changePasswordWithCurrent({ current_password: currentPass, password: newPass, password_confirmation: confirmPass });
+      }
+      setStep('done');
+    } catch (err: any) {
+      Alert.alert('Error', err?.response?.data?.message ?? 'Could not change password.');
+    } finally { setLoading(false); }
+  };
+
+  const stepTitle: Record<CPStep, string> = {
+    method: 'Change Password', current: 'Verify Identity',
+    otp: 'Verify OTP', newpass: 'New Password', done: 'All Done!',
+  };
+
+  const renderContent = () => {
+    if (step === 'method') return (
+      <View>
+        <Text style={cp.sectionLabel}>How would you like to verify?</Text>
+        <TouchableOpacity style={cp.methodCard} onPress={() => handleSelectMethod('otp')} disabled={loading} activeOpacity={0.85}>
+          <View style={[cp.methodIcon, { backgroundColor: T.coral + '18' }]}>
+            <Ionicons name="mail-outline" size={22} color={T.coral} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={cp.methodTitle}>Send OTP to Email</Text>
+            <Text style={cp.methodSub}>We'll send a 6-digit code to{'\n'}{user?.email}</Text>
+          </View>
+          {loading && method === 'otp' ? <ActivityIndicator size="small" color={T.coral} /> : <Ionicons name="chevron-forward" size={18} color={T.ink3} />}
+        </TouchableOpacity>
+        <TouchableOpacity style={cp.methodCard} onPress={() => handleSelectMethod('current')} disabled={loading} activeOpacity={0.85}>
+          <View style={[cp.methodIcon, { backgroundColor: T.teal + '18' }]}>
+            <Ionicons name="lock-closed-outline" size={22} color={T.teal} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={cp.methodTitle}>Use Current Password</Text>
+            <Text style={cp.methodSub}>Verify with your existing password</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={T.ink3} />
+        </TouchableOpacity>
+      </View>
+    );
+
+    if (step === 'current') return (
+      <View>
+        <Text style={cp.sectionLabel}>Enter Current Password</Text>
+        <View style={cp.inputRow}>
+          <Ionicons name="lock-closed-outline" size={16} color={T.ink3} style={{ marginRight: 8 }} />
+          <TextInput style={[cp.input, { flex: 1 }]} placeholder="Your current password" placeholderTextColor={T.ink3}
+            value={currentPass} onChangeText={setCurrentPass} secureTextEntry={!showCurrent} autoCapitalize="none" returnKeyType="done" onSubmitEditing={handleVerifyCurrent} />
+          <TouchableOpacity onPress={() => setShowCurrent(p => !p)}>
+            <Ionicons name={showCurrent ? 'eye-off-outline' : 'eye-outline'} size={16} color={T.ink3} />
+          </TouchableOpacity>
+        </View>
+        <TouchableOpacity style={[cp.btn, loading && { opacity: 0.6 }]} onPress={handleVerifyCurrent} disabled={loading} activeOpacity={0.85}>
+          <LinearGradient colors={[T.teal, '#1a4a35']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={cp.btnGrad}>
+            {loading ? <ActivityIndicator color={T.white} /> : <><Ionicons name="checkmark-circle-outline" size={16} color={T.white} /><Text style={cp.btnText}>Verify Password</Text></>}
+          </LinearGradient>
+        </TouchableOpacity>
+      </View>
+    );
+
+    if (step === 'otp') return (
+      <View>
+        <Text style={cp.sectionLabel}>Enter OTP Code</Text>
+        <Text style={cp.otpHint}>Sent to {user?.email}</Text>
+        <View style={cp.otpRow}>
+          {otp.map((digit, idx) => (
+            <TextInput key={idx} ref={r => { otpInputs.current[idx] = r; }}
+              style={[cp.otpInput, digit ? cp.otpInputFilled : null]}
+              value={digit} onChangeText={val => handleOtpChange(val, idx)}
+              onKeyPress={e => handleOtpKeyPress(e, idx)}
+              keyboardType="number-pad" maxLength={1} selectTextOnFocus textAlign="center" />
+          ))}
+        </View>
+        <TouchableOpacity style={[cp.btn, loading && { opacity: 0.6 }]} onPress={handleVerifyOtp} disabled={loading} activeOpacity={0.85}>
+          <LinearGradient colors={[T.coral, T.coralDark]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={cp.btnGrad}>
+            {loading ? <ActivityIndicator color={T.white} /> : <><Ionicons name="shield-checkmark-outline" size={16} color={T.white} /><Text style={cp.btnText}>Verify OTP</Text></>}
+          </LinearGradient>
+        </TouchableOpacity>
+        <View style={cp.resendRow}>
+          <Text style={cp.resendLabel}>Didn't receive the code? </Text>
+          {canResend ? (
+            <TouchableOpacity onPress={handleResendOtp} disabled={resending}>
+              {resending ? <ActivityIndicator size="small" color={T.coral} /> : <Text style={cp.resendLink}>Resend OTP</Text>}
+            </TouchableOpacity>
+          ) : <Text style={cp.countdown}>Resend in {countdown}s</Text>}
+        </View>
+      </View>
+    );
+
+    if (step === 'newpass') return (
+      <View>
+        <Text style={cp.sectionLabel}>Create New Password</Text>
+        <Text style={cp.fieldLabel}>New Password</Text>
+        <View style={cp.inputRow}>
+          <Ionicons name="lock-closed-outline" size={16} color={T.ink3} style={{ marginRight: 8 }} />
+          <TextInput style={[cp.input, { flex: 1 }]} placeholder="Minimum 8 characters" placeholderTextColor={T.ink3}
+            value={newPass} onChangeText={setNewPass} secureTextEntry={!showNew} autoCapitalize="none" returnKeyType="next" />
+          <TouchableOpacity onPress={() => setShowNew(p => !p)}>
+            <Ionicons name={showNew ? 'eye-off-outline' : 'eye-outline'} size={16} color={T.ink3} />
+          </TouchableOpacity>
+        </View>
+        <Text style={[cp.fieldLabel, { marginTop: 12 }]}>Confirm Password</Text>
+        <View style={cp.inputRow}>
+          <Ionicons name="lock-closed-outline" size={16} color={T.ink3} style={{ marginRight: 8 }} />
+          <TextInput style={[cp.input, { flex: 1 }]} placeholder="Re-enter new password" placeholderTextColor={T.ink3}
+            value={confirmPass} onChangeText={setConfirmPass} secureTextEntry={!showConf}
+            autoCapitalize="none" returnKeyType="done" onSubmitEditing={handleSavePassword} />
+          <TouchableOpacity onPress={() => setShowConf(p => !p)}>
+            <Ionicons name={showConf ? 'eye-off-outline' : 'eye-outline'} size={16} color={T.ink3} />
+          </TouchableOpacity>
+        </View>
+        {confirmPass.length > 0 && (
+          <View style={cp.matchRow}>
+            <Ionicons name={newPass === confirmPass ? 'checkmark-circle' : 'close-circle'} size={16} color={newPass === confirmPass ? T.teal : T.coral} />
+            <Text style={[cp.matchText, { color: newPass === confirmPass ? T.teal : T.coral }]}>
+              {newPass === confirmPass ? 'Passwords match' : 'Passwords do not match'}
+            </Text>
+          </View>
+        )}
+        <TouchableOpacity style={[cp.btn, { marginTop: 20 }, loading && { opacity: 0.6 }]} onPress={handleSavePassword} disabled={loading} activeOpacity={0.85}>
+          <LinearGradient colors={[T.coral, T.coralDark]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={cp.btnGrad}>
+            {loading ? <ActivityIndicator color={T.white} /> : <><Ionicons name="lock-open-outline" size={16} color={T.white} /><Text style={cp.btnText}>Save New Password</Text></>}
+          </LinearGradient>
+        </TouchableOpacity>
+      </View>
+    );
+
+    if (step === 'done') return (
+      <View style={{ alignItems: 'center', paddingVertical: 16 }}>
+        <Ionicons name="checkmark-circle" size={72} color={T.teal} />
+        <Text style={cp.doneTitle}>Password Changed!</Text>
+        <Text style={cp.doneSub}>Your password has been updated successfully.</Text>
+        <TouchableOpacity style={[cp.btn, { width: '100%', marginTop: 24 }]} onPress={onClose} activeOpacity={0.85}>
+          <LinearGradient colors={[T.teal, '#1a4a35']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={cp.btnGrad}>
+            <Ionicons name="checkmark-outline" size={16} color={T.white} />
+            <Text style={cp.btnText}>Done</Text>
+          </LinearGradient>
+        </TouchableOpacity>
+      </View>
+    );
+  };
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+          <View style={cp.overlay}>
+            <TouchableWithoutFeedback>
+              <View style={cp.sheet}>
+                <View style={cp.handle} />
+                <View style={cp.modalHeader}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    {step !== 'method' && step !== 'done' && (
+                      <TouchableOpacity onPress={() => setStep(step === 'otp' || step === 'current' ? 'method' : step === 'newpass' ? (method === 'otp' ? 'otp' : 'current') : 'method')}>
+                        <Ionicons name="arrow-back" size={20} color={T.ink} />
+                      </TouchableOpacity>
+                    )}
+                    <Text style={cp.modalTitle}>{stepTitle[step]}</Text>
+                  </View>
+                  <TouchableOpacity onPress={onClose} style={cp.closeBtn}>
+                    <Ionicons name="close" size={22} color={T.ink} />
+                  </TouchableOpacity>
+                </View>
+                {step !== 'done' && (
+                  <View style={cp.stepBar}>
+                    {(['method', 'otp', 'newpass'] as CPStep[]).map((s, i) => (
+                      <View key={s} style={[cp.stepDot,
+                        (step === s || (step === 'current' && s === 'otp') || (step === 'newpass' && i <= 2))
+                          ? cp.stepDotActive : null]} />
+                    ))}
+                  </View>
+                )}
+                <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                  <View style={{ paddingBottom: 32 }}>{renderContent()}</View>
+                </ScrollView>
+              </View>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+const cp = StyleSheet.create({
+  overlay:        { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
+  sheet:          { backgroundColor: T.warmWhite, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 36, maxHeight: '90%' },
+  handle:         { width: 40, height: 4, backgroundColor: T.border, borderRadius: 999, alignSelf: 'center', marginBottom: 16 },
+  modalHeader:    { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  modalTitle:     { fontSize: 18, fontWeight: '800', color: T.ink },
+  closeBtn:       { width: 34, height: 34, borderRadius: 17, backgroundColor: T.sand, justifyContent: 'center', alignItems: 'center' },
+  stepBar:        { flexDirection: 'row', gap: 6, marginBottom: 20 },
+  stepDot:        { height: 4, flex: 1, borderRadius: 999, backgroundColor: T.border },
+  stepDotActive:  { backgroundColor: T.coral },
+  sectionLabel:   { fontSize: 13, fontWeight: '700', color: T.ink2, marginBottom: 16 },
+  otpHint:        { fontSize: 12, color: T.ink3, marginBottom: 16, marginTop: -8 },
+  methodCard:     { flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: T.white, borderRadius: 14, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: T.border },
+  methodIcon:     { width: 44, height: 44, borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
+  methodTitle:    { fontSize: 14, fontWeight: '700', color: T.ink, marginBottom: 2 },
+  methodSub:      { fontSize: 11, color: T.ink3, lineHeight: 16 },
+  fieldLabel:     { fontSize: 10, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase', color: T.ink2, marginBottom: 6 },
+  inputRow:       { flexDirection: 'row', alignItems: 'center', borderWidth: 1.5, borderColor: T.border, borderRadius: 10, paddingHorizontal: 13, paddingVertical: 11, backgroundColor: T.white },
+  input:          { fontSize: 14, color: T.ink, paddingVertical: 0 },
+  otpRow:         { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 24 },
+  otpInput:       { width: 46, height: 56, borderWidth: 1.5, borderColor: T.border, borderRadius: 10, fontSize: 24, fontWeight: '700', color: T.ink, backgroundColor: T.white },
+  otpInputFilled: { borderColor: T.coral, backgroundColor: 'rgba(232,93,79,0.05)' },
+  resendRow:      { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 14 },
+  resendLabel:    { fontSize: 12, color: T.ink3 },
+  resendLink:     { fontSize: 12, fontWeight: '700', color: T.coral },
+  countdown:      { fontSize: 12, color: T.ink3, fontWeight: '600' },
+  matchRow:       { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
+  matchText:      { fontSize: 12, fontWeight: '600' },
+  btn:            { borderRadius: 12, overflow: 'hidden', marginTop: 12 },
+  btnGrad:        { paddingVertical: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  btnText:        { color: T.white, fontWeight: '700', fontSize: 15 },
+  doneTitle:      { fontSize: 24, fontWeight: '800', color: T.ink, marginTop: 16, marginBottom: 8 },
+  doneSub:        { fontSize: 13, color: T.ink3, textAlign: 'center', lineHeight: 20 },
+});
+
+// ── Edit Profile Modal ────────────────────────────────────────
+function EditProfileModal({ visible, user, onClose, onSaved }: {
+  visible: boolean; user: any; onClose: () => void; onSaved: (u: any) => void;
+}) {
+  const [fullName,      setFullName]      = useState('');
+  const [phone,         setPhone]         = useState('');
+  const [bio,           setBio]           = useState('');
+  const [avatarUri,     setAvatarUri]     = useState<string | null>(null);
+  const [avatarAsset,   setAvatarAsset]   = useState<ImagePicker.ImagePickerAsset | null>(null);
+  const [saving,        setSaving]        = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+
+  useEffect(() => {
+    if (visible && user) {
+      setFullName(user.full_name ?? '');
+      setPhone(user.phone ?? '');
+      setBio(user.bio ?? '');
+      setAvatarUri(resolveAvatar(user.avatar_url));
+      setAvatarAsset(null);
+    }
+  }, [visible, user]);
+
+  const handlePickAvatar = async () => {
+    const asset = await pickImage();
+    if (!asset) return;
+    setAvatarUri(asset.uri);
+    setAvatarAsset(asset);
+  };
+
+  const handleSave = async () => {
+    if (!fullName.trim()) { Alert.alert('Required', 'Full name cannot be empty.'); return; }
+    setSaving(true);
+    try {
+      let updatedUser: any = null;
+      if (avatarAsset) {
+        setUploadingAvatar(true);
+        const form = new FormData();
+        form.append('avatar', { uri: avatarAsset.uri, name: avatarAsset.fileName ?? 'avatar.jpg', type: avatarAsset.mimeType ?? 'image/jpeg' } as any);
+        const avatarRes = await guideApi.uploadAvatar(form);
+        updatedUser = avatarRes.data.user;
+        setUploadingAvatar(false);
+      }
+      const profileRes = await guideApi.updateProfile({ full_name: fullName.trim(), phone: phone.trim(), bio: bio.trim() });
+      updatedUser = profileRes.data.user ?? updatedUser;
+      onSaved(updatedUser);
+      onClose();
+    } catch (err: any) {
+      setUploadingAvatar(false);
+      Alert.alert('Error', err?.response?.data?.message ?? 'Could not save profile.');
+    } finally { setSaving(false); }
+  };
+
+  const initials = user?.full_name?.split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase() ?? '?';
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+          <View style={em.overlay}>
+            <TouchableWithoutFeedback>
+              <View style={em.sheet}>
+                <View style={em.handle} />
+                <View style={em.modalHeader}>
+                  <Text style={em.modalTitle}>Edit Profile</Text>
+                  <TouchableOpacity onPress={onClose} style={em.closeBtn}>
+                    <Ionicons name="close" size={22} color={T.ink} />
+                  </TouchableOpacity>
+                </View>
+                <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                  <View style={em.avatarSection}>
+                    <TouchableOpacity style={em.avatarWrap} onPress={handlePickAvatar} activeOpacity={0.8}>
+                      {avatarUri
+                        ? <Image source={{ uri: avatarUri }} style={em.avatarImg} contentFit="cover" />
+                        : <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={em.avatarFallback}>
+                            <Text style={em.avatarInitials}>{initials}</Text>
+                          </LinearGradient>}
+                      <View style={em.cameraOverlay}>
+                        <Ionicons name="camera" size={18} color={T.white} />
+                      </View>
+                    </TouchableOpacity>
+                    <Text style={em.avatarHint}>Tap to change photo</Text>
+                  </View>
+
+                  <Text style={em.label}>Full Name <Text style={{ color: T.coral }}>*</Text></Text>
+                  <View style={em.inputWrap}>
+                    <Ionicons name="person-outline" size={18} color={T.ink3} style={{ marginRight: 8 }} />
+                    <TextInput style={em.input} value={fullName} onChangeText={setFullName}
+                      placeholder="Enter your full name" placeholderTextColor={T.ink3}
+                      autoCapitalize="words" returnKeyType="next" />
+                  </View>
+
+                  <Text style={em.label}>Phone Number</Text>
+                  <View style={em.inputWrap}>
+                    <Ionicons name="call-outline" size={18} color={T.ink3} style={{ marginRight: 8 }} />
+                    <TextInput style={em.input} value={phone} onChangeText={setPhone}
+                      placeholder="e.g. 09171234567" placeholderTextColor={T.ink3}
+                      keyboardType="phone-pad" returnKeyType="next" />
+                  </View>
+
+                  <Text style={em.label}>Bio</Text>
+                  <View style={[em.inputWrap, { alignItems: 'flex-start', paddingTop: 12 }]}>
+                    <TextInput
+                      style={[em.input, { minHeight: 90, paddingVertical: 0 }]}
+                      value={bio} onChangeText={setBio}
+                      placeholder="Tell tourists about yourself..."
+                      placeholderTextColor={T.ink3}
+                      multiline numberOfLines={4} maxLength={500} textAlignVertical="top" />
+                  </View>
+                  <Text style={{ fontSize: 11, color: T.ink3, textAlign: 'right', marginTop: 4 }}>{bio.length}/500</Text>
+
+                  <TouchableOpacity
+                    style={[em.saveBtn, saving && { opacity: 0.6 }]}
+                    onPress={handleSave} disabled={saving} activeOpacity={0.85}>
+                    {saving
+                      ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                          <ActivityIndicator color={T.white} size="small" />
+                          <Text style={em.saveBtnText}>{uploadingAvatar ? 'Uploading photo...' : 'Saving...'}</Text>
+                        </View>
+                      : <><Ionicons name="checkmark-circle-outline" size={20} color={T.white} /><Text style={em.saveBtnText}>Save Changes</Text></>}
+                  </TouchableOpacity>
+                  <View style={{ height: 24 }} />
+                </ScrollView>
+              </View>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+const em = StyleSheet.create({
+  overlay:        { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
+  sheet:          { backgroundColor: T.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 36, maxHeight: '90%' },
+  handle:         { width: 40, height: 4, backgroundColor: T.border, borderRadius: 999, alignSelf: 'center', marginBottom: 16 },
+  modalHeader:    { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
+  modalTitle:     { fontSize: 18, fontWeight: '800', color: T.ink },
+  closeBtn:       { width: 34, height: 34, borderRadius: 17, backgroundColor: T.sand, justifyContent: 'center', alignItems: 'center' },
+  avatarSection:  { alignItems: 'center', paddingVertical: 16 },
+  avatarWrap:     { position: 'relative', width: 90, height: 90 },
+  avatarImg:      { width: 90, height: 90, borderRadius: 45 },
+  avatarFallback: { width: 90, height: 90, borderRadius: 45, justifyContent: 'center', alignItems: 'center' },
+  avatarInitials: { fontSize: 30, fontWeight: '800', color: T.white },
+  cameraOverlay:  { position: 'absolute', bottom: 0, right: 0, width: 28, height: 28, borderRadius: 14, backgroundColor: T.coral, justifyContent: 'center', alignItems: 'center', borderWidth: 2, borderColor: T.white },
+  avatarHint:     { fontSize: 12, color: T.ink3, marginTop: 8 },
+  label:          { fontSize: 12, fontWeight: '700', color: T.ink3, marginBottom: 6, marginTop: 14, textTransform: 'uppercase', letterSpacing: 0.5 },
+  inputWrap:      { flexDirection: 'row', alignItems: 'center', backgroundColor: T.sand, borderRadius: 12, borderWidth: 1, borderColor: T.border, paddingHorizontal: 12 },
+  input:          { flex: 1, fontSize: 14, color: T.ink, paddingVertical: 13 },
+  saveBtn:        { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: T.teal, borderRadius: 14, padding: 15, marginTop: 24 },
+  saveBtnText:    { color: T.white, fontWeight: '700', fontSize: 15 },
+});
+
+// ── Main Screen ───────────────────────────────────────────────
 export default function GuideProfileScreen() {
   const insets = useSafeAreaInsets();
   const { user, logout, updateUser } = useAuthStore();
 
-  const initials = user?.full_name
-    ?.split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase() ?? '?';
+  const [summary,      setSummary]      = useState<any>(null);
+  const [history,      setHistory]      = useState<any[]>([]);
+  const [ratingsData,  setRatingsData]  = useState<RatingsData | null>(null);
+  const [loading,      setLoading]      = useState(true);
+  const [refreshing,   setRefreshing]   = useState(false);
+  const [editModal,    setEditModal]    = useState(false);
+  const [cpModal,      setCpModal]      = useState(false);
+  const [viewerVisible, setViewerVisible] = useState(false);
+  const [avatarUploading, setAvatarUploading] = useState(false);
 
-  const [summary,    setSummary]    = useState<any>(null);
-  const [history,    setHistory]    = useState<any[]>([]);
-  const [ratingsData, setRatingsData] = useState<RatingsData | null>(null);
-  const [loading,    setLoading]    = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-
-  // Edit modal
-  const [editVisible, setEditVisible] = useState(false);
-  const [editName,    setEditName]    = useState('');
-  const [editPhone,   setEditPhone]   = useState('');
-  const [editBio,     setEditBio]     = useState('');
-  const [saving,      setSaving]      = useState(false);
+  const avatarUrl = resolveAvatar(user?.avatar_url);
+  const initials  = user?.full_name?.split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase() ?? '?';
 
   const load = useCallback(async () => {
     try {
@@ -106,35 +644,28 @@ export default function GuideProfileScreen() {
       setSummary(sumRes.data);
       setHistory(histRes.data ?? []);
       setRatingsData(ratRes.data ?? null);
-    } catch {
-      // silent
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
+    } catch {}
+    finally { setLoading(false); setRefreshing(false); }
   }, []);
 
   useEffect(() => { load(); }, []);
-  const onRefresh = () => { setRefreshing(true); load(); };
 
-  const openEdit = () => {
-    setEditName(user?.full_name ?? '');
-    setEditPhone(user?.phone ?? '');
-    setEditBio(user?.bio ?? '');
-    setEditVisible(true);
+  const handleProfileSaved = (updatedUser: any) => {
+    updateUser(updatedUser);
   };
 
-  const saveProfile = async () => {
-    if (!editName.trim()) { Alert.alert('Validation', 'Full name is required.'); return; }
-    setSaving(true);
+  const handleQuickAvatarPick = async () => {
+    const asset = await pickImage();
+    if (!asset) return;
+    setAvatarUploading(true);
     try {
-      await guideApi.updateProfile({ full_name: editName.trim(), phone: editPhone.trim(), bio: editBio.trim() });
-      updateUser({ full_name: editName.trim(), phone: editPhone.trim(), bio: editBio.trim() });
-      setEditVisible(false);
-      Alert.alert('Success', 'Profile updated successfully.');
+      const form = new FormData();
+      form.append('avatar', { uri: asset.uri, name: asset.fileName ?? 'avatar.jpg', type: asset.mimeType ?? 'image/jpeg' } as any);
+      const res = await guideApi.uploadAvatar(form);
+      updateUser(res.data.user);
     } catch {
-      Alert.alert('Error', 'Failed to update profile. Please try again.');
-    } finally { setSaving(false); }
+      Alert.alert('Error', 'Could not upload photo. Please try again.');
+    } finally { setAvatarUploading(false); }
   };
 
   const handleLogout = () =>
@@ -150,268 +681,225 @@ export default function GuideProfileScreen() {
   return (
     <>
       <ScrollView
-        style={gp.container}
+        style={s.container}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primaryDark} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={T.teal} />}
       >
         {/* ── Header ── */}
-        <LinearGradient colors={COLORS.guideGradient} style={[gp.header, { paddingTop: insets.top + SPACING.md }]}>
-          <View style={gp.avatarCircle}>
-            <Text style={gp.avatarText}>{initials}</Text>
+        <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={[s.header, { paddingTop: insets.top + 12 }]}>
+          <View style={s.avatarWrap}>
+            {avatarUploading ? (
+              <View style={s.avatarCircle}><ActivityIndicator color={T.white} /></View>
+            ) : avatarUrl ? (
+              <TouchableOpacity onPress={() => setViewerVisible(true)} activeOpacity={0.85}>
+                <Image source={{ uri: avatarUrl }} style={s.avatarImg} contentFit="cover" />
+              </TouchableOpacity>
+            ) : (
+              <View style={s.avatarCircle}>
+                <Text style={s.avatarText}>{initials}</Text>
+              </View>
+            )}
+            <TouchableOpacity style={s.avatarEditBtn} onPress={handleQuickAvatarPick} disabled={avatarUploading}>
+              <Ionicons name="camera" size={12} color={T.white} />
+            </TouchableOpacity>
           </View>
-          <Text style={gp.name}>{user?.full_name}</Text>
-          <Text style={gp.email}>{user?.email}</Text>
-          {user?.phone ? <Text style={gp.phone}>{user.phone}</Text> : null}
 
-          {/* ── Avg rating in header ── */}
+          <Text style={s.name}>{user?.full_name}</Text>
+          <Text style={s.email}>{user?.email}</Text>
+          {user?.phone ? <Text style={s.phone}>{user.phone}</Text> : null}
+          {user?.bio   ? <Text style={s.bio}>{user.bio}</Text>   : null}
+
           {ratingsData && ratingsData.total > 0 && (
-            <View style={gp.ratingBadge}>
-              <Ionicons name="star" size={13} color="#f59e0b" />
-              <Text style={gp.ratingBadgeText}>
+            <View style={s.ratingBadge}>
+              <Ionicons name="star" size={13} color={T.gold} />
+              <Text style={s.ratingBadgeText}>
                 {ratingsData.avg_rating} · {ratingsData.total} review{ratingsData.total !== 1 ? 's' : ''}
               </Text>
             </View>
           )}
 
-          <View style={gp.roleBadge}>
-            <Text style={gp.roleText}>🧭 Tourist Guide</Text>
+          <View style={s.roleBadge}>
+            <Ionicons name="compass-outline" size={13} color={T.white} />
+            <Text style={s.roleText}>Tourist Guide</Text>
           </View>
-          <TouchableOpacity style={gp.editBtn} onPress={openEdit} activeOpacity={0.85}>
-            <Ionicons name="pencil-outline" size={14} color={COLORS.primaryDark} />
-            <Text style={gp.editBtnTxt}>Edit Profile</Text>
-          </TouchableOpacity>
+
+          <View style={s.statsBar}>
+            {[
+              { label: 'Packages', value: summary?.total_packages ?? 0 },
+              { label: 'Earnings', value: `₱${Number(summary?.total_earnings ?? 0).toLocaleString()}` },
+              { label: 'Ratings',  value: ratingsData?.total ?? 0 },
+            ].map((st, i) => (
+              <View key={st.label} style={[s.statPill, i < 2 && s.statPillBorder]}>
+                <Text style={s.statValue} numberOfLines={1}>{st.value}</Text>
+                <Text style={s.statLabel}>{st.label}</Text>
+              </View>
+            ))}
+          </View>
         </LinearGradient>
 
-        <View style={gp.body}>
+        <View style={s.body}>
 
-          {/* ── This month earnings ── */}
-          <View style={gp.section}>
-            <Text style={gp.sectionTitle}>💰 {currentMonth} {currentYear} Earnings</Text>
-            {loading ? (
-              <ActivityIndicator color={COLORS.primaryDark} style={{ marginVertical: SPACING.md }} />
-            ) : (
-              <View style={gp.statsRow}>
-                <View style={gp.statCard}>
-                  <Text style={[gp.statValue, { color: COLORS.primaryDark }]}>{summary?.total_packages ?? 0}</Text>
-                  <Text style={gp.statLabel}>Packages{'\n'}Completed</Text>
-                </View>
-                <View style={gp.statCard}>
-                  <Text style={[gp.statValue, { color: COLORS.success, fontSize: FONTS.sizes.xl }]}>
-                    ₱{Number(summary?.total_earnings ?? 0).toLocaleString()}
-                  </Text>
-                  <Text style={gp.statLabel}>Total{'\n'}Earnings</Text>
-                </View>
-                <View style={gp.statCard}>
-                  <Text style={[gp.statValue, { color: isPaid ? COLORS.success : COLORS.warning, fontSize: FONTS.sizes.sm, textAlign: 'center' }]}>
-                    {isPaid ? 'PAID' : 'PENDING'}
-                  </Text>
-                  <Text style={gp.statLabel}>Payment{'\n'}Status</Text>
-                </View>
+          {/* ── Earnings ── */}
+          <View style={s.card}>
+            <Text style={s.sectionTitle}>💰 {currentMonth} {currentYear} Earnings</Text>
+            {loading ? <ActivityIndicator color={T.teal} style={{ marginVertical: 16 }} /> : (
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
+                {[
+                  { label: 'Packages Completed', value: String(summary?.total_packages ?? 0), color: T.teal },
+                  { label: 'Total Earnings',      value: `₱${Number(summary?.total_earnings ?? 0).toLocaleString()}`, color: T.success },
+                  { label: 'Payment Status',      value: isPaid ? 'PAID' : 'PENDING', color: isPaid ? T.success : '#f59e0b' },
+                ].map(st => (
+                  <View key={st.label} style={s.statCard}>
+                    <Text style={[s.statCardValue, { color: st.color }]} numberOfLines={1}>{st.value}</Text>
+                    <Text style={s.statCardLabel}>{st.label}</Text>
+                  </View>
+                ))}
               </View>
             )}
           </View>
 
-          {/* ── ⭐ Ratings & Reviews ── */}
-          <View style={gp.section}>
-            <Text style={gp.sectionTitle}>⭐ Ratings & Reviews</Text>
-            {loading ? (
-              <ActivityIndicator color={COLORS.primaryDark} style={{ marginVertical: SPACING.md }} />
-            ) : !ratingsData || ratingsData.total === 0 ? (
-              <View style={gp.emptyHistory}>
+          {/* ── Ratings ── */}
+          <View style={s.card}>
+            <Text style={s.sectionTitle}>⭐ Feedback & Ratings</Text>
+            {loading ? <ActivityIndicator color={T.teal} style={{ marginVertical: 16 }} /> :
+             !ratingsData || ratingsData.total === 0 ? (
+              <View style={s.emptyBox}>
                 <Text style={{ fontSize: 32 }}>💬</Text>
-                <Text style={gp.emptyTxt}>No reviews yet</Text>
+                <Text style={s.emptyTitle}>No reviews yet</Text>
               </View>
             ) : (
               <>
-                {/* Summary row */}
-                <View style={rv.summary}>
-                  <View style={{ alignItems: 'center', marginRight: SPACING.lg }}>
-                    <Text style={rv.bigRating}>{ratingsData.avg_rating}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 16, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: T.border }}>
+                  <View style={{ alignItems: 'center', marginRight: 20 }}>
+                    <Text style={{ fontSize: 42, fontWeight: '800', color: T.ink, lineHeight: 48 }}>{ratingsData.avg_rating}</Text>
                     <View style={{ flexDirection: 'row', gap: 2, marginVertical: 4 }}>
-                      {[1,2,3,4,5].map(s => (
-                        <Ionicons key={s} name="star" size={14} color={s <= Math.round(ratingsData.avg_rating) ? '#f59e0b' : '#e5e7eb'} />
+                      {[1,2,3,4,5].map(st => (
+                        <Ionicons key={st} name="star" size={14} color={st <= Math.round(ratingsData.avg_rating) ? T.gold : '#e5e7eb'} />
                       ))}
                     </View>
-                    <Text style={rv.totalText}>{ratingsData.total} review{ratingsData.total !== 1 ? 's' : ''}</Text>
+                    <Text style={{ fontSize: 11, color: T.ink3 }}>{ratingsData.total} review{ratingsData.total !== 1 ? 's' : ''}</Text>
                   </View>
                   <View style={{ flex: 1 }}>
-                    {[5,4,3,2,1].map(s => (
-                      <StarRow key={s} rating={s} count={ratingsData.breakdown[s] ?? 0} total={ratingsData.total} />
+                    {[5,4,3,2,1].map(st => (
+                      <StarRow key={st} rating={st} count={ratingsData.breakdown[st] ?? 0} total={ratingsData.total} />
                     ))}
                   </View>
                 </View>
-
-                {/* Individual reviews */}
                 {ratingsData.reviews.map(r => <ReviewCard key={r.id} item={r} />)}
               </>
             )}
           </View>
 
-          {/* ── Activity history ── */}
-          <View style={gp.section}>
-            <Text style={gp.sectionTitle}>📊 Activity History</Text>
-            {loading ? (
-              <ActivityIndicator color={COLORS.primaryDark} style={{ marginVertical: SPACING.md }} />
-            ) : history.length === 0 ? (
-              <View style={gp.emptyHistory}>
+          {/* ── Activity History ── */}
+          <View style={s.card}>
+            <Text style={s.sectionTitle}>📊 Booking History</Text>
+            {loading ? <ActivityIndicator color={T.teal} style={{ marginVertical: 16 }} /> :
+             history.length === 0 ? (
+              <View style={s.emptyBox}>
                 <Text style={{ fontSize: 32 }}>📭</Text>
-                <Text style={gp.emptyTxt}>No activity yet</Text>
+                <Text style={s.emptyTitle}>No activity yet</Text>
               </View>
             ) : (
-              history.map((item, idx) => {
-                const monthName = MONTH_NAMES[(item.month ?? 1) - 1];
-                const itemPaid  = item.is_paid;
-                return (
-                  <View key={`${item.year}-${item.month}`} style={[gp.histRow, idx < history.length - 1 && gp.histRowBorder]}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={gp.histMonth}>{monthName} {item.year}</Text>
-                      <Text style={gp.histSub}>{item.total_packages} package{item.total_packages !== 1 ? 's' : ''}</Text>
-                    </View>
-                    <View style={gp.histRight}>
-                      <Text style={gp.histEarnings}>₱{Number(item.total_earnings ?? 0).toLocaleString()}</Text>
-                      <View style={[gp.histBadge, { backgroundColor: itemPaid ? COLORS.success + '20' : COLORS.warning + '20' }]}>
-                        <Text style={[gp.histBadgeTxt, { color: itemPaid ? COLORS.success : COLORS.warning }]}>
-                          {itemPaid ? 'PAID' : 'PENDING'}
-                        </Text>
-                      </View>
+              history.map((item, idx) => (
+                <View key={`${item.year}-${item.month}`} style={[s.histRow, idx < history.length - 1 && s.histRowBorder]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.histMonth}>{MONTH_NAMES[(item.month ?? 1) - 1]} {item.year}</Text>
+                    <Text style={s.histSub}>{item.total_packages} package{item.total_packages !== 1 ? 's' : ''}</Text>
+                  </View>
+                  <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                    <Text style={s.histEarnings}>₱{Number(item.total_earnings ?? 0).toLocaleString()}</Text>
+                    <View style={[s.histBadge, { backgroundColor: item.is_paid ? T.success + '20' : '#f59e0b20' }]}>
+                      <Text style={[s.histBadgeTxt, { color: item.is_paid ? T.success : '#f59e0b' }]}>
+                        {item.is_paid ? 'PAID' : 'PENDING'}
+                      </Text>
                     </View>
                   </View>
-                );
-              })
+                </View>
+              ))
             )}
           </View>
 
-          {/* ── Account settings ── */}
-          <View style={gp.section}>
-            <Text style={gp.sectionTitle}>⚙️ Account Settings</Text>
+          {/* ── Account Settings ── */}
+          <View style={s.card}>
+            <Text style={[s.sectionTitle, { marginBottom: 4 }]}>⚙️ Account Settings</Text>
             {[
-              { icon: 'key-outline',         label: 'Change Password', onPress: () => Alert.alert('Coming Soon', 'Change Password will be available soon.') },
-              { icon: 'help-circle-outline', label: 'Help & Support',  onPress: () => Alert.alert('Coming Soon', 'Help & Support will be available soon.') },
-            ].map((item, idx, arr) => (
+              { icon: 'person-outline', label: 'Edit Profile',    action: () => setEditModal(true) },
+              { icon: 'key-outline',    label: 'Change Password', action: () => setCpModal(true) },
+            ].map((item, i, arr) => (
               <TouchableOpacity
                 key={item.label}
-                style={[gp.menuRow, idx === arr.length - 1 && { borderBottomWidth: 0 }]}
-                onPress={item.onPress}
+                style={[s.menuRow, i < arr.length - 1 && s.menuRowBorder]}
+                onPress={item.action}
                 activeOpacity={0.75}
               >
-                <Ionicons name={item.icon as any} size={20} color={COLORS.text} />
-                <Text style={gp.menuLabel}>{item.label}</Text>
-                <Ionicons name="chevron-forward-outline" size={16} color={COLORS.textMuted} />
+                <View style={s.menuIconBox}>
+                  <Ionicons name={item.icon as any} size={18} color={T.teal} />
+                </View>
+                <Text style={s.menuLabel}>{item.label}</Text>
+                <Ionicons name="chevron-forward-outline" size={16} color={T.ink3} />
               </TouchableOpacity>
             ))}
           </View>
 
-          {/* ── About ── */}
-          <View style={gp.section}>
-            <Text style={gp.sectionTitle}>ℹ️ About Opol Tourism</Text>
-            <Text style={gp.aboutText}>
-              Municipality of Opol, Northern Mindanao, Philippines{'\n\n'}
-              As a Tourist Guide, you help tourists discover the beautiful destinations of Opol.
-            </Text>
-          </View>
-
           {/* ── Logout ── */}
-          <TouchableOpacity style={gp.logoutBtn} onPress={handleLogout} activeOpacity={0.85}>
-            <Ionicons name="log-out-outline" size={20} color={COLORS.white} />
-            <Text style={gp.logoutText}>Logout</Text>
+          <TouchableOpacity style={s.logoutBtn} onPress={handleLogout} activeOpacity={0.85}>
+            <Ionicons name="log-out-outline" size={20} color={T.white} />
+            <Text style={s.logoutText}>Logout</Text>
           </TouchableOpacity>
 
-          <View style={{ height: SPACING.xxl }} />
+          <Text style={s.version}>Opol Tourism App · v1.0.0</Text>
+          <View style={{ height: 40 }} />
         </View>
       </ScrollView>
 
-      {/* ── Edit Profile Modal ── */}
-      <Modal visible={editVisible} animationType="slide" transparent onRequestClose={() => setEditVisible(false)}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-          <TouchableOpacity style={gp.modalBackdrop} activeOpacity={1} onPress={() => setEditVisible(false)} />
-          <View style={gp.modalSheet}>
-            <View style={gp.modalHandle} />
-            <Text style={gp.modalTitle}>Edit Profile</Text>
-
-            <Text style={gp.inputLabel}>Full Name *</Text>
-            <TextInput style={gp.input} value={editName} onChangeText={setEditName} placeholder="Your full name" placeholderTextColor={COLORS.textMuted} />
-
-            <Text style={gp.inputLabel}>Phone</Text>
-            <TextInput style={gp.input} value={editPhone} onChangeText={setEditPhone} placeholder="e.g. 09XXXXXXXXX" placeholderTextColor={COLORS.textMuted} keyboardType="phone-pad" />
-
-            <Text style={gp.inputLabel}>Bio</Text>
-            <TextInput style={[gp.input, gp.bioInput]} value={editBio} onChangeText={setEditBio} placeholder="Tell tourists about yourself..." placeholderTextColor={COLORS.textMuted} multiline numberOfLines={4} textAlignVertical="top" />
-
-            <TouchableOpacity style={gp.saveBtn} onPress={saveProfile} activeOpacity={0.85} disabled={saving}>
-              {saving ? <ActivityIndicator color="#fff" /> : (
-                <>
-                  <Ionicons name="checkmark" size={18} color="#fff" />
-                  <Text style={gp.saveBtnTxt}>Save Changes</Text>
-                </>
-              )}
-            </TouchableOpacity>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      <ImageViewerModal uri={avatarUrl} visible={viewerVisible} onClose={() => setViewerVisible(false)} />
+      <EditProfileModal visible={editModal} user={user} onClose={() => setEditModal(false)} onSaved={handleProfileSaved} />
+      <ChangePasswordModal visible={cpModal} user={user} onClose={() => setCpModal(false)} />
     </>
   );
 }
 
-// ── Review card styles ──
-const rv = StyleSheet.create({
-  summary:    { flexDirection: 'row', alignItems: 'center', marginBottom: SPACING.md, paddingBottom: SPACING.md, borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  bigRating:  { fontSize: 42, fontWeight: '800', color: COLORS.text, lineHeight: 48 },
-  totalText:  { fontSize: 11, color: COLORS.textMuted, textAlign: 'center' },
-  card:       { backgroundColor: '#f8fafc', borderRadius: RADIUS.md, padding: SPACING.sm, marginBottom: SPACING.sm },
-  row:        { flexDirection: 'row', alignItems: 'flex-start', gap: SPACING.sm, marginBottom: 6 },
-  avatar:     { width: 36, height: 36, borderRadius: 18, backgroundColor: COLORS.primaryDark + '20', justifyContent: 'center', alignItems: 'center' },
-  avatarText: { fontSize: 13, fontWeight: '700', color: COLORS.primaryDark },
-  name:       { fontWeight: '700', fontSize: FONTS.sizes.sm, color: COLORS.text },
-  pkg:        { fontSize: 11, color: COLORS.textMuted, marginTop: 1 },
-  stars:      { flexDirection: 'row', gap: 1 },
-  date:       { fontSize: 10, color: COLORS.textMuted, marginTop: 2 },
-  comment:    { fontSize: 13, color: COLORS.text, fontStyle: 'italic', lineHeight: 18, paddingLeft: 44 },
-});
-
-// ── Main styles (unchanged from original) ──
-const gp = StyleSheet.create({
-  container:      { flex: 1, backgroundColor: COLORS.background },
-  header:         { alignItems: 'center', paddingBottom: SPACING.xl, paddingHorizontal: SPACING.md },
-  avatarCircle:   { width: 88, height: 88, borderRadius: 44, backgroundColor: 'rgba(255,255,255,0.25)', justifyContent: 'center', alignItems: 'center', marginBottom: SPACING.sm },
-  avatarText:     { fontSize: FONTS.sizes.h1, fontWeight: '800', color: COLORS.white },
-  name:           { fontSize: FONTS.sizes.xxl, fontWeight: '800', color: COLORS.white },
-  email:          { color: 'rgba(255,255,255,0.8)', fontSize: FONTS.sizes.sm, marginTop: 2 },
-  phone:          { color: 'rgba(255,255,255,0.8)', fontSize: FONTS.sizes.sm },
-  ratingBadge:    { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(255,255,255,0.2)', borderRadius: RADIUS.full, paddingHorizontal: SPACING.md, paddingVertical: 4, marginTop: SPACING.sm },
-  ratingBadgeText:{ color: COLORS.white, fontSize: FONTS.sizes.xs, fontWeight: '700' },
-  roleBadge:      { backgroundColor: 'rgba(255,255,255,0.2)', borderRadius: RADIUS.full, paddingHorizontal: SPACING.md, paddingVertical: 4, marginTop: SPACING.sm },
-  roleText:       { color: COLORS.white, fontSize: FONTS.sizes.xs, fontWeight: '700' },
-  editBtn:        { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fff', borderRadius: RADIUS.lg, paddingHorizontal: SPACING.md, paddingVertical: 8, marginTop: SPACING.md },
-  editBtnTxt:     { fontWeight: '700', fontSize: FONTS.sizes.sm, color: COLORS.primaryDark },
-  body:           { padding: SPACING.md },
-  statsRow:       { flexDirection: 'row', gap: SPACING.sm },
-  statCard:       { flex: 1, minWidth: 0, backgroundColor: COLORS.white, borderRadius: RADIUS.lg, padding: SPACING.sm, alignItems: 'center', ...SHADOW },
-  statValue:      { fontSize: FONTS.sizes.xxl, fontWeight: '800', textAlign: 'center', width: '100%' },
-  statLabel:      { fontSize: 10, color: COLORS.textMuted, textAlign: 'center', marginTop: 2, lineHeight: 14 },
-  section:        { backgroundColor: COLORS.white, borderRadius: RADIUS.lg, padding: SPACING.md, marginBottom: SPACING.md, ...SHADOW },
-  sectionTitle:   { fontWeight: '700', fontSize: FONTS.sizes.md, color: COLORS.text, marginBottom: SPACING.sm },
-  histRow:        { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: SPACING.sm },
-  histRowBorder:  { borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  histMonth:      { fontWeight: '700', fontSize: FONTS.sizes.sm, color: COLORS.text },
-  histSub:        { color: COLORS.textMuted, fontSize: FONTS.sizes.xs, marginTop: 2 },
-  histRight:      { alignItems: 'flex-end', gap: 4 },
-  histEarnings:   { fontWeight: '800', fontSize: FONTS.sizes.md, color: COLORS.primaryDark },
-  histBadge:      { borderRadius: RADIUS.full, paddingHorizontal: 8, paddingVertical: 3 },
+const s = StyleSheet.create({
+  container:      { flex: 1, backgroundColor: '#f5f0eb' },
+  header:         { alignItems: 'center', paddingBottom: 20, paddingHorizontal: 20 },
+  avatarWrap:     { position: 'relative', marginBottom: 10 },
+  avatarCircle:   { width: 90, height: 90, borderRadius: 45, backgroundColor: 'rgba(255,255,255,0.25)', justifyContent: 'center', alignItems: 'center', borderWidth: 3, borderColor: 'rgba(255,255,255,0.5)' },
+  avatarImg:      { width: 90, height: 90, borderRadius: 45, borderWidth: 3, borderColor: 'rgba(255,255,255,0.5)' },
+  avatarText:     { fontSize: 32, fontWeight: '800', color: T.white },
+  avatarEditBtn:  { position: 'absolute', bottom: 0, right: 0, width: 26, height: 26, borderRadius: 13, backgroundColor: T.coral, justifyContent: 'center', alignItems: 'center', borderWidth: 2, borderColor: T.white },
+  name:           { fontSize: 22, fontWeight: '800', color: T.white, marginBottom: 2 },
+  email:          { color: 'rgba(255,255,255,0.8)', fontSize: 13 },
+  phone:          { color: 'rgba(255,255,255,0.75)', fontSize: 12, marginTop: 2 },
+  bio:            { color: 'rgba(255,255,255,0.7)', fontSize: 12, marginTop: 4, textAlign: 'center', paddingHorizontal: 20, lineHeight: 18 },
+  ratingBadge:    { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(255,255,255,0.2)', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 5, marginTop: 10 },
+  ratingBadgeText:{ color: T.white, fontSize: 12, fontWeight: '700' },
+  roleBadge:      { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: T.success, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 5, marginTop: 10, marginBottom: 14 },
+  roleText:       { color: T.white, fontSize: 12, fontWeight: '700' },
+  statsBar:       { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 14, padding: 10, width: '100%' },
+  statPill:       { flex: 1, alignItems: 'center', gap: 2 },
+  statPillBorder: { borderRightWidth: 1, borderRightColor: 'rgba(255,255,255,0.25)' },
+  statValue:      { fontSize: 16, fontWeight: '800', color: T.white },
+  statLabel:      { fontSize: 10, color: 'rgba(255,255,255,0.65)' },
+  body:           { padding: 16 },
+  card:           { backgroundColor: T.white, borderRadius: 16, padding: 14, marginBottom: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 3 },
+  sectionTitle:   { fontWeight: '700', fontSize: 14, color: T.ink, marginBottom: 2 },
+  statCard:       { flex: 1, backgroundColor: '#f8fafc', borderRadius: 12, padding: 10, alignItems: 'center' },
+  statCardValue:  { fontSize: 15, fontWeight: '800', textAlign: 'center' },
+  statCardLabel:  { fontSize: 10, color: T.ink3, textAlign: 'center', marginTop: 3, lineHeight: 14 },
+  histRow:        { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 10 },
+  histRowBorder:  { borderBottomWidth: 1, borderBottomColor: T.border },
+  histMonth:      { fontWeight: '700', fontSize: FONTS.sizes.sm, color: T.ink },
+  histSub:        { color: T.ink3, fontSize: FONTS.sizes.xs, marginTop: 2 },
+  histEarnings:   { fontWeight: '800', fontSize: FONTS.sizes.md, color: T.teal },
+  histBadge:      { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
   histBadgeTxt:   { fontWeight: '700', fontSize: FONTS.sizes.xs },
-  emptyHistory:   { alignItems: 'center', paddingVertical: SPACING.lg, gap: SPACING.sm },
-  emptyTxt:       { color: COLORS.textMuted, fontSize: FONTS.sizes.sm },
-  menuRow:        { flexDirection: 'row', alignItems: 'center', gap: SPACING.md, paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  menuLabel:      { flex: 1, fontSize: FONTS.sizes.md, color: COLORS.text },
-  aboutText:      { color: COLORS.textMuted, fontSize: FONTS.sizes.sm, lineHeight: 20 },
-  logoutBtn:      { backgroundColor: COLORS.danger, borderRadius: RADIUS.lg, padding: SPACING.md, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: SPACING.sm },
-  logoutText:     { color: COLORS.white, fontWeight: '700', fontSize: FONTS.sizes.md },
-  modalBackdrop:  { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)' },
-  modalSheet:     { backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: SPACING.lg, paddingBottom: SPACING.xl },
-  modalHandle:    { width: 40, height: 4, backgroundColor: COLORS.border, borderRadius: RADIUS.full, alignSelf: 'center', marginBottom: SPACING.md },
-  modalTitle:     { fontWeight: '800', fontSize: FONTS.sizes.xl, color: COLORS.text, marginBottom: SPACING.md },
-  inputLabel:     { fontWeight: '600', fontSize: FONTS.sizes.sm, color: COLORS.text, marginBottom: 4 },
-  input:          { backgroundColor: COLORS.background, borderRadius: RADIUS.lg, paddingHorizontal: SPACING.md, paddingVertical: 13, fontSize: FONTS.sizes.sm, color: COLORS.text, borderWidth: 1, borderColor: COLORS.border, marginBottom: SPACING.md },
-  bioInput:       { height: 100, paddingTop: SPACING.sm },
-  saveBtn:        { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: SPACING.sm, backgroundColor: COLORS.primaryDark, borderRadius: RADIUS.xl, paddingVertical: 15, marginTop: SPACING.xs },
-  saveBtnTxt:     { color: '#fff', fontWeight: '800', fontSize: FONTS.sizes.md },
+  emptyBox:       { alignItems: 'center', paddingVertical: 24, gap: 6 },
+  emptyTitle:     { color: T.ink3, fontSize: FONTS.sizes.sm },
+  menuRow:        { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13 },
+  menuRowBorder:  { borderBottomWidth: 1, borderBottomColor: T.border },
+  menuIconBox:    { width: 36, height: 36, borderRadius: 10, backgroundColor: T.teal + '18', justifyContent: 'center', alignItems: 'center' },
+  menuLabel:      { flex: 1, fontSize: 14, color: T.ink },
+  logoutBtn:      { backgroundColor: T.coral, borderRadius: 14, padding: 14, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, marginBottom: 8 },
+  logoutText:     { color: T.white, fontWeight: '700', fontSize: 15 },
+  version:        { textAlign: 'center', color: T.ink3, fontSize: 10, marginTop: 4 },
 });

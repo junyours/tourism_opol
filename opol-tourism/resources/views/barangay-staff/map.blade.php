@@ -8,6 +8,8 @@
     .map-page-wrap { display: flex; flex-direction: column; height: 100vh; padding: 16px 16px 16px 0; overflow: hidden; }
     .map-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; flex-shrink: 0; }
     .map-wrapper { display: flex; gap: 0; flex: 1; min-height: 0; position: relative; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 16px rgba(0,0,0,0.08); }
+
+    /* ── Left list panel ── */
     .map-list { width: 280px; min-width: 280px; height: 100%; overflow: hidden; background: var(--bs-body-bg); border-right: 1px solid var(--bs-border-color); display: flex; flex-direction: column; transition: width 0.3s ease, min-width 0.3s ease, opacity 0.3s ease; position: relative; z-index: 10; flex-shrink: 0; }
     .map-list.collapsed { width: 0; min-width: 0; opacity: 0; overflow: hidden; }
     .map-list-inner { width: 280px; height: 100%; display: flex; flex-direction: column; overflow: hidden; }
@@ -17,8 +19,12 @@
     .collapse-arrow-left i { font-size: 11px; color: #6c757d; transition: transform 0.3s ease; }
     .map-list.collapsed ~ .collapse-arrow-left { left: 0; }
     .map-list.collapsed ~ .collapse-arrow-left i { transform: rotate(180deg); }
+
+    /* ── Map container ── */
     .map-container { flex: 1; position: relative; min-width: 0; height: 100%; }
     #map { width: 100%; height: 100%; }
+
+    /* ── Right details panel ── */
     .details-panel { width: 0; min-width: 0; height: 100%; overflow: hidden; transition: width 0.3s ease, min-width 0.3s ease, opacity 0.3s ease; background: var(--bs-body-bg); border-left: 1px solid var(--bs-border-color); opacity: 0; position: relative; z-index: 10; flex-shrink: 0; }
     .details-panel.open { width: 290px; min-width: 290px; opacity: 1; }
     .details-panel-inner { width: 290px; height: 100%; overflow-y: auto; padding: 14px; }
@@ -26,6 +32,8 @@
     .collapse-arrow-right.visible { display: flex; }
     .collapse-arrow-right i { font-size: 11px; color: #6c757d; transition: transform 0.3s ease; }
     .details-panel.open ~ .collapse-arrow-right { right: 290px; }
+
+    /* ── Map overlays ── */
     .map-placeholder { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; color: #aaa; background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%); z-index: 5; }
     .map-placeholder i { font-size: 72px; opacity: 0.3; }
     .floating-opol-btn { position: absolute; bottom: 20px; right: 20px; z-index: 100; background: rgba(255,255,255,0.95); backdrop-filter: blur(8px); border: 1px solid rgba(232,93,79,0.3); border-radius: 40px; padding: 8px 16px; font-size: 12px; font-weight: 500; color: #e85d4f; box-shadow: 0 2px 8px rgba(0,0,0,0.1); cursor: pointer; transition: all 0.2s ease; display: flex; align-items: center; gap: 8px; }
@@ -35,17 +43,22 @@
     .opol-center-notification { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 1000; pointer-events: none; opacity: 0; transition: opacity 0.3s ease; background: rgba(0,0,0,0.75); padding: 8px 16px; border-radius: 30px; }
     .opol-center-notification.show { opacity: 1; }
     .opol-center-notification .message { font-size: 13px; font-weight: 500; color: white; white-space: nowrap; }
+
+    /* ── List items ── */
     .section-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px; color: #aaa; padding: 10px 12px 5px; display: flex; align-items: center; gap: 6px; }
     .section-label .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
     .pin-item { cursor: pointer; transition: all 0.15s; border-left: 3px solid transparent; padding: 8px 12px; display: flex; align-items: center; gap: 10px; margin: 2px 6px; border-radius: 8px; }
     .pin-item:hover { background: var(--bs-tertiary-bg); transform: translateX(2px); }
     .pin-item.active { background: var(--bs-tertiary-bg); border-left-color: currentColor; }
-    .pin-item .item-icon { width: 32px; height: 32px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 14px; flex-shrink: 0; }
+    .pin-item .item-icon { width: 36px; height: 36px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 14px; flex-shrink: 0; }
+    .pin-item .item-thumb { width: 36px; height: 36px; border-radius: 8px; background-size: cover; background-position: center; background-color: var(--bs-tertiary-bg); flex-shrink: 0; border: 1px solid var(--bs-border-color); }
     .pin-item .item-info { flex: 1; min-width: 0; }
     .pin-item .item-name { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .pin-item .item-sub { font-size: 11px; color: #aaa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .pin-item .item-arrow { font-size: 10px; color: #ccc; }
     .empty-state { text-align: center; color: #ccc; padding: 14px; font-size: 12px; }
+
+    /* ── Details panel ── */
     .details-panel .type-badge { font-size: 10px; padding: 3px 10px; border-radius: 20px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
     .route-option { border: 1px solid var(--bs-border-color); border-radius: 10px; padding: 9px 12px; cursor: pointer; transition: all 0.2s; margin-bottom: 7px; display: flex; align-items: center; gap: 10px; }
     .route-option:hover { background: var(--bs-tertiary-bg); border-color: #4a90e2; }
@@ -61,7 +74,8 @@
     .pick-map-hint { display: none; margin-top: 8px; padding: 8px 12px; background: #fff3cd; border-radius: 8px; font-size: 12px; color: #856404; }
     .pick-map-hint.show { display: block; }
     .mapboxgl-popup-content { border-radius: 10px; padding: 12px; min-width: 180px; box-shadow: 0 4px 20px rgba(0,0,0,0.15); }
-    /* Barangay dropdown */
+
+    /* ── Barangay dropdown ── */
     .barangay-dropdown-wrap { position: relative; }
     .barangay-dropdown-btn { display: flex; align-items: center; gap: 8px; background: var(--bs-body-bg); border: 1px solid var(--bs-border-color); border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; transition: all 0.2s; white-space: nowrap; min-width: 170px; }
     .barangay-dropdown-btn:hover { border-color: #e85d4f; color: #e85d4f; }
@@ -72,6 +86,20 @@
     .barangay-option.active { background: rgba(232,93,79,0.1); color: #e85d4f; font-weight: 600; }
     .barangay-option .dot { width: 8px; height: 8px; border-radius: 50%; background: #e85d4f; flex-shrink: 0; opacity: 0; }
     .barangay-option.active .dot { opacity: 1; }
+
+    /* ── Image-based circular map markers ── */
+    .map-marker-wrap {
+        width: 44px; height: 44px; border-radius: 50%;
+        border: 3px solid white;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+        cursor: pointer; overflow: hidden;
+        display: flex; align-items: center; justify-content: center;
+        flex-shrink: 0;
+        transition: transform 0.15s;
+    }
+    .map-marker-wrap:hover { transform: scale(1.12); }
+    .map-marker-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .map-marker-wrap .marker-icon { color: white; font-size: 16px; }
 </style>
 @endpush
 
@@ -116,8 +144,8 @@
 
                     <div class="vr mx-1"></div>
 
-                    <button class="btn btn-sm btn-danger filter-btn" onclick="toggleFilter('spots')" id="filterSpots">
-                        <i class="bi bi-geo-alt-fill me-1"></i>Spots
+                    <button class="btn btn-sm btn-danger  filter-btn" onclick="toggleFilter('spots')"    id="filterSpots">
+                        <i class="bi bi-geo-alt-fill me-1"></i>Attractions
                     </button>
                     <button class="btn btn-sm btn-primary filter-btn" onclick="toggleFilter('services')" id="filterServices">
                         <i class="bi bi-wrench me-1"></i>Services
@@ -286,7 +314,7 @@ let selectedItem      = null;
 let pickingOnMap      = false;
 let currentTravelMode = 'driving';
 let isSatellite       = false;
-let activeBarangayId  = MY_BARANGAY_ID; // defaults to staff's own barangay
+let activeBarangayId  = MY_BARANGAY_ID;
 
 // ── Barangay dropdown ─────────────────────────────────────────────────────────
 function toggleBarangayDropdown() {
@@ -331,9 +359,10 @@ function renderList() {
 
     const makeItem = (item, type, icon, color) => `
         <div class="pin-item" onclick='selectItem(${JSON.stringify(item)}, "${type}")'>
-            <div class="item-icon" style="background:${color}20;color:${color};">
-                <i class="bi bi-${icon}"></i>
-            </div>
+            ${item.image_url
+                ? `<div class="item-thumb" style="background-image:url('${item.image_url}');"></div>`
+                : `<div class="item-icon" style="background:${color}20;color:${color};"><i class="bi bi-${icon}"></i></div>`
+            }
             <div class="item-info">
                 <div class="item-name">${item.name}</div>
                 <div class="item-sub">${item.barangay || ''}</div>
@@ -355,7 +384,7 @@ function renderList() {
         </div>`;
 
     container.innerHTML =
-        makeSection('Tourist Spots', '#e74c3c', 'bg-danger',  spots,    'spot',    'geo-alt-fill', '#e74c3c', 'spotsList') +
+        makeSection('Tourist Attractions', '#e74c3c', 'bg-danger',  spots,    'spot',    'geo-alt-fill', '#e74c3c', 'spotsList') +
         '<div class="mx-3"><hr class="my-1"></div>' +
         makeSection('Services',      '#3498db', 'bg-primary', services, 'service', 'wrench',       '#3498db', 'servicesList') +
         '<div class="mx-3"><hr class="my-1"></div>' +
@@ -391,7 +420,35 @@ if (!IS_TOKEN_SET) {
     });
 }
 
-// ── Markers ───────────────────────────────────────────────────────────────────
+// ── Create marker element (image-based circular, with icon fallback) ───────────
+function createMarkerEl(color, icon, imageUrl) {
+    const el = document.createElement('div');
+    el.className = 'map-marker-wrap';
+    el.style.borderColor = color;
+    el.style.background  = color;
+
+    if (imageUrl) {
+        const img = document.createElement('img');
+        img.src = imageUrl;
+        img.alt = '';
+        img.onerror = function() {
+            // If image fails to load, fall back to icon
+            this.remove();
+            const i = document.createElement('i');
+            i.className = `bi bi-${icon} marker-icon`;
+            el.appendChild(i);
+        };
+        el.appendChild(img);
+    } else {
+        const i = document.createElement('i');
+        i.className = `bi bi-${icon} marker-icon`;
+        el.appendChild(i);
+    }
+
+    return el;
+}
+
+// ── Add markers to map ────────────────────────────────────────────────────────
 function addMarkers() {
     Object.values(markers).forEach(arr => arr.forEach(m => m.remove()));
     markers = { spots: [], services: [], products: [] };
@@ -399,21 +456,23 @@ function addMarkers() {
 
     spots.forEach(item => {
         if (!item.latitude || !item.longitude) return;
-        const el = createMarkerEl('#e74c3c', 'geo-alt-fill');
+        const el = createMarkerEl('#e74c3c', 'geo-alt-fill', item.image_url);
         const m  = new mapboxgl.Marker(el).setLngLat([item.longitude, item.latitude]).addTo(map);
         el.addEventListener('click', () => selectItem(item, 'spot'));
         markers.spots.push(m);
     });
+
     services.forEach(item => {
         if (!item.latitude || !item.longitude) return;
-        const el = createMarkerEl('#3498db', 'wrench');
+        const el = createMarkerEl('#3498db', 'wrench', item.image_url);
         const m  = new mapboxgl.Marker(el).setLngLat([item.longitude, item.latitude]).addTo(map);
         el.addEventListener('click', () => selectItem(item, 'service'));
         markers.services.push(m);
     });
+
     products.forEach(item => {
         if (!item.latitude || !item.longitude) return;
-        const el = createMarkerEl('#2ecc71', 'bag');
+        const el = createMarkerEl('#2ecc71', 'bag', item.image_url);
         const m  = new mapboxgl.Marker(el).setLngLat([item.longitude, item.latitude]).addTo(map);
         el.addEventListener('click', () => selectItem(item, 'product'));
         markers.products.push(m);
@@ -422,16 +481,6 @@ function addMarkers() {
     ['spots', 'services', 'products'].forEach(type => {
         markers[type].forEach(m => m.getElement().style.display = filters[type] ? 'flex' : 'none');
     });
-}
-
-function createMarkerEl(color, icon) {
-    const el = document.createElement('div');
-    el.style.cssText = `width:36px;height:36px;background:${color};border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,0.3);cursor:pointer;display:flex;align-items:center;justify-content:center;`;
-    const i = document.createElement('i');
-    i.className = `bi bi-${icon}`;
-    i.style.cssText = 'transform:rotate(45deg);color:white;font-size:14px;';
-    el.appendChild(i);
-    return el;
 }
 
 // ── Select item ───────────────────────────────────────────────────────────────
@@ -515,12 +564,18 @@ function centerToOpol() {
     setTimeout(() => n.classList.remove('show'), 1500);
 }
 
-// ── Routing ───────────────────────────────────────────────────────────────────
+// ── Routing helpers ───────────────────────────────────────────────────────────
 function formatTravelTime(s) {
-    if (s >= 3600) { const h = Math.floor(s/3600), m = Math.floor((s%3600)/60); return m > 0 ? `${h}h ${m}m` : `${h}h`; }
-    return `${Math.ceil(s/60)} min`;
+    if (s >= 3600) {
+        const h = Math.floor(s / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        return m > 0 ? `${h}h ${m}m` : `${h}h`;
+    }
+    return `${Math.ceil(s / 60)} min`;
 }
-function formatDistance(m) { return m >= 1000 ? `${(m/1000).toFixed(1)} km` : `${Math.round(m)} m`; }
+function formatDistance(m) {
+    return m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`;
+}
 
 function showRouteInfo(distance, duration, mode) {
     const names = { driving: '🚗', walking: '🚶', cycling: '🚲' };
@@ -529,7 +584,9 @@ function showRouteInfo(distance, duration, mode) {
     document.getElementById('routeModeDisplay').innerHTML = names[mode] || '🚗';
     document.getElementById('routeInfo').style.display    = 'block';
 }
-function hideRouteInfo() { document.getElementById('routeInfo').style.display = 'none'; }
+function hideRouteInfo() {
+    document.getElementById('routeInfo').style.display = 'none';
+}
 
 function setTravelMode(mode) {
     currentTravelMode = mode;
@@ -539,12 +596,15 @@ function setTravelMode(mode) {
 }
 
 function routeFromMyLocation() {
-    if (!IS_TOKEN_SET) { alert('Mapbox token required.'); return; }
+    if (!IS_TOKEN_SET)          { alert('Mapbox token required.'); return; }
     if (!navigator.geolocation) { alert('Geolocation not supported.'); return; }
-    navigator.geolocation.getCurrentPosition(pos => {
-        setStartMarker(pos.coords.longitude, pos.coords.latitude, true);
-        if (selectedItem) drawRoute(pos.coords.longitude, pos.coords.latitude);
-    }, () => alert('Unable to get your location.'));
+    navigator.geolocation.getCurrentPosition(
+        pos => {
+            setStartMarker(pos.coords.longitude, pos.coords.latitude, true);
+            if (selectedItem) drawRoute(pos.coords.longitude, pos.coords.latitude);
+        },
+        () => alert('Unable to get your location.')
+    );
 }
 
 function toggleAddressSearch() {
@@ -586,7 +646,9 @@ function setStartMarker(lng, lat, isGps = false) {
 }
 
 function drawRoute(startLng, startLat) {
-    if (!selectedItem?.latitude || !selectedItem?.longitude) { alert('This item has no location set.'); return; }
+    if (!selectedItem?.latitude || !selectedItem?.longitude) {
+        alert('This item has no location set.'); return;
+    }
     const mode = currentTravelMode;
     fetch(`https://api.mapbox.com/directions/v5/mapbox/${mode}/${startLng},${startLat};${selectedItem.longitude},${selectedItem.latitude}?geometries=geojson&access_token=${MAPBOX_TOKEN}`)
         .then(r => r.json())
@@ -601,17 +663,24 @@ function drawRoute(startLng, startLat) {
                 map.addLayer({
                     id: 'route', type: 'line', source: 'route',
                     layout: { 'line-join': 'round', 'line-cap': 'round' },
-                    paint: { 'line-color': { driving: '#4a90e2', walking: '#2ecc71', cycling: '#f39c12' }[mode] || '#4a90e2', 'line-width': 5, 'line-opacity': 0.8 }
+                    paint: {
+                        'line-color': { driving: '#4a90e2', walking: '#2ecc71', cycling: '#f39c12' }[mode] || '#4a90e2',
+                        'line-width': 5,
+                        'line-opacity': 0.8
+                    }
                 });
             }
             const coords = route.geometry.coordinates;
-            map.fitBounds(coords.reduce((b, c) => b.extend(c), new mapboxgl.LngLatBounds(coords[0], coords[0])), { padding: 80 });
+            map.fitBounds(
+                coords.reduce((b, c) => b.extend(c), new mapboxgl.LngLatBounds(coords[0], coords[0])),
+                { padding: 80 }
+            );
             document.getElementById('clearRouteBtn').style.display = 'block';
         });
 }
 
 function clearRoute() {
-    if (map?.getLayer('route')) map.removeLayer('route');
+    if (map?.getLayer('route'))  map.removeLayer('route');
     if (map?.getSource('route')) map.removeSource('route');
     if (startMarker) { startMarker.remove(); startMarker = null; }
     document.getElementById('clearRouteBtn').style.display = 'none';

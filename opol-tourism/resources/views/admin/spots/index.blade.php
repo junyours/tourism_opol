@@ -12,7 +12,7 @@
             <!-- Header -->
             <div class="d-flex justify-content-between align-items-center mb-4">
                 <div>
-                    <h2 class="mb-1">Tourist Spots</h2>
+                    <h2 class="mb-1">Tourist Attractions</h2>
                     <p class="text-muted mb-0">Manage tourist destinations in Opol</p>
                 </div>
                 <div class="d-flex gap-2">
@@ -20,7 +20,7 @@
                         <i class="bi bi-archive"></i> Archived (<span id="archivedCount">{{ $stats['archived'] }}</span>)
                     </button>
                     <a href="{{ route('admin.spots.create') }}" class="btn btn-primary">
-                        <i class="bi bi-plus-circle"></i> Add New Spot
+                        <i class="bi bi-plus-circle"></i> Add New Attraction
                     </a>
                 </div>
             </div>
@@ -33,7 +33,7 @@
                             <div class="icon bg-primary bg-opacity-10 text-primary me-3"><i class="bi bi-geo-alt"></i></div>
                             <div>
                                 <div class="h3 mb-0">{{ $stats['total'] }}</div>
-                                <div class="text-muted small">Total Spots</div>
+                                <div class="text-muted small">Total Attractions</div>
                             </div>
                         </div>
                     </div>
@@ -70,7 +70,7 @@
                             <div class="icon bg-danger bg-opacity-10 text-danger me-3"><i class="bi bi-trophy"></i></div>
                             <div class="flex-grow-1">
                                 <div class="fw-bold">{{ $mostPopularSpot->name ?? 'No visits yet' }}</div>
-                                <div class="text-muted small">Most Popular Spot</div>
+                                <div class="text-muted small">Most Popular Attractions</div>
                                 @if(isset($mostPopularSpot) && $mostPopularSpot->visits_count > 0)
                                     <small class="text-muted">{{ $mostPopularSpot->visits_count }} total visits</small>
                                 @endif
@@ -129,7 +129,7 @@
                             <div class="col-md-4">
                                 <div class="input-group">
                                     <input type="text" name="search" class="form-control"
-                                           placeholder="Search spots..."
+                                           placeholder="Search Attractions..."
                                            value="{{ request('search') }}"
                                            id="searchInput">
                                     <button type="submit" class="btn btn-primary" id="searchBtn">

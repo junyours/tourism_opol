@@ -10,6 +10,22 @@ const getAuthHeader = async () => {
 
 export const providerApi = {
 
+  // ── Profile ───────────────────────────────────────────────────────────────
+  updateProfile: async (data: { full_name: string; phone?: string; bio?: string }) => {
+    const headers = await getAuthHeader();
+    return axios.put(`${BASE_URL}/provider/profile`, data, { headers });
+  },
+
+  uploadAvatar: async (form: FormData) => {
+    const headers = await getAuthHeader();
+    return axios.post(`${BASE_URL}/provider/profile/avatar`, form, {
+      headers: {
+        ...headers,
+        'Content-Type': 'multipart/form-data',
+      },
+    });
+  },
+
   // ── Stats ─────────────────────────────────────────────────────────────────
   getStats: async () => {
     const headers = await getAuthHeader();
@@ -35,7 +51,6 @@ export const providerApi = {
     return axios.get(`${BASE_URL}/provider/services`, { headers });
   },
 
-  // Returns only is_archived = true services
   getArchivedServices: async () => {
     const headers = await getAuthHeader();
     return axios.get(`${BASE_URL}/provider/services/archived`, { headers });
@@ -46,7 +61,6 @@ export const providerApi = {
     return axios.get(`${BASE_URL}/provider/services/${id}`, { headers });
   },
 
-  // Multipart form upload (add)
   createService: async (formData: FormData) => {
     const headers = await getAuthHeader();
     return axios.post(`${BASE_URL}/provider/services`, formData, {
@@ -57,11 +71,9 @@ export const providerApi = {
     });
   },
 
-  // Multipart form upload (edit) — uses POST + _method=PUT for Laravel
   updateService: async (id: string, data: FormData | Record<string, any>) => {
     const headers = await getAuthHeader();
 
-    // If it's a FormData (image update), send as multipart
     if (data instanceof FormData) {
       data.append('_method', 'PUT');
       return axios.post(`${BASE_URL}/provider/services/${id}`, data, {
@@ -72,17 +84,14 @@ export const providerApi = {
       });
     }
 
-    // Plain JSON (e.g. availability toggle from listings screen)
     return axios.put(`${BASE_URL}/provider/services/${id}`, data, { headers });
   },
 
-  // Archive (soft — hidden from tourists, data preserved)
   archiveService: async (id: string) => {
     const headers = await getAuthHeader();
     return axios.patch(`${BASE_URL}/provider/services/${id}/archive`, {}, { headers });
   },
 
-  // Restore an archived service (sets is_archived = false, is_active = true)
   restoreService: async (id: string) => {
     const headers = await getAuthHeader();
     return axios.patch(`${BASE_URL}/provider/services/${id}/restore`, {}, { headers });

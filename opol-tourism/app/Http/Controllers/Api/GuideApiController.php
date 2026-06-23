@@ -3,12 +3,18 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\TourGuideBooking;
+use App\Models\TourGuideRating;
+use App\Models\Availability;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Storage;
 
 class GuideApiController extends Controller
 {
+    // ── Profile ───────────────────────────────────────────────
+
     public function profile()
     {
         $user = Auth::user()->load('barangay');
@@ -46,88 +52,136 @@ class GuideApiController extends Controller
         ]);
     }
 
+    public function uploadAvatar(Request $request)
+    {
+        $request->validate([
+            'avatar' => 'required|image|mimes:jpeg,png,jpg,webp|max:4096',
+        ]);
+
+        $user = Auth::user();
+
+        if ($user->avatar_url && !str_starts_with($user->avatar_url, 'http')) {
+            Storage::disk('public')->delete($user->avatar_url);
+        } elseif ($user->avatar_url && str_contains($user->avatar_url, '/storage/avatars/')) {
+            $old = str_replace(url('storage') . '/', '', $user->avatar_url);
+            Storage::disk('public')->delete($old);
+        }
+
+        $path    = $request->file('avatar')->store('avatars', 'public');
+        $fullUrl = url('storage/' . $path);
+
+        $user->update(['avatar_url' => $fullUrl]);
+
+        return response()->json([
+            'message'    => 'Avatar updated.',
+            'avatar_url' => $fullUrl,
+            'user'       => [
+                'id'          => $user->id,
+                'full_name'   => $user->full_name,
+                'email'       => $user->email,
+                'phone'       => $user->phone,
+                'bio'         => $user->bio,
+                'avatar_url'  => $fullUrl,
+                'barangay_id' => $user->barangay_id,
+                'role'        => $user->role,
+            ],
+        ]);
+    }
+
+    // ── Bookings ──────────────────────────────────────────────
+
     public function bookings(Request $request)
     {
         $guideId  = Auth::id();
         $status   = $request->get('status');
         $upcoming = $request->get('upcoming');
 
-        $query = DB::table('tour_guide_bookings as b')
-            ->join('profiles as t', 'b.tourist_id', '=', 't.id')
-            ->join('tour_packages as p', 'b.package_id', '=', 'p.id')
-            ->where('b.tour_guide_id', $guideId)
-            ->select(
-                'b.id',
-                'b.booking_date',
-                'b.start_time',
-                'b.end_time',
-                'b.meeting_point',
-                'b.group_size',
-                'b.notes',
-                'b.status',
-                'b.total_price',
-                'b.rejection_reason',
-                'b.created_at',
-                't.full_name as tourist_name',
-                't.avatar_url as tourist_avatar',
-                'p.name as package_name',
-                'p.price as package_price',
-                'p.duration_hours'
-            )
-            ->orderBy('b.booking_date', 'desc');
+        $query = TourGuideBooking::with(['tourist', 'package', 'service'])
+            ->where('tour_guide_id', $guideId)
+            ->orderBy('booking_date', 'desc');
 
         if ($status) {
-            $query->where('b.status', $status);
+            $query->where('status', $status);
         }
 
         if ($upcoming) {
-            $query->where('b.booking_date', '>=', now())
-                  ->where('b.status', 'accepted')
-                  ->orderBy('b.booking_date', 'asc')
+            $query->where('booking_date', '>=', now())
+                  ->where('status', 'approved')
+                  ->orderBy('booking_date', 'asc')
                   ->limit(5);
         }
 
-        return response()->json($query->get());
+        $bookings = $query->get()->map(fn($b) => $this->formatBooking($b));
+
+        return response()->json($bookings);
     }
 
     public function updateBookingStatus(Request $request, $id)
     {
         $request->validate([
-            // ✅ Guide can set accepted, rejected, or pending_confirmation (mark as done)
-            // Guide CANNOT set completed — only tourist can confirm completion
-            'status'           => 'required|in:accepted,rejected,pending_confirmation',
+            'status'           => 'required|in:approved,rejected,pending_confirmation',
             'rejection_reason' => 'nullable|string|required_if:status,rejected',
         ]);
 
-        $booking = DB::table('tour_guide_bookings')
-            ->where('id', $id)
+        $booking = TourGuideBooking::where('id', $id)
             ->where('tour_guide_id', Auth::id())
-            ->first();
+            ->firstOrFail();
 
-        if (!$booking) {
-            return response()->json(['message' => 'Booking not found.'], 404);
-        }
-
-        // Extra guard — prevent guide from directly completing
         if ($request->status === 'completed') {
             return response()->json(['message' => 'Only the tourist can confirm tour completion.'], 403);
         }
 
-        $updateData = [
-            'status'     => $request->status,
-            'updated_at' => now(),
-        ];
+        $booking->update([
+            'status'           => $request->status,
+            'rejection_reason' => $request->status === 'rejected' ? $request->rejection_reason : null,
+        ]);
 
-        if ($request->status === 'rejected') {
-            $updateData['rejection_reason'] = $request->rejection_reason;
+        // Block the date in availabilities when approved
+        if ($request->status === 'approved') {
+            Availability::block(Auth::id(), $booking->booking_date);
         }
-
-        DB::table('tour_guide_bookings')
-            ->where('id', $id)
-            ->update($updateData);
 
         return response()->json(['message' => 'Booking status updated successfully.']);
     }
+
+    // ── Availability ──────────────────────────────────────────
+
+    public function availability()
+    {
+        $guideId = Auth::id();
+
+        $availability = Availability::where('user_id', $guideId)
+            ->orderBy('date')
+            ->get()
+            ->map(fn($a) => [
+                'date'   => $a->date->toDateString(),
+                'status' => $a->status,
+            ]);
+
+        return response()->json($availability);
+    }
+
+    public function setAvailability(Request $request)
+    {
+        $request->validate([
+            'dates'  => 'required|array',
+            'dates.*' => 'date',
+            'status' => 'required|in:available,blocked',
+        ]);
+
+        $guideId = Auth::id();
+
+        foreach ($request->dates as $date) {
+            Availability::updateOrCreate(
+                ['user_id' => $guideId, 'date' => $date],
+                ['status'  => $request->status]
+            );
+        }
+
+        return response()->json(['message' => 'Availability updated.']);
+    }
+
+    // ── Earnings ──────────────────────────────────────────────
 
     public function earningsSummary()
     {
@@ -135,16 +189,11 @@ class GuideApiController extends Controller
         $month   = now()->month;
         $year    = now()->year;
 
-        $completed = DB::table('tour_guide_bookings as b')
-            ->join('tour_packages as p', 'b.package_id', '=', 'p.id')
-            ->where('b.tour_guide_id', $guideId)
-            ->where('b.status', 'completed')
-            ->whereMonth('b.booking_date', $month)
-            ->whereYear('b.booking_date', $year)
-            ->select(
-                DB::raw('COUNT(*) as total_packages'),
-                DB::raw('SUM(b.total_price) as total_earnings')
-            )
+        $completed = TourGuideBooking::where('tour_guide_id', $guideId)
+            ->where('status', 'completed')
+            ->whereMonth('booking_date', $month)
+            ->whereYear('booking_date', $year)
+            ->selectRaw('COUNT(*) as total_bookings, SUM(total_price) as total_earnings')
             ->first();
 
         $salaryItem = DB::table('salary_request_items as si')
@@ -158,7 +207,7 @@ class GuideApiController extends Controller
         return response()->json([
             'month'          => $month,
             'year'           => $year,
-            'total_packages' => $completed->total_packages ?? 0,
+            'total_bookings' => $completed->total_bookings ?? 0,
             'total_earnings' => $completed->total_earnings ?? 0,
             'payment_status' => $salaryItem?->is_paid ? 'paid' : 'pending',
             'paid_at'        => $salaryItem?->paid_at,
@@ -169,22 +218,11 @@ class GuideApiController extends Controller
     {
         $guideId = Auth::id();
 
-        $history = DB::table('tour_guide_bookings as b')
-            ->join('tour_packages as p', 'b.package_id', '=', 'p.id')
-            ->where('b.tour_guide_id', $guideId)
-            ->where('b.status', 'completed')
-            ->select(
-                DB::raw('EXTRACT(MONTH FROM b.booking_date) as month'),
-                DB::raw('EXTRACT(YEAR FROM b.booking_date) as year'),
-                DB::raw('COUNT(*) as total_packages'),
-                DB::raw('SUM(b.total_price) as total_earnings')
-            )
-            ->groupBy(
-                DB::raw('EXTRACT(YEAR FROM b.booking_date)'),
-                DB::raw('EXTRACT(MONTH FROM b.booking_date)')
-            )
-            ->orderBy(DB::raw('EXTRACT(YEAR FROM b.booking_date)'), 'desc')
-            ->orderBy(DB::raw('EXTRACT(MONTH FROM b.booking_date)'), 'desc')
+        $history = TourGuideBooking::where('tour_guide_id', $guideId)
+            ->where('status', 'completed')
+            ->selectRaw('MONTH(booking_date) as month, YEAR(booking_date) as year, COUNT(*) as total_bookings, SUM(total_price) as total_earnings')
+            ->groupByRaw('YEAR(booking_date), MONTH(booking_date)')
+            ->orderByRaw('YEAR(booking_date) DESC, MONTH(booking_date) DESC')
             ->get();
 
         $result = $history->map(function ($item) use ($guideId) {
@@ -199,7 +237,7 @@ class GuideApiController extends Controller
             return [
                 'month'          => (int) $item->month,
                 'year'           => (int) $item->year,
-                'total_packages' => $item->total_packages,
+                'total_bookings' => $item->total_bookings,
                 'total_earnings' => $item->total_earnings,
                 'is_paid'        => $salaryItem?->is_paid ?? false,
                 'paid_at'        => $salaryItem?->paid_at,
@@ -209,27 +247,17 @@ class GuideApiController extends Controller
         return response()->json($result);
     }
 
-    // ── GET /api/guide/ratings ───────────────────────────────
-    // Guide sees their own ratings & reviews
+    // ── Ratings ───────────────────────────────────────────────
+
     public function ratings()
     {
         $guideId = Auth::id();
 
-        $ratings = DB::table('tour_guide_ratings as r')
-            ->join('tour_guide_bookings as b', 'r.booking_id', '=', 'b.id')
-            ->join('profiles as t', 'r.tourist_id', '=', 't.id')
-            ->join('tour_packages as p', 'b.package_id', '=', 'p.id')
-            ->where('b.tour_guide_id', $guideId)
-            ->select(
-                'r.id',
-                'r.rating',
-                'r.comment',
-                'r.created_at',
-                't.full_name as tourist_name',
-                't.avatar_url as tourist_avatar',
-                'p.name as package_name'
+        $ratings = TourGuideRating::whereHas('booking', fn($q) =>
+                $q->where('tour_guide_id', $guideId)
             )
-            ->orderByDesc('r.created_at')
+            ->with(['tourist', 'booking'])
+            ->orderByDesc('created_at')
             ->get();
 
         $avg   = $ratings->count() > 0 ? round($ratings->avg('rating'), 1) : 0;
@@ -244,7 +272,48 @@ class GuideApiController extends Controller
             'avg_rating' => $avg,
             'total'      => $total,
             'breakdown'  => $breakdown,
-            'reviews'    => $ratings->values(),
+            'reviews'    => $ratings->map(fn($r) => [
+                'id'             => $r->id,
+                'rating'         => $r->rating,
+                'comment'        => $r->comment,
+                'created_at'     => $r->created_at,
+                'tourist_name'   => $r->tourist?->full_name,
+                'tourist_avatar' => $r->tourist?->avatar_url,
+                'booking_type'   => $r->booking?->booking_type,
+            ])->values(),
         ]);
+    }
+
+    // ── Format helper ─────────────────────────────────────────
+
+    private function formatBooking(TourGuideBooking $b): array
+    {
+        $label = match($b->booking_type) {
+            'package'      => $b->package?->name ?? '—',
+            'custom'       => 'Custom Tour',
+            'service_only' => $b->service?->name ?? '—',
+            default        => '—',
+        };
+
+        return [
+            'id'               => $b->id,
+            'booking_type'     => $b->booking_type,
+            'label'            => $label,
+            'tourist_name'     => $b->tourist?->full_name ?? '—',
+            'tourist_avatar'   => $b->tourist?->avatar_url ?? null,
+            'tourist_phone'    => $b->tourist?->phone ?? null,
+            'booking_date'     => $b->booking_date,
+            'end_date'         => $b->end_date,
+            'start_time'       => $b->start_time,
+            'end_time'         => $b->end_time,
+            'group_size'       => $b->group_size,
+            'meeting_point'    => $b->meeting_point,
+            'notes'            => $b->notes,
+            'guide_rate'       => (float) $b->guide_rate,
+            'total_price'      => (float) $b->total_price,
+            'status'           => $b->status,
+            'rejection_reason' => $b->rejection_reason,
+            'created_at'       => $b->created_at,
+        ];
     }
 }

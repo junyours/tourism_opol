@@ -9,7 +9,7 @@
 
         <div class="d-flex justify-content-between align-items-center mb-4">
             <div>
-                <h2 class="fw-bold mb-1">📊 Reports</h2>
+                <h2 class="fw-bold mb-1"> Reports</h2>
                 <p class="text-muted mb-0">Generate, preview, and export official reports</p>
             </div>
             <a href="{{ route('admin.reports.saved') }}" class="btn btn-outline-primary btn-sm">
@@ -28,7 +28,8 @@
             <div class="col-6 col-md-3">
                 <div class="card border-0 shadow-sm text-center p-3">
                     <div class="fs-2 fw-bold text-success">{{ number_format($summary['total_spots']) }}</div>
-                    <div class="text-muted small">Active Spots</div>
+                    <div class="text-muted small">Active Attractions
+                    </div>
                 </div>
             </div>
             <div class="col-6 col-md-3">
@@ -75,11 +76,11 @@
                                 <i class="bi bi-geo-alt fs-3 text-success"></i>
                             </div>
                             <div>
-                                <h5 class="fw-bold mb-0">Spot Performance</h5>
-                                <small class="text-muted">Visits by spot, barangay & category</small>
+                                <h5 class="fw-bold mb-0">Attraction Performance</h5>
+                                <small class="text-muted">Visits by Attraction, barangay & category</small>
                             </div>
                         </div>
-                        <p class="text-muted small">Analyze which spots, barangays, and categories perform best.</p>
+                        <p class="text-muted small">Analyze which Attractions, barangays, and categories perform best.</p>
                         <a href="{{ route('admin.reports.spots') }}" class="btn btn-success w-100">
                             <i class="bi bi-arrow-right me-1"></i> Generate Report
                         </a>
@@ -95,7 +96,7 @@
                                 <i class="bi bi-bar-chart fs-3 text-info"></i>
                             </div>
                             <div>
-                                <h5 class="fw-bold mb-0">Demographics</h5>
+                                <h5 class="fw-bold mb-0">Tourist Real-Time Statistics</h5>
                                 <small class="text-muted">Tourist origin, gender & registration</small>
                             </div>
                         </div>

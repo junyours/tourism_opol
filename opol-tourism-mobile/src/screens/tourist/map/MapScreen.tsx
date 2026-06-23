@@ -20,7 +20,7 @@ import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../../constants/theme
 const { width: SW, height: SH } = Dimensions.get('window');
 
 const PIN_CFG = {
-  spot:    { color: COLORS.primary, icon: '🏖️', label: 'Spots'    },
+  spot:    { color: COLORS.primary, icon: '🏖️', label: 'Attractions'    },
   service: { color: '#f59e0b',      icon: '🛎️', label: 'Services' },
   product: { color: COLORS.success, icon: '🛍️', label: 'Products' },
 } as const;
@@ -694,7 +694,7 @@ export default function MapScreen() {
         <Text style={s.retryBtnTxt}>Retry</Text>
       </TouchableOpacity>
       <TouchableOpacity style={s.backBtn} onPress={() => router.push('/(tourist)/spots' as any)}>
-        <Text style={s.backBtnTxt}>Back to Spots</Text>
+        <Text style={s.backBtnTxt}>Back to Attractions</Text>
       </TouchableOpacity>
     </View>
   );
@@ -711,13 +711,13 @@ export default function MapScreen() {
           <View>
             <Text style={s.hTitle}>🗺️ Opol Map</Text>
             <Text style={s.hSub}>
-              {`${allItems.filter(i => i.type === 'spot').length} spots · ${allItems.filter(i => i.type === 'service').length} services · ${allItems.filter(i => i.type === 'product').length} products`}
+              {`${allItems.filter(i => i.type === 'spot').length} attractions · ${allItems.filter(i => i.type === 'service').length} services · ${allItems.filter(i => i.type === 'product').length} products`}
             </Text>
           </View>
           <TouchableOpacity style={s.navFab} onPress={() => router.push('/(tourist)/spots' as any)} activeOpacity={0.85}>
             <LinearGradient colors={['rgba(255,255,255,0.35)', 'rgba(255,255,255,0.15)']} style={s.navFabInner} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
               <Ionicons name="location" size={18} color="#fff" />
-              <Text style={s.navFabTxt}>Spots</Text>
+              <Text style={s.navFabTxt}>Attractions</Text>
             </LinearGradient>
           </TouchableOpacity>
         </View>

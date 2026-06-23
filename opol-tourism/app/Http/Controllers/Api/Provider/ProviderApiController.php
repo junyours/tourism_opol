@@ -159,6 +159,70 @@ class ProviderApiController extends Controller
         ];
     }
 
+    private function formatUser($user): array
+    {
+        return [
+            'id'          => $user->id,
+            'full_name'   => $user->full_name,
+            'email'       => $user->email,
+            'phone'       => $user->phone,
+            'bio'         => $user->bio,
+            'avatar_url'  => $user->avatar_url,
+            'barangay_id' => $user->barangay_id,
+            'role'        => $user->role,
+        ];
+    }
+
+    // ── Profile ───────────────────────────────────────────────────────────────
+
+    public function updateProfile(Request $request)
+    {
+        $request->validate([
+            'full_name' => 'required|string|max:255',
+            'phone'     => 'nullable|string|max:20',
+            'bio'       => 'nullable|string|max:500',
+        ]);
+
+        $user = Auth::user();
+        $user->update([
+            'full_name' => $request->full_name,
+            'phone'     => $request->phone,
+            'bio'       => $request->bio,
+        ]);
+
+        return response()->json([
+            'message' => 'Profile updated successfully.',
+            'user'    => $this->formatUser($user->fresh()),
+        ]);
+    }
+
+    public function uploadAvatar(Request $request)
+    {
+        $request->validate([
+            'avatar' => 'required|image|mimes:jpeg,png,jpg,webp|max:4096',
+        ]);
+
+        $user = Auth::user();
+
+        if ($user->avatar_url && !str_starts_with($user->avatar_url, 'http')) {
+            Storage::disk('public')->delete($user->avatar_url);
+        } elseif ($user->avatar_url && str_contains($user->avatar_url, '/storage/avatars/')) {
+            $old = str_replace(url('storage') . '/', '', $user->avatar_url);
+            Storage::disk('public')->delete($old);
+        }
+
+        $path    = $request->file('avatar')->store('avatars', 'public');
+        $fullUrl = url('storage/' . $path);
+
+        $user->update(['avatar_url' => $fullUrl]);
+
+        return response()->json([
+            'message'    => 'Avatar updated.',
+            'avatar_url' => $fullUrl,
+            'user'       => $this->formatUser($user->fresh()),
+        ]);
+    }
+
     // ── Stats ─────────────────────────────────────────────────────────────────
 
     public function stats()
@@ -215,8 +279,6 @@ class ProviderApiController extends Controller
         ]);
     }
 
-    // ── Archived services ─────────────────────────────────────────────────────
-
     public function archivedServices()
     {
         $user = Auth::user();
@@ -249,7 +311,6 @@ class ProviderApiController extends Controller
         $imageUrl       = $this->handleImage($request, 'services');
         $operatingHours = $this->decodeOperatingHours($request);
 
-        // ── Gallery images ────────────────────────────────────────────────────
         $galleryImages = [];
 
         if ($request->hasFile('images')) {
@@ -340,7 +401,6 @@ class ProviderApiController extends Controller
 
         $operatingHours = $this->decodeOperatingHours($request, $service->operating_hours);
 
-        // ── Snapshot all existing paths before touching anything ──────────────
         $oldImageUrl      = $service->image_url;
         $oldGallery       = $service->images ?? [];
         $allExistingPaths = array_values(array_filter(
@@ -348,22 +408,18 @@ class ProviderApiController extends Controller
             fn($p) => is_string($p) && $p !== ''
         ));
 
-        // ── Featured image resolution ─────────────────────────────────────────
         if ($request->hasFile('image_url') && $request->file('image_url')->isValid()) {
             $imageUrl = $request->file('image_url')->store('services', 'public');
-
         } elseif ($request->filled('featured_image_url')) {
             $sentUrl      = $request->featured_image_url;
             $resolvedPath = collect($allExistingPaths)->first(
                 fn($path) => str_ends_with($sentUrl, ltrim($path, '/'))
             );
             $imageUrl = $resolvedPath ?? $oldImageUrl;
-
         } else {
             $imageUrl = $oldImageUrl;
         }
 
-        // ── Gallery rebuild ───────────────────────────────────────────────────
         $hasNewFiles = $request->hasFile('images');
         $hasExisting = $request->has('existing_images');
         $hasDemoted  = $request->filled('demoted_image_url');
@@ -446,8 +502,6 @@ class ProviderApiController extends Controller
         ]);
     }
 
-    // ── Archive (provider — soft, reversible) ─────────────────────────────────
-
     public function archiveService($id)
     {
         $user    = Auth::user();
@@ -466,8 +520,6 @@ class ProviderApiController extends Controller
             'message' => 'Service archived.',
         ]);
     }
-
-    // ── Restore (provider — reverses archive, makes active again) ─────────────
 
     public function restoreService($id)
     {
@@ -489,8 +541,6 @@ class ProviderApiController extends Controller
             'data'    => $this->formatService($service->fresh(['category', 'barangay'])),
         ]);
     }
-
-    // ── Hard delete (admin only — route not exposed to providers) ─────────────
 
     public function deleteService($id)
     {

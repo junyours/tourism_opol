@@ -5,7 +5,7 @@
     @include('components.sidebar')
     <div class="main-content flex-grow-1">
         <div class="d-flex justify-content-between align-items-center mb-4 no-print">
-            <div><h2 class="fw-bold mb-1">📊 Demographics Report</h2><p class="text-muted mb-0">Tourist origin, gender & registration data</p></div>
+            <div><h2 class="fw-bold mb-1"> Tourist Real-Time Statistics</h2><p class="text-muted mb-0">Tourist origin, gender & registration data</p></div>
             <a href="{{ route('admin.reports.index') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i> Back to Reports</a>
         </div>
         <div class="card border-0 shadow-sm mb-4 no-print">

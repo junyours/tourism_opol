@@ -20,7 +20,7 @@ import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../../constants/theme
 const { width: SW, height: SH } = Dimensions.get('window');
 
 const PIN_CFG = {
-  spot:    { color: COLORS.primaryDark, icon: '🏖️', label: 'Spots'    },
+  spot:    { color: COLORS.primaryDark, icon: '🏖️', label: 'Attractions'    },
   service: { color: '#f59e0b',          icon: '🛎️', label: 'Services' },
   product: { color: COLORS.success,     icon: '🛍️', label: 'Products' },
 } as const;
@@ -610,15 +610,15 @@ export default function GuideMapScreen() {
       >
         <View style={s.hRow}>
           <View>
-            <Text style={s.hTitle}>🗺️ Spots Map</Text>
+            <Text style={s.hTitle}>🗺️  Map</Text>
             <Text style={s.hSub}>
-              {`${allItems.filter(i => i.type === 'spot').length} spots · ${allItems.filter(i => i.type === 'service').length} services · ${allItems.filter(i => i.type === 'product').length} products`}
+              {`${allItems.filter(i => i.type === 'spot').length} attractions · ${allItems.filter(i => i.type === 'service').length} services · ${allItems.filter(i => i.type === 'product').length} products`}
             </Text>
           </View>
           <TouchableOpacity style={s.navFab} onPress={() => router.push('/(guide)/spots' as any)} activeOpacity={0.85}>
             <View style={s.navFabInner}>
               <Ionicons name="location" size={18} color="#fff" />
-              <Text style={s.navFabTxt}>Spots</Text>
+              <Text style={s.navFabTxt}>Attractions</Text>
             </View>
           </TouchableOpacity>
         </View>
