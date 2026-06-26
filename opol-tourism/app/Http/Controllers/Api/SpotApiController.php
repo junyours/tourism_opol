@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Events\CheckInRecorded;
 use App\Http\Controllers\Controller;
 use App\Models\TouristAttraction;
 use App\Models\Category;
@@ -47,7 +48,6 @@ class SpotApiController extends Controller
             ->with(['category', 'barangay', 'amenities', 'activities'])
             ->findOrFail($id);
 
-        // FIX: auth('sanctum')->id() reads Bearer token on public route
         $userId = auth('sanctum')->id();
 
         $hasVisited = $userId ? DB::table('visit_history')
@@ -65,7 +65,7 @@ class SpotApiController extends Controller
             ->where('user_id', $userId)
             ->where('tourist_spot_id', $spot->id)
             ->where('is_archived', false)
-            ->select('id', 'user_id', 'rating', 'comment', 'created_at') // FIX: user_id added so frontend filter deduplicates correctly
+            ->select('id', 'user_id', 'rating', 'comment', 'created_at')
             ->first() : null;
 
         $reviews = DB::table('reviews')
@@ -108,6 +108,7 @@ class SpotApiController extends Controller
         $spot = TouristAttraction::where('status', 'approved')
             ->whereNull('deleted_at')
             ->where('qr_code_data', $id)
+            ->with('barangay')
             ->firstOrFail();
 
         $userId  = auth()->id();
@@ -155,6 +156,16 @@ class SpotApiController extends Controller
             'created_at'   => now(),
             'updated_at'   => now(),
         ]);
+
+        broadcast(new CheckInRecorded(
+            touristName: $tourist->full_name ?? 'Anonymous',
+            spotName:    $spot->name,
+            spotId:      (string) $spot->id,
+            barangay:    $spot->barangay?->name,
+            barangayId:  (string) $spot->barangay_id,
+            origin:      $tourist->origin ?? null,
+            visitedAt:   now()->toIso8601String(),
+        ))->toOthers();
 
         return response()->json([
             'success'  => true,

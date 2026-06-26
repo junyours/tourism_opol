@@ -4,7 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 // export const BASE_URL = 'http://192.168.254.105:8000/api'; // ← balay wifi
 // export const BASE_URL = 'http://10.41.219.74:8000/api'; // ← dabdab wifi
 // // export const BASE_URL = 'http://10.0.1.107:8000/api'; // ← 
-export const BASE_URL = 'http://192.168.254.131:8000/api'; // ← wifi
+export const BASE_URL = 'http://192.168.254.113:8000/api'; // ← wifi
 const api = axios.create({
   baseURL: BASE_URL,
   headers: { 'Content-Type': 'application/json', Accept: 'application/json' },

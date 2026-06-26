@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet,
   RefreshControl, ActivityIndicator, Dimensions,
@@ -9,22 +9,24 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import * as SecureStore from 'expo-secure-store';
 import { useAuthStore } from '../../../stores/authStore';
 import { spotsApi, visitsApi, notificationsApi, productsApi, servicesApi, eventsApi } from '../../../services/api';
+import { BASE_URL } from '../../../services/api';
 
 const { width: W } = Dimensions.get('window');
 
 const T = {
   coral:     '#e85d4f',
   coralDark: '#c73e2f',
-  teal:      '#c73e2f',   // ← red
-  tealLight: '#e85d4f',   // ← coral
+  teal:      '#c73e2f',
+  tealLight: '#e85d4f',
   ink:       '#2d1f1c',
   ink2:      '#5c4038',
   ink3:      '#9b7b6e',
   warmWhite: '#fefcf8',
-  sand:      '#fff0ee',   // ← red-tinted
-  border:    '#fce4e1',   // ← red-tinted
+  sand:      '#fff0ee',
+  border:    '#fce4e1',
   success:   '#0e9f6e',
   white:     '#ffffff',
   bg:        '#fff8f7',
@@ -33,6 +35,12 @@ const T = {
 const CARD_W = W - 48;
 const CARD_H = 200;
 const ITEM_W = W * 0.62;
+
+const APP_URL     = BASE_URL.replace('/api', '');
+const urlNoproto  = APP_URL.replace(/^https?:\/\//, '');
+const urlParts    = urlNoproto.split(':');
+const REVERB_HOST = urlParts[0] ?? '127.0.0.1';
+const REVERB_PORT = 8080;
 
 // ── Weather Widget ────────────────────────────────────────────
 function WeatherWidget() {
@@ -250,6 +258,8 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const { user } = useAuthStore();
   const router = useRouter();
+  const wsRef = useRef<WebSocket | null>(null);
+
   const [stats, setStats]           = useState<any>(null);
   const [suggested, setSuggested]   = useState<any[]>([]);
   const [products, setProducts]     = useState<any[]>([]);
@@ -298,7 +308,101 @@ export default function HomeScreen() {
     } catch {}
   }, []);
 
-  useEffect(() => { load(); loadNotifs(); }, []);
+  useEffect(() => {
+    load();
+    loadNotifs();
+  }, []);
+
+  // ── Reverb real-time listener (raw WebSocket) ────────────
+  useEffect(() => {
+    const connectWS = async () => {
+      try {
+        const token = await SecureStore.getItemAsync('auth_token');
+        if (!token) return;
+
+        const wsUrl = `ws://${REVERB_HOST}:${REVERB_PORT}/app/opol-reverb-key?protocol=7&client=js&version=8.0.0&flash=false`;
+        const ws = new WebSocket(wsUrl);
+        wsRef.current = ws;
+
+        ws.onopen = () => {
+          console.log('Reverb WebSocket connected');
+        };
+
+        ws.onmessage = async (e) => {
+          try {
+            const msg = JSON.parse(e.data);
+            console.log('WS message:', JSON.stringify(msg));
+
+            // ── Keep-alive ──
+            if (msg.event === 'pusher:ping') {
+              ws.send(JSON.stringify({ event: 'pusher:pong', data: {} }));
+              return;
+            }
+
+            // Step 1: connection established - subscribe to channel
+            if (msg.event === 'pusher:connection_established') {
+              const socketId = JSON.parse(msg.data).socket_id;
+
+              const authRes = await fetch(`${APP_URL}/api/broadcasting/auth`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type':     'application/json',
+                  'Authorization':    `Bearer ${token}`,
+                  'X-Requested-With': 'XMLHttpRequest',
+                  'Accept':           'application/json',
+                },
+                body: JSON.stringify({
+                  channel_name: 'private-checkins',
+                  socket_id:    socketId,
+                }),
+              });
+
+              const authData = await authRes.json();
+              console.log('Auth status:', authRes.status);
+              console.log('Auth response:', JSON.stringify(authData));
+
+              ws.send(JSON.stringify({
+                event: 'pusher:subscribe',
+                data: {
+                  channel: 'private-checkins',
+                  auth:    authData.auth,
+                },
+              }));
+            }
+
+            // Step 2: listen for new-checkin event
+            if (msg.event === 'new-checkin' || msg.event === 'App\\Events\\CheckInRecorded') {
+              visitsApi.stats().then(res => setStats(res.data)).catch(() => {});
+              setHasUnread(true);
+              loadNotifs();
+            }
+          } catch (err) {
+            console.warn('WS message error:', err);
+          }
+        };
+
+        ws.onerror = (err) => {
+          console.warn('Reverb WS error:', err);
+        };
+
+        ws.onclose = () => {
+          console.log('Reverb WS closed');
+        };
+
+      } catch (err) {
+        console.warn('Reverb connection error:', err);
+      }
+    };
+
+    connectWS();
+
+    return () => {
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+    };
+  }, []);
 
   const openNotifs = async () => {
     await loadNotifs();
@@ -694,7 +798,6 @@ const s = StyleSheet.create({
   rowBetween:       { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
   sectionHeader:    { fontWeight: '700', fontSize: 16, color: T.ink },
   seeAll:           { color: T.coral, fontSize: 13, fontWeight: '600' },
-
   spotCard:         { width: CARD_W, height: CARD_H, borderRadius: 16, overflow: 'hidden', backgroundColor: T.sand },
   imgPlaceholder:   { ...StyleSheet.absoluteFillObject, justifyContent: 'center', alignItems: 'center', backgroundColor: T.sand },
   ratingBadge:      { position: 'absolute', top: 10, right: 10, flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3 },
@@ -704,18 +807,15 @@ const s = StyleSheet.create({
   spotBottom:       { position: 'absolute', bottom: 0, left: 0, right: 0, padding: 12 },
   spotName:         { color: T.white, fontWeight: '800', fontSize: 15, marginBottom: 2 },
   spotLoc:          { color: 'rgba(255,255,255,0.8)', fontSize: 11 },
-
   serviceCard:      { width: ITEM_W, height: 160, borderRadius: 16, overflow: 'hidden', backgroundColor: T.sand },
   serviceBottom:    { position: 'absolute', bottom: 0, left: 0, right: 0, padding: 12 },
   serviceName:      { color: T.white, fontWeight: '700', fontSize: 13, marginBottom: 2 },
   serviceLoc:       { color: 'rgba(255,255,255,0.8)', fontSize: 10, marginBottom: 4 },
   servicePrice:     { fontSize: 11, fontWeight: '700', color: 'rgba(255,255,255,0.9)', backgroundColor: 'rgba(0,0,0,0.3)', alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 },
-
   footer:           { alignItems: 'center', paddingVertical: 32, borderTopWidth: 1, borderTopColor: T.border, marginTop: 20 },
   footerTitle:      { fontSize: 15, fontWeight: '800', color: T.ink, marginTop: 8, marginBottom: 4 },
   footerSub:        { fontSize: 12, color: T.ink3, textAlign: 'center', lineHeight: 18, marginBottom: 8 },
   footerCopy:       { fontSize: 10, color: T.ink3, opacity: 0.6 },
-
   modalOverlay:     { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
   modalCard:        { backgroundColor: T.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 40, maxHeight: '80%' },
   modalHeader:      { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
