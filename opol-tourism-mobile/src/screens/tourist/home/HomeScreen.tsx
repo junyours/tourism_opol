@@ -116,7 +116,7 @@ function WeatherWidget() {
 }
 
 const w = StyleSheet.create({
-  wrap:     { backgroundColor: T.white, borderRadius: 16, padding: 14, marginBottom: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 3, borderWidth: 1, borderColor: T.border },
+  wrap:     { backgroundColor: T.white, borderRadius: 16, padding: 8, marginBottom: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 3, borderWidth: 1, borderColor: T.border },
   left:     { flexDirection: 'row', alignItems: 'center', gap: 10 },
   icon:     { fontSize: 36 },
   temp:     { fontSize: 22, fontWeight: '800', color: T.ink },
@@ -793,7 +793,7 @@ const s = StyleSheet.create({
   statPill:         { flex: 1, alignItems: 'center', gap: 2 },
   statValue:        { fontSize: 18, fontWeight: '800', color: T.white },
   statLabel:        { fontSize: 10, color: 'rgba(255,255,255,0.65)' },
-  body:             { padding: 16 },
+  body:             { padding: 12 },
   section:          { marginBottom: 20 },
   rowBetween:       { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
   sectionHeader:    { fontWeight: '700', fontSize: 16, color: T.ink },

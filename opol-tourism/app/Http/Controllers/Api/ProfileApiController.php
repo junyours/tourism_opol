@@ -17,10 +17,16 @@ class ProfileApiController extends Controller
         $user = $request->user()->load('barangay');
 
         $stats = [
-            'visited_spots'      => DB::table('visit_history')->where('tourist_id', $user->id)->distinct('tourist_spot_id')->count('tourist_spot_id'),
+            'visited_spots'      => DB::table('visit_history')
+                ->join('tourist_attractions', 'visit_history.tourist_spot_id', '=', 'tourist_attractions.id')
+                ->where('visit_history.tourist_id', $user->id)
+                ->where('tourist_attractions.is_active', true)
+                ->whereNull('tourist_attractions.deleted_at')
+                ->distinct()
+                ->count('visit_history.tourist_spot_id'),
             'total_visits'       => DB::table('visit_history')->where('tourist_id', $user->id)->count(),
             'total_reviews'      => DB::table('reviews')->where('user_id', $user->id)->where('is_archived', false)->count(),
-            'total_spots'        => DB::table('tourist_attractions')->where('is_archived', false)->count(),
+            'total_spots'        => DB::table('tourist_attractions')->where('is_active', true)->whereNull('deleted_at')->count(),
             'completion_percent' => 0,
         ];
 
@@ -28,7 +34,6 @@ class ProfileApiController extends Controller
             ? (int) round(($stats['visited_spots'] / $stats['total_spots']) * 100)
             : 0;
 
-        // Last 3 unique spots visited (for profile footprints cards)
         $recent_visits = DB::table('visit_history')
             ->join('tourist_attractions', 'visit_history.tourist_spot_id', '=', 'tourist_attractions.id')
             ->leftJoin('barangays', 'tourist_attractions.barangay_id', '=', 'barangays.id')
@@ -61,144 +66,180 @@ class ProfileApiController extends Controller
                 return $visit;
             });
 
-        // ❌ recent_activity removed from response – no longer used in frontend
-        // Keeping it for API backward compatibility but can be omitted
-        $recent_activity = collect();
-
         return response()->json([
             'user'            => $this->formatUser($user),
             'stats'           => $stats,
             'recent_visits'   => $recent_visits,
-            'recent_activity' => $recent_activity, // empty collection
+            'recent_activity' => collect(),
         ]);
     }
 
-    /**
-     * GET /api/profile/logs
-     * All visited spots grouped (no repetition) for the Logs page.
-     */
     public function logs(Request $request)
-    {
-        $user = $request->user();
+{
+    $user = $request->user();
 
-        $spots = DB::table('visit_history')
-            ->join('tourist_attractions', 'visit_history.tourist_spot_id', '=', 'tourist_attractions.id')
-            ->leftJoin('barangays', 'tourist_attractions.barangay_id', '=', 'barangays.id')
-            ->where('visit_history.tourist_id', $user->id)
-            ->select(
-                'tourist_attractions.id as spot_id',
-                'tourist_attractions.name as spot_name',
-                'tourist_attractions.barangay_id',
-                'barangays.name as barangay_name',
-                'tourist_attractions.image_url',
-                'tourist_attractions.address',
-                'tourist_attractions.description',
-                DB::raw('COUNT(visit_history.id) as visit_count'),
-                DB::raw('MAX(visit_history.visited_at) as last_visited_at')
-            )
-            ->groupBy(
-                'tourist_attractions.id',
-                'tourist_attractions.name',
-                'tourist_attractions.barangay_id',
-                'barangays.name',
-                'tourist_attractions.image_url',
-                'tourist_attractions.address',
-                'tourist_attractions.description'
-            )
-            ->orderByDesc(DB::raw('MAX(visit_history.visited_at)'))
-            ->get()
-            ->map(function ($spot) {
-                if ($spot->image_url && !str_starts_with($spot->image_url, 'http')) {
-                    $spot->image_url = url('storage/' . $spot->image_url);
-                }
-                return $spot;
+    $spots = DB::table('visit_history')
+        ->join('tourist_attractions', 'visit_history.tourist_spot_id', '=', 'tourist_attractions.id')
+        ->leftJoin('barangays', 'tourist_attractions.barangay_id', '=', 'barangays.id')
+        ->where('visit_history.tourist_id', $user->id)
+        ->select(
+            'tourist_attractions.id as spot_id',
+            'tourist_attractions.name as spot_name',
+            'tourist_attractions.barangay_id',
+            'barangays.name as barangay_name',
+            'tourist_attractions.image_url',
+            'tourist_attractions.address',
+            'tourist_attractions.description',
+            'tourist_attractions.is_active',
+            DB::raw('CASE WHEN tourist_attractions.deleted_at IS NOT NULL THEN 1 ELSE 0 END as is_archived'),
+            DB::raw('COUNT(visit_history.id) as visit_count'),
+            DB::raw('MAX(visit_history.visited_at) as last_visited_at')
+        )
+        ->groupBy(
+            'tourist_attractions.id',
+            'tourist_attractions.name',
+            'tourist_attractions.barangay_id',
+            'barangays.name',
+            'tourist_attractions.image_url',
+            'tourist_attractions.address',
+            'tourist_attractions.description',
+            'tourist_attractions.is_active',
+            'tourist_attractions.deleted_at'
+        )
+        ->orderByDesc(DB::raw('MAX(visit_history.visited_at)'))
+        ->get()
+        ->map(function ($spot) use ($user) {
+            if ($spot->image_url && !str_starts_with($spot->image_url, 'http')) {
+                $spot->image_url = url('storage/' . $spot->image_url);
+            }
+
+            // Mark as archived if not active OR soft deleted
+            $spot->is_archived = !$spot->is_active || $spot->is_archived;
+
+            $visits = DB::table('visit_history')
+                ->where('tourist_id', $user->id)
+                ->where('tourist_spot_id', $spot->spot_id)
+                ->orderByDesc('visited_at')
+                ->get(['id', 'visited_at', 'visit_type', 'check_in_method']);
+
+            $spot->visits = $visits->map(function ($visit) use ($user) {
+                $companions = DB::table('visit_history')
+                    ->where('scanned_by', $user->id)
+                    ->where('tourist_spot_id', DB::table('visit_history')->where('id', $visit->id)->value('tourist_spot_id'))
+                    ->whereDate('visited_at', date('Y-m-d', strtotime($visit->visited_at)))
+                    ->whereNotNull('companion_name')
+                    ->get(['companion_name', 'sex', 'origin']);
+
+                $visit->companions = $companions;
+                return $visit;
             });
 
-        // Optional stats for the Logs screen (matches frontend expectation)
-        $stats = [
-            'total_visits'   => DB::table('visit_history')->where('tourist_id', $user->id)->count(),
-            'visited_spots'  => $spots->count(),
-            'total_spots'    => DB::table('tourist_attractions')->where('is_archived', false)->count(),
-            'total_reviews'  => DB::table('reviews')->where('user_id', $user->id)->where('is_archived', false)->count(),
-        ];
+            return $spot;
+        });
 
-        return response()->json([
-            'spots' => $spots,
-            'stats' => $stats,
-        ]);
+    $stats = [
+        'total_visits'  => DB::table('visit_history')->where('tourist_id', $user->id)->count(),
+        // ← only count active spots
+        'visited_spots' => DB::table('visit_history')
+            ->join('tourist_attractions', 'visit_history.tourist_spot_id', '=', 'tourist_attractions.id')
+            ->where('visit_history.tourist_id', $user->id)
+            ->where('tourist_attractions.is_active', true)
+            ->whereNull('tourist_attractions.deleted_at')
+            ->distinct()
+            ->count('visit_history.tourist_spot_id'),
+        'total_spots'   => DB::table('tourist_attractions')
+            ->where('is_active', true)
+            ->whereNull('deleted_at')
+            ->count(),
+        'total_reviews' => DB::table('reviews')->where('user_id', $user->id)->where('is_archived', false)->count(),
+    ];
+
+    return response()->json([
+        'spots' => $spots,
+        'stats' => $stats,
+    ]);
+}
+
+public function footprint(Request $request, $spotId)
+{
+    $user = $request->user();
+
+    // Load spot — allow archived/inactive so logs still show
+    $spot = DB::table('tourist_attractions')
+        ->leftJoin('barangays', 'tourist_attractions.barangay_id', '=', 'barangays.id')
+        ->leftJoin('categories', 'tourist_attractions.category_id', '=', 'categories.id')
+        ->where('tourist_attractions.id', $spotId)
+        ->select(
+            'tourist_attractions.*',
+            'barangays.name as barangay_name',
+            'categories.name as category_name',
+        )
+        ->first();
+
+    if (!$spot) {
+        return response()->json(['message' => 'Spot not found.'], 404);
     }
 
-    /**
-     * GET /api/profile/footprint/{spotId}
-     * Full footprint detail: spot info + all visit logs + reviews + avg rating.
-     * ✅ Uses Eloquent to avoid SQL errors.
-     */
-    public function footprint(Request $request, $spotId)
-    {
-        $user = $request->user();
-
-        // Get spot with relationships using Eloquent
-        $spot = TouristAttraction::with(['barangay', 'category'])
-            ->where('id', $spotId)
-            ->where('is_archived', false)
-            ->first();
-
-        if (!$spot) {
-            return response()->json(['message' => 'Spot not found.'], 404);
-        }
-
-        // Format spot data
-        $spotData = [
-            'id'             => $spot->id,
-            'name'           => $spot->name,
-            'description'    => $spot->description,
-            'address'        => $spot->address,
-            'image_url'      => $spot->image_url ? url('storage/' . $spot->image_url) : null,
-            'entrance_fee'   => $spot->entrance_fee,
-            'barangay_name'  => $spot->barangay?->name,
-            'category_name'  => $spot->category?->name,
-        ];
-
-        // Gallery images
-        $gallery = is_array($spot->images) ? $spot->images : json_decode($spot->images ?? '[]', true);
-        $spotData['gallery'] = collect($gallery)
-            ->map(fn($img) => $img ? (str_starts_with($img, 'http') ? $img : url('storage/' . $img)) : null)
-            ->filter()
-            ->values()
-            ->all();
-
-        // Visit logs
-        $logs = VisitHistory::where('tourist_id', $user->id)
-            ->where('tourist_spot_id', $spotId)
-            ->orderBy('visited_at', 'desc')
-            ->get(['id', 'visited_at', 'check_in_method', 'notes']);
-
-        // User's reviews
-        $myReviews = Review::where('user_id', $user->id)
-            ->where('tourist_spot_id', $spotId)
-            ->where('is_archived', false)
-            ->orderBy('created_at', 'desc')
-            ->get(['id', 'rating', 'comment', 'created_at']);
-
-        // Average rating (all users)
-        $avgRating = Review::where('tourist_spot_id', $spotId)
-            ->where('is_archived', false)
-            ->avg('rating') ?? 0;
-
-        $totalRatings = Review::where('tourist_spot_id', $spotId)
-            ->where('is_archived', false)
-            ->count();
-
-        return response()->json([
-            'spot'          => $spotData,
-            'logs'          => $logs,
-            'my_reviews'    => $myReviews,
-            'avg_rating'    => round($avgRating, 1),
-            'total_ratings' => $totalRatings,
-            'visit_count'   => $logs->count(),
-        ]);
+    // Build image URL
+    if ($spot->image_url && !str_starts_with($spot->image_url, 'http')) {
+        $spot->image_url = url('storage/' . $spot->image_url);
     }
 
+    // Gallery images
+    $gallery = json_decode($spot->images ?? '[]', true);
+    $spot->gallery = collect($gallery)->map(function ($img) {
+        if ($img && !str_starts_with($img, 'http')) return url('storage/' . $img);
+        return $img;
+    })->filter()->values()->toArray();
+
+    // Is archived
+    $spot->is_archived = !$spot->is_active || $spot->deleted_at !== null;
+
+    // Visit logs for this user at this spot
+    $logs = DB::table('visit_history')
+        ->where('tourist_id', $user->id)
+        ->where('tourist_spot_id', $spotId)
+        ->whereNull('companion_name')
+        ->orderByDesc('visited_at')
+        ->get();
+
+    // Attach companions to each log
+    $logs = $logs->map(function ($log) use ($user, $spotId) {
+        $companions = DB::table('visit_history')
+            ->where('scanned_by', $user->id)
+            ->where('tourist_spot_id', $spotId)
+            ->whereDate('visited_at', date('Y-m-d', strtotime($log->visited_at)))
+            ->whereNotNull('companion_name')
+            ->get(['companion_name', 'sex', 'origin']);
+        $log->companions = $companions;
+        return $log;
+    });
+
+    // My reviews for this spot
+    $myReviews = DB::table('reviews')
+        ->where('user_id', $user->id)
+        ->where('tourist_spot_id', $spotId)
+        ->where('is_archived', false)
+        ->orderByDesc('created_at')
+        ->get();
+
+    // Spot avg rating & total ratings (all users)
+    $ratingData = DB::table('reviews')
+        ->where('tourist_spot_id', $spotId)
+        ->where('is_archived', false)
+        ->where('is_visible', true)
+        ->selectRaw('AVG(rating) as avg_rating, COUNT(*) as total_ratings')
+        ->first();
+
+    return response()->json([
+        'spot'         => $spot,
+        'visit_count'  => $logs->count(),
+        'logs'         => $logs,
+        'my_reviews'   => $myReviews,
+        'avg_rating'   => round($ratingData->avg_rating ?? 0, 1),
+        'total_ratings'=> $ratingData->total_ratings ?? 0,
+    ]);
+}
     public function update(Request $request)
     {
         $request->validate([

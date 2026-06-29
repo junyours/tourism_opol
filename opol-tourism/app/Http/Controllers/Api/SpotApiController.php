@@ -100,9 +100,13 @@ class SpotApiController extends Controller
     public function checkIn(Request $request, $id)
     {
         $request->validate([
-            'latitude'  => 'nullable|numeric',
-            'longitude' => 'nullable|numeric',
-            'method'    => 'nullable|in:qr_scan,manual',
+            'latitude'            => 'nullable|numeric',
+            'longitude'           => 'nullable|numeric',
+            'visit_type'          => 'nullable|in:solo,me_and_companions,others_only',
+            'companions'          => 'nullable|array|max:10',
+            'companions.*.name'   => 'required_with:companions|string',
+            'companions.*.sex'    => 'required_with:companions|string',
+            'companions.*.origin' => 'required_with:companions|string',
         ]);
 
         $spot = TouristAttraction::where('status', 'approved')
@@ -111,67 +115,148 @@ class SpotApiController extends Controller
             ->with('barangay')
             ->firstOrFail();
 
-        $userId  = auth()->id();
-        $tourist = auth()->user();
+        $userId     = auth()->id();
+        $tourist    = auth()->user();
+        $visitType  = $request->visit_type ?? 'solo';
+        $companions = $request->companions ?? [];
+        $now        = now();
 
-        $alreadyToday = DB::table('visit_history')
-            ->where('tourist_id', $userId)
-            ->where('tourist_spot_id', $spot->id)
-            ->whereDate('visited_at', today())
-            ->exists();
+        $totalPeople = 0;
+        $receipt     = [];
 
-        if ($alreadyToday) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Already checked in today!'
-            ], 409);
+        // ── Main tourist ──────────────────────────────────────
+        if ($visitType !== 'others_only') {
+            $alreadyToday = DB::table('visit_history')
+                ->where('tourist_id', $userId)
+                ->where('tourist_spot_id', $spot->id)
+                ->whereDate('visited_at', today())
+                ->exists();
+
+            if ($alreadyToday) {
+                $receipt[] = [
+                    'name'   => $tourist->full_name ?? 'You',
+                    'status' => 'already_visited',
+                ];
+            } else {
+                DB::table('visit_history')->insert([
+                    'id'              => Str::uuid(),
+                    'tourist_id'      => $userId,
+                    'tourist_spot_id' => $spot->id,
+                    'visited_at'      => $now,
+                    'latitude'        => $request->latitude,
+                    'longitude'       => $request->longitude,
+                    'check_in_method' => 'qr_scan',
+                    'sex'             => $tourist->sex ?? null,
+                    'origin'          => $tourist->origin ?? null,
+                    'companion_name'  => null,
+                    'scanned_by'      => null,
+                    'is_scanner'      => true,
+                    'visit_type'      => $visitType,
+                    'created_at'      => $now,
+                ]);
+                $totalPeople++;
+                $receipt[] = [
+                    'name'   => $tourist->full_name ?? 'You',
+                    'status' => 'checked_in',
+                ];
+
+                broadcast(new CheckInRecorded(
+                    touristName: $tourist->full_name ?? 'Anonymous',
+                    spotName:    $spot->name,
+                    spotId:      (string) $spot->id,
+                    barangay:    $spot->barangay?->name,
+                    barangayId:  (string) $spot->barangay_id,
+                    origin:      $tourist->origin ?? null,
+                    visitedAt:   $now->toIso8601String(),
+                ))->toOthers();
+            }
         }
 
-        DB::table('visit_history')->insert([
-            'id'              => Str::uuid(),
-            'tourist_id'      => $userId,
-            'tourist_spot_id' => $spot->id,
-            'visited_at'      => now(),
-            'latitude'        => $request->latitude,
-            'longitude'       => $request->longitude,
-            'check_in_method' => $request->method ?? 'qr_scan',
-            'sex'             => $tourist->sex ?? null,
-            'origin'          => $tourist->origin ?? null,
-            'created_at'      => now(),
-        ]);
+        // ── Companions ────────────────────────────────────────
+        foreach ($companions as $companion) {
+            $companionAlreadyToday = DB::table('visit_history')
+                ->where('tourist_spot_id', $spot->id)
+                ->where('companion_name', $companion['name'])
+                ->whereDate('visited_at', today())
+                ->exists();
 
-        DB::table('tourist_attractions')
-            ->where('id', $spot->id)
-            ->increment('total_visits');
+            if ($companionAlreadyToday) {
+                $receipt[] = [
+                    'name'   => $companion['name'],
+                    'status' => 'already_visited',
+                ];
+                continue;
+            }
+
+            DB::table('visit_history')->insert([
+                'id'              => Str::uuid(),
+                'tourist_id'      => null,
+                'tourist_spot_id' => $spot->id,
+                'visited_at'      => $now,
+                'latitude'        => $request->latitude,
+                'longitude'       => $request->longitude,
+                'check_in_method' => 'qr_scan',
+                'sex'             => $companion['sex'] ?? null,
+                'origin'          => $companion['origin'] ?? null,
+                'companion_name'  => $companion['name'],
+                'scanned_by'      => $userId,
+                'is_scanner'      => false,
+                'visit_type'      => $visitType,
+                'created_at'      => $now,
+            ]);
+            $totalPeople++;
+            $receipt[] = [
+                'name'   => $companion['name'],
+                'status' => 'checked_in',
+            ];
+
+            broadcast(new CheckInRecorded(
+                touristName: $companion['name'] ?? 'Guest',
+                spotName:    $spot->name,
+                spotId:      (string) $spot->id,
+                barangay:    $spot->barangay?->name,
+                barangayId:  (string) $spot->barangay_id,
+                origin:      $companion['origin'] ?? null,
+                visitedAt:   $now->toIso8601String(),
+            ))->toOthers();
+        }
+
+        // ── Increment visits only for newly checked-in people ─
+        if ($totalPeople > 0) {
+            DB::table('tourist_attractions')
+                ->where('id', $spot->id)
+                ->increment('total_visits', $totalPeople);
+        }
+
+        // ── Notification ──────────────────────────────────────
+        $newCount = collect($receipt)->where('status', 'checked_in')->count();
+        $dupCount = collect($receipt)->where('status', 'already_visited')->count();
+
+        $notifParts = [];
+        if ($newCount > 0) $notifParts[] = "{$newCount} person(s) checked in";
+        if ($dupCount > 0) $notifParts[] = "{$dupCount} already visited today";
 
         DB::table('notifications')->insert([
             'id'           => Str::uuid(),
             'user_id'      => $userId,
-            'title'        => "✅ Checked in at {$spot->name}!",
-            'message'      => "You've successfully visited {$spot->name}. Don't forget to leave a review!",
+            'title'        => "✅ Check-in at {$spot->name}",
+            'message'      => implode(', ', $notifParts) . " at {$spot->name}.",
             'type'         => 'checkin',
             'related_type' => 'tourist_attraction',
             'related_id'   => $spot->id,
             'is_read'      => false,
-            'created_at'   => now(),
-            'updated_at'   => now(),
+            'created_at'   => $now,
+            'updated_at'   => $now,
         ]);
 
-        broadcast(new CheckInRecorded(
-            touristName: $tourist->full_name ?? 'Anonymous',
-            spotName:    $spot->name,
-            spotId:      (string) $spot->id,
-            barangay:    $spot->barangay?->name,
-            barangayId:  (string) $spot->barangay_id,
-            origin:      $tourist->origin ?? null,
-            visitedAt:   now()->toIso8601String(),
-        ))->toOthers();
-
         return response()->json([
-            'success'  => true,
-            'message'  => 'Welcome to ' . $spot->name . '!',
-            'spot'     => $this->format($spot),
-            'spot_id'  => $spot->id,
+            'success'      => true,
+            'message'      => 'Check-in processed at ' . $spot->name . '!',
+            'spot'         => $this->format($spot),
+            'spot_id'      => $spot->id,
+            'visit_type'   => $visitType,
+            'total_people' => $totalPeople,
+            'receipt'      => $receipt,
         ]);
     }
 
