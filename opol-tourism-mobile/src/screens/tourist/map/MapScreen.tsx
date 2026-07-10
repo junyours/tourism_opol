@@ -35,6 +35,11 @@ interface MapItem {
   entrance_fee?: number; contact_phone?: string;
 }
 
+// Headers required so ngrok free-tier tunnels don't return their
+// HTML "you are about to visit..." interstitial instead of the
+// actual image bytes. Harmless / ignored on non-ngrok hosts.
+const IMAGE_FETCH_HEADERS = { 'ngrok-skip-browser-warning': 'true' };
+
 // Normalize image URL to always match current BASE_URL host
 const normalizeUrl = (url: string | null | undefined): string | null => {
   if (!url) return null;
@@ -44,6 +49,29 @@ const normalizeUrl = (url: string | null | undefined): string | null => {
   }
   return `${BASE_URL.replace(/\/api.*$/, '')}/storage/${url}`;
 };
+
+// Fetch an image with the ngrok bypass header and convert it to a
+// base64 data URI. This is required for map pins specifically,
+// because CSS `background-image: url(...)` inside the WebView has
+// no way to attach custom headers — a plain <img>/CSS request to an
+// ngrok URL would otherwise hit the warning interstitial instead of
+// the real image. expo-image (used elsewhere) can send headers
+// directly, so this conversion is only needed for the WebView pins.
+async function fetchImageAsDataUri(url: string): Promise<string | null> {
+  try {
+    const res = await fetch(url, { headers: IMAGE_FETCH_HEADERS });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(reader.result as string);
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
+}
 
 function extractList(result: PromiseSettledResult<any>): any[] {
   if (result.status !== 'fulfilled') return [];
@@ -133,7 +161,8 @@ function generateMapHtml(
       el.style.borderColor = color;
 
       if (imageUrl) {
-        // Show actual image as pin background — no badge
+        // imageUrl is a base64 data URI here (resolved on the RN side),
+        // so it always renders regardless of tunnel/host.
         el.style.backgroundImage = 'url(' + imageUrl + ')';
         el.style.backgroundColor = color;
       } else {
@@ -341,6 +370,45 @@ const MapboxWebView = forwardRef(({
   const itemsRef = useRef(items);
   useEffect(() => { itemsRef.current = items; }, [items]);
 
+  // Cache of resolved image_url -> base64 data URI, so we don't
+  // re-fetch/re-encode the same image every time `items` changes
+  // (e.g. on filter/search re-renders).
+  const dataUriCache = useRef<Map<string, string>>(new Map());
+
+  // Pins with raw (possibly ngrok) image URLs — used immediately
+  // so markers appear right away with emoji fallback, then upgraded
+  // to real photos once base64 resolution finishes.
+  const [resolvedImageMap, setResolvedImageMap] = useState<Map<string, string>>(new Map());
+
+  useEffect(() => {
+    const urlsToResolve = items
+      .map(i => i.image_url)
+      .filter((u): u is string => !!u && !dataUriCache.current.has(u));
+
+    if (urlsToResolve.length === 0) return;
+
+    let cancelled = false;
+
+    (async () => {
+      const uniqueUrls = Array.from(new Set(urlsToResolve));
+      const results = await Promise.all(
+        uniqueUrls.map(async url => {
+          const dataUri = await fetchImageAsDataUri(url);
+          return [url, dataUri] as const;
+        }),
+      );
+      if (cancelled) return;
+
+      results.forEach(([url, dataUri]) => {
+        if (dataUri) dataUriCache.current.set(url, dataUri);
+      });
+
+      setResolvedImageMap(new Map(dataUriCache.current));
+    })();
+
+    return () => { cancelled = true; };
+  }, [items]);
+
   const inject = useCallback((obj: object) => {
     const json = JSON.stringify(JSON.stringify(obj));
     webRef.current?.injectJavaScript(`
@@ -374,9 +442,11 @@ const MapboxWebView = forwardRef(({
         id: i.id, type: i.type, name: i.name,
         lat: i.latitude, lng: i.longitude,
         color: PIN_CFG[i.type].color, icon: PIN_CFG[i.type].icon,
-        image_url: i.image_url ?? null,
+        // Use the resolved base64 data URI if we have it yet;
+        // otherwise fall back to emoji pin until it resolves.
+        image_url: i.image_url ? (resolvedImageMap.get(i.image_url) ?? null) : null,
       })),
-  [items]);
+  [items, resolvedImageMap]);
 
   const html = useMemo(
     () => generateMapHtml(token, userLat, userLng, pins),
@@ -845,10 +915,14 @@ export default function MapScreen() {
             return (
               <TouchableOpacity style={s.listCard} onPress={() => openPopup(item)} activeOpacity={0.9}>
 
-                {/* Thumbnail — expo-image caches across navigation */}
+                {/* Thumbnail — expo-image caches across navigation.
+                    `headers` bypasses the ngrok free-tier warning page. */}
                 {item.image_url ? (
                   <Image
-                    source={{ uri: item.image_url }}
+                    source={{
+                      uri: item.image_url,
+                      headers: IMAGE_FETCH_HEADERS,
+                    }}
                     style={s.listImg}
                     contentFit="cover"
                     transition={300}
@@ -997,7 +1071,14 @@ export default function MapScreen() {
               <View style={s.popupHandle} />
 
               {selectedItem.image_url ? (
-                <Image source={{ uri: selectedItem.image_url }} style={s.popupImg} contentFit="cover" />
+                <Image
+                  source={{
+                    uri: selectedItem.image_url,
+                    headers: IMAGE_FETCH_HEADERS,
+                  }}
+                  style={s.popupImg}
+                  contentFit="cover"
+                />
               ) : (
                 <LinearGradient colors={COLORS.gradient} style={s.popupImgFallback}>
                   <Text style={{ fontSize: 48 }}>{PIN_CFG[selectedItem.type].icon}</Text>

@@ -9,7 +9,6 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import * as SecureStore from 'expo-secure-store';
 import { useAuthStore } from '../../../stores/authStore';
 import { spotsApi, visitsApi, notificationsApi, productsApi, servicesApi, eventsApi } from '../../../services/api';
 import { BASE_URL } from '../../../services/api';
@@ -36,11 +35,9 @@ const CARD_W = W - 48;
 const CARD_H = 200;
 const ITEM_W = W * 0.62;
 
-const APP_URL     = BASE_URL.replace('/api', '');
-const urlNoproto  = APP_URL.replace(/^https?:\/\//, '');
-const urlParts    = urlNoproto.split(':');
-const REVERB_HOST = urlParts[0] ?? '127.0.0.1';
-const REVERB_PORT = 8080;
+// How often to silently refresh stats/notifications in the background.
+// No WebSocket involved — this is a plain polling interval.
+const POLL_INTERVAL_MS = 15000;
 
 // ── Weather Widget ────────────────────────────────────────────
 function WeatherWidget() {
@@ -258,7 +255,6 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const { user } = useAuthStore();
   const router = useRouter();
-  const wsRef = useRef<WebSocket | null>(null);
 
   const [stats, setStats]           = useState<any>(null);
   const [suggested, setSuggested]   = useState<any[]>([]);
@@ -313,96 +309,18 @@ export default function HomeScreen() {
     loadNotifs();
   }, []);
 
-  // ── Reverb real-time listener (raw WebSocket) ────────────
+  // ── Background refresh ─────────────────────────────────────
+  // Plain polling, no WebSocket/Reverb involved. Mobile doesn't
+  // need real-time here — it just quietly re-checks stats and
+  // notifications every so often. Real-time lives on the web
+  // dashboard only.
   useEffect(() => {
-    const connectWS = async () => {
-      try {
-        const token = await SecureStore.getItemAsync('auth_token');
-        if (!token) return;
-
-        const wsUrl = `ws://${REVERB_HOST}:${REVERB_PORT}/app/opol-reverb-key?protocol=7&client=js&version=8.0.0&flash=false`;
-        const ws = new WebSocket(wsUrl);
-        wsRef.current = ws;
-
-        ws.onopen = () => {
-          console.log('Reverb WebSocket connected');
-        };
-
-        ws.onmessage = async (e) => {
-          try {
-            const msg = JSON.parse(e.data);
-            console.log('WS message:', JSON.stringify(msg));
-
-            // ── Keep-alive ──
-            if (msg.event === 'pusher:ping') {
-              ws.send(JSON.stringify({ event: 'pusher:pong', data: {} }));
-              return;
-            }
-
-            // Step 1: connection established - subscribe to channel
-            if (msg.event === 'pusher:connection_established') {
-              const socketId = JSON.parse(msg.data).socket_id;
-
-              const authRes = await fetch(`${APP_URL}/api/broadcasting/auth`, {
-                method: 'POST',
-                headers: {
-                  'Content-Type':     'application/json',
-                  'Authorization':    `Bearer ${token}`,
-                  'X-Requested-With': 'XMLHttpRequest',
-                  'Accept':           'application/json',
-                },
-                body: JSON.stringify({
-                  channel_name: 'private-checkins',
-                  socket_id:    socketId,
-                }),
-              });
-
-              const authData = await authRes.json();
-              console.log('Auth status:', authRes.status);
-              console.log('Auth response:', JSON.stringify(authData));
-
-              ws.send(JSON.stringify({
-                event: 'pusher:subscribe',
-                data: {
-                  channel: 'private-checkins',
-                  auth:    authData.auth,
-                },
-              }));
-            }
-
-            // Step 2: listen for new-checkin event
-            if (msg.event === 'new-checkin' || msg.event === 'App\\Events\\CheckInRecorded') {
-              visitsApi.stats().then(res => setStats(res.data)).catch(() => {});
-              setHasUnread(true);
-              loadNotifs();
-            }
-          } catch (err) {
-            console.warn('WS message error:', err);
-          }
-        };
-
-        ws.onerror = (err) => {
-          console.warn('Reverb WS error:', err);
-        };
-
-        ws.onclose = () => {
-          console.log('Reverb WS closed');
-        };
-
-      } catch (err) {
-        console.warn('Reverb connection error:', err);
-      }
-    };
-
-    connectWS();
-
-    return () => {
-      if (wsRef.current) {
-        wsRef.current.close();
-        wsRef.current = null;
-      }
-    };
-  }, []);
+    const interval = setInterval(() => {
+      visitsApi.stats().then(res => setStats(res.data)).catch(() => {});
+      loadNotifs();
+    }, POLL_INTERVAL_MS);
+    return () => clearInterval(interval);
+  }, [loadNotifs]);
 
   const openNotifs = async () => {
     await loadNotifs();

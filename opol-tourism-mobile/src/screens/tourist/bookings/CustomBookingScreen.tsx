@@ -145,7 +145,7 @@ export default function CustomBookingScreen() {
         payment_type:  paymentType,
         total_price:   computeTotal(),
       });
-      router.replace('/tourist/bookings/BookingSuccessScreen' as any);
+      router.replace('/(tourist)/bookings/BookingSuccessScreen' as any);
     } catch (e: any) {
       Alert.alert('Booking Failed', e?.response?.data?.message ?? 'Something went wrong.');
     } finally { setSubmitting(false); }

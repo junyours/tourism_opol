@@ -10,6 +10,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Carbon\Carbon;
 
 class GuideApiController extends Controller
 {
@@ -105,8 +107,9 @@ class GuideApiController extends Controller
         }
 
         if ($upcoming) {
-            $query->where('booking_date', '>=', now())
-                  ->where('status', 'approved')
+            // FIX: real status values are 'paid' / 'accepted', never 'approved'.
+            $query->whereIn('status', ['paid', 'accepted'])
+                  ->where('booking_date', '>=', now())
                   ->orderBy('booking_date', 'asc')
                   ->limit(5);
         }
@@ -118,8 +121,9 @@ class GuideApiController extends Controller
 
     public function updateBookingStatus(Request $request, $id)
     {
+        // FIX: mobile app (guideApi.ts) and admin panel both use 'accepted', never 'approved'.
         $request->validate([
-            'status'           => 'required|in:approved,rejected,pending_confirmation',
+            'status'           => 'required|in:accepted,rejected,completed',
             'rejection_reason' => 'nullable|string|required_if:status,rejected',
         ]);
 
@@ -128,7 +132,19 @@ class GuideApiController extends Controller
             ->firstOrFail();
 
         if ($request->status === 'completed') {
-            return response()->json(['message' => 'Only the tourist can confirm tour completion.'], 403);
+            // Guide can only mark as completed if the booking is currently paid/accepted.
+            if (!in_array($booking->status, ['paid', 'accepted'])) {
+                return response()->json(['message' => 'Only paid or accepted bookings can be marked complete.'], 422);
+            }
+
+            // Hard block: guide cannot complete a tour before its scheduled date arrives.
+            // (Admin is exempt from this restriction via the admin controller's override.)
+            $bookingDate = Carbon::parse($booking->booking_date)->startOfDay();
+            if (now()->startOfDay()->lt($bookingDate)) {
+                return response()->json([
+                    'message' => "This tour is scheduled for {$bookingDate->format('M j, Y')}. You can mark it complete on or after that date.",
+                ], 422);
+            }
         }
 
         $booking->update([
@@ -136,9 +152,30 @@ class GuideApiController extends Controller
             'rejection_reason' => $request->status === 'rejected' ? $request->rejection_reason : null,
         ]);
 
-        // Block the date in availabilities when approved
-        if ($request->status === 'approved') {
+        // Block the date in availabilities when accepted
+        if ($request->status === 'accepted') {
             Availability::block(Auth::id(), $booking->booking_date);
+        }
+
+        // ── Notify tourist when guide marks the tour complete ──────────
+        if ($request->status === 'completed') {
+            $booking->load(['tourist', 'package']);
+
+            // FIX: was inserting under 'message' — the admin controller and the
+            // notifications screen both read/write 'body'. This mismatch was
+            // very likely why some notification text showed blank.
+            DB::table('notifications')->insert([
+                'id'           => Str::uuid(),
+                'user_id'      => $booking->tourist_id,
+                'title'        => '✅ Tour Completed!',
+                'body'         => "Your tour for {$booking->package?->name} on {$booking->booking_date} is complete. You can now rate your guide!",
+                'type'         => 'booking',
+                'related_type' => 'booking',
+                'related_id'   => $booking->id,
+                'is_read'      => false,
+                'created_at'   => now(),
+                'updated_at'   => now(),
+            ]);
         }
 
         return response()->json(['message' => 'Booking status updated successfully.']);

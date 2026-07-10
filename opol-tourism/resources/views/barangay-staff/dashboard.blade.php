@@ -134,7 +134,8 @@
 .spot-card:hover .sc-hint { opacity:1; }
 .rated-empty { background:var(--white); border:1px solid var(--border); border-radius:var(--card-r); padding:28px; text-align:center; color:var(--ink-3); font-size:.8rem; margin-bottom:22px; }
 .visits-panel { background:var(--white); border-radius:var(--card-r); border:1px solid var(--border); box-shadow:0 1px 5px rgba(0,0,0,.04); overflow:hidden; margin-bottom:22px; }
-.vr-row { display:flex; align-items:center; gap:10px; padding:8px 14px; border-bottom:1px solid var(--border); transition:background .12s; }
+.vr-row { display:flex; align-items:center; gap:10px; padding:8px 14px; border-bottom:1px solid var(--border); transition:background .12s; cursor:default; }
+.vr-row.has-companions { cursor:pointer; }
 .vr-row:last-child { border-bottom:none; }
 .vr-row:hover { background:var(--red-light); }
 .vr-av { width:29px; height:29px; border-radius:8px; flex-shrink:0; background:linear-gradient(135deg,var(--red-dark),var(--red-mid)); color:#fff; display:flex; align-items:center; justify-content:center; font-size:.67rem; font-weight:800; }
@@ -142,6 +143,35 @@
 .vr-spot { font-size:.7rem; color:var(--ink-3); flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .vr-org  { font-size:.61rem; background:var(--red-light); color:var(--red); padding:2px 7px; border-radius:999px; font-weight:700; flex-shrink:0; }
 .vr-time { font-size:.65rem; color:var(--ink-3); flex-shrink:0; white-space:nowrap; }
+.vr-type {
+    display: inline-flex; align-items: center; gap: 4px;
+    border-radius: 999px; padding: 2px 8px; font-size: .6rem; font-weight: 700;
+    flex-shrink: 0; border: 1px solid transparent;
+}
+.vr-type.solo  { background: rgba(45,106,79,.1);  color: #2d6a4f; border-color: rgba(45,106,79,.25); }
+.vr-type.group { background: rgba(185,28,28,.08); color: var(--red); border-color: #fecaca; }
+.vr-type.guest { background: rgba(124,58,237,.1); color: #7c3aed; border-color: rgba(124,58,237,.25); }
+.vr-chevron { color: var(--ink-3); font-size: .7rem; flex-shrink: 0; transition: transform .2s; }
+.vr-row.expanded .vr-chevron { transform: rotate(180deg); }
+.vr-companions {
+    display: none;
+    padding: 8px 14px 10px 51px;
+    background: var(--off-white);
+    border-bottom: 1px solid var(--border);
+}
+.vr-row.expanded + .vr-companions { display: block; }
+.vr-comp-item {
+    display: flex; align-items: center; gap: 8px;
+    padding: 5px 0; font-size: .72rem;
+}
+.vr-comp-av {
+    width: 22px; height: 22px; border-radius: 6px; flex-shrink: 0;
+    background: rgba(185,28,28,.12); color: var(--red);
+    display: flex; align-items: center; justify-content: center;
+    font-size: .62rem; font-weight: 800;
+}
+.vr-comp-name { font-weight: 600; color: var(--ink); flex: 1; }
+.vr-comp-meta { font-size: .63rem; color: var(--ink-3); }
 .modal-bd { position:fixed; inset:0; background:rgba(0,0,0,.52); backdrop-filter:blur(5px); z-index:9999; display:none; align-items:center; justify-content:center; padding:20px; }
 .modal-bd.open { display:flex; }
 .modal-box { background:var(--white); border-radius:18px; width:100%; max-width:500px; overflow:hidden; box-shadow:0 24px 64px rgba(0,0,0,.28); animation:mIn .22s cubic-bezier(.4,0,.2,1); max-height:90vh; overflow-y:auto; }
@@ -290,7 +320,7 @@
                     @forelse($visitorOrigin as $idx => $o)
                     <div class="ori-item">
                         <div class="ori-rank">{{ $idx + 1 }}</div>
-                        <div class="ori-name" title="{{ $o->origin ?? 'Unknown' }}">{{ $o->origin ?? 'Unknown' }}</div>
+                        <div class="ori-name" title="{{ $o->origin ?? 'Unknown' }}">{{ $o->origin ? \Illuminate\Support\Str::of($o->origin)->replace('_', ' ')->title() : 'Unknown' }}</div>
                         <div class="ori-bar"><div class="ori-fill" style="width:{{ round(($o->count/$maxO)*100) }}%"></div></div>
                         <div class="ori-cnt">{{ $o->count }}</div>
                     </div>
@@ -452,14 +482,38 @@
             <div class="sec-ttl"><i class="bi bi-clock-history"></i> Recent Visits</div>
         </div>
         <div class="visits-panel" id="recentVisitsPanel">
-            @forelse($recentVisits->take(8) as $visit)
-            <div class="vr-row">
+            @php $typeConfig = [
+                'solo'              => ['label' => 'Solo',   'class' => 'solo',  'icon' => 'bi-person-fill'],
+                'me_and_companions' => ['label' => 'Group',  'class' => 'group', 'icon' => 'bi-people-fill'],
+                'others_only'       => ['label' => 'Guests', 'class' => 'guest', 'icon' => 'bi-people'],
+            ]; @endphp
+            @forelse($recentVisits as $i => $visit)
+            @php
+                $type = $typeConfig[$visit->visit_type ?? 'solo'] ?? $typeConfig['solo'];
+                $hasCompanions = $visit->companions->count() > 0;
+                $rowId = 'vr-' . $i;
+            @endphp
+            <div class="vr-row {{ $hasCompanions ? 'has-companions' : '' }}"
+                 @if($hasCompanions) onclick="toggleVisitRow('{{ $rowId }}')" @endif>
                 <div class="vr-av">{{ strtoupper(substr($visit->full_name ?? 'A', 0, 1)) }}</div>
                 <div class="vr-name">{{ $visit->full_name ?? 'Anonymous' }}</div>
                 <div class="vr-spot"><i class="bi bi-geo-alt" style="color:var(--red);font-size:.64rem;margin-right:2px;"></i>{{ $visit->spot_name }}</div>
-                @if($visit->origin)<span class="vr-org">{{ $visit->origin }}</span>@endif
+                <span class="vr-type {{ $type['class'] }}"><i class="bi {{ $type['icon'] }}"></i> {{ $type['label'] }}</span>
+                @if($visit->origin)<span class="vr-org">{{ \Illuminate\Support\Str::of($visit->origin)->replace('_', ' ')->title() }}</span>@endif
                 <div class="vr-time">{{ \Carbon\Carbon::parse($visit->visited_at)->diffForHumans(null, true) }}</div>
+                @if($hasCompanions)<i class="bi bi-chevron-down vr-chevron"></i>@endif
             </div>
+            @if($hasCompanions)
+            <div class="vr-companions" id="{{ $rowId }}-companions">
+                @foreach($visit->companions as $c)
+                <div class="vr-comp-item">
+                    <div class="vr-comp-av">{{ strtoupper(substr($c->companion_name,0,1)) }}</div>
+                    <div class="vr-comp-name">{{ $c->companion_name }}</div>
+                    <div class="vr-comp-meta">{{ $c->sex }}{{ $c->origin ? ' · ' . \Illuminate\Support\Str::of($c->origin)->replace('_', ' ')->title() : '' }}</div>
+                </div>
+                @endforeach
+            </div>
+            @endif
             @empty
             <div style="text-align:center;color:var(--ink-3);padding:28px;font-size:.8rem;">No recent visits.</div>
             @endforelse
@@ -560,6 +614,11 @@ function isoWeek(d) {
     return Math.ceil((((dt - y0) / 86400000) + 1) / 7);
 }
 
+function formatOrigin(str) {
+    if (!str) return 'Unknown';
+    return str.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+}
+
 function updateGender(d) {
     const v = {};
     Object.entries(d).forEach(([k, val]) => v[k.toLowerCase()] = val);
@@ -583,7 +642,7 @@ function updateOrigins(data) {
     body.innerHTML = data.map((o, idx) => `
         <div class="ori-item">
             <div class="ori-rank">${idx + 1}</div>
-            <div class="ori-name" title="${o.origin ?? 'Unknown'}">${o.origin ?? 'Unknown'}</div>
+            <div class="ori-name" title="${o.origin ?? 'Unknown'}">${formatOrigin(o.origin)}</div>
             <div class="ori-bar"><div class="ori-fill" style="width:${Math.round((o.count / max) * 100)}%"></div></div>
             <div class="ori-cnt">${o.count}</div>
         </div>`).join('');
@@ -644,6 +703,13 @@ function closeModal() {
 function bdClose(e) { if (e.target === document.getElementById('modalBd')) closeModal(); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
+function toggleVisitRow(rowId) {
+    const companionsBox = document.getElementById(rowId + '-companions');
+    const row = companionsBox?.previousElementSibling;
+    if (!row || !companionsBox) return;
+    row.classList.toggle('expanded');
+}
+
 async function loadData() {
     const filters = getFilters();
     const params  = new URLSearchParams(filters);
@@ -691,7 +757,7 @@ async function loadData() {
 switchPeriod('overall');
 </script>
 
-{{-- Reverb real-time check-in listener --}}
+{{-- ── Reverb real-time check-in listener (scoped to this barangay) ── --}}
 <script src="https://js.pusher.com/8.2.0/pusher.min.js"></script>
 <script>
 (function () {
@@ -713,24 +779,121 @@ switchPeriod('overall');
 
     const channel = pusher.subscribe('private-checkins');
 
-    channel.bind('pusher:subscription_error', function (err) {
-        console.error('Reverb subscription error:', err);
-    });
+    channel.bind('pusher:ping', () => pusher.connection.socket.send(JSON.stringify({ event: 'pusher:pong', data: {} })));
+    channel.bind('pusher:subscription_error', (err) => console.error('Reverb error:', err));
 
-    channel.bind('new-checkin', function (data) {
-        if (data.barangay !== myBarangay) return;
+    function getCurrentGender() {
+        const m = parseInt(document.getElementById('genderMale')?.textContent?.replace(/,/g, '') || '0', 10);
+        const f = parseInt(document.getElementById('genderFemale')?.textContent?.replace(/,/g, '') || '0', 10);
+        return { male: m, female: f };
+    }
 
-        const kpi     = document.getElementById('kpiVisits');
-        const current = parseInt(kpi.textContent.replace(/,/g, ''), 10) || 0;
-        kpi.textContent = (current + 1).toLocaleString();
+    function updateGenderUI(male, female) {
+        const total = male + female || 1;
+        const mp    = Math.round((male / total) * 100);
+        const fp    = 100 - mp;
+        document.getElementById('genderMale').textContent      = male.toLocaleString();
+        document.getElementById('genderFemale').textContent    = female.toLocaleString();
+        document.getElementById('genderMalePct').textContent   = mp + '%';
+        document.getElementById('genderFemalePct').textContent = fp + '%';
+        document.getElementById('genderBar').style.width       = mp + '%';
+        document.getElementById('gFootM').textContent          = `Male ${mp}%`;
+        document.getElementById('gFootF').textContent          = `Female ${fp}%`;
+    }
 
+    function updateOriginUI(origin) {
+        if (!origin) return;
+        const body  = document.getElementById('originsBody');
+        const items = body.querySelectorAll('.ori-item');
+        let found   = false;
+        let maxCnt  = 0;
+
+        items.forEach(item => {
+            const nameEl = item.querySelector('.ori-name');
+            const cntEl  = item.querySelector('.ori-cnt');
+            if (!nameEl || !cntEl) return;
+            if (nameEl.title === origin) {
+                cntEl.textContent = (parseInt(cntEl.textContent, 10) || 0) + 1;
+                found = true;
+            }
+            const c = parseInt(cntEl.textContent, 10) || 0;
+            if (c > maxCnt) maxCnt = c;
+        });
+
+        items.forEach(item => {
+            const cntEl  = item.querySelector('.ori-cnt');
+            const fillEl = item.querySelector('.ori-fill');
+            if (!cntEl || !fillEl || maxCnt === 0) return;
+            fillEl.style.width = Math.round((parseInt(cntEl.textContent, 10) / maxCnt) * 100) + '%';
+        });
+
+        if (!found) {
+            const empty = body.querySelector('.ori-empty');
+            if (empty) empty.remove();
+            const idx = items.length + 1;
+            const row = document.createElement('div');
+            row.className = 'ori-item';
+            row.innerHTML = `
+                <div class="ori-rank">${idx}</div>
+                <div class="ori-name" title="${origin}">${formatOrigin(origin)}</div>
+                <div class="ori-bar"><div class="ori-fill" style="width:100%"></div></div>
+                <div class="ori-cnt">1</div>
+            `;
+            body.appendChild(row);
+        }
+    }
+
+    function updateChart() {
+        if (!window.vcI) return;
+        const labels = window.vcI.data.labels;
+        const data   = window.vcI.data.datasets[0].data;
+        if (!labels || !data || labels.length === 0) return;
+        const now     = new Date();
+        const curMon  = now.toLocaleString('en', { month: 'short' });
+        const lastLbl = (labels[labels.length - 1] || '').toString();
+        if (lastLbl.includes(curMon)) {
+            data[data.length - 1] = (data[data.length - 1] || 0) + 1;
+            window.vcI.update();
+        }
+    }
+
+    function updateSpotCard(spotId) {
+        const grid = document.getElementById('spotsGrid');
+        if (!grid) return;
+        grid.querySelectorAll('.spot-card').forEach(card => {
+            if ((card.getAttribute('onclick') ?? '').includes(spotId)) {
+                const visitEl = card.querySelector('.sc-ovm');
+                if (visitEl) {
+                    const match = visitEl.textContent.match(/[\d,]+/);
+                    if (match) {
+                        const newCount = parseInt(match[0].replace(/,/g, ''), 10) + 1;
+                        visitEl.innerHTML = visitEl.innerHTML.replace(/[\d,]+ visits/, `${newCount.toLocaleString()} visits`);
+                    }
+                }
+            }
+        });
+    }
+
+    // ── Helper: build + insert a Recent Visits row (with companions) ──
+    function insertRecentVisitRow(data) {
         const panel = document.getElementById('recentVisitsPanel');
         if (!panel) return;
 
         const initial = (data.touristName || 'A').charAt(0).toUpperCase();
-        const row     = document.createElement('div');
-        row.className = 'vr-row';
+        const typeMap = {
+            solo:              { label: 'Solo',   cls: 'solo',  icon: 'bi-person-fill' },
+            me_and_companions: { label: 'Group',  cls: 'group', icon: 'bi-people-fill' },
+            others_only:       { label: 'Guests', cls: 'guest', icon: 'bi-people' },
+        };
+        const type = typeMap[data.visitType] || typeMap.solo;
+        const companions = Array.isArray(data.companions) ? data.companions : [];
+        const hasCompanions = companions.length > 0;
+        const rowId = 'vr-live-' + Date.now();
+
+        const row = document.createElement('div');
+        row.className = 'vr-row' + (hasCompanions ? ' has-companions' : '');
         row.style.cssText = 'background:var(--red-light);animation:rtFadeIn .4s ease';
+        if (hasCompanions) row.setAttribute('onclick', `toggleVisitRow('${rowId}')`);
         row.innerHTML = `
             <div class="vr-av">${initial}</div>
             <div class="vr-name">${data.touristName ?? 'Anonymous'}</div>
@@ -738,8 +901,10 @@ switchPeriod('overall');
                 <i class="bi bi-geo-alt" style="color:var(--red);font-size:.64rem;margin-right:2px;"></i>
                 ${data.spotName}
             </div>
-            ${data.origin ? `<span class="vr-org">${data.origin}</span>` : ''}
+            <span class="vr-type ${type.cls}"><i class="bi ${type.icon}"></i> ${type.label}</span>
+            ${data.origin ? `<span class="vr-org">${formatOrigin(data.origin)}</span>` : ''}
             <div class="vr-time">just now</div>
+            ${hasCompanions ? `<i class="bi bi-chevron-down vr-chevron"></i>` : ''}
         `;
 
         const empty = panel.querySelector('div[style*="text-align:center"]');
@@ -747,10 +912,81 @@ switchPeriod('overall');
 
         panel.insertBefore(row, panel.firstChild);
 
+        if (hasCompanions) {
+            const compBox = document.createElement('div');
+            compBox.className = 'vr-companions';
+            compBox.id = rowId + '-companions';
+            compBox.innerHTML = companions.map(c => `
+                <div class="vr-comp-item">
+                    <div class="vr-comp-av">${(c.companion_name || '?').charAt(0).toUpperCase()}</div>
+                    <div class="vr-comp-name">${c.companion_name ?? ''}</div>
+                    <div class="vr-comp-meta">${c.sex ?? ''}${c.origin ? ' · ' + formatOrigin(c.origin) : ''}</div>
+                </div>
+            `).join('');
+            row.insertAdjacentElement('afterend', compBox);
+        }
+
+        // keep max 10 top-level rows (rows + their companion boxes)
         const rows = panel.querySelectorAll('.vr-row');
-        if (rows.length > 8) rows[rows.length - 1].remove();
+        if (rows.length > 10) {
+            const last = rows[rows.length - 1];
+            const lastCompanions = last.nextElementSibling?.classList.contains('vr-companions')
+                ? last.nextElementSibling
+                : null;
+            if (lastCompanions) lastCompanions.remove();
+            last.remove();
+        }
 
         setTimeout(() => row.style.background = '', 2500);
+    }
+
+    channel.bind('new-checkin', function (data) {
+        // Only update if check-in belongs to this barangay
+        if (data.barangay !== myBarangay) return;
+
+        const companions = Array.isArray(data.companions) ? data.companions : [];
+
+        // Build a flat list of every person in this check-in transaction
+        // (main person, if they have sex/origin set — plus every companion).
+        const people = [];
+        if (data.sex || data.origin) {
+            people.push({ sex: data.sex, origin: data.origin });
+        }
+        companions.forEach(c => people.push({ sex: c.sex, origin: c.origin }));
+
+        // 1 ── Total visits counter
+        const kpi      = document.getElementById('kpiVisits');
+        const current  = parseInt(kpi.textContent.replace(/,/g, ''), 10) || 0;
+        const addCount = data.totalPeople && data.totalPeople > 0 ? data.totalPeople : 1;
+        kpi.textContent = (current + addCount).toLocaleString();
+
+        // 2 ── Recent visits panel (grouped, with companions + type badge)
+        insertRecentVisitRow(data);
+
+        // 3 ── Gender stats — count every person in this transaction, not just the main one
+        const genderPeople = people.filter(p => p.sex);
+        if (genderPeople.length > 0) {
+            const g = getCurrentGender();
+            genderPeople.forEach(p => {
+                const s = p.sex.toLowerCase();
+                if (s === 'male')   g.male++;
+                if (s === 'female') g.female++;
+            });
+            updateGenderUI(g.male, g.female);
+        }
+
+        // 4 ── Visitor origins — one bump per person, not per transaction
+        people.filter(p => p.origin).forEach(p => updateOriginUI(p.origin));
+
+        // 5 ── Most visited spot counter (bump once per person checked in)
+        if (data.spotId) {
+            const bumps = data.totalPeople && data.totalPeople > 0 ? data.totalPeople : 1;
+            for (let i = 0; i < bumps; i++) updateSpotCard(data.spotId);
+        }
+
+        // 6 ── Visits trend chart — one point per person checked in
+        const chartBumps = data.totalPeople && data.totalPeople > 0 ? data.totalPeople : 1;
+        for (let i = 0; i < chartBumps; i++) updateChart();
     });
 })();
 </script>

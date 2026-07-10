@@ -1,13 +1,14 @@
 @php
     $roleMenus = [
         'admin' => [
-            ['route' => 'admin.dashboard',           'icon' => 'speedometer2',   'label' => 'Dashboard'],
-            ['route' => 'admin.users.index',         'icon' => 'people',         'label' => 'Users'],
-            ['route' => 'admin.spots.index',         'icon' => 'geo-alt',        'label' => 'Tourist Attractions'],
-            ['route' => 'admin.tourguides.packages', 'icon' => 'box-seam',       'label' => 'Bookings'],
-            ['route' => 'admin.map.index',           'icon' => 'map',            'label' => 'Map'],
-            ['route' => 'admin.reports.index',       'icon' => 'bar-chart-line', 'label' => 'Reports'],
-            ['route' => 'admin.slideshow.index',     'icon' => 'images',         'label' => 'Slideshow Manager'],
+            ['route' => 'admin.dashboard',                 'icon' => 'speedometer2',   'label' => 'Dashboard'],
+            ['route' => 'admin.users.index',               'icon' => 'people',         'label' => 'Users'],
+            ['route' => 'admin.spots.index',               'icon' => 'geo-alt',        'label' => 'Tourist Attractions'],
+            ['route' => 'admin.tour-guide-bookings.index', 'icon' => 'box-seam',       'label' => ' Tour Bookings'],
+            ['route' => 'admin.tourguides.packages',       'icon' => 'bag-check',      'label' => ' Tour Packages'],
+            ['route' => 'admin.map.index',                 'icon' => 'map',            'label' => 'Map'],
+            ['route' => 'admin.reports.index',             'icon' => 'bar-chart-line', 'label' => 'Reports'],
+            ['route' => 'admin.slideshow.index',           'icon' => 'images',         'label' => 'Slideshow Manager'],
         ],
         'barangay_staff' => [
             ['route' => 'barangay.dashboard',       'icon' => 'speedometer2',  'label' => 'Dashboard',          'badge' => null],

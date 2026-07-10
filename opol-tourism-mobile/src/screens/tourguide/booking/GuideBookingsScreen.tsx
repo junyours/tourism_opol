@@ -1,466 +1,510 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  View, Text, FlatList, TouchableOpacity,
-  StyleSheet, ActivityIndicator, RefreshControl, Alert,
-  Modal, TextInput, KeyboardAvoidingView, Platform,
+  View, Text, StyleSheet, FlatList, TouchableOpacity,
+  ActivityIndicator, RefreshControl, Modal, TextInput,
+  Alert, ScrollView,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 import { guideApi } from '../../../services/guideApi';
-import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../../constants/theme';
 
-type Status = 'pending' | 'accepted' | 'pending_confirmation' | 'completed' | 'rejected';
-
-const TABS: { label: string; status: Status }[] = [
-  { label: 'Pending',   status: 'pending'              },
-  { label: 'Accepted',  status: 'accepted'             },
-  { label: 'Awaiting',  status: 'pending_confirmation' },
-  { label: 'Completed', status: 'completed'            },
-  { label: 'Cancelled', status: 'rejected'             },
-];
-
-const STATUS_CONFIG: Record<string, { color: string; bg: string; label: string }> = {
-  pending:              { color: '#d97706', bg: '#fef3c7', label: 'Pending'               },
-  accepted:             { color: '#2563eb', bg: '#dbeafe', label: 'Accepted'              },
-  completed:            { color: '#16a34a', bg: '#dcfce7', label: 'Completed'             },
-  rejected:             { color: '#dc2626', bg: '#fee2e2', label: 'Rejected'              },
-  cancelled:            { color: '#6b7280', bg: '#f3f4f6', label: 'Cancelled'             },
-  pending_confirmation: { color: '#7c3aed', bg: '#ede9fe', label: 'Awaiting Confirmation' },
+const T = {
+  coral:   '#e85d4f',
+  coralDk: '#c73e2f',
+  success: '#0e9f6e',
+  warning: '#f59e0b',
+  ink:     '#2d1f1c',
+  ink2:    '#5c4038',
+  ink3:    '#9b7b6e',
+  sand:    '#fff0ee',
+  border:  '#fce4e1',
+  white:   '#ffffff',
+  bg:      '#fff8f7',
 };
 
-const MONTH_NAMES = [
-  'Jan','Feb','Mar','Apr','May','Jun',
-  'Jul','Aug','Sep','Oct','Nov','Dec',
+const STATUS_TABS = [
+  { key: 'all',       label: 'All' },
+  { key: 'paid',      label: 'New' },
+  { key: 'accepted',  label: 'Accepted' },
+  { key: 'completed', label: 'Completed' },
+  { key: 'rejected',  label: 'Declined' },
 ];
 
-function formatDate(dateStr: string) {
-  if (!dateStr) return '—';
-  const d = new Date(dateStr);
-  return `${MONTH_NAMES[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
-}
-
-function formatTime(timeStr: string) {
-  if (!timeStr) return '';
-  const [h, m] = timeStr.split(':');
-  const hour = parseInt(h, 10);
-  const suffix = hour >= 12 ? 'PM' : 'AM';
-  const display = hour % 12 === 0 ? 12 : hour % 12;
-  return `${display}:${m} ${suffix}`;
-}
-
-export default function GuideBookingsScreen() {
-  const insets = useSafeAreaInsets();
-  const [activeTab, setActiveTab]     = useState<Status>('pending');
-  const [bookings, setBookings]       = useState<any[]>([]);
-  const [loading, setLoading]         = useState(true);
-  const [refreshing, setRefreshing]   = useState(false);
-  const [updating, setUpdating]       = useState<string | null>(null);
-
-  // Reject modal
-  const [rejectModalVisible, setRejectModalVisible] = useState(false);
-  const [rejectBookingId,    setRejectBookingId]    = useState<string | null>(null);
-  const [rejectReason,       setRejectReason]       = useState('');
-  const [rejecting,          setRejecting]          = useState(false);
-
-  const load = useCallback(async (tab: Status) => {
-    try {
-      const res = await guideApi.getBookings(tab);
-      setBookings(res.data ?? []);
-    } catch {
-      setBookings([]);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    setLoading(true);
-    setBookings([]);
-    load(activeTab);
-  }, [activeTab]);
-
-  const onRefresh = () => { setRefreshing(true); load(activeTab); };
-
-  const openRejectModal = (id: string) => {
-    setRejectBookingId(id);
-    setRejectReason('');
-    setRejectModalVisible(true);
+function StatusBadge({ status }: { status: string }) {
+  const cfg: Record<string, { color: string; bg: string; icon: string }> = {
+    pending:    { color: T.warning, bg: '#fef9c3', icon: 'time-outline' },
+    paid:       { color: T.success, bg: '#dcfce7', icon: 'card-outline' },
+    accepted:   { color: T.success, bg: '#dcfce7', icon: 'checkmark-circle' },
+    confirmed:  { color: T.success, bg: '#dcfce7', icon: 'checkmark-circle' },
+    declined:   { color: T.coral,   bg: '#fef2f2', icon: 'close-circle' },
+    rejected:   { color: T.coral,   bg: '#fef2f2', icon: 'close-circle' },
+    completed:  { color: '#7c3aed', bg: '#f3e8ff', icon: 'trophy-outline' },
+    cancelled:  { color: T.ink3,    bg: '#f4f4f5', icon: 'ban-outline' },
   };
+  const c = cfg[status] ?? { color: T.ink3, bg: '#f4f4f5', icon: 'help-circle-outline' };
+  return (
+    <View style={[sb.wrap, { backgroundColor: c.bg }]}>
+      <Ionicons name={c.icon as any} size={11} color={c.color} />
+      <Text style={[sb.txt, { color: c.color }]}>
+        {status === 'rejected' ? 'Declined' : status.charAt(0).toUpperCase() + status.slice(1)}
+      </Text>
+    </View>
+  );
+}
+const sb = StyleSheet.create({
+  wrap: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, paddingVertical: 3, borderRadius: 999 },
+  txt:  { fontSize: 11, fontWeight: '700' },
+});
 
-  const confirmReject = async () => {
-    if (!rejectReason.trim()) {
-      Alert.alert('Reason required', 'Please provide a reason for rejecting this booking.');
+// ── Decline Modal ─────────────────────────────────
+function DeclineModal({
+  visible,
+  booking,
+  onClose,
+  onConfirm,
+}: {
+  visible: boolean;
+  booking: any;
+  onClose: () => void;
+  onConfirm: (reason: string) => void;
+}) {
+  const [reason, setReason]   = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const QUICK_REASONS = [
+    'I have an emergency on that date',
+    'I am already booked on that date',
+    'Health reasons',
+    'Transportation issues',
+    'Other commitment',
+  ];
+
+  const handleConfirm = async () => {
+    if (!reason.trim()) {
+      Alert.alert('Required', 'Please provide a reason for declining.');
       return;
     }
-    if (!rejectBookingId) return;
-    setRejecting(true);
-    try {
-      await guideApi.updateBookingStatus(rejectBookingId, 'rejected', rejectReason.trim());
-      setBookings(prev => prev.filter(b => String(b.id) !== rejectBookingId));
-      setRejectModalVisible(false);
-    } catch {
-      Alert.alert('Error', 'Failed to reject booking. Please try again.');
-    } finally {
-      setRejecting(false);
-    }
-  };
-
-  const handleAccept = (id: string) => {
-    Alert.alert('Accept booking?', 'The tourist will be notified.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Accept',
-        onPress: async () => {
-          setUpdating(id);
-          try {
-            await guideApi.updateBookingStatus(id, 'accepted');
-            setBookings(prev => prev.filter(b => String(b.id) !== id));
-          } catch {
-            Alert.alert('Error', 'Failed to accept booking. Please try again.');
-          } finally {
-            setUpdating(null);
-          }
-        },
-      },
-    ]);
-  };
-
-  // Sends pending_confirmation — tourist must then confirm to set completed
-  const handleMarkDone = (id: string) => {
-    Alert.alert(
-      'Mark as Done?',
-      'This will notify the tourist to confirm completion.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Confirm',
-          onPress: async () => {
-            setUpdating(id);
-            try {
-              await guideApi.updateBookingStatus(id, 'pending_confirmation');
-              setBookings(prev => prev.filter(b => String(b.id) !== id));
-            } catch (err: any) {
-              console.log('❌ markDone status:', err?.response?.status);
-              console.log('❌ markDone data:', JSON.stringify(err?.response?.data));
-              Alert.alert('Error', 'Failed to update booking. Please try again.');
-            } finally {
-              setUpdating(null);
-            }
-          },
-        },
-      ],
-    );
-  };
-
-  const renderBooking = ({ item }: any) => {
-    const cfg = STATUS_CONFIG[item.status] ?? STATUS_CONFIG.pending;
-    const isUpdating = updating === String(item.id);
-
-    return (
-      <View style={s.card}>
-        {/* Header row */}
-        <View style={s.cardHeader}>
-          <View style={{ flex: 1 }}>
-            <Text style={s.packageName} numberOfLines={1}>{item.package_name}</Text>
-            <Text style={s.touristName}>{item.tourist_name}</Text>
-          </View>
-          <View style={[s.statusBadge, { backgroundColor: cfg.bg }]}>
-            <Text style={[s.statusText, { color: cfg.color }]}>{cfg.label}</Text>
-          </View>
-        </View>
-
-        {/* Meta grid */}
-        <View style={s.metaGrid}>
-          <MetaItem icon="calendar-outline"     label="Date"     value={formatDate(item.booking_date)} />
-          {item.start_time
-            ? <MetaItem icon="time-outline"     label="Time"     value={formatTime(item.start_time)} />
-            : null}
-          <MetaItem icon="people-outline"       label="Group"    value={`${item.group_size} pax`} />
-          {item.meeting_point
-            ? <MetaItem icon="location-outline" label="Meet"     value={item.meeting_point} />
-            : null}
-          {item.duration_hours
-            ? <MetaItem icon="hourglass-outline" label="Duration" value={`${item.duration_hours} hr${item.duration_hours > 1 ? 's' : ''}`} />
-            : null}
-        </View>
-
-        {item.notes ? (
-          <View style={s.notesBox}>
-            <Ionicons name="chatbubble-outline" size={12} color={COLORS.textMuted} />
-            <Text style={s.notesText} numberOfLines={2}>{item.notes}</Text>
-          </View>
-        ) : null}
-
-        {item.status === 'rejected' && item.rejection_reason ? (
-          <View style={s.rejectionBox}>
-            <Ionicons name="close-circle-outline" size={13} color={COLORS.danger} />
-            <Text style={s.rejectionText}>Reason: {item.rejection_reason}</Text>
-          </View>
-        ) : null}
-
-        {/* Awaiting confirmation notice */}
-        {item.status === 'pending_confirmation' ? (
-          <View style={s.awaitingBox}>
-            <Ionicons name="hourglass-outline" size={13} color="#7c3aed" />
-            <Text style={s.awaitingText}>Waiting for tourist to confirm completion.</Text>
-          </View>
-        ) : null}
-
-        {/* Footer */}
-        <View style={s.cardFooter}>
-          <Text style={s.totalPrice}>₱{Number(item.total_price ?? 0).toLocaleString()}</Text>
-          <View style={s.actionBtns}>
-            {isUpdating ? (
-              <ActivityIndicator size="small" color={COLORS.primaryDark} />
-            ) : (
-              <>
-                {/* Pending → accept / reject */}
-                {item.status === 'pending' && (
-                  <>
-                    <TouchableOpacity
-                      style={[s.actionBtn, s.rejectBtn]}
-                      onPress={() => openRejectModal(String(item.id))}
-                      activeOpacity={0.8}
-                    >
-                      <Ionicons name="close" size={14} color={COLORS.danger} />
-                      <Text style={[s.actionBtnTxt, { color: COLORS.danger }]}>Reject</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[s.actionBtn, s.acceptBtn]}
-                      onPress={() => handleAccept(String(item.id))}
-                      activeOpacity={0.8}
-                    >
-                      <Ionicons name="checkmark" size={14} color="#fff" />
-                      <Text style={[s.actionBtnTxt, { color: '#fff' }]}>Accept</Text>
-                    </TouchableOpacity>
-                  </>
-                )}
-
-                {/* Accepted → mark as done */}
-                {item.status === 'accepted' && (
-                  <TouchableOpacity
-                    style={[s.actionBtn, s.completeBtn]}
-                    onPress={() => handleMarkDone(String(item.id))}
-                    activeOpacity={0.8}
-                  >
-                    <Ionicons name="checkmark-done" size={14} color="#fff" />
-                    <Text style={[s.actionBtnTxt, { color: '#fff' }]}>Mark as Done</Text>
-                  </TouchableOpacity>
-                )}
-              </>
-            )}
-          </View>
-        </View>
-      </View>
-    );
+    setLoading(true);
+    await onConfirm(reason.trim());
+    setLoading(false);
+    setReason('');
   };
 
   return (
-    <View style={s.root}>
-      {/* ── Header ── */}
-      <LinearGradient
-        colors={COLORS.guideGradient}
-        style={[s.header, { paddingTop: insets.top + SPACING.sm }]}
-      >
-        <Text style={s.title}>📅 Bookings</Text>
-        <Text style={s.subtitle}>Manage your tour bookings</Text>
+    <Modal visible={visible} transparent animationType="slide">
+      <View style={dm.overlay}>
+        <View style={dm.card}>
+          <View style={dm.strip} />
+          <ScrollView contentContainerStyle={dm.body} keyboardShouldPersistTaps="handled">
 
-        {/* Tabs — scrollable so all 5 fit */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={s.tabRow}
-        >
-          {TABS.map(tab => {
-            const active = activeTab === tab.status;
-            return (
-              <TouchableOpacity
-                key={tab.status}
-                style={[s.tab, active && s.tabActive]}
-                onPress={() => setActiveTab(tab.status)}
-                activeOpacity={0.8}
-              >
-                <Text style={[s.tabTxt, active && s.tabTxtActive]}>{tab.label}</Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
-      </LinearGradient>
+            <TouchableOpacity style={dm.closeBtn} onPress={onClose}>
+              <Ionicons name="close" size={18} color={T.ink3} />
+            </TouchableOpacity>
 
-      {/* ── List ── */}
-      {loading ? (
-        <View style={s.center}>
-          <ActivityIndicator size="large" color={COLORS.primaryDark} />
-        </View>
-      ) : (
-        <FlatList
-          data={bookings}
-          keyExtractor={i => String(i.id)}
-          renderItem={renderBooking}
-          contentContainerStyle={s.list}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primaryDark} />
-          }
-          ListEmptyComponent={
-            <View style={s.empty}>
-              <Text style={{ fontSize: 48 }}>📭</Text>
-              <Text style={s.emptyTitle}>No {activeTab.replace('_', ' ')} bookings</Text>
-              <Text style={s.emptySub}>Check back later</Text>
+            <View style={dm.iconWrap}>
+              <Ionicons name="close-circle" size={48} color={T.coral} />
             </View>
-          }
-        />
-      )}
+            <Text style={dm.title}>Decline Booking</Text>
+            {booking && (
+              <Text style={dm.bookingInfo}>
+                {booking.label} · {booking.booking_date}
+              </Text>
+            )}
+            <Text style={dm.sub}>
+              Please provide a reason. The admin will be notified and may reassign another guide.
+            </Text>
 
-      {/* ── Reject Reason Modal ── */}
-      <Modal
-        visible={rejectModalVisible}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setRejectModalVisible(false)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={{ flex: 1 }}
-        >
-          <TouchableOpacity
-            style={s.modalBackdrop}
-            activeOpacity={1}
-            onPress={() => setRejectModalVisible(false)}
-          />
-          <View style={s.modalSheet}>
-            <View style={s.modalHandle} />
-
-            <View style={s.modalTitleRow}>
-              <View style={s.modalIconBox}>
-                <Ionicons name="close-circle" size={22} color={COLORS.danger} />
-              </View>
-              <View>
-                <Text style={s.modalTitle}>Reject Booking</Text>
-                <Text style={s.modalSub}>Provide a reason for the tourist</Text>
-              </View>
+            {/* Quick reason pills */}
+            <Text style={dm.quickLabel}>Quick reasons:</Text>
+            <View style={dm.quickWrap}>
+              {QUICK_REASONS.map(r => (
+                <TouchableOpacity
+                  key={r}
+                  style={[dm.quickPill, reason === r && dm.quickPillActive]}
+                  onPress={() => setReason(r)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[dm.quickPillTxt, reason === r && dm.quickPillTxtActive]}>
+                    {r}
+                  </Text>
+                </TouchableOpacity>
+              ))}
             </View>
 
-            <Text style={s.inputLabel}>Reason *</Text>
+            {/* Custom reason input */}
+            <Text style={dm.inputLabel}>Or type your reason: *</Text>
             <TextInput
-              style={[s.input, s.reasonInput]}
-              value={rejectReason}
-              onChangeText={setRejectReason}
-              placeholder="e.g. Not available on that date, fully booked, etc."
-              placeholderTextColor={COLORS.textMuted}
+              style={dm.input}
+              placeholder="Explain why you need to decline this booking..."
+              placeholderTextColor={T.ink3}
+              value={reason}
+              onChangeText={setReason}
               multiline
               numberOfLines={4}
               textAlignVertical="top"
-              autoFocus
             />
 
-            <View style={s.modalActions}>
-              <TouchableOpacity
-                style={s.cancelBtn}
-                onPress={() => setRejectModalVisible(false)}
-                activeOpacity={0.85}
-              >
-                <Text style={s.cancelBtnTxt}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={s.confirmRejectBtn}
-                onPress={confirmReject}
-                activeOpacity={0.85}
-                disabled={rejecting}
-              >
-                {rejecting ? (
-                  <ActivityIndicator color="#fff" size="small" />
-                ) : (
-                  <>
-                    <Ionicons name="close-circle" size={16} color="#fff" />
-                    <Text style={s.confirmRejectBtnTxt}>Reject Booking</Text>
-                  </>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-    </View>
+            {/* Buttons */}
+            <TouchableOpacity
+              style={[dm.declineBtn, (!reason.trim() || loading) && { opacity: 0.5 }]}
+              onPress={handleConfirm}
+              disabled={!reason.trim() || loading}
+              activeOpacity={0.88}
+            >
+              <LinearGradient colors={[T.coral, T.coralDk]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={dm.declineBtnGrad}>
+                {loading
+                  ? <ActivityIndicator color={T.white} />
+                  : <>
+                      <Ionicons name="close-circle-outline" size={16} color={T.white} />
+                      <Text style={dm.declineBtnTxt}>Confirm Decline</Text>
+                    </>
+                }
+              </LinearGradient>
+            </TouchableOpacity>
+
+            <TouchableOpacity style={dm.cancelBtn} onPress={onClose} activeOpacity={0.8}>
+              <Text style={dm.cancelBtnTxt}>Cancel — Keep Booking</Text>
+            </TouchableOpacity>
+
+            <View style={{ height: 20 }} />
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
   );
 }
 
-function MetaItem({ icon, label, value }: { icon: any; label: string; value: string }) {
+const dm = StyleSheet.create({
+  overlay:          { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
+  card:             { backgroundColor: T.white, borderTopLeftRadius: 28, borderTopRightRadius: 28, overflow: 'hidden', maxHeight: '92%' },
+  strip:            { height: 4, backgroundColor: T.coral },
+  body:             { padding: 24, alignItems: 'center' },
+  closeBtn:         { position: 'absolute', top: 12, right: 12, width: 32, height: 32, borderRadius: 16, backgroundColor: T.sand, justifyContent: 'center', alignItems: 'center', zIndex: 10 },
+  iconWrap:         { marginTop: 8, marginBottom: 12 },
+  title:            { fontSize: 22, fontWeight: '800', color: T.ink, marginBottom: 4 },
+  bookingInfo:      { fontSize: 13, fontWeight: '700', color: T.coral, marginBottom: 8 },
+  sub:              { fontSize: 13, color: T.ink3, textAlign: 'center', lineHeight: 20, marginBottom: 20 },
+  quickLabel:       { fontSize: 12, fontWeight: '700', color: T.ink3, alignSelf: 'flex-start', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5 },
+  quickWrap:        { flexDirection: 'row', flexWrap: 'wrap', gap: 8, width: '100%', marginBottom: 16 },
+  quickPill:        { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1.5, borderColor: T.border, backgroundColor: T.sand },
+  quickPillActive:  { backgroundColor: T.coral, borderColor: T.coral },
+  quickPillTxt:     { fontSize: 12, fontWeight: '600', color: T.ink3 },
+  quickPillTxtActive:{ color: T.white },
+  inputLabel:       { fontSize: 12, fontWeight: '700', color: T.ink3, alignSelf: 'flex-start', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 },
+  input:            { width: '100%', borderWidth: 1.5, borderColor: T.border, borderRadius: 12, padding: 12, fontSize: 14, color: T.ink, minHeight: 100, backgroundColor: '#fefcf8', marginBottom: 16 },
+  declineBtn:       { width: '100%', borderRadius: 12, overflow: 'hidden', marginBottom: 10 },
+  declineBtnGrad:   { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 14 },
+  declineBtnTxt:    { color: T.white, fontWeight: '800', fontSize: 15 },
+  cancelBtn:        { paddingVertical: 12, width: '100%', alignItems: 'center' },
+  cancelBtnTxt:     { color: T.ink3, fontWeight: '600', fontSize: 14 },
+});
+
+// ── Main Screen ───────────────────────────────────
+export default function GuideBookingsScreen() {
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+
+  const [bookings, setBookings]         = useState<any[]>([]);
+  const [loading, setLoading]           = useState(true);
+  const [refreshing, setRefreshing]     = useState(false);
+  const [activeTab, setActiveTab]       = useState('all');
+  const [declineModal, setDeclineModal] = useState(false);
+  const [selectedBooking, setSelectedBooking] = useState<any>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res  = await guideApi.getBookings();
+      const data = res.data?.data ?? res.data ?? [];
+      setBookings(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.warn('Failed to load bookings:', err);
+    }
+    setLoading(false);
+    setRefreshing(false);
+  }, []);
+
+  useEffect(() => { load(); }, []);
+
+  const filtered = activeTab === 'all'
+    ? bookings
+    : bookings.filter(b => b.status === activeTab);
+
+  const openDetail = (booking: any) => {
+    router.push({
+      pathname: `/(guide)/bookings/${booking.id}` as any,
+      params: { booking: JSON.stringify(booking) },
+    });
+  };
+
+  const handleDecline = (booking: any) => {
+    setSelectedBooking(booking);
+    setDeclineModal(true);
+  };
+
+  const confirmDecline = async (reason: string) => {
+    if (!selectedBooking) return;
+    try {
+      await guideApi.updateBookingStatus(selectedBooking.id, 'rejected', reason);
+      setBookings(prev =>
+        prev.map(b => b.id === selectedBooking.id
+          ? { ...b, status: 'rejected', rejection_reason: reason }
+          : b
+        )
+      );
+      setDeclineModal(false);
+      setSelectedBooking(null);
+      Alert.alert(
+        'Booking Declined',
+        'The admin has been notified and will reassign another guide.',
+        [{ text: 'OK' }]
+      );
+    } catch (err: any) {
+      Alert.alert('Error', err.response?.data?.message ?? 'Failed to decline booking.');
+    }
+  };
+
+  const newCount = bookings.filter(b => b.status === 'paid').length;
+
+  if (loading) return (
+    <View style={s.center}>
+      <ActivityIndicator size="large" color={T.coral} />
+    </View>
+  );
+
   return (
-    <View style={s.metaItem}>
-      <Ionicons name={icon} size={12} color={COLORS.textMuted} />
-      <Text style={s.metaLabel}>{label}: </Text>
-      <Text style={s.metaValue} numberOfLines={1}>{value}</Text>
+    <View style={[s.root, { paddingTop: insets.top }]}>
+
+      {/* Header */}
+      <LinearGradient colors={['#7a1a1a', '#c73e2f']} style={s.header}>
+        <View style={s.headerRow}>
+          <TouchableOpacity style={s.backBtn} onPress={() => router.back()}>
+            <Ionicons name="arrow-back" size={22} color={T.white} />
+          </TouchableOpacity>
+          <Text style={s.headerTitle}>My Bookings</Text>
+          <View style={{ width: 42 }} />
+        </View>
+
+        {newCount > 0 && (
+          <View style={s.newAlert}>
+            <Ionicons name="notifications" size={14} color={T.coral} />
+            <Text style={s.newAlertTxt}>
+              {newCount} new {newCount === 1 ? 'booking' : 'bookings'} waiting for your response
+            </Text>
+          </View>
+        )}
+      </LinearGradient>
+
+      {/* Tabs */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={s.tabsWrap}
+        style={s.tabsScroll}
+      >
+        {STATUS_TABS.map(tab => {
+          const count = tab.key === 'all'
+            ? bookings.length
+            : bookings.filter(b => b.status === tab.key).length;
+          return (
+            <TouchableOpacity
+              key={tab.key}
+              style={[s.tab, activeTab === tab.key && s.tabActive]}
+              onPress={() => setActiveTab(tab.key)}
+              activeOpacity={0.8}
+            >
+              <Text style={[s.tabTxt, activeTab === tab.key && s.tabTxtActive]}>
+                {tab.label}
+              </Text>
+              {count > 0 && (
+                <View style={[s.tabBadge, activeTab === tab.key && s.tabBadgeActive]}>
+                  <Text style={[s.tabBadgeTxt, activeTab === tab.key && s.tabBadgeTxtActive]}>
+                    {count}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+
+      {/* List */}
+      <FlatList
+        data={filtered}
+        keyExtractor={item => item.id}
+        contentContainerStyle={s.list}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => { setRefreshing(true); load(); }}
+            tintColor={T.coral}
+          />
+        }
+        ListEmptyComponent={
+          <View style={s.empty}>
+            <Ionicons name="calendar-outline" size={48} color={T.ink3} />
+            <Text style={s.emptyTitle}>No bookings yet</Text>
+            <Text style={s.emptySub}>
+              {activeTab === 'all'
+                ? 'Your bookings will appear here once tourists book you.'
+                : `No ${activeTab} bookings.`}
+            </Text>
+          </View>
+        }
+        renderItem={({ item: booking }) => {
+          const isPaid      = booking.status === 'paid';
+          const isAccepted  = booking.status === 'accepted';
+          const isDeclined  = booking.status === 'rejected';
+          // Guide can still decline even after admin has accepted the booking,
+          // not just while it's freshly paid — matches the detail screen.
+          const canDecline  = isPaid || isAccepted;
+
+          return (
+            <TouchableOpacity
+              style={[s.card, isPaid && s.cardNew]}
+              onPress={() => openDetail(booking)}
+              activeOpacity={0.88}
+            >
+              {/* New booking indicator */}
+              {isPaid && (
+                <View style={s.newDot}>
+                  <View style={s.newDotInner} />
+                </View>
+              )}
+
+              {/* Card header */}
+              <View style={s.cardHeader}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.cardLabel} numberOfLines={1}>{booking.label ?? '—'}</Text>
+                  <Text style={s.cardType}>
+                    {booking.booking_type === 'package' ? '📦 Package'
+                      : booking.booking_type === 'custom' ? '🗺️ Custom Tour'
+                      : '🔧 Service'}
+                  </Text>
+                </View>
+                <StatusBadge status={booking.status} />
+              </View>
+
+              {/* Details */}
+              <View style={s.cardDetails}>
+                <View style={s.detailRow}>
+                  <Ionicons name="calendar-outline" size={13} color={T.ink3} />
+                  <Text style={s.detailTxt}>
+                    {booking.booking_date
+                      ? new Date(booking.booking_date).toLocaleDateString('en-PH', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
+                      : '—'}
+                  </Text>
+                </View>
+                <View style={s.detailRow}>
+                  <Ionicons name="people-outline" size={13} color={T.ink3} />
+                  <Text style={s.detailTxt}>{booking.group_size} {booking.group_size === 1 ? 'person' : 'people'}</Text>
+                </View>
+                {booking.meeting_point && (
+                  <View style={s.detailRow}>
+                    <Ionicons name="location-outline" size={13} color={T.ink3} />
+                    <Text style={s.detailTxt} numberOfLines={1}>{booking.meeting_point}</Text>
+                  </View>
+                )}
+                {booking.notes && (
+                  <View style={s.detailRow}>
+                    <Ionicons name="document-text-outline" size={13} color={T.ink3} />
+                    <Text style={s.detailTxt} numberOfLines={1}>{booking.notes}</Text>
+                  </View>
+                )}
+                {isDeclined && booking.rejection_reason && (
+                  <View style={[s.detailRow, s.reasonRow]}>
+                    <Ionicons name="information-circle-outline" size={13} color={T.coral} />
+                    <Text style={s.reasonTxt} numberOfLines={2}>
+                      Reason: {booking.rejection_reason}
+                    </Text>
+                  </View>
+                )}
+              </View>
+
+              {/* Footer */}
+              <View style={s.cardFooter}>
+                <Text style={s.cardPrice}>₱{parseFloat(booking.total_price ?? 0).toLocaleString()}</Text>
+
+                <View style={s.cardActions}>
+                  <TouchableOpacity
+                    style={s.viewBtn}
+                    onPress={() => openDetail(booking)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={s.viewBtnTxt}>View Details</Text>
+                    <Ionicons name="chevron-forward" size={14} color={T.coral} />
+                  </TouchableOpacity>
+
+                  {/* Decline button — paid or accepted bookings */}
+                  {canDecline && (
+                    <TouchableOpacity
+                      style={s.declineBtn}
+                      onPress={() => handleDecline(booking)}
+                      activeOpacity={0.8}
+                    >
+                      <Ionicons name="close-circle-outline" size={14} color={T.coral} />
+                      <Text style={s.declineBtnTxt}>Decline</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              </View>
+            </TouchableOpacity>
+          );
+        }}
+      />
+
+      {/* Decline Modal */}
+      <DeclineModal
+        visible={declineModal}
+        booking={selectedBooking}
+        onClose={() => { setDeclineModal(false); setSelectedBooking(null); }}
+        onConfirm={confirmDecline}
+      />
     </View>
   );
 }
-
-// Need ScrollView for tabs
-import { ScrollView } from 'react-native';
 
 const s = StyleSheet.create({
-  root:               { flex: 1, backgroundColor: COLORS.background },
-  center:             { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  header:             { paddingHorizontal: SPACING.md, paddingBottom: SPACING.sm },
-  title:              { color: '#fff', fontWeight: '800', fontSize: FONTS.sizes.xxl },
-  subtitle:           { color: 'rgba(255,255,255,0.7)', fontSize: FONTS.sizes.xs, marginTop: 2, marginBottom: SPACING.md },
-  tabRow:             { flexDirection: 'row', gap: 6, marginBottom: SPACING.xs, paddingRight: SPACING.md },
-  tab:                { paddingHorizontal: 14, paddingVertical: 8, borderRadius: RADIUS.lg, backgroundColor: 'rgba(255,255,255,0.18)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)', alignItems: 'center' },
-  tabActive:          { backgroundColor: '#fff' },
-  tabTxt:             { color: 'rgba(255,255,255,0.85)', fontSize: FONTS.sizes.xs, fontWeight: '600' },
-  tabTxtActive:       { color: COLORS.primaryDark, fontWeight: '800' },
-
-  list:               { padding: SPACING.md, paddingBottom: 100 },
-  card:               { backgroundColor: '#fff', borderRadius: RADIUS.xl, padding: SPACING.md, marginBottom: SPACING.sm, ...SHADOW },
-  cardHeader:         { flexDirection: 'row', alignItems: 'flex-start', marginBottom: SPACING.sm, gap: SPACING.sm },
-  packageName:        { fontWeight: '700', fontSize: FONTS.sizes.md, color: COLORS.text },
-  touristName:        { color: COLORS.textMuted, fontSize: FONTS.sizes.xs, marginTop: 2 },
-  statusBadge:        { borderRadius: RADIUS.full, paddingHorizontal: 10, paddingVertical: 4 },
-  statusText:         { fontWeight: '700', fontSize: FONTS.sizes.xs },
-
-  metaGrid:           { gap: 5, marginBottom: SPACING.sm },
-  metaItem:           { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  metaLabel:          { color: COLORS.textMuted, fontSize: FONTS.sizes.xs },
-  metaValue:          { color: COLORS.text, fontSize: FONTS.sizes.xs, fontWeight: '600', flex: 1 },
-
-  notesBox:           { flexDirection: 'row', alignItems: 'flex-start', gap: 5, backgroundColor: COLORS.background, borderRadius: RADIUS.md, padding: SPACING.sm, marginBottom: SPACING.sm },
-  notesText:          { color: COLORS.textMuted, fontSize: FONTS.sizes.xs, flex: 1, lineHeight: 16 },
-
-  rejectionBox:       { flexDirection: 'row', alignItems: 'flex-start', gap: 5, backgroundColor: '#fee2e2', borderRadius: RADIUS.md, padding: SPACING.sm, marginBottom: SPACING.sm },
-  rejectionText:      { color: COLORS.danger, fontSize: FONTS.sizes.xs, flex: 1, lineHeight: 16, fontWeight: '600' },
-
-  awaitingBox:        { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#ede9fe', borderRadius: RADIUS.md, padding: SPACING.sm, marginBottom: SPACING.sm },
-  awaitingText:       { color: '#7c3aed', fontSize: FONTS.sizes.xs, flex: 1, lineHeight: 16, fontWeight: '600' },
-
-  cardFooter:         { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: SPACING.xs, borderTopWidth: 1, borderTopColor: COLORS.border, paddingTop: SPACING.sm },
-  totalPrice:         { fontWeight: '800', fontSize: FONTS.sizes.lg, color: COLORS.primaryDark },
-  actionBtns:         { flexDirection: 'row', gap: SPACING.xs, alignItems: 'center' },
-  actionBtn:          { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: SPACING.sm, paddingVertical: 8, borderRadius: RADIUS.lg },
-  rejectBtn:          { backgroundColor: COLORS.danger + '15', borderWidth: 1, borderColor: COLORS.danger + '40' },
-  acceptBtn:          { backgroundColor: COLORS.primaryDark },
-  completeBtn:        { backgroundColor: COLORS.success },
-  actionBtnTxt:       { fontWeight: '700', fontSize: FONTS.sizes.xs },
-
-  empty:              { alignItems: 'center', paddingTop: 60, gap: SPACING.sm },
-  emptyTitle:         { fontWeight: '700', fontSize: FONTS.sizes.xl, color: COLORS.text },
-  emptySub:           { color: COLORS.textMuted, fontSize: FONTS.sizes.sm },
-
-  // Modal
-  modalBackdrop:      { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' },
-  modalSheet:         { backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: SPACING.lg, paddingBottom: SPACING.xl },
-  modalHandle:        { width: 40, height: 4, backgroundColor: COLORS.border, borderRadius: RADIUS.full, alignSelf: 'center', marginBottom: SPACING.md },
-  modalTitleRow:      { flexDirection: 'row', alignItems: 'center', gap: SPACING.md, marginBottom: SPACING.md },
-  modalIconBox:       { width: 44, height: 44, borderRadius: RADIUS.full, backgroundColor: COLORS.danger + '15', justifyContent: 'center', alignItems: 'center' },
-  modalTitle:         { fontWeight: '800', fontSize: FONTS.sizes.lg, color: COLORS.text },
-  modalSub:           { color: COLORS.textMuted, fontSize: FONTS.sizes.xs, marginTop: 2 },
-  inputLabel:         { fontWeight: '600', fontSize: FONTS.sizes.sm, color: COLORS.text, marginBottom: 6 },
-  input:              { backgroundColor: COLORS.background, borderRadius: RADIUS.lg, paddingHorizontal: SPACING.md, paddingVertical: 13, fontSize: FONTS.sizes.sm, color: COLORS.text, borderWidth: 1, borderColor: COLORS.border },
-  reasonInput:        { height: 110, paddingTop: SPACING.sm, textAlignVertical: 'top', marginBottom: SPACING.md },
-  modalActions:       { flexDirection: 'row', gap: SPACING.sm },
-  cancelBtn:          { flex: 1, paddingVertical: 14, borderRadius: RADIUS.xl, borderWidth: 1.5, borderColor: COLORS.border, alignItems: 'center' },
-  cancelBtnTxt:       { fontWeight: '700', fontSize: FONTS.sizes.md, color: COLORS.text },
-  confirmRejectBtn:   { flex: 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 14, borderRadius: RADIUS.xl, backgroundColor: COLORS.danger },
-  confirmRejectBtnTxt:{ color: '#fff', fontWeight: '800', fontSize: FONTS.sizes.md },
+  root:            { flex: 1, backgroundColor: T.bg },
+  center:          { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  header:          { paddingHorizontal: 16, paddingBottom: 16, paddingTop: 12 },
+  headerRow:       { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
+  backBtn:         { width: 42, height: 42, justifyContent: 'center', alignItems: 'center' },
+  headerTitle:     { fontSize: 17, fontWeight: '700', color: T.white },
+  newAlert:        { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: T.white, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
+  newAlertTxt:     { fontSize: 12, fontWeight: '600', color: T.coral, flex: 1 },
+  tabsScroll:      { backgroundColor: T.white, borderBottomWidth: 1, borderBottomColor: T.border, maxHeight: 52 },
+  tabsWrap:        { paddingHorizontal: 16, paddingVertical: 10, gap: 8, flexDirection: 'row' },
+  tab:             { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 999, borderWidth: 1.5, borderColor: T.border, backgroundColor: T.white },
+  tabActive:       { backgroundColor: T.coral, borderColor: T.coral },
+  tabTxt:          { fontSize: 13, fontWeight: '600', color: T.ink3 },
+  tabTxtActive:    { color: T.white },
+  tabBadge:        { backgroundColor: T.border, borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1 },
+  tabBadgeActive:  { backgroundColor: 'rgba(255,255,255,0.25)' },
+  tabBadgeTxt:     { fontSize: 10, fontWeight: '700', color: T.ink3 },
+  tabBadgeTxtActive:{ color: T.white },
+  list:            { padding: 16, gap: 12 },
+  empty:           { alignItems: 'center', paddingVertical: 60 },
+  emptyTitle:      { fontSize: 16, fontWeight: '700', color: T.ink, marginTop: 12 },
+  emptySub:        { fontSize: 13, color: T.ink3, textAlign: 'center', marginTop: 6, lineHeight: 20 },
+  card:            { backgroundColor: T.white, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: T.border, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2, position: 'relative' },
+  cardNew:         { borderColor: T.coral, borderWidth: 1.5 },
+  newDot:          { position: 'absolute', top: 14, right: 14, width: 10, height: 10, borderRadius: 5, backgroundColor: T.coral + '30', justifyContent: 'center', alignItems: 'center' },
+  newDotInner:     { width: 6, height: 6, borderRadius: 3, backgroundColor: T.coral },
+  cardHeader:      { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 10, gap: 8 },
+  cardLabel:       { fontSize: 15, fontWeight: '800', color: T.ink, flex: 1 },
+  cardType:        { fontSize: 11, color: T.ink3, marginTop: 2 },
+  cardDetails:     { gap: 5, marginBottom: 12 },
+  detailRow:       { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  detailTxt:       { fontSize: 13, color: T.ink2, flex: 1 },
+  reasonRow:       { backgroundColor: T.coral + '10', borderRadius: 8, padding: 8, marginTop: 4 },
+  reasonTxt:       { fontSize: 12, color: T.coral, flex: 1, fontWeight: '600' },
+  cardFooter:      { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: T.border, paddingTop: 10 },
+  cardPrice:       { fontSize: 16, fontWeight: '900', color: T.coral },
+  cardActions:     { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  viewBtn:         { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, borderWidth: 1.5, borderColor: T.coral },
+  viewBtnTxt:      { fontSize: 12, fontWeight: '700', color: T.coral },
+  declineBtn:      { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: T.coral + '12', borderWidth: 1.5, borderColor: T.coral },
+  declineBtnTxt:   { fontSize: 12, fontWeight: '700', color: T.coral },
 });

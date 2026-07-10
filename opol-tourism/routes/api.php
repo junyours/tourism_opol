@@ -46,9 +46,14 @@ Route::get('/services/{id}', [ServiceApiController::class, 'show']);
 Route::get('/config',        fn() => response()->json(['mapbox_token' => env('MAPBOX_TOKEN')]));
 
 // ── Public Guides & Packages ──────────────────────────────────────────────────
-Route::get('/guides',        [TouristBookingApiController::class, 'guides']);
-Route::get('/packages',      [TouristBookingApiController::class, 'packages']);
-Route::get('/packages/{id}', [TouristBookingApiController::class, 'showPackage']);
+Route::get('/guides',                             [TouristBookingApiController::class, 'guides']);
+Route::get('/guides/blocked-on-date',             [TouristBookingApiController::class, 'guidesBlockedOnDate']); // ← MOVE UP
+Route::get('/guides/{guideId}/blocked-dates',     [TouristBookingApiController::class, 'guideBlockedDates']);
+Route::get('/packages',                           [TouristBookingApiController::class, 'packages']);
+Route::get('/packages/{id}',                      [TouristBookingApiController::class, 'showPackage']);
+
+// ── PayMongo Webhook (public, no auth — PayMongo's servers call this) ────────
+Route::post('/webhooks/paymongo', [TouristBookingApiController::class, 'handlePaymongoWebhook']);
 
 // ── Authenticated (any role) ──────────────────────────────────────────────────
 Route::middleware('auth:sanctum')->group(function () {
@@ -87,13 +92,18 @@ Route::middleware(['auth:sanctum', 'api.role:tourist'])->group(function () {
     Route::delete('/reviews/{id}',            [ReviewApiController::class, 'destroy']);
 
     Route::get ('/bookings/mine',                 [TouristBookingApiController::class, 'mine']);
-    Route::post('/bookings/package',              [TouristBookingApiController::class, 'createPackage']);
+     // ── Package draft payment (no booking until paid) ──
+    Route::post('/bookings/package/payment-link',  [TouristBookingApiController::class, 'createPackagePaymentLink']);
+    Route::post('/bookings/package/confirm-draft', [TouristBookingApiController::class, 'confirmPackageDraft']);
     Route::post('/bookings/custom',               [TouristBookingApiController::class, 'createCustom']);
     Route::post('/bookings/service-only',         [TouristBookingApiController::class, 'createServiceOnly']);
     Route::post('/bookings/{id}/confirm',         [TouristBookingApiController::class, 'confirm']);
     Route::post('/bookings/{id}/confirm-payment', [TouristBookingApiController::class, 'confirmPayment']);
     Route::post('/bookings/{id}/rate',            [TouristBookingApiController::class, 'rate']);
     Route::post('/bookings/{id}/resubmit',        [TouristBookingApiController::class, 'resubmit']);
+    Route::post('/bookings/{id}/payment-link',  [TouristBookingApiController::class, 'createPaymentLink']);
+    Route::post('/bookings/{id}/check-payment', [TouristBookingApiController::class, 'checkPaymentStatus']);
+   
 });
 
 // ── Tour Guide ────────────────────────────────────────────────────────────────

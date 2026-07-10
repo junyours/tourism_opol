@@ -293,6 +293,70 @@ class DashboardController extends Controller
     }
 
     // ─────────────────────────────────────────────────────────────
+    //  Helper: build grouped Recent Visits (main visits + others-only,
+    //  each with companions attached), newest first. Scoped to this
+    //  barangay only.
+    // ─────────────────────────────────────────────────────────────
+
+    private function buildRecentVisits(int $barangayId, int $limit = 10): \Illuminate\Support\Collection
+    {
+        $mainVisits = DB::table('visit_history as vh')
+            ->join('profiles as p', 'vh.tourist_id', '=', 'p.id')
+            ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
+            ->where('ta.barangay_id', $barangayId)
+            ->whereNull('vh.companion_name')
+            ->select(
+                'vh.id', 'p.full_name', 'ta.name as spot_name', 'ta.id as spot_id',
+                'vh.visited_at', 'vh.origin', 'vh.sex', 'vh.visit_type', 'vh.tourist_id'
+            )
+            ->orderByDesc('vh.visited_at')
+            ->limit($limit)
+            ->get()
+            ->map(function ($visit) {
+                $visit->companions = DB::table('visit_history')
+                    ->where('scanned_by', $visit->tourist_id)
+                    ->where('tourist_spot_id', $visit->spot_id)
+                    ->where('visited_at', $visit->visited_at)
+                    ->whereNotNull('companion_name')
+                    ->get(['companion_name', 'sex', 'origin']);
+                return $visit;
+            });
+
+        $othersOnlyVisits = DB::table('visit_history as vh')
+            ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
+            ->join('profiles as p', 'vh.scanned_by', '=', 'p.id')
+            ->where('ta.barangay_id', $barangayId)
+            ->whereNull('vh.tourist_id')
+            ->whereNotNull('vh.companion_name')
+            ->select(
+                DB::raw('MIN(vh.id) as id'),
+                DB::raw("CONCAT(p.full_name, ' (scanner)') as full_name"),
+                'ta.name as spot_name', 'ta.id as spot_id', 'vh.visited_at',
+                DB::raw("'others_only' as visit_type"), 'vh.scanned_by'
+            )
+            ->groupBy('vh.visited_at', 'ta.name', 'ta.id', 'p.full_name', 'vh.scanned_by')
+            ->orderByDesc('vh.visited_at')
+            ->limit($limit)
+            ->get()
+            ->map(function ($batch) {
+                $batch->companions = DB::table('visit_history')
+                    ->where('scanned_by', $batch->scanned_by)
+                    ->where('tourist_spot_id', $batch->spot_id)
+                    ->where('visited_at', $batch->visited_at)
+                    ->whereNotNull('companion_name')
+                    ->get(['companion_name', 'sex', 'origin']);
+                $batch->origin = null;
+                $batch->sex = null;
+                return $batch;
+            });
+
+        return $mainVisits->concat($othersOnlyVisits)
+            ->sortByDesc('visited_at')
+            ->values()
+            ->take($limit);
+    }
+
+    // ─────────────────────────────────────────────────────────────
     //  Main Dashboard (GET)
     // ─────────────────────────────────────────────────────────────
 
@@ -443,14 +507,8 @@ class DashboardController extends Controller
             ->orderByDesc('count')
             ->get();
 
-        // ── Recent visits ─────────────────────────────────────────
-        $recentVisits = DB::table('visit_history as vh')
-            ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
-            ->leftJoin('profiles as p', 'vh.tourist_id', '=', 'p.id')
-            ->where('ta.barangay_id', $barangayId)
-            ->select('p.full_name', 'ta.name as spot_name', 'vh.visited_at', 'vh.origin', 'vh.sex')
-            ->orderByDesc('vh.visited_at')
-            ->limit(10)->get();
+        // ── Recent visits — grouped with companions attached ──────
+        $recentVisits = $this->buildRecentVisits($barangayId, 10);
 
         // ── Recent activity (kept for potential future use) ───────
         $recentActivities = DB::table(function ($q) use ($barangayId) {

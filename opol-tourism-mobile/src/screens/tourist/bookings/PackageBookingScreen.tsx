@@ -4,10 +4,11 @@ import {
   ScrollView, ActivityIndicator, Modal, Alert, BackHandler,
 } from 'react-native';
 import { Image } from 'expo-image';
+import { WebView } from 'react-native-webview';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { packagesApi, bookingApi, BASE_URL } from '../../../services/api';
 import { T, getAvailableDates, fmtDate, displayDate, formatPeso } from './bookingShared';
 
@@ -32,7 +33,6 @@ interface Package {
 interface Guide {
   id: string; full_name: string; bio?: string; avatar_url?: string;
   guide_rate: number; avg_rating?: number; total_tours?: number;
-  blocked_dates?: string[];
 }
 
 function Initials({ name, size = 54 }: { name: string; size?: number }) {
@@ -92,8 +92,10 @@ export default function PackageBookingScreen() {
   const [loading,    setLoading]    = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
-  // Dates the current tourist already has an active booking on
-  const [myBlockedDates, setMyBlockedDates] = useState<Set<string>>(new Set());
+  const [myBlockedDates,    setMyBlockedDates]    = useState<Set<string>>(new Set());
+  const [blockedGuideIds,   setBlockedGuideIds]   = useState<string[]>([]);
+  const [guideAvailLoading, setGuideAvailLoading] = useState(false);
+  const [guidesLoaded,      setGuidesLoaded]      = useState(false);
 
   const [selectedPackage, setSelectedPackage] = useState<Package | null>(null);
   const [selectedDate,    setSelectedDate]    = useState('');
@@ -103,13 +105,17 @@ export default function PackageBookingScreen() {
   const [previewPackage, setPreviewPackage] = useState<Package | null>(null);
   const [previewGuide,   setPreviewGuide]   = useState<Guide | null>(null);
 
+  // ── Payment flow state ───────────────────────────────────
+  const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
+  const [linkId,      setLinkId]      = useState<string | null>(null);
+  const [checkingPay, setCheckingPay] = useState(false);
+
   const stepIndex = STEP_ORDER.indexOf(step);
   const dates     = getAvailableDates(30);
   const maxPax    = selectedPackage?.max_pax ?? 20;
 
-  // Only show guides who are free on the selected date
   const availableGuides = selectedDate
-    ? guides.filter(g => !(g.blocked_dates ?? []).includes(selectedDate))
+    ? guides.filter(g => !blockedGuideIds.includes(g.id))
     : guides;
 
   const goBack = () => {
@@ -126,26 +132,33 @@ export default function PackageBookingScreen() {
 
   useEffect(() => {
     const handler = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (checkoutUrl)    { handleWebViewClose(); return true; }
       if (previewPackage) { setPreviewPackage(null); return true; }
       if (previewGuide)   { setPreviewGuide(null);   return true; }
       if (stepIndex > 0)  { goBack(); return true; }
       return false;
     });
     return () => handler.remove();
-  }, [stepIndex, previewPackage, previewGuide]);
+  }, [stepIndex, previewPackage, previewGuide, checkoutUrl]);
 
   const load = useCallback(async () => {
     try {
-      const [pkgRes, guideRes, myBookingsRes] = await Promise.all([
-        packagesApi.list(),
+      const pkgRes = await packagesApi.list();
+      setPackages(pkgRes.data?.data ?? []);
+    } catch (e) {
+      console.warn('PackageBooking load error', e);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadGuidesAndMyBookings = useCallback(async () => {
+    try {
+      const [guideRes, myBookingsRes] = await Promise.all([
         bookingApi.guides(),
         bookingApi.mine(),
       ]);
-
-      const allGuides: Guide[] = guideRes.data?.data ?? [];
-      setPackages(pkgRes.data?.data ?? []);
-
-      // Build tourist's own blocked dates from active bookings
+      setGuides(guideRes.data?.data ?? []);
       const myBookings: any[] = myBookingsRes.data?.data ?? [];
       const blocked = new Set<string>();
       myBookings.forEach((b: any) => {
@@ -154,78 +167,235 @@ export default function PackageBookingScreen() {
         }
       });
       setMyBlockedDates(blocked);
-
-      // Fetch each guide's blocked dates in parallel
-      const guidesWithAvailability = await Promise.all(
-        allGuides.map(async (g) => {
-          try {
-            const res = await bookingApi.guideBlockedDates(g.id);
-            return { ...g, blocked_dates: res.data?.blocked_dates ?? [] };
-          } catch {
-            return { ...g, blocked_dates: [] };
-          }
-        })
-      );
-
-      setGuides(guidesWithAvailability);
+      setGuidesLoaded(true);
     } catch (e) {
-      console.warn('PackageBooking load error', e);
-    } finally {
-      setLoading(false);
+      console.warn('loadGuidesAndMyBookings error', e);
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  const loadBlockedGuidesForDate = useCallback(async (date: string) => {
+    if (!date) { setBlockedGuideIds([]); return; }
+    setGuideAvailLoading(true);
+    try {
+      const res = await bookingApi.guidesBlockedOnDate(date);
+      setBlockedGuideIds(res.data?.blocked_guide_ids ?? []);
+    } catch (e) {
+      console.warn('loadBlockedGuidesForDate error', e);
+      setBlockedGuideIds([]);
+    } finally {
+      setGuideAvailLoading(false);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      setLoading(true);
+      load();
+    }, [load])
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      if (step === 'date' || step === 'guide') {
+        loadGuidesAndMyBookings();
+      }
+    }, [step, loadGuidesAndMyBookings])
+  );
+
+  useEffect(() => {
+    if (selectedDate) {
+      loadBlockedGuidesForDate(selectedDate);
+    } else {
+      setBlockedGuideIds([]);
+    }
+  }, [selectedDate, loadBlockedGuidesForDate]);
 
   const computeTotal = () => (selectedPackage?.price ?? 0) * groupSize;
 
+  // ── Fee preview (client-side estimate) ────────────────────
+  // Mirrors the backend's QR Ph gross-up formula so the tourist sees
+  // the real total BEFORE tapping Confirm & Pay, not just on the
+  // receipt afterward. The backend is still the source of truth —
+  // this is only a preview using the same published rate.
+  const QRPH_FEE_RATE = 0.015; // 1.5%
+  const computeChargedTotal = () => {
+    const subtotal = computeTotal();
+    return Math.round((subtotal / (1 - QRPH_FEE_RATE)) * 100) / 100;
+  };
+  const computeFeePreview = () => {
+    return Math.round((computeChargedTotal() - computeTotal()) * 100) / 100;
+  };
+
+  // ── Shared receipt navigation helper ─────────────────────
+  const goToReceipt = (booking: any) => {
+    router.replace({
+      pathname: '/(tourist)/bookings/PackageBookingSuccessScreen' as any,
+      params: {
+        bookingId:        booking.id,
+        packageName:      booking.package?.name    ?? selectedPackage?.name    ?? '',
+        guideName:        booking.guide_name        ?? selectedGuide?.full_name ?? '',
+        bookingDate:      booking.booking_date,
+        groupSize:        String(booking.group_size),
+        totalPrice:       String(booking.total_price),
+        pricePerPax:      String(selectedPackage?.price ?? 0),
+        // These come from the backend's fee-gross-up calculation
+        // (TourGuideBooking::feeAmount()/chargedAmount() accessors) —
+        // previously never passed here, so the receipt always fell
+        // back to totalPrice and showed no fee at all.
+        feeAmount:        String(booking.fee_amount ?? 0),
+        chargedAmount:    String(booking.charged_amount ?? booking.total_price),
+        paymentReference: booking.payment_reference ?? booking.paymongo_link_id ?? '',
+      },
+    });
+  };
+
+  // ── Confirm & Pay — creates payment link, NO booking yet ──
   const handleSubmit = async () => {
     if (!selectedPackage || !selectedDate || !selectedGuide) return;
     setSubmitting(true);
     try {
-      // Step 1: Create booking → status: 'pending'
-      const res = await bookingApi.createPackage({
-        booking_type:  'package',
+      const res = await bookingApi.createPackagePaymentLink({
         package_id:    selectedPackage.id,
         tour_guide_id: selectedGuide.id,
         booking_date:  selectedDate,
         group_size:    groupSize,
       });
-
-      const booking = res.data?.data;
-      if (!booking?.id) throw new Error('No booking ID returned.');
-
-      // Step 2: Mock-confirm payment → status: 'pending' → 'paid'
-      // ── TODO: Replace with real PayMongo flow ───────────────────
-      // const paymentLink = await paymentApi.createLink({
-      //   booking_id:  booking.id,
-      //   amount:      booking.total_price,
-      //   description: `Booking: ${selectedPackage.name}`,
-      // });
-      // await WebBrowser.openBrowserAsync(paymentLink.checkout_url);
-      // await bookingApi.confirmPayment(booking.id, paymentLink.reference);
-      // ────────────────────────────────────────────────────────────
-      await bookingApi.confirmPayment(booking.id);
-
-      // Step 3: Navigate to success screen with booking details
-      router.replace({
-        pathname: '/(tourist)/bookings/PackageBookingSuccessScreen' as any,
-        params: {
-          bookingId:   booking.id,
-          packageName: selectedPackage.name,
-          guideName:   selectedGuide.full_name,
-          bookingDate: selectedDate,
-          groupSize:   String(groupSize),
-          totalPrice:  String(computeTotal()),
-        },
-      });
-
+      setLinkId(res.data.link_id);
+      setCheckoutUrl(res.data.checkout_url);
     } catch (e: any) {
       Alert.alert('Booking Failed', e?.response?.data?.message ?? 'Something went wrong.');
     } finally {
       setSubmitting(false);
     }
   };
+
+  // ── X button / Android back while WebView is open ────────
+  // Checks actual payment status — if paid, goes to receipt.
+  // Otherwise shows a clear explanation of what happened.
+  const handleWebViewClose = async () => {
+    setCheckoutUrl(null);
+    setCheckingPay(true);
+    try {
+      const res     = await bookingApi.confirmPackageDraft(linkId!);
+      const booking = res.data?.data;
+      // Payment was completed before they tapped X — go to receipt
+      goToReceipt(booking);
+    } catch (e: any) {
+      const msg = (e?.response?.data?.message ?? '').toLowerCase();
+      if (msg.includes('expired')) {
+        Alert.alert(
+          '⏱️ Session Expired',
+          'Your payment session has expired. No booking was made and you have not been charged.\n\nYou can go back and try again anytime.',
+          [{ text: 'OK' }]
+        );
+      } else if (msg.includes('cancelled') || msg.includes('canceled')) {
+        Alert.alert(
+          '❌ Payment Cancelled',
+          'You cancelled the payment. No booking was made.\n\nYou can try again anytime.',
+          [{ text: 'OK' }]
+        );
+      } else {
+        Alert.alert(
+          '💳 Payment Not Completed',
+          'Your payment was not completed. No booking was made and you have not been charged.\n\nYou can go back and try again anytime.',
+          [{ text: 'OK' }]
+        );
+      }
+    } finally {
+      setCheckingPay(false);
+    }
+  };
+
+  // ── WebView navigation handler ────────────────────────────
+  // Auto-detects success, cancel, expired, and failed URLs so
+  // the tourist never has to wonder what happened or tap X manually.
+  const handleWebViewNav = async (url: string) => {
+
+    // ── Success ───────────────────────────────────────────
+    if (
+      url.includes('success') ||
+      url.includes('paid') ||
+      url.includes('payment_intent') ||
+      url.includes('paymongo.com/success')
+    ) {
+      setCheckoutUrl(null);
+      setCheckingPay(true);
+      try {
+        const res     = await bookingApi.confirmPackageDraft(linkId!);
+        const booking = res.data?.data;
+        goToReceipt(booking);
+      } catch (e: any) {
+        Alert.alert(
+          'Payment Issue',
+          e?.response?.data?.message ?? 'Could not confirm your booking. Please contact support if you were charged.'
+        );
+      } finally {
+        setCheckingPay(false);
+      }
+
+    // ── Cancelled — tourist chose to cancel on PayMongo page ──
+    } else if (url.includes('/payment/cancel') || url.includes('cancel_url')) {
+      setCheckoutUrl(null);
+      Alert.alert(
+        '❌ Payment Cancelled',
+        'You cancelled the payment. No booking was made and you have not been charged.\n\nYou can go back and try again anytime.',
+        [{ text: 'OK' }]
+      );
+
+    // ── Expired — session timed out ───────────────────────
+    } else if (url.includes('expired')) {
+      setCheckoutUrl(null);
+      Alert.alert(
+        '⏱️ Session Expired',
+        'Your payment session has expired. No booking was made and you have not been charged.\n\nPlease go back and try again.',
+        [{ text: 'OK' }]
+      );
+
+    // ── Failed — payment attempt was declined ─────────────
+    } else if (url.includes('failed') || url.includes('failure')) {
+      setCheckoutUrl(null);
+      Alert.alert(
+        '⚠️ Payment Failed',
+        'Your payment was not successful. No booking was made and you have not been charged.\n\nPlease try again or use a different payment method.',
+        [{ text: 'Try Again' }]
+      );
+    }
+  };
+
+  // ── Payment WebView screen ────────────────────────────────
+  if (checkoutUrl) {
+    return (
+      <View style={{ flex: 1 }}>
+        <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={[s.header, { paddingTop: insets.top + 12 }]}>
+          <TouchableOpacity onPress={handleWebViewClose} style={s.backBtn}>
+            <Ionicons name="close" size={22} color={T.white} />
+          </TouchableOpacity>
+          <Text style={s.headerTitle}>Payment</Text>
+          <View style={{ width: 36 }} />
+        </LinearGradient>
+        <WebView
+          source={{ uri: checkoutUrl }}
+          onNavigationStateChange={(navState) => handleWebViewNav(navState.url)}
+          startInLoadingState
+          renderLoading={() => (
+            <View style={s.center}>
+              <ActivityIndicator size="large" color={T.coral} />
+              <Text style={{ color: T.ink3, marginTop: 12, fontSize: 13 }}>Loading payment page...</Text>
+            </View>
+          )}
+        />
+      </View>
+    );
+  }
+
+  if (checkingPay) {
+    return (
+      <View style={s.center}>
+        <ActivityIndicator size="large" color={T.coral} />
+        <Text style={{ color: T.ink3, marginTop: 12, fontSize: 13 }}>Confirming your booking...</Text>
+      </View>
+    );
+  }
 
   // ── Step: Packages ────────────────────────────────────────
   const renderPackages = () => (
@@ -315,7 +485,6 @@ export default function PackageBookingScreen() {
   // ── Step: Date + Group Size ───────────────────────────────
   const renderDate = () => (
     <ScrollView contentContainerStyle={s.list} showsVerticalScrollIndicator={false}>
-      {/* Package recap */}
       <View style={s.recapCard}>
         <View style={s.recapLeft}>
           <Text style={s.recapLabel}>📦 Package</Text>
@@ -326,7 +495,6 @@ export default function PackageBookingScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* Date picker */}
       <View style={s.sectionCard}>
         <View style={s.sectionHead}>
           <Ionicons name="calendar-outline" size={16} color={T.teal} />
@@ -334,7 +502,6 @@ export default function PackageBookingScreen() {
           <Text style={s.sectionSub}>Min. 1 day ahead</Text>
         </View>
 
-        {/* Legend */}
         <View style={s.legendRow}>
           <View style={s.legendItem}>
             <View style={[s.legendDot, { backgroundColor: T.coral }]} />
@@ -383,7 +550,7 @@ export default function PackageBookingScreen() {
                           return;
                         }
                         setSelectedDate(str);
-                        setSelectedGuide(null); // reset guide when date changes
+                        setSelectedGuide(null);
                       }}
                       activeOpacity={isBlocked ? 0.4 : 0.75}
                     >
@@ -421,14 +588,12 @@ export default function PackageBookingScreen() {
         )}
       </View>
 
-      {/* Group size */}
       <View style={s.sectionCard}>
         <View style={s.sectionHead}>
           <Ionicons name="people-outline" size={16} color={T.teal} />
           <Text style={s.sectionTitle}>Group Size</Text>
           {selectedPackage?.max_pax && <Text style={s.sectionSub}>Max {selectedPackage.max_pax} pax</Text>}
         </View>
-
         <View style={s.groupSizeRow}>
           <TouchableOpacity
             style={[s.gsBtn, groupSize <= 1 && s.gsBtnDisabled]}
@@ -451,7 +616,6 @@ export default function PackageBookingScreen() {
             <Ionicons name="add" size={20} color={groupSize >= maxPax ? T.border : T.ink} />
           </TouchableOpacity>
         </View>
-
         <View style={s.gsPresets}>
           {[1, 2, 3, 4, 5].filter(n => n <= maxPax).map(n => (
             <TouchableOpacity
@@ -493,120 +657,131 @@ export default function PackageBookingScreen() {
   );
 
   // ── Step: Guide ───────────────────────────────────────────
-  const renderGuide = () => (
-    <FlatList
-      data={availableGuides}
-      keyExtractor={g => g.id}
-      contentContainerStyle={s.list}
-      showsVerticalScrollIndicator={false}
-      ListHeaderComponent={
-        <View style={{ gap: 10 }}>
-          <View style={s.recapRow}>
-            <View style={[s.recapCard, { flex: 1 }]}>
-              <View style={s.recapLeft}>
-                <Text style={s.recapLabel}>📦 Package</Text>
-                <Text style={s.recapVal} numberOfLines={1}>{selectedPackage?.name}</Text>
+  const renderGuide = () => {
+    if (!guidesLoaded || guideAvailLoading) {
+      return (
+        <View style={s.center}>
+          <ActivityIndicator size="large" color={T.coral} />
+          <Text style={{ color: T.ink3, marginTop: 10, fontSize: 13 }}>Checking guide availability...</Text>
+        </View>
+      );
+    }
+
+    return (
+      <FlatList
+        data={availableGuides}
+        keyExtractor={g => g.id}
+        contentContainerStyle={s.list}
+        showsVerticalScrollIndicator={false}
+        ListHeaderComponent={
+          <View style={{ gap: 10 }}>
+            <View style={s.recapRow}>
+              <View style={[s.recapCard, { flex: 1 }]}>
+                <View style={s.recapLeft}>
+                  <Text style={s.recapLabel}>📦 Package</Text>
+                  <Text style={s.recapVal} numberOfLines={1}>{selectedPackage?.name}</Text>
+                </View>
+              </View>
+              <View style={[s.recapCard, { flex: 1 }]}>
+                <View style={s.recapLeft}>
+                  <Text style={s.recapLabel}>📅 Date · 👥 Pax</Text>
+                  <Text style={s.recapVal}>{displayDate(selectedDate)} · {groupSize}</Text>
+                </View>
               </View>
             </View>
-            <View style={[s.recapCard, { flex: 1 }]}>
-              <View style={s.recapLeft}>
-                <Text style={s.recapLabel}>📅 Date · 👥 Pax</Text>
-                <Text style={s.recapVal}>{displayDate(selectedDate)} · {groupSize}</Text>
-              </View>
+            <View style={s.stepHint}>
+              <Ionicons name="information-circle-outline" size={15} color={T.teal} />
+              <Text style={s.stepHintTxt}>
+                {availableGuides.length} guide{availableGuides.length !== 1 ? 's' : ''} available on {displayDate(selectedDate)}
+              </Text>
             </View>
           </View>
-          <View style={s.stepHint}>
-            <Ionicons name="information-circle-outline" size={15} color={T.teal} />
-            <Text style={s.stepHintTxt}>
-              {availableGuides.length} guide{availableGuides.length !== 1 ? 's' : ''} available on {displayDate(selectedDate)}
-            </Text>
-          </View>
-        </View>
-      }
-      ListEmptyComponent={
-        <View style={s.empty}>
-          <Text style={s.emptyIcon}>🧭</Text>
-          <Text style={s.emptyTitle}>No guides available</Text>
-          <Text style={s.emptySub}>All guides are booked on this date.{'\n'}Try a different date.</Text>
-          <TouchableOpacity style={s.backDateBtn} onPress={() => setStep('date')}>
-            <Text style={s.backDateBtnTxt}>← Change Date</Text>
-          </TouchableOpacity>
-        </View>
-      }
-      renderItem={({ item: g }) => {
-        const isSelected = selectedGuide?.id === g.id;
-        const avatarUri  = storageUrl(g.avatar_url);
-        return (
-          <TouchableOpacity
-            style={[s.guideCard, isSelected && s.guideCardActive]}
-            onPress={() => setSelectedGuide(g)}
-            activeOpacity={0.85}
-          >
-            {avatarUri
-              ? <Image source={{ uri: avatarUri }} style={{ width: 54, height: 54, borderRadius: 27 }} contentFit="cover" transition={300} />
-              : <Initials name={g.full_name} size={54} />
-            }
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={s.guideName}>{g.full_name}</Text>
-              {g.avg_rating
-                ? <View style={s.guideRating}>
-                    {[1,2,3,4,5].map(i => (
-                      <Ionicons key={i} name="star" size={10} color={i <= Math.round(g.avg_rating!) ? '#fbbf24' : T.border} />
-                    ))}
-                    <Text style={s.guideRatingTxt}>{Number(g.avg_rating).toFixed(1)}</Text>
-                    {g.total_tours ? <Text style={s.guideRatingTxt}>· {g.total_tours} tours</Text> : null}
-                  </View>
-                : <Text style={s.guideRatingTxt}>No ratings yet</Text>
-              }
-              {g.bio ? <Text style={s.guideBio} numberOfLines={1}>{g.bio}</Text> : null}
-              <Text style={s.guideRate}>{formatPeso(g.guide_rate)}/hr</Text>
-            </View>
-            <View style={s.guideBtns}>
-              <TouchableOpacity style={s.viewBtn} onPress={() => setPreviewGuide(g)}>
-                <Ionicons name="eye-outline" size={13} color={T.ink3} />
-                <Text style={s.viewBtnTxt}>Info</Text>
-              </TouchableOpacity>
-              <View style={[s.guideSelectIndicator, isSelected && s.guideSelectIndicatorActive]}>
-                {isSelected
-                  ? <Ionicons name="checkmark" size={16} color={T.white} />
-                  : <Ionicons name="radio-button-off" size={16} color={T.ink3} />
-                }
-              </View>
-            </View>
-          </TouchableOpacity>
-        );
-      }}
-      ListFooterComponent={
-        selectedGuide ? (
-          <View style={{ gap: 10, marginTop: 4 }}>
-            <View style={s.selectedGuideBanner}>
-              <Initials name={selectedGuide.full_name} size={32} />
-              <View style={{ flex: 1 }}>
-                <Text style={s.selectedGuideTxt}>Guide Selected</Text>
-                <Text style={s.selectedGuideName}>{selectedGuide.full_name}</Text>
-              </View>
-              <TouchableOpacity onPress={() => setSelectedGuide(null)}>
-                <Text style={{ color: T.coral, fontWeight: '700', fontSize: 12 }}>Change</Text>
-              </TouchableOpacity>
-            </View>
-            <TouchableOpacity style={s.nextBtn} onPress={() => setStep('summary')}>
-              <LinearGradient colors={[T.coral, T.teal]} style={s.nextBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
-                <Text style={s.nextBtnTxt}>Review Summary</Text>
-                <Ionicons name="arrow-forward" size={18} color={T.white} />
-              </LinearGradient>
+        }
+        ListEmptyComponent={
+          <View style={s.empty}>
+            <Text style={s.emptyIcon}>🧭</Text>
+            <Text style={s.emptyTitle}>No guides available</Text>
+            <Text style={s.emptySub}>All guides are booked on this date.{'\n'}Try a different date.</Text>
+            <TouchableOpacity style={s.backDateBtn} onPress={() => setStep('date')}>
+              <Text style={s.backDateBtnTxt}>← Change Date</Text>
             </TouchableOpacity>
           </View>
-        ) : null
-      }
-    />
-  );
+        }
+        renderItem={({ item: g }) => {
+          const isSelected = selectedGuide?.id === g.id;
+          const avatarUri  = storageUrl(g.avatar_url);
+          return (
+            <TouchableOpacity
+              style={[s.guideCard, isSelected && s.guideCardActive]}
+              onPress={() => setSelectedGuide(g)}
+              activeOpacity={0.85}
+            >
+              {avatarUri
+                ? <Image source={{ uri: avatarUri }} style={{ width: 54, height: 54, borderRadius: 27 }} contentFit="cover" transition={300} />
+                : <Initials name={g.full_name} size={54} />
+              }
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={s.guideName}>{g.full_name}</Text>
+                {g.avg_rating
+                  ? <View style={s.guideRating}>
+                      {[1,2,3,4,5].map(i => (
+                        <Ionicons key={i} name="star" size={10} color={i <= Math.round(g.avg_rating!) ? '#fbbf24' : T.border} />
+                      ))}
+                      <Text style={s.guideRatingTxt}>{Number(g.avg_rating).toFixed(1)}</Text>
+                      {g.total_tours ? <Text style={s.guideRatingTxt}>· {g.total_tours} tours</Text> : null}
+                    </View>
+                  : <Text style={s.guideRatingTxt}>No ratings yet</Text>
+                }
+                {g.bio ? <Text style={s.guideBio} numberOfLines={1}>{g.bio}</Text> : null}
+                <Text style={s.guideRate}>{formatPeso(g.guide_rate)}/hr</Text>
+              </View>
+              <View style={s.guideBtns}>
+                <TouchableOpacity style={s.viewBtn} onPress={() => setPreviewGuide(g)}>
+                  <Ionicons name="eye-outline" size={13} color={T.ink3} />
+                  <Text style={s.viewBtnTxt}>Info</Text>
+                </TouchableOpacity>
+                <View style={[s.guideSelectIndicator, isSelected && s.guideSelectIndicatorActive]}>
+                  {isSelected
+                    ? <Ionicons name="checkmark" size={16} color={T.white} />
+                    : <Ionicons name="radio-button-off" size={16} color={T.ink3} />
+                  }
+                </View>
+              </View>
+            </TouchableOpacity>
+          );
+        }}
+        ListFooterComponent={
+          selectedGuide ? (
+            <View style={{ gap: 10, marginTop: 4 }}>
+              <View style={s.selectedGuideBanner}>
+                <Initials name={selectedGuide.full_name} size={32} />
+                <View style={{ flex: 1 }}>
+                  <Text style={s.selectedGuideTxt}>Guide Selected</Text>
+                  <Text style={s.selectedGuideName}>{selectedGuide.full_name}</Text>
+                </View>
+                <TouchableOpacity onPress={() => setSelectedGuide(null)}>
+                  <Text style={{ color: T.coral, fontWeight: '700', fontSize: 12 }}>Change</Text>
+                </TouchableOpacity>
+              </View>
+              <TouchableOpacity style={s.nextBtn} onPress={() => setStep('summary')}>
+                <LinearGradient colors={[T.coral, T.teal]} style={s.nextBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
+                  <Text style={s.nextBtnTxt}>Review Summary</Text>
+                  <Ionicons name="arrow-forward" size={18} color={T.white} />
+                </LinearGradient>
+              </TouchableOpacity>
+            </View>
+          ) : null
+        }
+      />
+    );
+  };
 
   // ── Step: Summary ─────────────────────────────────────────
   const renderSummary = () => (
     <ScrollView contentContainerStyle={s.list} showsVerticalScrollIndicator={false}>
       <View style={s.summaryHeader}>
         <Text style={s.summaryHeading}>📋 Review Your Booking</Text>
-        <Text style={s.summarySub}>Please confirm all details before submitting</Text>
+        <Text style={s.summarySub}>Please confirm all details before paying</Text>
       </View>
 
       <View style={s.summarySection}>
@@ -658,15 +833,25 @@ export default function PackageBookingScreen() {
 
       <View style={s.totalBox}>
         <Text style={s.totalLabel}>Total Amount</Text>
-        <Text style={s.totalVal}>{formatPeso(computeTotal())}</Text>
+        <Text style={s.totalVal}>{formatPeso(computeChargedTotal())}</Text>
         <View style={s.totalBreakdown}>
           <Text style={s.totalBreakdownTxt}>
-            {formatPeso(selectedPackage?.price ?? 0)} × {groupSize} pax
+            {formatPeso(selectedPackage?.price ?? 0)} × {groupSize} pax = {formatPeso(computeTotal())}
           </Text>
+        </View>
+        <View style={s.feeBreakdownRow}>
+          <View style={s.feeBreakdownItem}>
+            <Text style={s.feeBreakdownLabel}>Subtotal</Text>
+            <Text style={s.feeBreakdownVal}>{formatPeso(computeTotal())}</Text>
+          </View>
+          <View style={s.feeBreakdownItem}>
+            <Text style={s.feeBreakdownLabel}>Service fee</Text>
+            <Text style={s.feeBreakdownVal}>{formatPeso(computeFeePreview())}</Text>
+          </View>
         </View>
         <View style={s.totalNoteBadge}>
           <Ionicons name="card-outline" size={13} color="rgba(255,255,255,0.8)" />
-          <Text style={s.totalNote}>Payment confirmed immediately</Text>
+          <Text style={s.totalNote}>Your booking is created only after payment</Text>
         </View>
       </View>
 
@@ -683,10 +868,10 @@ export default function PackageBookingScreen() {
         {submitting
           ? <View style={[s.nextBtnGrad, { backgroundColor: T.teal, borderRadius: 14 }]}>
               <ActivityIndicator color={T.white} />
-              <Text style={s.nextBtnTxt}>Processing...</Text>
+              <Text style={s.nextBtnTxt}>Preparing payment...</Text>
             </View>
           : <LinearGradient colors={[T.coral, T.teal]} style={s.nextBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
-              <Ionicons name="checkmark-circle-outline" size={18} color={T.white} />
+              <Ionicons name="card-outline" size={18} color={T.white} />
               <Text style={s.nextBtnTxt}>Confirm & Pay</Text>
             </LinearGradient>
         }
@@ -966,6 +1151,10 @@ const s = StyleSheet.create({
   totalVal:          { fontSize: 32, fontWeight: '800', color: T.white },
   totalBreakdown:    { backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 4 },
   totalBreakdownTxt: { fontSize: 11, color: 'rgba(255,255,255,0.7)', fontWeight: '600' },
+  feeBreakdownRow:   { flexDirection: 'row', gap: 16, marginTop: 2 },
+  feeBreakdownItem:  { alignItems: 'center' },
+  feeBreakdownLabel: { fontSize: 10, color: 'rgba(255,255,255,0.6)', fontWeight: '600', textTransform: 'uppercase' },
+  feeBreakdownVal:   { fontSize: 13, color: 'rgba(255,255,255,0.95)', fontWeight: '700', marginTop: 1 },
   totalNoteBadge:    { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 20, paddingHorizontal: 12, paddingVertical: 5 },
   totalNote:         { fontSize: 11, color: 'rgba(255,255,255,0.85)', fontWeight: '600' },
   termsNote:         { flexDirection: 'row', alignItems: 'flex-start', gap: 8, backgroundColor: T.teal + '12', borderRadius: 10, padding: 12 },

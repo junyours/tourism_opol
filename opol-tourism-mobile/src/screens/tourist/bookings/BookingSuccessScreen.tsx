@@ -74,7 +74,7 @@ export default function BookingSuccessScreen() {
 
           <TouchableOpacity
             style={s.secondaryBtn}
-            onPress={() => router.replace('/(tourist)/(tabs)' as any)}
+            onPress={() => router.replace('/(tourist)' as any)}
           >
             <Text style={s.secondaryBtnTxt}>Back to Home</Text>
           </TouchableOpacity>

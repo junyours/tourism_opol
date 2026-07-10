@@ -2,9 +2,11 @@ import axios from 'axios';
 import * as SecureStore from 'expo-secure-store';
 
 // export const BASE_URL = 'http://192.168.254.105:8000/api'; // ← balay wifi
-// export const BASE_URL = 'http://10.41.219.74:8000/api'; // ← dabdab wifi
-// // export const BASE_URL = 'http://10.0.1.107:8000/api'; // ← 
-export const BASE_URL = 'http://192.168.254.107:8000/api'; // ← wifi
+// export const BASE_URL = 'http://10.172.52.74:8000/api'; // ← dabdab wifi
+// export const BASE_URL = 'http://10.74.92.74:8000/api'; // ←
+// export const BASE_URL = 'http://192.168.254.107:8000/api'; // ← wifi
+// export const BASE_URL = 'http://10.216.129.74:8000/api'; //
+export const BASE_URL = 'https://refining-cringing-purebred.ngrok-free.dev/api'; // ← ngrok (live payment testing)
 const api = axios.create({
   baseURL: BASE_URL,
   headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -112,18 +114,20 @@ export const bookingApi = {
   // Get blocked dates for a specific guide (used to filter unavailable dates)
   guideBlockedDates: (guideId: string) => api.get(`/guides/${guideId}/blocked-dates`),
 
+  // Batched: get all guide IDs blocked on a specific date (1 request instead of N)
+  guidesBlockedOnDate: (date: string) => api.get('/guides/blocked-on-date', { params: { date } }),
+
   // My bookings list
   mine: () => api.get('/bookings/mine'),
 
-  // Create — 3 separate endpoints
-  createPackage:     (data: any) => api.post('/bookings/package',      data),
+  // Create — Package now uses the draft-payment flow below (no upfront create).
   createCustom:      (data: any) => api.post('/bookings/custom',       data),
   createServiceOnly: (data: any) => api.post('/bookings/service-only', data),
 
   // confirmPayment — sets booking status → 'paid'
-  // Package:      called right after createPackage (mock, skips guide approval)
   // Custom:       called after guide + providers approve, tourist pays
   // Service Only: called after provider approves, tourist pays
+  // (Package no longer uses this — see createPackagePaymentLink / confirmPackageDraft below)
   confirmPayment: (id: string, data?: any) =>
     api.post(`/bookings/${id}/confirm-payment`, data ?? {}),
 
@@ -134,6 +138,14 @@ export const bookingApi = {
 
   // Keep old create for backward compat
   create: (data: any) => api.post('/bookings', data),
+
+// PayMongo
+createPaymentLink: (id: string) => api.post(`/bookings/${id}/payment-link`),
+checkPayment:      (id: string) => api.post(`/bookings/${id}/check-payment`),
+
+// ── Package draft payment (booking created only after payment) ──
+createPackagePaymentLink: (data: any) => api.post('/bookings/package/payment-link', data),
+confirmPackageDraft:      (linkId: string) => api.post('/bookings/package/confirm-draft', { link_id: linkId }),
 };
 
 export default api;

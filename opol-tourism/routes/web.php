@@ -65,6 +65,15 @@ Route::middleware(['auth', 'role:admin'])
 
     Route::get('/map', [AdminMapController::class, 'index'])->name('map.index');
 
+    // ── Tour Guide Bookings (standalone controller) ─────────────
+    Route::prefix('tour-guide-bookings')->name('tour-guide-bookings.')->group(function () {
+        Route::get   ('/',               [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'index'])        ->name('index');
+        Route::post  ('/{id}/status',    [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'updateStatus']) ->name('status');
+        Route::post  ('/{id}/reassign',  [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'reassign'])     ->name('reassign');
+        Route::post  ('/{id}/archive',   [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'archive'])      ->name('archive');
+        Route::post  ('/{id}/unarchive', [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'unarchive'])    ->name('unarchive');
+    });
+
     // ── Tourist Spots ─────────────────────────────────────────
     Route::get('/spots/check-name',           [AdminSpotsController::class, 'checkName'])->name('spots.checkName');
     Route::get('/spots',                      [AdminSpotsController::class, 'index'])->name('spots.index');

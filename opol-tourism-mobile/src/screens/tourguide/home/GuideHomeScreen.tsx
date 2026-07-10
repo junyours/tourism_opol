@@ -1,335 +1,473 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  View, Text, ScrollView, TouchableOpacity,
-  StyleSheet, ActivityIndicator, RefreshControl,
+  View, Text, StyleSheet, ScrollView, TouchableOpacity,
+  ActivityIndicator, RefreshControl, Modal, FlatList, Alert,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '../../../stores/authStore';
+import { notificationsApi } from '../../../services/api';
 import { guideApi } from '../../../services/guideApi';
-import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../../constants/theme';
 
-const MONTH_NAMES = [
-  'January','February','March','April','May','June',
-  'July','August','September','October','November','December',
-];
+const T = {
+  coral:   '#e85d4f',
+  coralDk: '#c73e2f',
+  success: '#0e9f6e',
+  warning: '#f59e0b',
+  ink:     '#2d1f1c',
+  ink2:    '#5c4038',
+  ink3:    '#9b7b6e',
+  sand:    '#fff0ee',
+  border:  '#fce4e1',
+  white:   '#ffffff',
+  bg:      '#fff8f7',
+};
 
-function formatDate(dateStr: string) {
-  if (!dateStr) return '—';
-  const d = new Date(dateStr);
-  return `${MONTH_NAMES[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+// Booking types that actually require the guide to accept/decline.
+// Package bookings are pre-approved the moment they're paid — mirrors the admin panel.
+const ACCEPT_DECLINE_TYPES = ['custom', 'service_only'];
+
+// ── Status Badge ──────────────────────────────────
+function StatusBadge({ status }: { status: string }) {
+  const cfg: Record<string, { color: string; bg: string; icon: string }> = {
+    pending:    { color: T.warning, bg: '#fef9c3', icon: 'time-outline' },
+    paid:       { color: T.success, bg: '#dcfce7', icon: 'card-outline' },
+    accepted:   { color: T.success, bg: '#dcfce7', icon: 'checkmark-circle' },
+    confirmed:  { color: T.success, bg: '#dcfce7', icon: 'checkmark-circle' },
+    declined:   { color: T.coral,   bg: '#fef2f2', icon: 'close-circle' },
+    rejected:   { color: T.coral,   bg: '#fef2f2', icon: 'close-circle' },
+    completed:  { color: '#7c3aed', bg: '#f3e8ff', icon: 'trophy-outline' },
+    cancelled:  { color: T.ink3,    bg: '#f4f4f5', icon: 'ban-outline' },
+    reassigned: { color: T.coral,   bg: '#fef2f2', icon: 'swap-horizontal' },
+  };
+  const c = cfg[status] ?? { color: T.ink3, bg: '#f4f4f5', icon: 'help-circle-outline' };
+  return (
+    <View style={[sb.wrap, { backgroundColor: c.bg }]}>
+      <Ionicons name={c.icon as any} size={11} color={c.color} />
+      <Text style={[sb.txt, { color: c.color }]}>
+        {status.charAt(0).toUpperCase() + status.slice(1)}
+      </Text>
+    </View>
+  );
 }
+const sb = StyleSheet.create({
+  wrap: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, paddingVertical: 3, borderRadius: 999 },
+  txt:  { fontSize: 11, fontWeight: '700' },
+});
 
-function formatTime(timeStr: string) {
-  if (!timeStr) return '';
-  const [h, m] = timeStr.split(':');
-  const hour = parseInt(h, 10);
-  const suffix = hour >= 12 ? 'PM' : 'AM';
-  const display = hour % 12 === 0 ? 12 : hour % 12;
-  return `${display}:${m} ${suffix}`;
-}
-
+// ── Main Guide Home Screen ────────────────────────
 export default function GuideHomeScreen() {
-  const insets   = useSafeAreaInsets();
-  const router   = useRouter();
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
   const { user } = useAuthStore();
 
-  const [summary,      setSummary]      = useState<any>(null);
-  const [upcoming,     setUpcoming]     = useState<any[]>([]);
-  const [pendingCount, setPendingCount] = useState(0);
-  const [loading,      setLoading]      = useState(true);
-  const [refreshing,   setRefreshing]   = useState(false);
-
-  const firstName = user?.full_name?.split(' ')[0] ?? 'Guide';
+  const [bookings, setBookings]     = useState<any[]>([]);
+  const [earnings, setEarnings]     = useState<any>(null);
+  const [loading, setLoading]       = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [notifModal, setNotifModal] = useState(false);
+  const [notifs, setNotifs]         = useState<any[]>([]);
+  const [hasUnread, setHasUnread]   = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [sumRes, upRes, pendingRes] = await Promise.all([
+      const [bookingsRes, earningsRes] = await Promise.allSettled([
+        guideApi.getBookings(),
         guideApi.getEarningsSummary(),
-        guideApi.getUpcomingBookings(),
-        guideApi.getBookings('pending'),
       ]);
-      setSummary(sumRes.data);
-      setUpcoming(upRes.data ?? []);
-      setPendingCount((pendingRes.data ?? []).length);
-    } catch {
-      // silent
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
+      if (bookingsRes.status === 'fulfilled') {
+        const data = bookingsRes.value.data?.data ?? bookingsRes.value.data ?? [];
+        setBookings(Array.isArray(data) ? data : []);
+      }
+      if (earningsRes.status === 'fulfilled') {
+        setEarnings(earningsRes.value.data);
+      }
+    } catch {}
+    setLoading(false);
+    setRefreshing(false);
   }, []);
 
-  useEffect(() => { load(); }, []);
+  const loadNotifs = useCallback(async () => {
+    try {
+      const res  = await notificationsApi.list();
+      const list = res.data.data ?? res.data ?? [];
+      setNotifs(list);
+      setHasUnread(list.some((n: any) => !n.read_at));
+    } catch {}
+  }, []);
 
-  const onRefresh = () => { setRefreshing(true); load(); };
+  useEffect(() => {
+    load();
+    loadNotifs();
+  }, []);
 
-  const currentMonth = MONTH_NAMES[new Date().getMonth()];
-  const isPaid       = summary?.payment_status === 'paid';
+  const openNotifs = async () => {
+    await loadNotifs();
+    setNotifModal(true);
+  };
+
+  // Tapping a notification marks it read — it does NOT navigate away.
+  // Navigation only happens via the explicit "view" arrow button.
+  const markNotifRead = async (item: any) => {
+    if (item.read_at) return;
+    try {
+      await notificationsApi.markRead(item.id);
+    } catch {}
+    setNotifs(prev => {
+      const updated = prev.map(n => (n.id === item.id ? { ...n, read_at: new Date().toISOString() } : n));
+      setHasUnread(updated.some((n: any) => !n.read_at));
+      return updated;
+    });
+  };
+
+  const viewNotifBooking = (item: any) => {
+    if (!item.related_id) return;
+    setNotifModal(false);
+    router.push(`/(guide)/bookings/${item.related_id}` as any);
+  };
+
+  const deleteAllNotifs = () => {
+    if (notifs.length === 0) return;
+    Alert.alert(
+      'Delete all notifications?',
+      'This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete All',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await notificationsApi.deleteAll();
+            } catch {}
+            setNotifs([]);
+            setHasUnread(false);
+          },
+        },
+      ],
+    );
+  };
+
+  const openDetail = (booking: any) => {
+    router.push({
+      pathname: `/(guide)/bookings/${booking.id}` as any,
+      params: { booking: JSON.stringify(booking) },
+    });
+  };
+
+  const firstName = user?.full_name?.split(' ')[0] ?? 'Guide';
+
+  // Only custom/service_only bookings actually need an accept/decline decision.
+  // Package bookings are already considered accepted once paid.
+  const newCount  = bookings.filter(b => b.status === 'paid' && ACCEPT_DECLINE_TYPES.includes(b.booking_type)).length;
+
+  const today     = new Date().toISOString().split('T')[0];
+  const todayList = bookings.filter(b => b.booking_date === today);
+
+  // Recent Bookings now shows this month's completed tours only.
+  const now = new Date();
+  const completedThisMonth = bookings
+    .filter(b => {
+      if (b.status !== 'completed') return false;
+      const d = new Date(b.booking_date);
+      return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+    })
+    .sort((a, b) => new Date(b.booking_date).getTime() - new Date(a.booking_date).getTime());
+
+  const doneCount = completedThisMonth.length;
+
+  if (loading) return (
+    <View style={s.center}>
+      <ActivityIndicator size="large" color={T.coral} />
+    </View>
+  );
 
   return (
-    <View style={s.root}>
+    <View style={{ flex: 1 }}>
       <ScrollView
+        style={s.container}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primaryDark} />
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => { setRefreshing(true); load(); loadNotifs(); }}
+            tintColor={T.coral}
+          />
         }
-        contentContainerStyle={{ paddingBottom: 100 }}
       >
         {/* ── Header ── */}
         <LinearGradient
-          colors={COLORS.guideGradient}
-          style={[s.header, { paddingTop: insets.top + SPACING.md }]}
+          colors={['#7a1a1a', '#c73e2f']}
+          style={[s.header, { paddingTop: insets.top + 12 }]}
         >
-          <View style={s.headerRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={s.headerTitle}>🧭 Tour Guide</Text>
-              <Text style={s.headerSub}>Welcome back, {firstName}!</Text>
+          <View style={s.headerTop}>
+            <View>
+              <Text style={s.greeting}>Good {getTimeOfDay()}, {firstName}!</Text>
+              <Text style={s.headerSub}>Tour Guide Dashboard</Text>
             </View>
-
-            {/* Notification Bell only — avatar removed */}
-            <TouchableOpacity
-              style={s.notifBtn}
-              onPress={() => router.push('/(guide)/bookings' as any)}
-              activeOpacity={0.85}
-            >
-              <Ionicons name="notifications-outline" size={22} color="#fff" />
-              {pendingCount > 0 && (
-                <View style={s.badge}>
-                  <Text style={s.badgeTxt}>
-                    {pendingCount > 99 ? '99+' : pendingCount}
-                  </Text>
-                </View>
-              )}
+            <TouchableOpacity style={s.bellBtn} onPress={openNotifs}>
+              <Ionicons name="notifications-outline" size={22} color={T.white} />
+              {hasUnread && <View style={s.redDot} />}
             </TouchableOpacity>
           </View>
 
-          {/* Stats bar */}
-          <View style={s.statsBar}>
-            <View style={s.statItem}>
-              <Text style={s.statValue}>{summary?.total_packages ?? 0}</Text>
-              <Text style={s.statLabel}>This Month</Text>
-            </View>
-            <View style={s.statDivider} />
-            <View style={s.statItem}>
-              <Text style={s.statValue}>
-                ₱{Number(summary?.total_earnings ?? 0).toLocaleString()}
-              </Text>
-              <Text style={s.statLabel}>Earnings</Text>
-            </View>
-            <View style={s.statDivider} />
-            <View style={s.statItem}>
-              <Text style={[s.statValue, { color: isPaid ? '#86efac' : '#fde68a' }]}>
-                {isPaid ? 'PAID' : 'PENDING'}
-              </Text>
-              <Text style={s.statLabel}>Payment</Text>
-            </View>
+          <View style={s.statsRow}>
+            {[
+              { label: 'New',       value: newCount,        icon: 'calendar-outline',  color: '#fbbf24' },
+              { label: 'Today',     value: todayList.length, icon: 'today-outline',    color: '#34d399' },
+              { label: 'Done',      value: doneCount,        icon: 'trophy-outline',   color: '#a78bfa' },
+              { label: 'Earnings',  value: `₱${(earnings?.total_earnings ?? 0).toLocaleString()}`, icon: 'cash-outline', color: 'rgba(255,255,255,0.85)' },
+            ].map(st => (
+              <View key={st.label} style={s.statPill}>
+                <Ionicons name={st.icon as any} size={14} color={st.color} />
+                <Text style={s.statValue} numberOfLines={1}>{st.value}</Text>
+                <Text style={s.statLabel}>{st.label}</Text>
+              </View>
+            ))}
           </View>
         </LinearGradient>
 
-        {/* ── This month summary ── */}
-        <View style={s.section}>
-          <Text style={s.sectionTitle}>{currentMonth} Summary</Text>
-          {loading ? (
-            <View style={s.loadingBox}>
-              <ActivityIndicator color={COLORS.primaryDark} />
-            </View>
-          ) : (
-            <View style={s.summaryRow}>
-              <SummaryCard
-                icon="briefcase-outline"
-                value={String(summary?.total_packages ?? 0)}
-                label={`Package${summary?.total_packages !== 1 ? 's' : ''} Completed`}
-                gradient={['#764ba2', '#667eea']}
-              />
-              <SummaryCard
-                icon="cash-outline"
-                value={`₱${Number(summary?.total_earnings ?? 0).toLocaleString()}`}
-                label="Total Earnings"
-                gradient={['#22c55e', '#16a34a']}
-              />
-            </View>
-          )}
-        </View>
+        <View style={s.body}>
 
-        {/* ── Quick actions ── */}
-        <View style={s.section}>
-          <Text style={s.sectionTitle}>Quick Actions</Text>
-          <View style={s.actionGrid}>
-            <ActionBtn
-              icon="calendar"
-              label="Bookings"
-              color={COLORS.primaryDark}
-              badge={pendingCount}
+          {/* New bookings alert — only for types that actually need accept/decline */}
+          {newCount > 0 && (
+            <TouchableOpacity
+              style={s.alertCard}
               onPress={() => router.push('/(guide)/bookings' as any)}
-            />
-            <ActionBtn
-              icon="map"
-              label="Map"
-              color="#667eea"
-              onPress={() => router.push('/(guide)/map' as any)}
-            />
-            <ActionBtn
-              icon="list"
-              label="Attractions"
-              color={COLORS.success}
-              onPress={() => router.push('/(guide)/spots' as any)}
-            />
-          </View>
-        </View>
+              activeOpacity={0.88}
+            >
+              <LinearGradient colors={[T.coral, T.coralDk]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.alertGrad}>
+                <View style={s.alertIcon}>
+                  <Ionicons name="calendar-outline" size={22} color={T.white} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.alertTitle}>
+                    {newCount} New {newCount === 1 ? 'Booking' : 'Bookings'} Waiting!
+                  </Text>
+                  <Text style={s.alertSub}>Tap to review — accept or decline</Text>
+                </View>
+                <Ionicons name="arrow-forward" size={18} color="rgba(255,255,255,0.8)" />
+              </LinearGradient>
+            </TouchableOpacity>
+          )}
 
-        {/* ── Upcoming bookings ── */}
-        <View style={s.section}>
-          <View style={s.sectionHeader}>
-            <Text style={s.sectionTitle}>Upcoming Bookings</Text>
-            <TouchableOpacity onPress={() => router.push('/(guide)/bookings' as any)}>
-              <Text style={s.seeAll}>See all →</Text>
+          {/* Today's schedule */}
+          <View style={s.sectionHead}>
+            <Text style={s.sectionTitle}>📅 Today's Schedule</Text>
+            <TouchableOpacity onPress={() => router.push('/(guide)/schedule' as any)}>
+              <Text style={s.seeAll}>See All</Text>
             </TouchableOpacity>
           </View>
 
-          {loading ? (
-            <ActivityIndicator color={COLORS.primaryDark} style={{ marginVertical: SPACING.md }} />
-          ) : upcoming.length === 0 ? (
+          {todayList.length === 0 ? (
             <View style={s.emptyCard}>
-              <Text style={{ fontSize: 36 }}>📅</Text>
-              <Text style={s.emptyTitle}>No upcoming bookings</Text>
-              <Text style={s.emptySub}>Accepted bookings will appear here</Text>
+              <Ionicons name="calendar-outline" size={36} color={T.ink3} />
+              <Text style={s.emptyTitle}>No tours today</Text>
+              <Text style={s.emptySub}>Enjoy your day or check upcoming bookings!</Text>
             </View>
           ) : (
-            upcoming.map(b => (
+            todayList.map(booking => (
               <TouchableOpacity
-                key={b.id}
+                key={booking.id}
                 style={s.bookingCard}
-                onPress={() => router.push('/(guide)/bookings' as any)}
+                onPress={() => openDetail(booking)}
                 activeOpacity={0.88}
               >
-                <View style={s.bookingAccent} />
-                <View style={{ flex: 1 }}>
-                  <View style={s.bookingTopRow}>
-                    <Text style={s.bookingPackage} numberOfLines={1}>{b.package_name}</Text>
-                    <Text style={s.bookingPrice}>₱{Number(b.total_price ?? 0).toLocaleString()}</Text>
-                  </View>
-                  <View style={s.bookingMeta}>
-                    <Ionicons name="person-outline" size={11} color={COLORS.textMuted} />
-                    <Text style={s.metaTxt}>{b.tourist_name}</Text>
-                    <Text style={s.dot}>·</Text>
-                    <Ionicons name="people-outline" size={11} color={COLORS.textMuted} />
-                    <Text style={s.metaTxt}>{b.group_size} pax</Text>
-                  </View>
-                  <View style={s.bookingMeta}>
-                    <Ionicons name="calendar-outline" size={11} color={COLORS.textMuted} />
-                    <Text style={s.metaTxt}>{formatDate(b.booking_date)}</Text>
-                    {b.start_time ? (
-                      <>
-                        <Text style={s.dot}>·</Text>
-                        <Ionicons name="time-outline" size={11} color={COLORS.textMuted} />
-                        <Text style={s.metaTxt}>{formatTime(b.start_time)}</Text>
-                      </>
-                    ) : null}
-                  </View>
-                  {b.meeting_point ? (
-                    <View style={s.bookingMeta}>
-                      <Ionicons name="location-outline" size={11} color={COLORS.textMuted} />
-                      <Text style={s.metaTxt} numberOfLines={1}>{b.meeting_point}</Text>
-                    </View>
-                  ) : null}
+                <View style={s.bookingLeft}>
+                  <Text style={s.bookingTime}>{booking.start_time ?? '—'}</Text>
+                  <View style={s.bookingLine} />
                 </View>
-                <Ionicons name="chevron-forward" size={16} color={COLORS.primaryDark} />
+                <View style={s.bookingRight}>
+                  <View style={s.bookingHeader}>
+                    <Text style={s.bookingName} numberOfLines={1}>{booking.label ?? 'Booking'}</Text>
+                    <StatusBadge status={booking.status} />
+                  </View>
+                  <Text style={s.bookingMeta}>
+                    <Ionicons name="people-outline" size={11} color={T.ink3} /> {booking.group_size} pax
+                    {booking.meeting_point ? `  ·  📍 ${booking.meeting_point}` : ''}
+                  </Text>
+                </View>
               </TouchableOpacity>
             ))
           )}
+
+          {/* Recent completed bookings — this month only */}
+          <View style={[s.sectionHead, { marginTop: 12 }]}>
+            <Text style={s.sectionTitle}>✅ Completed This Month</Text>
+          </View>
+
+          {completedThisMonth.length === 0 ? (
+            <View style={s.emptyCard}>
+              <Ionicons name="trophy-outline" size={36} color={T.ink3} />
+              <Text style={s.emptyTitle}>No completed tours yet</Text>
+              <Text style={s.emptySub}>Tours you finish this month will show up here.</Text>
+            </View>
+          ) : (
+            completedThisMonth.slice(0, 6).map(booking => (
+              <TouchableOpacity
+                key={booking.id}
+                style={s.listCard}
+                onPress={() => openDetail(booking)}
+                activeOpacity={0.85}
+              >
+                <View style={s.listCardLeft}>
+                  <View style={[s.listIcon, { backgroundColor: '#f3e8ff' }]}>
+                    <Ionicons name="trophy-outline" size={16} color="#7c3aed" />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.listName} numberOfLines={1}>{booking.label ?? '—'}</Text>
+                    <Text style={s.listDate}>{booking.booking_date} · {booking.group_size} pax</Text>
+                  </View>
+                </View>
+                <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                  <StatusBadge status={booking.status} />
+                  <Text style={s.listPrice}>₱{parseFloat(booking.total_price ?? 0).toLocaleString()}</Text>
+                </View>
+              </TouchableOpacity>
+            ))
+          )}
+
+          <View style={{ height: 32 }} />
         </View>
       </ScrollView>
-    </View>
-  );
-}
 
-/* ── Sub-components ── */
+      {/* ── Notification Modal ── */}
+      <Modal visible={notifModal} transparent animationType="slide">
+        <View style={s.modalOverlay}>
+          <View style={s.modalCard}>
+            <View style={s.modalHeader}>
+              <Text style={s.modalTitle}>Notifications</Text>
+              <View style={s.modalHeaderRight}>
+                {notifs.length > 0 && (
+                  <TouchableOpacity onPress={deleteAllNotifs} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                    <Text style={s.deleteAllTxt}>Delete All</Text>
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity onPress={() => setNotifModal(false)}>
+                  <Ionicons name="close" size={22} color={T.ink} />
+                </TouchableOpacity>
+              </View>
+            </View>
 
-function SummaryCard({ icon, value, label, gradient }: {
-  icon: any; value: string; label: string; gradient: [string, string];
-}) {
-  return (
-    <View style={s.summaryCard}>
-      <LinearGradient colors={gradient} style={s.summaryIcon}>
-        <Ionicons name={icon} size={20} color="#fff" />
-      </LinearGradient>
-      <Text style={s.summaryValue}>{value}</Text>
-      <Text style={s.summaryLabel}>{label}</Text>
-    </View>
-  );
-}
-
-function ActionBtn({ icon, label, color, onPress, badge }: {
-  icon: any; label: string; color: string; onPress: () => void; badge?: number;
-}) {
-  return (
-    <TouchableOpacity style={s.actionBtn} onPress={onPress} activeOpacity={0.85}>
-      <View style={{ position: 'relative' }}>
-        <View style={[s.actionIcon, { backgroundColor: color + '18' }]}>
-          <Ionicons name={icon} size={24} color={color} />
-        </View>
-        {badge && badge > 0 ? (
-          <View style={s.actionBadge}>
-            <Text style={s.actionBadgeTxt}>{badge > 99 ? '99+' : badge}</Text>
+            {notifs.length === 0 ? (
+              <View style={s.notifEmpty}>
+                <Ionicons name="notifications-off-outline" size={48} color={T.ink3} />
+                <Text style={s.notifEmptyTxt}>No notifications yet</Text>
+              </View>
+            ) : (
+              <FlatList
+                data={notifs}
+                keyExtractor={item => item.id}
+                contentContainerStyle={{ paddingBottom: 20 }}
+                renderItem={({ item }) => {
+                  const isUnread  = !item.read_at;
+                  const isBooking = item.type === 'booking';
+                  return (
+                    <TouchableOpacity
+                      style={[s.notifItem, isUnread && s.notifItemUnread]}
+                      onPress={() => markNotifRead(item)}
+                      activeOpacity={0.7}
+                    >
+                      <View style={[s.notifIcon, { backgroundColor: isBooking ? T.coral + '18' : T.sand }]}>
+                        <Ionicons
+                          name={isBooking ? 'calendar-outline' : 'notifications-outline'}
+                          size={18}
+                          color={isBooking ? T.coral : T.ink3}
+                        />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={s.notifTitle}>{item.title ?? 'Notification'}</Text>
+                        <Text style={s.notifBody}>{item.body ?? item.message ?? ''}</Text>
+                        <Text style={s.notifTime}>
+                          {item.created_at ? new Date(item.created_at).toLocaleDateString() : ''}
+                        </Text>
+                      </View>
+                      {isUnread && <View style={s.unreadDot} />}
+                      {isBooking && !!item.related_id && (
+                        <TouchableOpacity
+                          style={s.notifViewBtn}
+                          onPress={() => viewNotifBooking(item)}
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        >
+                          <Text style={s.notifViewBtnTxt}>View</Text>
+                          <Ionicons name="chevron-forward" size={14} color={T.coral} />
+                        </TouchableOpacity>
+                      )}
+                    </TouchableOpacity>
+                  );
+                }}
+              />
+            )}
           </View>
-        ) : null}
-      </View>
-      <Text style={s.actionLabel}>{label}</Text>
-    </TouchableOpacity>
+        </View>
+      </Modal>
+    </View>
   );
 }
 
-/* ── Styles ── */
+function getTimeOfDay() {
+  const h = new Date().getHours();
+  if (h < 12) return 'morning';
+  if (h < 17) return 'afternoon';
+  return 'evening';
+}
+
 const s = StyleSheet.create({
-  root:          { flex: 1, backgroundColor: COLORS.background },
-
-  header:        { paddingHorizontal: SPACING.md, paddingBottom: SPACING.lg },
-  headerRow:     { flexDirection: 'row', alignItems: 'center', marginBottom: SPACING.md, gap: SPACING.sm },
-  headerTitle:   { color: '#fff', fontWeight: '800', fontSize: FONTS.sizes.xl },
-  headerSub:     { color: 'rgba(255,255,255,0.8)', fontSize: FONTS.sizes.sm, marginTop: 2 },
-
-  notifBtn:      { position: 'relative', width: 40, height: 40, borderRadius: RADIUS.full, backgroundColor: 'rgba(255,255,255,0.2)', justifyContent: 'center', alignItems: 'center' },
-  badge:         { position: 'absolute', top: -4, right: -4, backgroundColor: COLORS.danger, borderRadius: RADIUS.full, minWidth: 18, height: 18, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 4, borderWidth: 2, borderColor: COLORS.primaryDark },
-  badgeTxt:      { color: '#fff', fontSize: 9, fontWeight: '800' },
-
-  statsBar:      { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: RADIUS.lg, padding: SPACING.sm },
-  statItem:      { flex: 1, alignItems: 'center' },
-  statValue:     { fontSize: FONTS.sizes.md, fontWeight: '800', color: '#fff' },
-  statLabel:     { fontSize: 10, color: 'rgba(255,255,255,0.75)', marginTop: 2 },
-  statDivider:   { width: 1, backgroundColor: 'rgba(255,255,255,0.25)', marginVertical: 4 },
-
-  section:       { paddingHorizontal: SPACING.md, marginTop: SPACING.md },
-  sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: SPACING.sm },
-  sectionTitle:  { fontWeight: '800', fontSize: FONTS.sizes.lg, color: COLORS.text, marginBottom: SPACING.sm },
-  seeAll:        { fontSize: FONTS.sizes.sm, color: COLORS.primaryDark, fontWeight: '700' },
-  loadingBox:    { padding: SPACING.xl, alignItems: 'center' },
-
-  summaryRow:    { flexDirection: 'row', gap: SPACING.sm },
-  summaryCard:   { flex: 1, backgroundColor: '#fff', borderRadius: RADIUS.xl, padding: SPACING.md, alignItems: 'center', gap: 6, ...SHADOW },
-  summaryIcon:   { width: 44, height: 44, borderRadius: RADIUS.full, justifyContent: 'center', alignItems: 'center' },
-  summaryValue:  { fontWeight: '800', fontSize: FONTS.sizes.lg, color: COLORS.text },
-  summaryLabel:  { color: COLORS.textMuted, fontSize: FONTS.sizes.xs, textAlign: 'center' },
-
-  actionGrid:    { flexDirection: 'row', gap: SPACING.sm },
-  actionBtn:     { flex: 1, backgroundColor: '#fff', borderRadius: RADIUS.xl, paddingVertical: SPACING.md, alignItems: 'center', gap: 6, ...SHADOW },
-  actionIcon:    { width: 48, height: 48, borderRadius: RADIUS.full, justifyContent: 'center', alignItems: 'center' },
-  actionLabel:   { fontWeight: '700', fontSize: FONTS.sizes.xs, color: COLORS.text },
-  actionBadge:   { position: 'absolute', top: -4, right: -4, backgroundColor: COLORS.danger, borderRadius: RADIUS.full, minWidth: 18, height: 18, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 4, borderWidth: 2, borderColor: '#fff' },
-  actionBadgeTxt:{ color: '#fff', fontSize: 9, fontWeight: '800' },
-
-  bookingCard:   { backgroundColor: '#fff', borderRadius: RADIUS.xl, padding: SPACING.md, marginBottom: SPACING.sm, flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, ...SHADOW },
-  bookingAccent: { width: 4, alignSelf: 'stretch', borderRadius: RADIUS.full, backgroundColor: COLORS.primaryDark },
-  bookingTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 },
-  bookingPackage:{ fontWeight: '700', fontSize: FONTS.sizes.sm, color: COLORS.text, flex: 1 },
-  bookingPrice:  { fontWeight: '800', fontSize: FONTS.sizes.md, color: COLORS.primaryDark, marginLeft: SPACING.sm },
-  bookingMeta:   { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 3 },
-  metaTxt:       { color: COLORS.textMuted, fontSize: FONTS.sizes.xs },
-  dot:           { color: COLORS.border, fontSize: FONTS.sizes.xs },
-
-  emptyCard:     { backgroundColor: '#fff', borderRadius: RADIUS.xl, padding: SPACING.xl, alignItems: 'center', gap: SPACING.sm, ...SHADOW },
-  emptyTitle:    { fontWeight: '700', fontSize: FONTS.sizes.md, color: COLORS.text },
-  emptySub:      { color: COLORS.textMuted, fontSize: FONTS.sizes.sm, textAlign: 'center' },
-}); 
+  container:       { flex: 1, backgroundColor: T.bg },
+  center:          { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  header:          { paddingHorizontal: 20, paddingBottom: 20 },
+  headerTop:       { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 },
+  greeting:        { fontSize: 20, fontWeight: '800', color: T.white },
+  headerSub:       { fontSize: 12, color: 'rgba(255,255,255,0.65)', marginTop: 2 },
+  bellBtn:         { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.15)', justifyContent: 'center', alignItems: 'center' },
+  redDot:          { position: 'absolute', top: 4, right: 4, width: 10, height: 10, borderRadius: 5, backgroundColor: T.white, borderWidth: 1.5, borderColor: T.coral },
+  statsRow:        { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 14, padding: 10 },
+  statPill:        { flex: 1, alignItems: 'center', gap: 3 },
+  statValue:       { fontSize: 14, fontWeight: '800', color: T.white },
+  statLabel:       { fontSize: 10, color: 'rgba(255,255,255,0.65)' },
+  body:            { padding: 16 },
+  alertCard:       { borderRadius: 14, overflow: 'hidden', marginBottom: 16 },
+  alertGrad:       { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 },
+  alertIcon:       { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.2)', justifyContent: 'center', alignItems: 'center' },
+  alertTitle:      { color: T.white, fontWeight: '800', fontSize: 14 },
+  alertSub:        { color: 'rgba(255,255,255,0.8)', fontSize: 12, marginTop: 2 },
+  sectionHead:     { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+  sectionTitle:    { fontSize: 15, fontWeight: '700', color: T.ink },
+  seeAll:          { color: T.coral, fontSize: 13, fontWeight: '600' },
+  emptyCard:       { backgroundColor: T.white, borderRadius: 14, padding: 28, alignItems: 'center', borderWidth: 1, borderColor: T.border, marginBottom: 16 },
+  emptyTitle:      { fontSize: 15, fontWeight: '700', color: T.ink, marginTop: 10 },
+  emptySub:        { fontSize: 12, color: T.ink3, textAlign: 'center', marginTop: 6, lineHeight: 18 },
+  bookingCard:     { flexDirection: 'row', backgroundColor: T.white, borderRadius: 14, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: T.border, gap: 12 },
+  bookingLeft:     { alignItems: 'center', width: 48 },
+  bookingTime:     { fontSize: 12, fontWeight: '700', color: T.coral, textAlign: 'center' },
+  bookingLine:     { flex: 1, width: 2, backgroundColor: T.border, marginTop: 6, borderRadius: 1 },
+  bookingRight:    { flex: 1 },
+  bookingHeader:   { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
+  bookingName:     { fontSize: 14, fontWeight: '700', color: T.ink, flex: 1, marginRight: 8 },
+  bookingMeta:     { fontSize: 11, color: T.ink3 },
+  listCard:        { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: T.white, borderRadius: 12, padding: 12, marginBottom: 8, borderWidth: 1, borderColor: T.border },
+  listCardLeft:    { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
+  listIcon:        { width: 36, height: 36, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
+  listName:        { fontSize: 13, fontWeight: '700', color: T.ink },
+  listDate:        { fontSize: 11, color: T.ink3, marginTop: 2 },
+  listPrice:       { fontSize: 12, fontWeight: '700', color: T.coral },
+  modalOverlay:    { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
+  modalCard:       { backgroundColor: T.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 40, maxHeight: '80%' },
+  modalHeader:     { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
+  modalHeaderRight:{ flexDirection: 'row', alignItems: 'center', gap: 16 },
+  deleteAllTxt:    { fontSize: 12, fontWeight: '700', color: T.coral },
+  modalTitle:      { fontSize: 17, fontWeight: '700', color: T.ink },
+  notifEmpty:      { alignItems: 'center', paddingVertical: 40 },
+  notifEmptyTxt:   { fontSize: 15, fontWeight: '600', color: T.ink3, marginTop: 12 },
+  notifItem:       { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: T.border },
+  notifItemUnread: { backgroundColor: T.coral + '08' },
+  notifIcon:       { width: 38, height: 38, borderRadius: 19, justifyContent: 'center', alignItems: 'center', flexShrink: 0 },
+  notifTitle:      { fontSize: 13, fontWeight: '700', color: T.ink, marginBottom: 2 },
+  notifBody:       { fontSize: 12, color: T.ink3, lineHeight: 18 },
+  notifTime:       { fontSize: 10, color: T.ink3, marginTop: 4 },
+  unreadDot:       { width: 8, height: 8, borderRadius: 4, backgroundColor: T.coral },
+  notifViewBtn:    { flexDirection: 'row', alignItems: 'center', gap: 2, paddingLeft: 6 },
+  notifViewBtnTxt: { fontSize: 11, fontWeight: '700', color: T.coral },
+});

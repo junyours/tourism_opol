@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Support\Str;
 
 class TourGuideBooking extends Model
@@ -34,6 +35,8 @@ class TourGuideBooking extends Model
         'total_price',
         'status',
         'rejection_reason',
+        'is_archived',
+        'archived_at',
     ];
 
     protected $casts = [
@@ -43,7 +46,35 @@ class TourGuideBooking extends Model
         'total_price'  => 'decimal:2',
         'services'     => 'array',
         'spot_ids'     => 'array',
+        'is_archived'  => 'boolean',
+        'archived_at'  => 'datetime',
     ];
+
+    // ── Payment fee accessors (calculated, not stored) ───────────────
+    // total_price is always the net package price the guide/business
+    // should receive. These derive the QR Ph gross-up on the fly so
+    // the customer-facing checkout/receipt can show the fee breakdown
+    // without needing extra DB columns.
+
+    protected function feeAmount(): Attribute
+    {
+        return Attribute::make(
+            get: function () {
+                $rate = (float) config('services.paymongo.qrph_fee_rate', 0.015);
+                return round(((float) $this->total_price) / (1 - $rate) - (float) $this->total_price, 2);
+            },
+        );
+    }
+
+    protected function chargedAmount(): Attribute
+    {
+        return Attribute::make(
+            get: function () {
+                $rate = (float) config('services.paymongo.qrph_fee_rate', 0.015);
+                return round(((float) $this->total_price) / (1 - $rate), 2);
+            },
+        );
+    }
 
     protected static function boot()
     {
@@ -115,6 +146,16 @@ class TourGuideBooking extends Model
     public function scopeApproved($query)
     {
         return $query->where('status', 'approved');
+    }
+
+    public function scopeArchived($query)
+    {
+        return $query->where('is_archived', true);
+    }
+
+    public function scopeNotArchived($query)
+    {
+        return $query->where('is_archived', false);
     }
 
     // ── Helpers ───────────────────────────────────────────────

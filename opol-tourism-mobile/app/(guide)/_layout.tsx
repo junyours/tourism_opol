@@ -46,10 +46,11 @@ export default function GuideLayout() {
         <Tabs.Screen key={tab.name} name={tab.name} options={{ title: tab.title }} />
       ))}
 
-      {/* Hidden screens */}
-      <Tabs.Screen name="spots/index" options={{ href: null }} />
-    
-      <Tabs.Screen name="spots/[id]"  options={{ href: null }} />
+      {/* Hidden screens — exist as routes but must not appear as extra tabs */}
+      <Tabs.Screen name="spots/index"   options={{ href: null }} />
+      <Tabs.Screen name="spots/[id]"    options={{ href: null }} />
+      <Tabs.Screen name="bookings/[id]" options={{ href: null }} />
+      <Tabs.Screen name="schedule"      options={{ href: null }} />
     </Tabs>
   );
 }

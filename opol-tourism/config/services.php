@@ -47,4 +47,11 @@ return [
     'token' => env('MAPBOX_TOKEN', ''),
 ],
 
+'paymongo' => [
+    'secret_key'     => env('PAYMONGO_SECRET_KEY'),
+    'public_key'     => env('PAYMONGO_PUBLIC_KEY'),
+    'webhook_secret' => env('PAYMONGO_WEBHOOK_SECRET'),
+    'qrph_fee_rate'  => env('PAYMONGO_QRPH_FEE_RATE', 0.015),
+],
+
 ];

@@ -123,8 +123,11 @@ class SpotApiController extends Controller
 
         $totalPeople = 0;
         $receipt     = [];
+        $broadcastCompanions = []; // companions actually checked in, for the single broadcast
 
         // ── Main tourist ──────────────────────────────────────
+        $mainCheckedIn = false;
+
         if ($visitType !== 'others_only') {
             $alreadyToday = DB::table('visit_history')
                 ->where('tourist_id', $userId)
@@ -155,20 +158,11 @@ class SpotApiController extends Controller
                     'created_at'      => $now,
                 ]);
                 $totalPeople++;
+                $mainCheckedIn = true;
                 $receipt[] = [
                     'name'   => $tourist->full_name ?? 'You',
                     'status' => 'checked_in',
                 ];
-
-                broadcast(new CheckInRecorded(
-                    touristName: $tourist->full_name ?? 'Anonymous',
-                    spotName:    $spot->name,
-                    spotId:      (string) $spot->id,
-                    barangay:    $spot->barangay?->name,
-                    barangayId:  (string) $spot->barangay_id,
-                    origin:      $tourist->origin ?? null,
-                    visitedAt:   $now->toIso8601String(),
-                ))->toOthers();
             }
         }
 
@@ -210,18 +204,35 @@ class SpotApiController extends Controller
                 'status' => 'checked_in',
             ];
 
+            $broadcastCompanions[] = [
+                'companion_name' => $companion['name'],
+                'sex'            => $companion['sex']    ?? null,
+                'origin'         => $companion['origin'] ?? null,
+            ];
+        }
+
+        // ── Single broadcast for the whole check-in transaction ─
+        if ($mainCheckedIn || !empty($broadcastCompanions)) {
+            $broadcastName = $mainCheckedIn
+                ? ($tourist->full_name ?? 'Anonymous')
+                : (($tourist->full_name ?? 'Scanner') . ' (scanner)');
+
             broadcast(new CheckInRecorded(
-                touristName: $companion['name'] ?? 'Guest',
+                touristName: $broadcastName,
                 spotName:    $spot->name,
                 spotId:      (string) $spot->id,
                 barangay:    $spot->barangay?->name,
                 barangayId:  (string) $spot->barangay_id,
-                origin:      $companion['origin'] ?? null,
+                origin:      $mainCheckedIn ? ($tourist->origin ?? null) : null,
                 visitedAt:   $now->toIso8601String(),
+                sex:         $mainCheckedIn ? ($tourist->sex ?? null) : null,
+                visitType:   $visitType,
+                totalPeople: $totalPeople,
+                companions:  $broadcastCompanions,
             ))->toOthers();
         }
 
-        // ── Increment visits only for newly checked-in people ─
+        // ── Increment visits ──────────────────────────────────
         if ($totalPeople > 0) {
             DB::table('tourist_attractions')
                 ->where('id', $spot->id)
