@@ -698,13 +698,26 @@ class TouristBookingApiController extends Controller
     // Used by confirmPackageDraft, checkPaymentStatus, and the PayMongo
     // webhook handler so all three paths notify the same way without
     // duplicating the insert/mail/broadcast code three times.
+    //
+    // FIX: previously hardcoded $booking->package?->name in the notification
+    // text and mail — that's null for 'custom' and 'service_only' bookings,
+    // so guides/tourists were getting messages like "for  on 2026-07-20"
+    // with a blank spot. Now uses the same label logic as formatBooking()
+    // so every booking type gets a meaningful name in notifications/emails.
     private function notifyBookingPaid(TourGuideBooking $booking): void
     {
+        $label = match($booking->booking_type) {
+            'package'      => $booking->package?->name ?? 'Package Tour',
+            'custom'       => 'Custom Tour',
+            'service_only' => $booking->service?->name ?? 'Service',
+            default        => 'Booking',
+        };
+
         DB::table('notifications')->insert([
             'id'           => Str::uuid(),
             'user_id'      => $booking->tourist_id,
             'title'        => '✅ Booking Confirmed & Paid!',
-            'message'      => "Your booking for {$booking->package?->name} on {$booking->booking_date} is confirmed!",
+            'message'      => "Your booking for {$label} on {$booking->booking_date} is confirmed!",
             'type'         => 'payment',
             'related_type' => 'booking',
             'related_id'   => $booking->id,
@@ -717,7 +730,7 @@ class TouristBookingApiController extends Controller
             'id'           => Str::uuid(),
             'user_id'      => $booking->tour_guide_id,
             'title'        => '🔔 New Booking!',
-            'message'      => "You have a new booking from {$booking->tourist?->full_name} for {$booking->package?->name} on {$booking->booking_date}.",
+            'message'      => "You have a new booking from {$booking->tourist?->full_name} for {$label} on {$booking->booking_date}.",
             'type'         => 'booking',
             'related_type' => 'booking',
             'related_id'   => $booking->id,
@@ -731,7 +744,7 @@ class TouristBookingApiController extends Controller
             Mail::to($guide->email)->queue(new BookingPaidMail(
                 guideName:    $guide->full_name ?? 'Guide',
                 touristName:  $booking->tourist?->full_name ?? 'A tourist',
-                packageName:  $booking->package?->name ?? 'Package',
+                packageName:  $label,
                 bookingDate:  $booking->booking_date,
                 totalPrice:   (float) $booking->total_price,
                 groupSize:    (int)   $booking->group_size,
@@ -745,7 +758,7 @@ class TouristBookingApiController extends Controller
             bookingId:    $booking->id,
             guideId:      $booking->tour_guide_id,
             touristName:  $booking->tourist?->full_name ?? 'A tourist',
-            packageName:  $booking->package?->name ?? 'Package',
+            packageName:  $label,
             bookingDate:  $booking->booking_date,
             totalPrice:   (float) $booking->total_price,
             groupSize:    (int)   $booking->group_size,

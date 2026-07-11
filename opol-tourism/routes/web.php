@@ -68,6 +68,7 @@ Route::middleware(['auth', 'role:admin'])
     // ── Tour Guide Bookings (standalone controller) ─────────────
     Route::prefix('tour-guide-bookings')->name('tour-guide-bookings.')->group(function () {
         Route::get   ('/',               [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'index'])        ->name('index');
+        Route::get   ('/blocked-guides', [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'blockedGuidesForDate']) ->name('blocked-guides');
         Route::post  ('/{id}/status',    [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'updateStatus']) ->name('status');
         Route::post  ('/{id}/reassign',  [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'reassign'])     ->name('reassign');
         Route::post  ('/{id}/archive',   [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'archive'])      ->name('archive');

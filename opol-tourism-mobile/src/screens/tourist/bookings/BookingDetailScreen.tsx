@@ -173,14 +173,30 @@ export default function BookingDetailScreen() {
     );
   }
 
-  const statusColor = STATUS_COLORS[booking.status] ?? T.ink3;
-  const statusIcon  = STATUS_ICONS[booking.status]  ?? 'ellipse-outline';
+  // Package bookings auto-reassign to a new guide when declined — same
+  // rule as the list card. The tourist doesn't need to act, so this shows
+  // an amber "Reassigning Guide" treatment instead of a red "Rejected" one.
+  const isReassigningPackage = booking.status === 'rejected' && booking.booking_type === 'package';
+
+  const statusColor = isReassigningPackage ? '#f59e0b' : (STATUS_COLORS[booking.status] ?? T.ink3);
+  const statusIcon  = isReassigningPackage ? 'sync-outline' : (STATUS_ICONS[booking.status] ?? 'ellipse-outline');
+  const statusLabel = isReassigningPackage
+    ? 'REASSIGNING GUIDE'
+    : booking.status.replace('_', ' ').toUpperCase();
   const isPaid      = booking.status === 'paid';
 
   // For the receipt card — only relevant when isPaid
   const groupSize    = Number(booking.group_size ?? 1);
   const totalPrice   = Number(booking.total_price ?? 0);
   const pricePerPax  = groupSize > 0 ? totalPrice / groupSize : totalPrice;
+
+  // ── Fee breakdown — backend's formatBooking() returns fee_amount and
+  // charged_amount via model accessors on TourGuideBooking. total_price is
+  // the base tour cost; charged_amount is what actually got charged
+  // (tour price + service fee) via PayMongo.
+  const serviceFee    = Number(booking.fee_amount ?? 0);
+  const amountCharged = Number(booking.charged_amount ?? (totalPrice + serviceFee));
+
   const bookingLabel = booking.booking_type === 'package'
     ? booking.package?.name
     : booking.booking_type === 'service_only'
@@ -191,6 +207,11 @@ export default function BookingDetailScreen() {
         month: 'short', day: 'numeric', year: 'numeric',
         hour: '2-digit', minute: '2-digit',
       })
+    : null;
+  // Date the booking was originally created — distinct from paid_at
+  // (when payment cleared) and booking_date (the actual tour date).
+  const bookedOnLabel = booking.created_at
+    ? new Date(booking.created_at).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' })
     : null;
 
   return (
@@ -210,14 +231,17 @@ export default function BookingDetailScreen() {
         <View style={[s.statusBanner, { backgroundColor: statusColor + '18', borderColor: statusColor }]}>
           <Ionicons name={statusIcon as any} size={28} color={statusColor} />
           <View style={{ flex: 1 }}>
-            <Text style={[s.statusLabel, { color: statusColor }]}>{booking.status.replace('_', ' ').toUpperCase()}</Text>
+            <Text style={[s.statusLabel, { color: statusColor }]}>{statusLabel}</Text>
             {booking.status === 'pending' && (
               <Text style={s.statusNote}>Waiting for approval from guide or provider.</Text>
             )}
             {booking.status === 'approved' && (
               <Text style={s.statusNote}>Your booking is approved! Proceed to payment below.</Text>
             )}
-            {booking.status === 'rejected' && (
+            {booking.status === 'rejected' && isReassigningPackage && (
+              <Text style={s.statusNote}>We're finding you a new guide — no action needed on your part.</Text>
+            )}
+            {booking.status === 'rejected' && !isReassigningPackage && (
               <Text style={s.statusNote}>Your booking was rejected. You can resubmit below.</Text>
             )}
             {booking.status === 'paid' && (
@@ -263,6 +287,13 @@ export default function BookingDetailScreen() {
               <Text style={s.lineVal}>{displayDate(booking.booking_date)}</Text>
             </View>
 
+            {bookedOnLabel && (
+              <View style={s.lineRow}>
+                <Text style={s.lineLabel}>Booked On</Text>
+                <Text style={s.lineVal}>{bookedOnLabel}</Text>
+              </View>
+            )}
+
             <View style={s.dashedDivider} />
 
             <View style={s.lineRow}>
@@ -276,9 +307,21 @@ export default function BookingDetailScreen() {
 
             <View style={s.dashedDivider} />
 
+            {/* ── Fee breakdown — tour price, service fee, total charged ── */}
+            <View style={s.lineRow}>
+              <Text style={s.lineLabel}>Tour Price</Text>
+              <Text style={s.lineVal}>{formatPeso(totalPrice)}</Text>
+            </View>
+            <View style={s.lineRow}>
+              <Text style={s.lineLabel}>Service Fee</Text>
+              <Text style={s.lineVal}>{formatPeso(serviceFee)}</Text>
+            </View>
+
+            <View style={s.dashedDivider} />
+
             <View style={s.totalLineRow}>
               <Text style={s.totalLineLabel}>TOTAL PAID</Text>
-              <Text style={s.totalLineVal}>{formatPeso(totalPrice)}</Text>
+              <Text style={s.totalLineVal}>{formatPeso(amountCharged)}</Text>
             </View>
 
             <View style={s.dashedDivider} />
@@ -296,14 +339,25 @@ export default function BookingDetailScreen() {
           </View>
         )}
 
-        {/* Rejection reason */}
+        {/* Rejection reason — reframed as "no action needed" for package
+            auto-reassign, same amber-tinted treatment as the list card. */}
         {booking.status === 'rejected' && booking.rejection_reason && (
-          <View style={s.rejectionBox}>
+          <View style={[s.rejectionBox, isReassigningPackage && s.reassignBox]}>
             <View style={s.rejectionHeader}>
-              <Ionicons name="alert-circle" size={16} color="#ef4444" />
-              <Text style={s.rejectionTitle}>Rejection Reason</Text>
+              <Ionicons
+                name={isReassigningPackage ? 'sync-outline' : 'alert-circle'}
+                size={16}
+                color={isReassigningPackage ? '#b45309' : '#ef4444'}
+              />
+              <Text style={[s.rejectionTitle, isReassigningPackage && { color: '#b45309' }]}>
+                {isReassigningPackage ? 'Reassigning Guide' : 'Rejection Reason'}
+              </Text>
             </View>
-            <Text style={s.rejectionReason}>{booking.rejection_reason}</Text>
+            <Text style={[s.rejectionReason, isReassigningPackage && { color: '#92610a' }]}>
+              {isReassigningPackage
+                ? `We're finding you a new guide — no action needed. Previous guide's note: ${booking.rejection_reason}`
+                : booking.rejection_reason}
+            </Text>
           </View>
         )}
 
@@ -312,6 +366,9 @@ export default function BookingDetailScreen() {
           <View style={s.section}>
             <Text style={s.sectionTitle}>Booking Info</Text>
             <View style={s.row}><Text style={s.label}>Type</Text><Text style={s.val}>{TYPE_LABELS[booking.booking_type] ?? booking.booking_type}</Text></View>
+            {bookedOnLabel && (
+              <View style={s.row}><Text style={s.label}>Booked On</Text><Text style={s.val}>{bookedOnLabel}</Text></View>
+            )}
             <View style={s.row}><Text style={s.label}>Reference</Text><Text style={[s.val, { fontSize: 11, color: T.ink3 }]}>{booking.id}</Text></View>
           </View>
         )}
@@ -409,7 +466,7 @@ export default function BookingDetailScreen() {
 
         {/* Actions */}
         <View style={s.actions}>
-          {booking.status === 'rejected' && (
+          {booking.status === 'rejected' && !isReassigningPackage && (
             <TouchableOpacity
               style={[s.actionBtn, resubmitting && { opacity: 0.7 }]}
               onPress={handleResubmit}
@@ -507,6 +564,7 @@ const s = StyleSheet.create({
   refVal:         { fontSize: 11, color: T.ink3, fontWeight: '600', fontFamily: 'monospace' },
 
   rejectionBox:   { backgroundColor: '#fef2f2', borderRadius: 12, padding: 14, borderLeftWidth: 3, borderLeftColor: '#ef4444' },
+  reassignBox:    { backgroundColor: '#fef3c7', borderLeftColor: '#f59e0b' },
   rejectionHeader:{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 },
   rejectionTitle: { fontSize: 13, fontWeight: '700', color: '#ef4444' },
   rejectionReason:{ fontSize: 13, color: '#7f1d1d', lineHeight: 20 },

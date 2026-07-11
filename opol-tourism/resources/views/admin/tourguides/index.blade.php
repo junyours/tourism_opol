@@ -48,8 +48,10 @@
 .stat-val { font-size:1.3rem; font-weight:900; color:var(--ink); line-height:1; }
 .stat-lbl { font-size:.6rem; font-weight:700; color:var(--ink-3); text-transform:uppercase; letter-spacing:.5px; margin-top:2px; }
 
-/* ── Type tabs ── */
+/* ── Type / status tabs ── */
+.filter-group-label { font-size:.63rem; font-weight:800; color:var(--ink-3); text-transform:uppercase; letter-spacing:.6px; margin:0 0 6px 2px; display:flex; align-items:center; gap:5px; }
 .type-tabs { display:flex; gap:6px; margin-bottom:16px; flex-wrap:wrap; }
+.status-tabs { margin-bottom:16px; }
 .type-tab { display:inline-flex; align-items:center; gap:5px; padding:6px 16px; border-radius:999px; font-size:.74rem; font-weight:700; border:1.5px solid var(--border); background:var(--white); color:var(--ink-3); cursor:pointer; text-decoration:none; transition:all .12s; }
 .type-tab:hover { border-color:var(--red); color:var(--red); background:var(--red-light); text-decoration:none; }
 .type-tab.active { background:var(--red); border-color:var(--red); color:#fff; }
@@ -123,6 +125,34 @@
 .guide-meta { font-size:.7rem; color:var(--ink-3); margin-top:1px; }
 .reason-box { background:var(--amber-light); border:1px solid var(--amber-border); border-radius:10px; padding:10px 12px; margin-bottom:14px; font-size:.75rem; color:#92400e; }
 .reason-box strong { display:block; margin-bottom:2px; }
+.guide-availability-note { font-size:.72rem; color:var(--ink-3); margin-bottom:10px; display:flex; align-items:center; gap:6px; }
+
+/* ── Spinner + top loading bar (processing feedback) ── */
+.spinner-ring {
+    width:14px; height:14px;
+    border:2px solid rgba(0,0,0,.15);
+    border-top-color: currentColor;
+    border-radius:50%;
+    display:inline-block;
+    vertical-align:middle;
+    animation: spin-ring .6s linear infinite;
+    flex-shrink:0;
+}
+@keyframes spin-ring { to { transform: rotate(360deg); } }
+
+#pageLoadingBar {
+    position:fixed; top:0; left:0; height:3px; width:0%;
+    background:linear-gradient(90deg, var(--red), var(--amber));
+    z-index:100000;
+    box-shadow:0 0 8px rgba(185,28,28,.6);
+    transition:width .25s ease, opacity .3s ease .15s;
+    opacity:0;
+}
+#pageLoadingBar.active {
+    opacity:1;
+    width:75%;
+    transition:width 5s cubic-bezier(0.1,0.7,0.7,1), opacity .2s ease;
+}
 
 /* ── View modal ── */
 .view-row { display:flex; gap:14px; }
@@ -131,12 +161,24 @@
 .view-value { font-size:.85rem; font-weight:700; color:var(--ink); }
 .view-sub { font-size:.72rem; color:var(--ink-3); margin-top:2px; }
 
+/* ── Confirm modal (replaces native confirm() dialogs) ── */
+.modal-sm { background:var(--white); border-radius:18px; width:100%; max-width:400px; overflow:hidden; box-shadow:0 24px 64px rgba(0,0,0,.2); animation:mIn .2s ease; padding:30px 26px 24px; text-align:center; }
+.confirm-icon-wrap { width:58px; height:58px; border-radius:50%; display:flex; align-items:center; justify-content:center; margin:0 auto 16px; font-size:1.5rem; }
+.confirm-title { font-size:1.05rem; font-weight:800; color:var(--ink); margin:0 0 8px; }
+.confirm-message { font-size:.82rem; color:var(--ink-3); line-height:1.55; margin:0 0 22px; }
+.confirm-actions { display:flex; gap:10px; }
+.confirm-actions button { flex:1; border-radius:999px; padding:11px 16px; font-size:.82rem; font-weight:700; border:none; cursor:pointer; transition:all .12s; }
+.confirm-btn-cancel { background:var(--off-white); color:var(--ink-2); border:1.5px solid var(--border) !important; }
+.confirm-btn-cancel:hover { background:var(--border); }
+.confirm-btn-action:hover { filter:brightness(0.92); }
+
 @media(max-width:1300px) { .stat-row{grid-template-columns:repeat(3,1fr)} }
 @media(max-width:700px)  { .stat-row{grid-template-columns:repeat(2,1fr)} }
 </style>
 @endpush
 
 @section('content')
+<div id="pageLoadingBar"></div>
 <div class="d-flex">
     @include('components.sidebar')
 
@@ -184,37 +226,64 @@
             </a>
         </div>
 
-        {{-- Booking type tabs --}}
-        @php
-            // The 4 real "type" tabs should exit Reassigned mode entirely when clicked —
-            // they represent booking type, not the reassignment status filter.
-            $typeTabStatus = $status === 'rejected' ? 'all' : $status;
-        @endphp
+        {{-- Booking type tabs — filters by booking_type only, status is preserved --}}
+        <div class="filter-group-label"><i class="bi bi-funnel"></i> Type</div>
         <div class="type-tabs">
-            <a href="{{ request()->fullUrlWithQuery(['type'=>'all','status'=>$typeTabStatus]) }}"
-               class="type-tab {{ $type==='all' && $status!=='rejected' ?'active':'' }}">
+            <a href="{{ request()->fullUrlWithQuery(['type'=>'all','status'=>$status]) }}"
+               class="type-tab {{ $type==='all' ?'active':'' }}">
                 <i class="bi bi-grid"></i> All Types
+            </a>
+            <a href="{{ request()->fullUrlWithQuery(['type'=>'package','status'=>$status]) }}"
+               class="type-tab {{ $type==='package' ?'active':'' }}">
+                <i class="bi bi-box-seam"></i> Package
+            </a>
+            <a href="{{ request()->fullUrlWithQuery(['type'=>'custom','status'=>$status]) }}"
+               class="type-tab {{ $type==='custom' ?'active':'' }}">
+                <i class="bi bi-map"></i> Custom Tour
+            </a>
+            <a href="{{ request()->fullUrlWithQuery(['type'=>'service_only','status'=>$status]) }}"
+               class="type-tab {{ $type==='service_only' ?'active':'' }}">
+                <i class="bi bi-tools"></i> Service Only
+            </a>
+        </div>
+
+        {{-- Secondary status filter — filters by status only, type is preserved --}}
+        <div class="filter-group-label"><i class="bi bi-funnel"></i> Status</div>
+        <div class="type-tabs status-tabs">
+            <a href="{{ request()->fullUrlWithQuery(['status'=>'all','type'=>$type]) }}"
+               class="type-tab {{ $status==='all' ?'active':'' }}">
+                <i class="bi bi-list-ul"></i> All Statuses
                 <span class="tab-count">{{ $counts['all'] }}</span>
             </a>
-            <a href="{{ request()->fullUrlWithQuery(['type'=>'package','status'=>$typeTabStatus]) }}"
-               class="type-tab {{ $type==='package' && $status!=='rejected' ?'active':'' }}">
-                <i class="bi bi-box-seam"></i> Package
-                <span class="tab-count">{{ $typeCounts['package'] }}</span>
+            <a href="{{ request()->fullUrlWithQuery(['status'=>'pending','type'=>$type]) }}"
+               class="type-tab {{ $status==='pending' ?'active':'' }}">
+                <i class="bi bi-hourglass-split"></i> Pending
+                <span class="tab-count">{{ $counts['pending'] }}</span>
             </a>
-            <a href="{{ request()->fullUrlWithQuery(['type'=>'custom','status'=>$typeTabStatus]) }}"
-               class="type-tab {{ $type==='custom' && $status!=='rejected' ?'active':'' }}">
-                <i class="bi bi-map"></i> Custom Tour
-                <span class="tab-count">{{ $typeCounts['custom'] }}</span>
+            <a href="{{ request()->fullUrlWithQuery(['status'=>'paid','type'=>$type]) }}"
+               class="type-tab {{ $status==='paid' ?'active':'' }}">
+                <i class="bi bi-cash-coin"></i> Paid
+                <span class="tab-count">{{ $counts['paid'] }}</span>
             </a>
-            <a href="{{ request()->fullUrlWithQuery(['type'=>'service_only','status'=>$typeTabStatus]) }}"
-               class="type-tab {{ $type==='service_only' && $status!=='rejected' ?'active':'' }}">
-                <i class="bi bi-tools"></i> Service Only
-                <span class="tab-count">{{ $typeCounts['service_only'] }}</span>
+            <a href="{{ request()->fullUrlWithQuery(['status'=>'accepted','type'=>$type]) }}"
+               class="type-tab {{ $status==='accepted' ?'active':'' }}">
+                <i class="bi bi-check-circle"></i> Accepted
+                <span class="tab-count">{{ $counts['accepted'] }}</span>
             </a>
-            <a href="{{ request()->fullUrlWithQuery(['status'=>'rejected','type'=>'all']) }}"
-               class="type-tab reassign-tab {{ $status==='rejected'?'active':'' }}">
-                <i class="bi bi-arrow-repeat"></i> Reassigned
+            <a href="{{ request()->fullUrlWithQuery(['status'=>'rejected','type'=>$type]) }}"
+               class="type-tab reassign-tab {{ $status==='rejected' ?'active':'' }}">
+                <i class="bi bi-arrow-repeat"></i> Reassigning
                 <span class="tab-count">{{ $counts['rejected'] }}</span>
+            </a>
+            <a href="{{ request()->fullUrlWithQuery(['status'=>'completed','type'=>$type]) }}"
+               class="type-tab {{ $status==='completed' ?'active':'' }}">
+                <i class="bi bi-trophy"></i> Completed
+                <span class="tab-count">{{ $counts['completed'] }}</span>
+            </a>
+            <a href="{{ request()->fullUrlWithQuery(['status'=>'archived','type'=>$type]) }}"
+               class="type-tab {{ $status==='archived' ?'active':'' }}">
+                <i class="bi bi-archive"></i> Archived
+                <span class="tab-count">{{ $counts['archived'] }}</span>
             </a>
         </div>
 
@@ -392,10 +461,9 @@
                                     <button type="submit" class="btn-icon icon-restore" title="Restore"><i class="bi bi-box-arrow-up"></i></button>
                                 </form>
                                 @else
-                                <form method="POST" action="{{ route('admin.tour-guide-bookings.archive', $booking->id) }}"
-                                    onsubmit="return confirm('Archive this booking? It will be hidden from the active list but not deleted.')">
+                                <form method="POST" action="{{ route('admin.tour-guide-bookings.archive', $booking->id) }}" id="archiveForm{{ $booking->id }}">
                                     @csrf
-                                    <button type="submit" class="btn-icon icon-archive" title="Archive"><i class="bi bi-archive"></i></button>
+                                    <button type="button" class="btn-icon icon-archive" title="Archive" onclick="confirmArchive(this)"><i class="bi bi-archive"></i></button>
                                 </form>
                                 @endif
 
@@ -435,7 +503,10 @@
                 <strong><i class="bi bi-exclamation-circle me-1"></i>Decline Reason:</strong>
                 <span id="declineReasonTxt"></span>
             </div>
-            <p style="font-size:.78rem;color:var(--ink-3);margin-bottom:12px;">Select a new tour guide:</p>
+            <p style="font-size:.78rem;color:var(--ink-3);margin-bottom:6px;">Select a new tour guide:</p>
+            <div id="guideAvailabilityNote" class="guide-availability-note" style="display:none;">
+                <span class="spinner-ring" style="width:12px;height:12px;"></span> <span>Checking availability for this date…</span>
+            </div>
             <form id="reassignForm" method="POST">
                 @csrf
                 <div id="guideList">
@@ -444,7 +515,7 @@
                         <input type="radio" name="tour_guide_id" value="{{ $guide->id }}" required>
                         <div style="flex:1;">
                             <div class="guide-name">{{ $guide->full_name }}</div>
-                            <div class="guide-meta">{{ $guide->email }}</div>
+                            <div class="guide-meta" data-original="{{ $guide->email }}">{{ $guide->email }}</div>
                         </div>
                         <i class="bi bi-check-circle-fill check-icon" style="color:var(--red);display:none;"></i>
                     </label>
@@ -538,10 +609,78 @@
     </div>
 </div>
 
+{{-- ── Confirm Modal (replaces native confirm() dialogs) ── --}}
+<div class="modal-bd" id="confirmModal" onclick="if(event.target===this)closeConfirm()">
+    <div class="modal-sm">
+        <div class="confirm-icon-wrap" id="confirmIconWrap">
+            <i class="bi" id="confirmIcon"></i>
+        </div>
+        <h5 class="confirm-title" id="confirmTitle">Are you sure?</h5>
+        <p class="confirm-message" id="confirmMessage"></p>
+        <div class="confirm-actions">
+            <button type="button" class="confirm-btn-cancel" onclick="closeConfirm()">Cancel</button>
+            <button type="button" class="confirm-btn-action" id="confirmActionBtn">Confirm</button>
+        </div>
+    </div>
+</div>
+
 <form id="completeForm" method="POST" style="display:none;">
     @csrf
     <input type="hidden" name="status" value="completed">
 </form>
+
+<script>
+// ── Global "something is happening" feedback ────────────────────────
+// Laravel's non-AJAX forms/links cause a full page reload, which gives
+// zero feedback while the server processes — this adds a top loading
+// bar for ANY outgoing navigation (links, form submits), plus swaps
+// the specific clicked button's content for a spinner so it's obvious
+// exactly what's in flight.
+
+function showLoadingBar() {
+    const bar = document.getElementById('pageLoadingBar');
+    if (!bar) return;
+    bar.classList.remove('active');
+    // Force reflow so the width:0% resets before re-adding the class,
+    // otherwise re-triggering the animation on rapid clicks is a no-op.
+    void bar.offsetWidth;
+    bar.classList.add('active');
+}
+
+function spinButton(btn) {
+    if (!btn || btn.dataset.spinning === '1') return;
+    btn.dataset.spinning = '1';
+    btn.dataset.originalHtml = btn.innerHTML;
+    const isIconOnly = btn.classList.contains('btn-icon');
+    btn.innerHTML = isIconOnly
+        ? '<span class="spinner-ring"></span>'
+        : '<span class="spinner-ring"></span> Processing...';
+    btn.disabled = true;
+    btn.style.opacity = '0.75';
+    btn.style.pointerEvents = 'none';
+}
+
+// Any real navigation link (stat cards, type tabs, status tabs, pagination,
+// "Clear" search link) — skip anchors that are just in-page hooks (#) or
+// that already have their own onclick handler opening a modal.
+document.addEventListener('click', (e) => {
+    const a = e.target.closest('a[href]');
+    if (!a) return;
+    const href = a.getAttribute('href');
+    if (!href || href.startsWith('#') || href.startsWith('javascript:')) return;
+    showLoadingBar();
+});
+
+// Any form submit — search, approve, restore, reassign, and the hidden
+// complete-booking form all funnel through here automatically, whether
+// triggered by a real click or a programmatic form.submit() call.
+document.addEventListener('submit', (e) => {
+    showLoadingBar();
+    const form = e.target;
+    const btn = form.querySelector('button[type=submit]:not([disabled])');
+    if (btn) spinButton(btn);
+});
+</script>
 
 <script>
 let currentViewBooking = null;
@@ -559,10 +698,75 @@ function reassignFromView() {
 }
 function completeFromView() {
     if (!currentViewBooking) return;
-    if (!confirm('Mark this booking as completed?')) return;
-    const form = document.getElementById('completeForm');
-    form.action = `/admin/tour-guide-bookings/${currentViewBooking.id}/status`;
-    form.submit();
+    openConfirm({
+        icon: 'bi-trophy',
+        iconColor: 'var(--purple)',
+        iconBg: 'rgba(124,58,237,.1)',
+        title: 'Mark as Completed?',
+        message: 'This confirms the tour was conducted. The tourist will be notified and can leave a rating for their guide. This cannot be undone.',
+        confirmLabel: 'Mark Completed',
+        confirmColor: 'var(--purple)',
+        onConfirm: () => {
+            const form = document.getElementById('completeForm');
+            form.action = `/admin/tour-guide-bookings/${currentViewBooking.id}/status`;
+            form.submit();
+        }
+    });
+}
+</script>
+
+<script>
+// ── Generic confirm modal (replaces native confirm()) ──────
+let confirmCallback = null;
+function openConfirm({ icon, iconColor, iconBg, title, message, confirmLabel, confirmColor, onConfirm }) {
+    document.getElementById('confirmIcon').className = 'bi ' + icon;
+    const iconWrap = document.getElementById('confirmIconWrap');
+    iconWrap.style.color = iconColor;
+    iconWrap.style.background = iconBg;
+    document.getElementById('confirmTitle').textContent = title;
+    document.getElementById('confirmMessage').textContent = message;
+    const btn = document.getElementById('confirmActionBtn');
+    // Reset in case a previous confirm left it spinning/disabled
+    btn.disabled = false;
+    btn.dataset.spinning = '';
+    btn.textContent = confirmLabel;
+    btn.style.background = confirmColor;
+    btn.style.color = '#fff';
+    document.querySelector('.confirm-btn-cancel').disabled = false;
+    confirmCallback = onConfirm;
+    document.getElementById('confirmModal').classList.add('open');
+    document.body.style.overflow = 'hidden';
+}
+function closeConfirm() {
+    document.getElementById('confirmModal').classList.remove('open');
+    document.body.style.overflow = '';
+    confirmCallback = null;
+}
+document.getElementById('confirmActionBtn').addEventListener('click', function () {
+    // Spin in place instead of closing immediately — the modal staying
+    // open with a spinner is the feedback that something is happening,
+    // right up until the page actually navigates away from the submit.
+    this.disabled = true;
+    this.dataset.spinning = '1';
+    this.innerHTML = '<span class="spinner-ring" style="border-color:rgba(255,255,255,.35);border-top-color:#fff;"></span> Processing...';
+    document.querySelector('.confirm-btn-cancel').disabled = true;
+    showLoadingBar();
+    if (confirmCallback) confirmCallback();
+});
+
+// Archive button — replaces the old onsubmit="return confirm(...)"
+function confirmArchive(btn) {
+    const form = btn.closest('form');
+    openConfirm({
+        icon: 'bi-archive',
+        iconColor: 'var(--red)',
+        iconBg: 'var(--red-light)',
+        title: 'Archive this booking?',
+        message: 'It will be hidden from the active list but not deleted — you can restore it later from the Archived tab.',
+        confirmLabel: 'Archive',
+        confirmColor: 'var(--red)',
+        onConfirm: () => form.submit(),
+    });
 }
 </script>
 
@@ -647,7 +851,7 @@ function closeView() {
 </script>
 
 <script>
-function openReassign(bookingId, touristName, packageName, bookingDate, reason, currentGuideId) {
+async function openReassign(bookingId, touristName, packageName, bookingDate, reason, currentGuideId) {
     document.getElementById('modalBookingInfo').textContent =
         `${touristName} · ${packageName} · ${bookingDate}`;
     const reasonBox = document.getElementById('declineReasonBox');
@@ -659,24 +863,74 @@ function openReassign(bookingId, touristName, packageName, bookingDate, reason, 
     }
     document.getElementById('reassignForm').action =
         `/admin/tour-guide-bookings/${bookingId}/reassign`;
+
+    // Reset every guide option to a clean, neutral state first — this also
+    // clears any "Not available" labeling left over from a previously
+    // opened booking with a different date.
     document.querySelectorAll('.guide-option').forEach(opt => {
         const input = opt.querySelector('input[type=radio]');
         const icon  = opt.querySelector('.check-icon');
+        const meta  = opt.querySelector('.guide-meta');
+        opt.style.opacity = '1';
+        opt.style.pointerEvents = 'auto';
+        opt.title = '';
+        opt.classList.remove('selected');
+        if (icon) icon.style.display = 'none';
+        if (meta) meta.textContent = meta.dataset.original;
+        input.checked = false;
+    });
+
+    document.getElementById('reassignModal').classList.add('open');
+    document.body.style.overflow = 'hidden';
+
+    // Grey out the currently-assigned guide immediately — no need to wait
+    // on the availability fetch for this one, we already know it.
+    document.querySelectorAll('.guide-option').forEach(opt => {
+        const input = opt.querySelector('input[type=radio]');
         if (input.value === currentGuideId) {
             opt.style.opacity = '0.4';
             opt.style.pointerEvents = 'none';
             opt.title = 'Current guide';
-        } else {
-            opt.style.opacity = '1';
-            opt.style.pointerEvents = 'auto';
-            opt.title = '';
         }
-        opt.classList.remove('selected');
-        if (icon) icon.style.display = 'none';
-        input.checked = false;
     });
-    document.getElementById('reassignModal').classList.add('open');
-    document.body.style.overflow = 'hidden';
+
+    // ── Filter out guides already booked/blocked on this tour date ──────
+    // Without this, admin could pick a guide who's unavailable, the
+    // reassignment would get rejected server-side, and the booking would
+    // land right back in "Needs Reassignment" — same problem, one more
+    // round trip. Disabling them up front prevents that dead end.
+    //
+    // bookingDate can arrive as a full datetime string (e.g. from Eloquent's
+    // raw cast, "2026-07-01 00:00:00") rather than a plain date — strip
+    // everything after the date portion so it matches how Availability
+    // rows are actually stored/queried on the backend.
+    const dateOnly = String(bookingDate).split(' ')[0].split('T')[0];
+
+    const noteEl = document.getElementById('guideAvailabilityNote');
+    noteEl.style.display = 'flex';
+    try {
+        const res  = await fetch(`/admin/tour-guide-bookings/blocked-guides?date=${encodeURIComponent(dateOnly)}`);
+        if (!res.ok) throw new Error(`Request failed: ${res.status}`);
+        const data = await res.json();
+        const blockedIds = (data.blocked_guide_ids || []).map(String);
+
+        document.querySelectorAll('.guide-option').forEach(opt => {
+            const input = opt.querySelector('input[type=radio]');
+            const meta  = opt.querySelector('.guide-meta');
+            if (input.value === currentGuideId) return; // already handled above
+
+            if (blockedIds.includes(String(input.value))) {
+                opt.style.opacity = '0.4';
+                opt.style.pointerEvents = 'none';
+                opt.title = 'Not available on this date';
+                if (meta) meta.textContent = meta.dataset.original + ' · Not available on this date';
+            }
+        });
+    } catch (e) {
+        console.warn('Failed to load guide availability for', dateOnly, e);
+    } finally {
+        noteEl.style.display = 'none';
+    }
 }
 function closeReassign() {
     document.getElementById('reassignModal').classList.remove('open');
@@ -693,7 +947,7 @@ function selectGuide(label) {
     if (icon) icon.style.display = 'inline-block';
 }
 document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { closeReassign(); closeView(); }
+    if (e.key === 'Escape') { closeReassign(); closeView(); closeConfirm(); }
 });
 </script>
 @endsection

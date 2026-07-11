@@ -24,24 +24,28 @@ const T = {
   bg:      '#fff8f7',
 };
 
+// ── Status → stamp styling (color + label shown in receipt corner) ──
+const STAMP_CONFIG: Record<string, { color: string; bg: string; label: string; icon: string }> = {
+  paid:      { color: '#047857', bg: '#d1fae5', label: 'PAID',      icon: 'checkmark-circle' },
+  accepted:  { color: '#047857', bg: '#d1fae5', label: 'ACCEPTED',  icon: 'checkmark-circle' },
+  completed: { color: T.purple,  bg: '#f3e8ff', label: 'COMPLETED', icon: 'trophy' },
+  rejected:  { color: T.coral,   bg: '#fef2f2', label: 'DECLINED',  icon: 'close-circle' },
+};
+
 function StatusBadge({ status }: { status: string }) {
   const cfg: Record<string, { color: string; bg: string; icon: string }> = {
-    pending:   { color: T.warning, bg: '#fef9c3', icon: 'time-outline' },
-    paid:      { color: T.success, bg: '#dcfce7', icon: 'card-outline' },
-    accepted:  { color: T.success, bg: '#dcfce7', icon: 'checkmark-circle' },
-    confirmed: { color: T.success, bg: '#dcfce7', icon: 'checkmark-circle' },
-    declined:  { color: T.coral,   bg: '#fef2f2', icon: 'close-circle' },
-    rejected:  { color: T.coral,   bg: '#fef2f2', icon: 'close-circle' },
-    completed: { color: T.purple,  bg: '#f3e8ff', icon: 'trophy-outline' },
-    cancelled: { color: T.ink3,    bg: '#f4f4f5', icon: 'ban-outline' },
+    paid:        { color: T.success, bg: '#dcfce7', icon: 'card-outline' },
+    accepted:    { color: T.success, bg: '#dcfce7', icon: 'checkmark-circle' },
+    completed:   { color: T.purple,  bg: '#f3e8ff', icon: 'trophy-outline' },
+    rejected:    { color: T.coral,   bg: '#fef2f2', icon: 'close-circle' },
+    reassigning: { color: T.warning, bg: '#fef3c7', icon: 'sync-outline' },
   };
   const c = cfg[status] ?? { color: T.ink3, bg: '#f4f4f5', icon: 'help-circle-outline' };
+  const label = status === 'reassigning' ? 'Reassigning' : status.charAt(0).toUpperCase() + status.slice(1);
   return (
     <View style={[sb.wrap, { backgroundColor: c.bg }]}>
       <Ionicons name={c.icon as any} size={13} color={c.color} />
-      <Text style={[sb.txt, { color: c.color }]}>
-        {status === 'rejected' ? 'Declined' : status.charAt(0).toUpperCase() + status.slice(1)}
-      </Text>
+      <Text style={[sb.txt, { color: c.color }]}>{label}</Text>
     </View>
   );
 }
@@ -222,11 +226,20 @@ export default function GuideBookingDetailScreen() {
   const isAccepted  = booking.status === 'accepted';
   const isCompleted = booking.status === 'completed';
   const isDeclined  = booking.status === 'rejected';
-  // FIX: was checking for 'approved', which this app never actually sends or stores.
+  const isPackage   = booking.booking_type === 'package';
+  // Package declines always auto-reassign to a new guide — this guide's
+  // decline is a completed action, not an open problem, so it gets the
+  // same amber "Reassigning" framing as the tourist sees, not a red
+  // "Declined" one. Custom/service bookings keep the plain Declined look.
+  const isReassigningPackage = isDeclined && isPackage;
   // Real values (per guideApi.ts / admin panel) are 'paid' and 'accepted'.
   const canComplete = isPaid || isAccepted;
-  // Guide can still back out even after an admin has accepted a custom/service booking.
-  const canDecline  = isPaid || isAccepted;
+
+  // Receipt-style layout applies to any booking that's actually confirmed
+  // in some way — paid, accepted, or completed. Pending/declined bookings
+  // fall back to the plain detail rows below.
+  const showReceipt = isPaid || isAccepted || isCompleted;
+  const stamp = STAMP_CONFIG[booking.status];
 
   // ── Date-block check ────────────────────────────────────────
   // Mirrors the backend restriction: guide cannot mark a tour
@@ -239,6 +252,36 @@ export default function GuideBookingDetailScreen() {
   const formattedTourDate = bookingDateObj
     ? bookingDateObj.toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' })
     : '';
+
+  // Guide can decline a package booking (an appeal to be reassigned, since
+  // the guide never explicitly chose it) any time before the tour date.
+  // Custom/service bookings are an explicit accept/decline decision the
+  // guide makes up front — decline only applies while still new/unactioned,
+  // before they've accepted.
+  const canDecline = isPackage
+    ? (canComplete && isBeforeTourDate)
+    : isPaid;
+
+  // ── Receipt figures ──────────────────────────────────────────
+  const groupSize   = Number(booking.group_size ?? 1);
+  const totalPrice  = Number(booking.total_price ?? 0);
+  const pricePerPax = groupSize > 0 ? totalPrice / groupSize : totalPrice;
+
+  const receiptDateLabel = booking.paid_at
+    ? new Date(booking.paid_at).toLocaleString('en-PH', {
+        month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit',
+      })
+    : booking.created_at
+      ? new Date(booking.created_at).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' })
+      : null;
+
+  const bookedOnLabel = booking.created_at
+    ? new Date(booking.created_at).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' })
+    : null;
+
+  const tourDateLabel = booking.booking_date
+    ? new Date(booking.booking_date).toLocaleDateString('en-PH', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+    : '—';
 
   const confirmDecline = async (reason: string) => {
     try {
@@ -300,55 +343,145 @@ export default function GuideBookingDetailScreen() {
 
       <ScrollView contentContainerStyle={s.body} showsVerticalScrollIndicator={false}>
 
-        {/* Summary card */}
-        <View style={s.card}>
-          <View style={s.cardTop}>
-            <View style={{ flex: 1 }}>
-              <Text style={s.label} numberOfLines={2}>{booking.label ?? '—'}</Text>
-              <Text style={s.type}>
-                {booking.booking_type === 'package' ? '📦 Package'
-                  : booking.booking_type === 'custom' ? '🗺️ Custom Tour'
-                  : '🔧 Service'}
-              </Text>
+        {/* ── Receipt card — paid / accepted / completed bookings ──── */}
+        {showReceipt ? (
+          <View style={s.receiptCard}>
+            {stamp && (
+              <View style={[s.paidStamp, { backgroundColor: stamp.bg }]}>
+                <Ionicons name={stamp.icon as any} size={14} color={stamp.color} />
+                <Text style={[s.paidStampTxt, { color: stamp.color }]}>{stamp.label}</Text>
+              </View>
+            )}
+
+            <Text style={s.receiptHeading} numberOfLines={2}>{booking.label ?? '—'}</Text>
+            <Text style={s.receiptSub}>
+              {booking.booking_type === 'package' ? '📦 Package'
+                : booking.booking_type === 'custom' ? '🗺️ Custom Tour'
+                : '🔧 Service'}
+            </Text>
+            {receiptDateLabel && <Text style={s.receiptDate}>{receiptDateLabel}</Text>}
+
+            <View style={s.dashedDivider} />
+
+            <View style={s.lineRow}>
+              <Text style={s.lineLabel}>Tourist</Text>
+              <Text style={s.lineVal} numberOfLines={1}>{booking.tourist_name ?? '—'}</Text>
             </View>
-            <StatusBadge status={booking.status} />
-          </View>
-          <View style={s.priceRow}>
-            <Text style={s.priceLabel}>Total Price</Text>
-            <Text style={s.price}>₱{parseFloat(booking.total_price ?? 0).toLocaleString()}</Text>
-          </View>
-        </View>
+            {booking.tourist_phone && (
+              <View style={s.lineRow}>
+                <Text style={s.lineLabel}>Phone</Text>
+                <Text style={s.lineVal} numberOfLines={1}>{booking.tourist_phone}</Text>
+              </View>
+            )}
+            <View style={s.lineRow}>
+              <Text style={s.lineLabel}>Tour Date</Text>
+              <Text style={s.lineVal}>{tourDateLabel}</Text>
+            </View>
+            {bookedOnLabel && (
+              <View style={s.lineRow}>
+                <Text style={s.lineLabel}>Booked On</Text>
+                <Text style={s.lineVal}>{bookedOnLabel}</Text>
+              </View>
+            )}
+            {booking.start_time && (
+              <View style={s.lineRow}>
+                <Text style={s.lineLabel}>Start Time</Text>
+                <Text style={s.lineVal}>{booking.start_time}</Text>
+              </View>
+            )}
+            {booking.meeting_point && (
+              <View style={s.lineRow}>
+                <Text style={s.lineLabel}>Meeting Point</Text>
+                <Text style={s.lineVal} numberOfLines={2}>{booking.meeting_point}</Text>
+              </View>
+            )}
+            {booking.notes && (
+              <View style={s.lineRow}>
+                <Text style={s.lineLabel}>Notes</Text>
+                <Text style={s.lineVal} numberOfLines={3}>{booking.notes}</Text>
+              </View>
+            )}
 
-        {/* Tourist info */}
-        <Text style={s.sectionTitle}>Tourist</Text>
-        <View style={s.card}>
-          <DetailRow icon="person-outline" label="Name" value={booking.tourist_name ?? '—'} />
-          {booking.tourist_phone && (
-            <DetailRow icon="call-outline" label="Phone" value={booking.tourist_phone} />
-          )}
-        </View>
+            <View style={s.dashedDivider} />
 
-        {/* Booking details */}
-        <Text style={s.sectionTitle}>Details</Text>
-        <View style={s.card}>
-          <DetailRow
-            icon="calendar-outline"
-            label="Date"
-            value={booking.booking_date
-              ? new Date(booking.booking_date).toLocaleDateString('en-PH', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
-              : '—'}
-          />
-          {booking.start_time && (
-            <DetailRow icon="time-outline" label="Start Time" value={booking.start_time} />
-          )}
-          <DetailRow icon="people-outline" label="Group Size" value={`${booking.group_size} ${booking.group_size === 1 ? 'person' : 'people'}`} />
-          {booking.meeting_point && (
-            <DetailRow icon="location-outline" label="Meeting Point" value={booking.meeting_point} />
-          )}
-          {booking.notes && (
-            <DetailRow icon="document-text-outline" label="Notes" value={booking.notes} />
-          )}
-        </View>
+            <View style={s.lineRow}>
+              <Text style={s.lineLabel}>Price per pax</Text>
+              <Text style={s.lineVal}>₱{pricePerPax.toLocaleString()}</Text>
+            </View>
+            <View style={s.lineRow}>
+              <Text style={s.lineLabel}>Group size</Text>
+              <Text style={s.lineVal}>× {groupSize} pax</Text>
+            </View>
+
+            <View style={s.dashedDivider} />
+
+            <View style={s.totalLineRow}>
+              <Text style={s.totalLineLabel}>TOTAL {isPaid ? 'PAID' : 'PRICE'}</Text>
+              <Text style={s.totalLineVal}>₱{totalPrice.toLocaleString()}</Text>
+            </View>
+
+            <View style={s.dashedDivider} />
+
+            <View style={s.refRow}>
+              <Text style={s.refLabel}>Booking Reference</Text>
+              <Text style={s.refVal}>{booking.id}</Text>
+            </View>
+            {booking.payment_reference ? (
+              <View style={[s.refRow, { marginTop: 8 }]}>
+                <Text style={s.refLabel}>Payment Reference</Text>
+                <Text style={s.refVal}>{booking.payment_reference}</Text>
+              </View>
+            ) : null}
+          </View>
+        ) : (
+          <>
+            {/* ── Fallback plain cards — pending / declined bookings ── */}
+            <View style={s.card}>
+              <View style={s.cardTop}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.label} numberOfLines={2}>{booking.label ?? '—'}</Text>
+                  <Text style={s.type}>
+                    {booking.booking_type === 'package' ? '📦 Package'
+                      : booking.booking_type === 'custom' ? '🗺️ Custom Tour'
+                      : '🔧 Service'}
+                  </Text>
+                </View>
+                <StatusBadge status={isReassigningPackage ? 'reassigning' : booking.status} />
+              </View>
+              <View style={s.priceRow}>
+                <Text style={s.priceLabel}>Total Price</Text>
+                <Text style={s.price}>₱{parseFloat(booking.total_price ?? 0).toLocaleString()}</Text>
+              </View>
+            </View>
+
+            <Text style={s.sectionTitle}>Tourist</Text>
+            <View style={s.card}>
+              <DetailRow icon="person-outline" label="Name" value={booking.tourist_name ?? '—'} />
+              {booking.tourist_phone && (
+                <DetailRow icon="call-outline" label="Phone" value={booking.tourist_phone} />
+              )}
+            </View>
+
+            <Text style={s.sectionTitle}>Details</Text>
+            <View style={s.card}>
+              <DetailRow icon="calendar-outline" label="Date" value={tourDateLabel} />
+              {bookedOnLabel && (
+                <DetailRow icon="time-outline" label="Booked On" value={bookedOnLabel} />
+              )}
+              {booking.start_time && (
+                <DetailRow icon="time-outline" label="Start Time" value={booking.start_time} />
+              )}
+              <DetailRow icon="people-outline" label="Group Size" value={`${booking.group_size} ${booking.group_size === 1 ? 'person' : 'people'}`} />
+              {booking.meeting_point && (
+                <DetailRow icon="location-outline" label="Meeting Point" value={booking.meeting_point} />
+              )}
+              {booking.notes && (
+                <DetailRow icon="document-text-outline" label="Notes" value={booking.notes} />
+              )}
+              <DetailRow icon="pricetag-outline" label="Reference" value={booking.id} />
+            </View>
+          </>
+        )}
 
         {/* Too-early notice */}
         {canComplete && isBeforeTourDate && (
@@ -360,11 +493,25 @@ export default function GuideBookingDetailScreen() {
           </View>
         )}
 
-        {/* Declined reason */}
+        {/* Declined reason — reframed as "Reassigning Guide" for package
+            auto-reassign, matching the tourist-side treatment. Custom/
+            service bookings keep the plain red "Declined" box. */}
         {isDeclined && booking.rejection_reason && (
-          <View style={[s.card, s.reasonCard]}>
-            <Ionicons name="information-circle-outline" size={18} color={T.coral} />
-            <Text style={s.reasonTxt}>{booking.rejection_reason}</Text>
+          <View style={[s.card, isReassigningPackage ? s.reassignCard : s.reasonCard]}>
+            <Ionicons
+              name={isReassigningPackage ? 'sync-outline' : 'information-circle-outline'}
+              size={18}
+              color={isReassigningPackage ? T.warning : T.coral}
+              style={{ marginTop: 1 }}
+            />
+            <View style={{ flex: 1 }}>
+              {isReassigningPackage && <Text style={s.reassignTitle}>Reassigning Guide</Text>}
+              <Text style={[s.reasonTxt, isReassigningPackage && { color: '#92610a' }]}>
+                {isReassigningPackage
+                  ? `Admin is finding a new guide for this tour. Your note: "${booking.rejection_reason}"`
+                  : booking.rejection_reason}
+              </Text>
+            </View>
           </View>
         )}
 
@@ -434,8 +581,8 @@ const s = StyleSheet.create({
   headerRow:       { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   backBtn:         { width: 42, height: 42, justifyContent: 'center', alignItems: 'center' },
   headerTitle:     { fontSize: 17, fontWeight: '700', color: T.white },
-  body:            { padding: 16 },
-  sectionTitle:    { fontSize: 13, fontWeight: '700', color: T.ink3, marginBottom: 8, marginTop: 16, textTransform: 'uppercase', letterSpacing: 0.4 },
+  body:            { padding: 16, gap: 12 },
+  sectionTitle:    { fontSize: 13, fontWeight: '700', color: T.ink3, marginBottom: 8, marginTop: 4, textTransform: 'uppercase', letterSpacing: 0.4 },
   card:            { backgroundColor: T.white, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: T.border },
   cardTop:         { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, marginBottom: 14 },
   label:           { fontSize: 17, fontWeight: '800', color: T.ink },
@@ -443,11 +590,32 @@ const s = StyleSheet.create({
   priceRow:        { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTopWidth: 1, borderTopColor: T.border, paddingTop: 12 },
   priceLabel:      { fontSize: 13, color: T.ink3, fontWeight: '600' },
   price:           { fontSize: 20, fontWeight: '900', color: T.coral },
-  noticeCard:      { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: T.warning + '14', borderColor: T.warning + '35', marginTop: 12 },
+
+  // ── Receipt card ────────────────────────────────────────────
+  receiptCard:    { backgroundColor: T.white, borderRadius: 16, padding: 20, gap: 4, borderWidth: 1, borderColor: T.border },
+  paidStamp:      { position: 'absolute', top: 14, right: 14, flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 20, paddingHorizontal: 10, paddingVertical: 4 },
+  paidStampTxt:   { fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
+  receiptHeading: { fontSize: 16, fontWeight: '800', color: T.ink, marginTop: 2, paddingRight: 70 },
+  receiptSub:     { fontSize: 12, color: T.ink3, marginTop: 2 },
+  receiptDate:    { fontSize: 11, color: T.ink3, fontWeight: '600', marginBottom: 6, marginTop: 2 },
+  dashedDivider:  { borderBottomWidth: 1, borderStyle: 'dashed', borderColor: T.border, marginVertical: 10 },
+  lineRow:        { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, paddingVertical: 3 },
+  lineLabel:      { fontSize: 12.5, color: T.ink3, fontWeight: '600', flex: 1 },
+  lineVal:        { fontSize: 12.5, color: T.ink, fontWeight: '700', flex: 1.3, textAlign: 'right' },
+  totalLineRow:   { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4 },
+  totalLineLabel: { fontSize: 13, fontWeight: '800', color: T.ink, letterSpacing: 0.3 },
+  totalLineVal:   { fontSize: 22, fontWeight: '800', color: T.coral },
+  refRow:         { gap: 2 },
+  refLabel:       { fontSize: 10, fontWeight: '700', color: T.ink3, textTransform: 'uppercase', letterSpacing: 0.4 },
+  refVal:         { fontSize: 11, color: T.ink3, fontWeight: '600', fontFamily: 'monospace' },
+
+  noticeCard:      { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: T.warning + '14', borderColor: T.warning + '35' },
   noticeTxt:       { flex: 1, fontSize: 13, color: '#92610a', fontWeight: '600' },
-  reasonCard:      { flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: T.coral + '0c', borderColor: T.coral + '30', marginTop: 12 },
+  reasonCard:      { flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: T.coral + '0c', borderColor: T.coral + '30' },
+  reassignCard:    { flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: T.warning + '14', borderColor: T.warning + '35' },
+  reassignTitle:   { fontSize: 13, fontWeight: '800', color: '#b45309', marginBottom: 3 },
   reasonTxt:       { flex: 1, fontSize: 13, color: T.coral, fontWeight: '600', lineHeight: 19 },
-  completedCard:   { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: T.purple + '0c', borderColor: T.purple + '30', marginTop: 12 },
+  completedCard:   { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: T.purple + '0c', borderColor: T.purple + '30' },
   completedTxt:    { flex: 1, fontSize: 13, color: T.purple, fontWeight: '700' },
   actionBar:       { flexDirection: 'row', gap: 10, padding: 16, backgroundColor: T.white, borderTopWidth: 1, borderTopColor: T.border },
   declineActionBtn:{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 16, borderRadius: 12, borderWidth: 1.5, borderColor: T.coral, backgroundColor: T.coral + '0c' },

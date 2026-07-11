@@ -131,14 +131,19 @@ class GuideApiController extends Controller
             ->where('tour_guide_id', Auth::id())
             ->firstOrFail();
 
+        if ($request->status === 'accepted') {
+            if (!Availability::isAvailable(Auth::id(), $booking->booking_date)) {
+                return response()->json([
+                    'message' => 'You are already booked or unavailable on this date. Please reject one of the conflicting requests first.',
+                ], 422);
+            }
+        }
+
         if ($request->status === 'completed') {
-            // Guide can only mark as completed if the booking is currently paid/accepted.
             if (!in_array($booking->status, ['paid', 'accepted'])) {
                 return response()->json(['message' => 'Only paid or accepted bookings can be marked complete.'], 422);
             }
 
-            // Hard block: guide cannot complete a tour before its scheduled date arrives.
-            // (Admin is exempt from this restriction via the admin controller's override.)
             $bookingDate = Carbon::parse($booking->booking_date)->startOfDay();
             if (now()->startOfDay()->lt($bookingDate)) {
                 return response()->json([
@@ -152,23 +157,35 @@ class GuideApiController extends Controller
             'rejection_reason' => $request->status === 'rejected' ? $request->rejection_reason : null,
         ]);
 
-        // Block the date in availabilities when accepted
         if ($request->status === 'accepted') {
             Availability::block(Auth::id(), $booking->booking_date);
         }
 
-        // ── Notify tourist when guide marks the tour complete ──────────
         if ($request->status === 'completed') {
-            $booking->load(['tourist', 'package']);
+            $booking->load(['tourist', 'package', 'service']);
 
-            // FIX: was inserting under 'message' — the admin controller and the
-            // notifications screen both read/write 'body'. This mismatch was
-            // very likely why some notification text showed blank.
+            // FIX: previously hardcoded $booking->package?->name, which is null
+            // for 'custom' and 'service_only' bookings — those notifications
+            // rendered with a blank spot ("Your tour for  on ..."). Same
+            // type-aware label used in TourGuideBookingController and
+            // TouristBookingApiController.
+            $label = match($booking->booking_type) {
+                'package'      => $booking->package?->name ?? 'Package Tour',
+                'custom'       => 'Custom Tour',
+                'service_only' => $booking->service?->name ?? 'Service',
+                default        => 'Booking',
+            };
+
             DB::table('notifications')->insert([
                 'id'           => Str::uuid(),
                 'user_id'      => $booking->tourist_id,
                 'title'        => '✅ Tour Completed!',
-                'body'         => "Your tour for {$booking->package?->name} on {$booking->booking_date} is complete. You can now rate your guide!",
+                // FIX: the notifications table has a 'message' column, not
+                // 'body'. This mismatch caused a "column not found" SQL
+                // error every time a guide marked a tour complete —
+                // same bug already fixed in TourGuideBookingController's
+                // updateStatus(), just missed here.
+                'message'      => "Your tour for {$label} on {$booking->booking_date} is complete. You can now rate your guide!",
                 'type'         => 'booking',
                 'related_type' => 'booking',
                 'related_id'   => $booking->id,
@@ -230,8 +247,15 @@ class GuideApiController extends Controller
             ->where('status', 'completed')
             ->whereMonth('booking_date', $month)
             ->whereYear('booking_date', $year)
-            ->selectRaw('COUNT(*) as total_bookings, SUM(total_price) as total_earnings')
+            ->selectRaw('COUNT(*) as completed_bookings, SUM(total_price) as total_earnings')
             ->first();
+
+        // Every booking created this month regardless of status — real denominator
+        // for a "completed/total" display (e.g. 13/20), distinct from completed_bookings above.
+        $totalCount = TourGuideBooking::where('tour_guide_id', $guideId)
+            ->whereMonth('booking_date', $month)
+            ->whereYear('booking_date', $year)
+            ->count();
 
         $salaryItem = DB::table('salary_request_items as si')
             ->join('salary_requests as sr', 'si.salary_request_id', '=', 'sr.id')
@@ -242,12 +266,13 @@ class GuideApiController extends Controller
             ->first();
 
         return response()->json([
-            'month'          => $month,
-            'year'           => $year,
-            'total_bookings' => $completed->total_bookings ?? 0,
-            'total_earnings' => $completed->total_earnings ?? 0,
-            'payment_status' => $salaryItem?->is_paid ? 'paid' : 'pending',
-            'paid_at'        => $salaryItem?->paid_at,
+            'month'              => $month,
+            'year'               => $year,
+            'completed_bookings' => $completed->completed_bookings ?? 0,
+            'total_bookings'     => $totalCount,
+            'total_earnings'     => $completed->total_earnings ?? 0,
+            'payment_status'     => $salaryItem?->is_paid ? 'paid' : 'pending',
+            'paid_at'            => $salaryItem?->paid_at,
         ]);
     }
 
@@ -255,14 +280,24 @@ class GuideApiController extends Controller
     {
         $guideId = Auth::id();
 
-        $history = TourGuideBooking::where('tour_guide_id', $guideId)
+        $completed = TourGuideBooking::where('tour_guide_id', $guideId)
             ->where('status', 'completed')
-            ->selectRaw('MONTH(booking_date) as month, YEAR(booking_date) as year, COUNT(*) as total_bookings, SUM(total_price) as total_earnings')
+            ->selectRaw('MONTH(booking_date) as month, YEAR(booking_date) as year, COUNT(*) as completed_bookings, SUM(total_price) as total_earnings')
             ->groupByRaw('YEAR(booking_date), MONTH(booking_date)')
             ->orderByRaw('YEAR(booking_date) DESC, MONTH(booking_date) DESC')
             ->get();
 
-        $result = $history->map(function ($item) use ($guideId) {
+        // Every booking created per month regardless of status — real denominator
+        // for a "completed/total" display (e.g. 13/20).
+        $totals = TourGuideBooking::where('tour_guide_id', $guideId)
+            ->selectRaw('MONTH(booking_date) as month, YEAR(booking_date) as year, COUNT(*) as total_bookings')
+            ->groupByRaw('YEAR(booking_date), MONTH(booking_date)')
+            ->get()
+            ->keyBy(fn($r) => $r->year . '-' . $r->month);
+
+        $result = $completed->map(function ($item) use ($guideId, $totals) {
+            $key = $item->year . '-' . $item->month;
+
             $salaryItem = DB::table('salary_request_items as si')
                 ->join('salary_requests as sr', 'si.salary_request_id', '=', 'sr.id')
                 ->where('si.tour_guide_id', $guideId)
@@ -272,16 +307,17 @@ class GuideApiController extends Controller
                 ->first();
 
             return [
-                'month'          => (int) $item->month,
-                'year'           => (int) $item->year,
-                'total_bookings' => $item->total_bookings,
-                'total_earnings' => $item->total_earnings,
-                'is_paid'        => $salaryItem?->is_paid ?? false,
-                'paid_at'        => $salaryItem?->paid_at,
+                'month'              => (int) $item->month,
+                'year'               => (int) $item->year,
+                'completed_bookings' => (int) $item->completed_bookings,
+                'total_bookings'     => (int) ($totals[$key]->total_bookings ?? $item->completed_bookings),
+                'total_earnings'     => $item->total_earnings,
+                'is_paid'            => $salaryItem?->is_paid ?? false,
+                'paid_at'            => $salaryItem?->paid_at,
             ];
         });
 
-        return response()->json($result);
+        return response()->json($result->values());
     }
 
     // ── Ratings ───────────────────────────────────────────────

@@ -9,6 +9,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuthStore } from '../../../stores/authStore';
 import { guideApi } from '../../../services/guideApi';
@@ -619,6 +620,7 @@ const em = StyleSheet.create({
 // ── Main Screen ───────────────────────────────────────────────
 export default function GuideProfileScreen() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const { user, logout, updateUser } = useAuthStore();
 
   const [summary,      setSummary]      = useState<any>(null);
@@ -725,7 +727,7 @@ export default function GuideProfileScreen() {
 
           <View style={s.statsBar}>
             {[
-              { label: 'Packages', value: summary?.total_packages ?? 0 },
+              { label: 'Bookings', value: summary?.completed_bookings ?? 0 },
               { label: 'Earnings', value: `₱${Number(summary?.total_earnings ?? 0).toLocaleString()}` },
               { label: 'Ratings',  value: ratingsData?.total ?? 0 },
             ].map((st, i) => (
@@ -745,7 +747,7 @@ export default function GuideProfileScreen() {
             {loading ? <ActivityIndicator color={T.teal} style={{ marginVertical: 16 }} /> : (
               <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
                 {[
-                  { label: 'Packages Completed', value: String(summary?.total_packages ?? 0), color: T.teal },
+                  { label: 'Bookings Completed', value: `${summary?.completed_bookings ?? 0}/${summary?.total_bookings ?? 0}`, color: T.teal },
                   { label: 'Total Earnings',      value: `₱${Number(summary?.total_earnings ?? 0).toLocaleString()}`, color: T.success },
                   { label: 'Payment Status',      value: isPaid ? 'PAID' : 'PENDING', color: isPaid ? T.success : '#f59e0b' },
                 ].map(st => (
@@ -792,7 +794,12 @@ export default function GuideProfileScreen() {
 
           {/* ── Activity History ── */}
           <View style={s.card}>
-            <Text style={s.sectionTitle}>📊 Booking History</Text>
+            <View style={s.histCardHeader}>
+              <Text style={s.sectionTitle}>📊 Booking History</Text>
+              <TouchableOpacity onPress={() => router.push('/(guide)/bookings/history' as any)}>
+                <Text style={s.histViewAll}>View All</Text>
+              </TouchableOpacity>
+            </View>
             {loading ? <ActivityIndicator color={T.teal} style={{ marginVertical: 16 }} /> :
              history.length === 0 ? (
               <View style={s.emptyBox}>
@@ -801,20 +808,23 @@ export default function GuideProfileScreen() {
               </View>
             ) : (
               history.map((item, idx) => (
-                <View key={`${item.year}-${item.month}`} style={[s.histRow, idx < history.length - 1 && s.histRowBorder]}>
+                <TouchableOpacity
+                  key={`${item.year}-${item.month}`}
+                  style={[s.histRow, idx < history.length - 1 && s.histRowBorder]}
+                  onPress={() => router.push({
+                    pathname: '/(guide)/bookings/history' as any,
+                    params: { month: String(item.month), year: String(item.year) },
+                  })}
+                  activeOpacity={0.7}
+                >
                   <View style={{ flex: 1 }}>
                     <Text style={s.histMonth}>{MONTH_NAMES[(item.month ?? 1) - 1]} {item.year}</Text>
-                    <Text style={s.histSub}>{item.total_packages} package{item.total_packages !== 1 ? 's' : ''}</Text>
+                    <Text style={s.histSub}>{item.completed_bookings}/{item.total_bookings} completed</Text>
                   </View>
                   <View style={{ alignItems: 'flex-end', gap: 4 }}>
                     <Text style={s.histEarnings}>₱{Number(item.total_earnings ?? 0).toLocaleString()}</Text>
-                    <View style={[s.histBadge, { backgroundColor: item.is_paid ? T.success + '20' : '#f59e0b20' }]}>
-                      <Text style={[s.histBadgeTxt, { color: item.is_paid ? T.success : '#f59e0b' }]}>
-                        {item.is_paid ? 'PAID' : 'PENDING'}
-                      </Text>
-                    </View>
                   </View>
-                </View>
+                </TouchableOpacity>
               ))
             )}
           </View>
@@ -883,6 +893,8 @@ const s = StyleSheet.create({
   body:           { padding: 16 },
   card:           { backgroundColor: T.white, borderRadius: 16, padding: 14, marginBottom: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 3 },
   sectionTitle:   { fontWeight: '700', fontSize: 14, color: T.ink, marginBottom: 2 },
+  histCardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
+  histViewAll:    { fontSize: 12, fontWeight: '700', color: T.teal },
   statCard:       { flex: 1, backgroundColor: '#f8fafc', borderRadius: 12, padding: 10, alignItems: 'center' },
   statCardValue:  { fontSize: 15, fontWeight: '800', textAlign: 'center' },
   statCardLabel:  { fontSize: 10, color: T.ink3, textAlign: 'center', marginTop: 3, lineHeight: 14 },

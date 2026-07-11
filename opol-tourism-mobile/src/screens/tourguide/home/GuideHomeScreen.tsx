@@ -29,6 +29,16 @@ const T = {
 // Package bookings are pre-approved the moment they're paid — mirrors the admin panel.
 const ACCEPT_DECLINE_TYPES = ['custom', 'service_only'];
 
+// Formats an ISO date/timestamp (e.g. "2026-07-11T00:00:00.000000Z") into
+// a short readable form like "Jul 11". Falls back to the raw string if it
+// isn't a parseable date, so it never renders blank.
+function formatTourDate(dateStr?: string | null): string {
+  if (!dateStr) return '—';
+  const d = new Date(dateStr);
+  if (isNaN(d.getTime())) return dateStr;
+  return d.toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
+}
+
 // ── Status Badge ──────────────────────────────────
 function StatusBadge({ status }: { status: string }) {
   const cfg: Record<string, { color: string; bg: string; icon: string }> = {
@@ -122,10 +132,29 @@ export default function GuideHomeScreen() {
     });
   };
 
+  // FIX: previously navigated with only the booking id in the URL and no
+  // `booking` param, but GuideBookingDetailScreen reads its data exclusively
+  // from `params.booking` (JSON) — it never fetches by id itself. That's why
+  // tapping "View" from a notification always showed "Booking details
+  // unavailable." Bookings are already loaded in this screen's state (the
+  // full unfiltered list via guideApi.getBookings()), so we look the booking
+  // up locally and pass it along, exactly like every other "View" button
+  // elsewhere in the guide app does.
   const viewNotifBooking = (item: any) => {
     if (!item.related_id) return;
     setNotifModal(false);
-    router.push(`/(guide)/bookings/${item.related_id}` as any);
+    const booking = bookings.find(b => b.id === item.related_id);
+    if (booking) {
+      router.push({
+        pathname: `/(guide)/bookings/${item.related_id}` as any,
+        params: { booking: JSON.stringify(booking) },
+      });
+    } else {
+      // Booking wasn't in the currently loaded list (rare — e.g. very old
+      // booking not returned by getBookings()). Still navigate so the
+      // person isn't stuck; the detail screen's own empty-state handles it.
+      router.push(`/(guide)/bookings/${item.related_id}` as any);
+    }
   };
 
   const deleteAllNotifs = () => {
@@ -203,8 +232,12 @@ export default function GuideHomeScreen() {
           style={[s.header, { paddingTop: insets.top + 12 }]}
         >
           <View style={s.headerTop}>
-            <View>
-              <Text style={s.greeting}>Good {getTimeOfDay()}, {firstName}!</Text>
+            {/* FIX: wrapped in a flexShrink container with numberOfLines so a
+                long guide name truncates instead of pushing the bell button
+                off-screen. Bell itself now has flexShrink:0 so it never
+                shrinks or gets squeezed out regardless of name length. */}
+            <View style={s.headerTextCol}>
+              <Text style={s.greeting} numberOfLines={1}>Good {getTimeOfDay()}, {firstName}!</Text>
               <Text style={s.headerSub}>Tour Guide Dashboard</Text>
             </View>
             <TouchableOpacity style={s.bellBtn} onPress={openNotifs}>
@@ -235,7 +268,7 @@ export default function GuideHomeScreen() {
           {newCount > 0 && (
             <TouchableOpacity
               style={s.alertCard}
-              onPress={() => router.push('/(guide)/bookings' as any)}
+              onPress={() => router.push('/(guide)/bookings?tab=paid' as any)}
               activeOpacity={0.88}
             >
               <LinearGradient colors={[T.coral, T.coralDk]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.alertGrad}>
@@ -296,6 +329,12 @@ export default function GuideHomeScreen() {
           {/* Recent completed bookings — this month only */}
           <View style={[s.sectionHead, { marginTop: 12 }]}>
             <Text style={s.sectionTitle}>✅ Completed This Month</Text>
+            {/* FIX: added See All, routing to the bookings list pre-filtered
+                to the Completed tab, since this home section only shows up
+                to 6 and only for the current month. */}
+            <TouchableOpacity onPress={() => router.push('/(guide)/bookings?tab=completed' as any)}>
+              <Text style={s.seeAll}>See All</Text>
+            </TouchableOpacity>
           </View>
 
           {completedThisMonth.length === 0 ? (
@@ -318,7 +357,10 @@ export default function GuideHomeScreen() {
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={s.listName} numberOfLines={1}>{booking.label ?? '—'}</Text>
-                    <Text style={s.listDate}>{booking.booking_date} · {booking.group_size} pax</Text>
+                    {/* FIX: was rendering the raw ISO timestamp
+                        (e.g. "2026-07-11T00:00:00.000000Z") — now formatted
+                        as a short readable date like "Jul 11". */}
+                    <Text style={s.listDate}>{formatTourDate(booking.booking_date)} · {booking.group_size} pax</Text>
                   </View>
                 </View>
                 <View style={{ alignItems: 'flex-end', gap: 4 }}>
@@ -419,9 +461,10 @@ const s = StyleSheet.create({
   center:          { flex: 1, justifyContent: 'center', alignItems: 'center' },
   header:          { paddingHorizontal: 20, paddingBottom: 20 },
   headerTop:       { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 },
+  headerTextCol:   { flex: 1, marginRight: 12 },
   greeting:        { fontSize: 20, fontWeight: '800', color: T.white },
   headerSub:       { fontSize: 12, color: 'rgba(255,255,255,0.65)', marginTop: 2 },
-  bellBtn:         { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.15)', justifyContent: 'center', alignItems: 'center' },
+  bellBtn:         { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.15)', justifyContent: 'center', alignItems: 'center', flexShrink: 0 },
   redDot:          { position: 'absolute', top: 4, right: 4, width: 10, height: 10, borderRadius: 5, backgroundColor: T.white, borderWidth: 1.5, borderColor: T.coral },
   statsRow:        { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 14, padding: 10 },
   statPill:        { flex: 1, alignItems: 'center', gap: 3 },

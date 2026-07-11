@@ -36,4 +36,18 @@ export const guideApi = {
 
   getMyRatings: () =>
     api.get('/guide/ratings'),
+
+  // ── Availability ──────────────────────────────────────────
+  // Returns array of { date: 'YYYY-MM-DD', status: 'available' | 'blocked' }.
+  // Only 'blocked' dates are actually stored — days with no entry are
+  // implicitly available.
+  getAvailability: () =>
+    api.get('/guide/availability'),
+
+  // Marks one or more dates as available/blocked. Booked dates should
+  // never be passed here — the calendar UI prevents that client-side,
+  // and the backend's Availability::isAvailable() check independently
+  // protects against double-booking regardless.
+  setAvailability: (dates: string[], status: 'available' | 'blocked') =>
+    api.post('/guide/availability', { dates, status }),
 };

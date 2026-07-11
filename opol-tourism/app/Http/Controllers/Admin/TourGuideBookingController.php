@@ -15,6 +15,40 @@ use Illuminate\Support\Facades\Mail;
 
 class TourGuideBookingController extends Controller
 {
+    // ── Shared count helper for the stat/type/status filter chips ────
+    // Lets each row of chips be scoped by whichever OTHER filter is active:
+    // status-chip counts respect the current $type, and type-chip counts
+    // respect the current $status. Without this, e.g. filtering to
+    // "Custom" would still show status counts for ALL booking types.
+    //
+    // Pass either $type (to scope by the active type tab, used for the
+    // status row) or $bookingType (a fixed type, used for the type row —
+    // scoped instead by whatever $status is currently active).
+    private function scopedCount(?string $type, ?string $status, ?string $bookingType = null): int
+    {
+        $query = TourGuideBooking::query();
+
+        if ($bookingType) {
+            $query->where('booking_type', $bookingType);
+        } elseif ($type && $type !== 'all') {
+            $query->where('booking_type', $type);
+        }
+
+        if ($status === 'archived') {
+            $query->where('is_archived', true);
+        } else {
+            $query->where('is_archived', false);
+            if ($status === 'all' || $status === null) {
+                // "All" excludes reassignment-flagged bookings, same as the main index query
+                $query->where('status', '!=', 'rejected');
+            } else {
+                $query->where('status', $status);
+            }
+        }
+
+        return $query->count();
+    }
+
     // ── GET /admin/tour-guide-bookings ────────────────────────
     public function index(Request $request)
     {
@@ -34,7 +68,7 @@ class TourGuideBookingController extends Controller
             $query->where('is_archived', false)
                   ->where('status', '!=', 'rejected');
         } else {
-            // Every other specific-status view (paid, accepted, completed, rejected)
+            // Every other specific-status view (pending, paid, accepted, completed, rejected)
             $query->where('is_archived', false)
                   ->where('status', $status);
         }
@@ -53,19 +87,20 @@ class TourGuideBookingController extends Controller
         $bookings = $query->paginate(20)->withQueryString();
 
         $counts = [
-            'all'       => TourGuideBooking::where('is_archived', false)->where('status', '!=', 'rejected')->count(),
-            'paid'      => TourGuideBooking::where('is_archived', false)->where('status', 'paid')->count(),
-            'accepted'  => TourGuideBooking::where('is_archived', false)->where('status', 'accepted')->count(),
-            'completed' => TourGuideBooking::where('is_archived', false)->where('status', 'completed')->count(),
+            'all'       => $this->scopedCount($type, 'all'),
+            'pending'   => $this->scopedCount($type, 'pending'),
+            'paid'      => $this->scopedCount($type, 'paid'),
+            'accepted'  => $this->scopedCount($type, 'accepted'),
+            'completed' => $this->scopedCount($type, 'completed'),
             // 'rejected' drives the dedicated Reassign tab — separate from "All"
-            'rejected'  => TourGuideBooking::where('is_archived', false)->where('status', 'rejected')->count(),
-            'archived'  => TourGuideBooking::where('is_archived', true)->count(),
+            'rejected'  => $this->scopedCount($type, 'rejected'),
+            'archived'  => $this->scopedCount($type, 'archived'),
         ];
 
         $typeCounts = [
-            'package'      => TourGuideBooking::where('is_archived', false)->where('booking_type', 'package')->count(),
-            'custom'       => TourGuideBooking::where('is_archived', false)->where('booking_type', 'custom')->count(),
-            'service_only' => TourGuideBooking::where('is_archived', false)->where('booking_type', 'service_only')->count(),
+            'package'      => $this->scopedCount(null, $status, 'package'),
+            'custom'       => $this->scopedCount(null, $status, 'custom'),
+            'service_only' => $this->scopedCount(null, $status, 'service_only'),
         ];
 
         $guides = User::where('role', 'tour_guide')
@@ -87,15 +122,26 @@ class TourGuideBookingController extends Controller
             'status' => 'required|in:accepted,completed',
         ]);
 
-        $booking = TourGuideBooking::with(['tourist', 'package'])->findOrFail($id);
+        $booking = TourGuideBooking::with(['tourist', 'package', 'service'])->findOrFail($id);
 
         $booking->update([
             'status' => $validated['status'],
         ]);
 
+        // FIX: previously hardcoded $booking->package?->name, which is null
+        // for 'custom' and 'service_only' bookings — those notifications
+        // rendered with a blank spot. Same fix as notifyBookingPaid() in
+        // TouristBookingApiController: use a type-aware label instead.
+        $label = match($booking->booking_type) {
+            'package'      => $booking->package?->name ?? 'Package Tour',
+            'custom'       => 'Custom Tour',
+            'service_only' => $booking->service?->name ?? 'Service',
+            default        => 'Booking',
+        };
+
         $messages = [
-            'accepted'  => ['✅ Booking Approved!', "Your booking for {$booking->package?->name} on {$booking->booking_date} has been approved!"],
-            'completed' => ['🏆 Tour Completed!',    "Your tour for {$booking->package?->name} has been marked as completed. Please rate your guide!"],
+            'accepted'  => ['✅ Booking Approved!', "Your booking for {$label} on {$booking->booking_date} has been approved!"],
+            'completed' => ['🏆 Tour Completed!',    "Your tour for {$label} has been marked as completed. Please rate your guide!"],
         ];
 
         if (isset($messages[$validated['status']])) {
@@ -104,7 +150,11 @@ class TourGuideBookingController extends Controller
                 'id'           => Str::uuid(),
                 'user_id'      => $booking->tourist_id,
                 'title'        => $title,
-                'body'         => $body,
+                // FIX: the notifications table has a 'message' column, not
+                // 'body'. An earlier change assumed 'body' matched the admin
+                // panel/notifications screen, but that assumption was wrong —
+                // this caused a "column not found" crash on every insert.
+                'message'      => $body,
                 'type'         => 'booking',
                 'related_type' => 'booking',
                 'related_id'   => $booking->id,
@@ -114,8 +164,27 @@ class TourGuideBookingController extends Controller
             ]);
         }
 
-        $label = ucfirst($validated['status']);
-        return back()->with('success', "Booking {$label} successfully.");
+        $statusLabel = ucfirst($validated['status']);
+        return back()->with('success', "Booking {$statusLabel} successfully.");
+    }
+
+    // ── GET /admin/tour-guide-bookings/blocked-guides ─────────
+    // Used by the reassign modal to gray out/disable guides who are already
+    // blocked on the booking's specific tour date, instead of letting admin
+    // submit blind and only finding out via the "not available" error after
+    // the fact. Mirrors TouristBookingApiController::guidesBlockedOnDate.
+    public function blockedGuidesForDate(Request $request)
+    {
+        $date = $request->query('date');
+        if (!$date) {
+            return response()->json(['blocked_guide_ids' => []]);
+        }
+
+        $blockedIds = Availability::where('date', $date)
+            ->where('status', 'blocked')
+            ->pluck('user_id');
+
+        return response()->json(['blocked_guide_ids' => $blockedIds]);
     }
 
     // ── POST /admin/tour-guide-bookings/{id}/reassign ─────────
@@ -126,7 +195,7 @@ class TourGuideBookingController extends Controller
             'tour_guide_id' => 'required|uuid|exists:profiles,id',
         ]);
 
-        $booking = TourGuideBooking::with(['tourist', 'package', 'tourGuide'])
+        $booking = TourGuideBooking::with(['tourist', 'package', 'tourGuide', 'service'])
             ->findOrFail($id);
 
         if (!in_array($booking->status, ['rejected', 'paid'])) {
@@ -159,14 +228,23 @@ class TourGuideBookingController extends Controller
         // Block new guide
         Availability::block($newGuide->id, $booking->booking_date);
 
-        $booking->load(['tourist', 'package', 'tourGuide']);
+        $booking->load(['tourist', 'package', 'tourGuide', 'service']);
+
+        // Same type-aware label used in updateStatus() — avoids the blank
+        // spot bug for custom/service_only bookings in these notifications too.
+        $label = match($booking->booking_type) {
+            'package'      => $booking->package?->name ?? 'Package Tour',
+            'custom'       => 'Custom Tour',
+            'service_only' => $booking->service?->name ?? 'Service',
+            default        => 'Booking',
+        };
 
         // Notify new guide (bell)
         DB::table('notifications')->insert([
             'id'           => Str::uuid(),
             'user_id'      => $newGuide->id,
             'title'        => '🔔 New Booking Assigned!',
-            'body'         => "You have been assigned a booking from {$booking->tourist?->full_name} for {$booking->package?->name} on {$booking->booking_date}.",
+            'message'      => "You have been assigned a booking from {$booking->tourist?->full_name} for {$label} on {$booking->booking_date}.",
             'type'         => 'booking',
             'related_type' => 'booking',
             'related_id'   => $booking->id,
@@ -180,7 +258,7 @@ class TourGuideBookingController extends Controller
             'id'           => Str::uuid(),
             'user_id'      => $booking->tourist_id,
             'title'        => '🔄 Your Guide Has Been Changed',
-            'body'         => "Your tour guide has been updated to {$newGuide->full_name}. Your booking for {$booking->package?->name} on {$booking->booking_date} is still confirmed!",
+            'message'      => "Your tour guide has been updated to {$newGuide->full_name}. Your booking for {$label} on {$booking->booking_date} is still confirmed!",
             'type'         => 'booking',
             'related_type' => 'booking',
             'related_id'   => $booking->id,
@@ -194,7 +272,7 @@ class TourGuideBookingController extends Controller
             Mail::to($newGuide->email)->queue(new BookingPaidMail(
                 guideName:    $newGuide->full_name ?? 'Guide',
                 touristName:  $booking->tourist?->full_name ?? 'A tourist',
-                packageName:  $booking->package?->name ?? 'Package',
+                packageName:  $label,
                 bookingDate:  $booking->booking_date,
                 totalPrice:   (float) $booking->total_price,
                 groupSize:    (int)   $booking->group_size,
@@ -209,7 +287,7 @@ class TourGuideBookingController extends Controller
             bookingId:    $booking->id,
             guideId:      $newGuide->id,
             touristName:  $booking->tourist?->full_name ?? 'A tourist',
-            packageName:  $booking->package?->name ?? 'Package',
+            packageName:  $label,
             bookingDate:  $booking->booking_date,
             totalPrice:   (float) $booking->total_price,
             groupSize:    (int)   $booking->group_size,

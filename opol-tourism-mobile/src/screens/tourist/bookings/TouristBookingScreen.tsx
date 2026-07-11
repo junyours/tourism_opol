@@ -7,7 +7,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { bookingApi } from '../../../services/api';
 
 const { height: SH } = Dimensions.get('window');
@@ -15,17 +15,15 @@ const { height: SH } = Dimensions.get('window');
 const T = {
   coral:     '#e85d4f',
   coralDark: '#c73e2f',
-  teal:      '#e85d4f',   // ← updated
-  tealLight: '#c73e2f',   // ← updated
   ink:       '#2d1f1c',
   ink2:      '#5c4038',
   ink3:      '#9b7b6e',
   warmWhite: '#fefcf8',
-  sand:      '#fff0ee',   // ← updated
-  border:    '#fce4e1',   // ← updated
+  sand:      '#fff0ee',
+  border:    '#fce4e1',
   success:   '#0e9f6e',
   white:     '#ffffff',
-  bg:        '#fff8f7',   // ← updated
+  bg:        '#fff8f7',
   amber:     '#f59e0b',
   amberBg:   '#fef3c7',
   red:       '#ef4444',
@@ -38,16 +36,44 @@ const T = {
 
 const STATUS_CONFIG = {
   pending:   { color: T.amber,     bg: T.amberBg,  label: 'Pending',   icon: 'time-outline' },
-  approved:  { color: T.coral,     bg: '#fee2d5',  label: 'Approved',  icon: 'checkmark-circle-outline' }, // ← updated
+  approved:  { color: T.coral,     bg: '#fee2d5',  label: 'Approved',  icon: 'checkmark-circle-outline' },
   rejected:  { color: T.red,       bg: T.redBg,    label: 'Rejected',  icon: 'close-circle-outline' },
   completed: { color: T.purple,    bg: T.purpleBg, label: 'Completed', icon: 'ribbon-outline' },
   paid:      { color: T.blue,      bg: T.blueBg,   label: 'Paid',      icon: 'card-outline' },
 };
 
+function getDisplayStatus(item: any) {
+  if (item.status === 'rejected' && item.booking_type === 'package') {
+    return { color: T.amber, bg: T.amberBg, label: 'Reassigning Guide', icon: 'sync-outline' };
+  }
+  return STATUS_CONFIG[item.status as keyof typeof STATUS_CONFIG] ?? STATUS_CONFIG.pending;
+}
+
+function isReassigning(item: any) {
+  return item.status === 'rejected' && item.booking_type === 'package';
+}
+function isPlainRejected(item: any) {
+  return item.status === 'rejected' && item.booking_type !== 'package';
+}
+
+// ── Rating check ───────────────────────────────────
+// NOTE: adjust this to match whatever field your API actually returns
+// when a completed booking has been rated (e.g. bookingApi.mine() response).
+// Currently checks a few common shapes defensively.
+function isRated(item: any): boolean {
+  return Boolean(
+    item.rating ??
+    item.guide_rating ??
+    item.is_rated ??
+    item.rated_at
+  );
+}
+
+// ── Type config — Ionicons instead of emojis ──────
 const TYPE_CONFIG = {
-  package:      { label: 'Package',      icon: '🗺️', color: T.coral     }, // ← updated
-  custom:       { label: 'Custom',       icon: '✏️', color: T.coralDark },
-  service_only: { label: 'Service Only', icon: '⚙️', color: T.amber     },
+  package:      { label: 'Package',      icon: 'map-outline',       color: T.coral     },
+  custom:       { label: 'Custom',       icon: 'create-outline',    color: T.coralDark },
+  service_only: { label: 'Service Only', icon: 'construct-outline', color: T.amber     },
 };
 
 const TYPE_ROUTES: Record<string, string> = {
@@ -56,6 +82,20 @@ const TYPE_ROUTES: Record<string, string> = {
   service_only: '/(tourist)/bookings/ServiceBookingScreen',
 };
 
+const NEW_WINDOW_MS = 24 * 60 * 60 * 1000;
+function isRecentlyUpdated(item: any): boolean {
+  // Already rated — don't let a rating-triggered updated_at bump resurface
+  // this completed booking under the "New" filter.
+  if (item.status === 'completed' && isRated(item)) return false;
+
+  const created = item.created_at ? new Date(item.created_at).getTime() : 0;
+  const updated = item.updated_at ? new Date(item.updated_at).getTime() : 0;
+  const mostRecent = Math.max(created, updated);
+  if (!mostRecent) return false;
+  return Date.now() - mostRecent < NEW_WINDOW_MS;
+}
+
+// ── Booking Type Sheet — Ionicons instead of emojis ──
 function BookingTypeSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const slideAnim = useRef(new Animated.Value(400)).current;
   const fadeAnim  = useRef(new Animated.Value(0)).current;
@@ -79,25 +119,25 @@ function BookingTypeSheet({ visible, onClose }: { visible: boolean; onClose: () 
   const types = [
     {
       key:   'package',
-      icon:  '🗺️',
+      icon:  'map-outline' as const,
       title: 'Package Booking',
       desc:  'Choose from ready-made tour packages with spots & inclusions.',
-      color: T.coral,       // ← updated
-      bg:    '#fee2d5',     // ← updated
+      color: T.coral,
+      bg:    '#fee2d5',
       route: TYPE_ROUTES.package,
     },
     {
       key:   'custom',
-      icon:  '✏️',
+      icon:  'create-outline' as const,
       title: 'Custom Booking',
       desc:  'Build your own tour — pick 1 to 3 spots, a guide & add-on services.',
-      color: T.coralDark,   // ← updated
-      bg:    '#fce4e1',     // ← updated
+      color: T.coralDark,
+      bg:    '#fce4e1',
       route: TYPE_ROUTES.custom,
     },
     {
       key:   'service_only',
-      icon:  '⚙️',
+      icon:  'construct-outline' as const,
       title: 'Services Only',
       desc:  'Book a single local service from our providers.',
       color: T.amber,
@@ -127,7 +167,7 @@ function BookingTypeSheet({ visible, onClose }: { visible: boolean; onClose: () 
               activeOpacity={0.8}
             >
               <View style={[sh.typeIconBox, { backgroundColor: t.bg }]}>
-                <Text style={sh.typeIcon}>{t.icon}</Text>
+                <Ionicons name={t.icon} size={26} color={t.color} />
               </View>
               <View style={sh.typeInfo}>
                 <Text style={[sh.typeTitle, { color: t.color }]}>{t.title}</Text>
@@ -146,16 +186,31 @@ function BookingTypeSheet({ visible, onClose }: { visible: boolean; onClose: () 
   );
 }
 
-function BookingCard({ item }: { item: any }) {
-  const st = STATUS_CONFIG[item.status as keyof typeof STATUS_CONFIG] || STATUS_CONFIG.pending;
+// ── Booking Card ──────────────────────────────────
+function BookingCard({ item, onPress }: { item: any; onPress: (item: any) => void }) {
+  const st = getDisplayStatus(item);
   const tp = TYPE_CONFIG[item.booking_type as keyof typeof TYPE_CONFIG] || TYPE_CONFIG.custom;
+  const isNew = isRecentlyUpdated(item);
+  const isReassigningPackage = isReassigning(item);
 
   return (
-    <View style={[c.card, { borderLeftColor: st.color }]}>
+    <TouchableOpacity
+      style={[c.card, { borderLeftColor: st.color }, isNew && c.cardNew]}
+      onPress={() => onPress(item)}
+      activeOpacity={0.9}
+    >
       <View style={c.cardTop}>
-        <View style={[c.typePill, { backgroundColor: tp.color + '18' }]}>
-          <Text style={c.typePillIcon}>{tp.icon}</Text>
-          <Text style={[c.typePillTxt, { color: tp.color }]}>{tp.label}</Text>
+        <View style={c.cardTopLeft}>
+          <View style={[c.typePill, { backgroundColor: tp.color + '18' }]}>
+            <Ionicons name={tp.icon as any} size={11} color={tp.color} />
+            <Text style={[c.typePillTxt, { color: tp.color }]}>{tp.label}</Text>
+          </View>
+          {isNew && (
+            <View style={c.newPill}>
+              <View style={c.newPillDot} />
+              <Text style={c.newPillTxt}>NEW</Text>
+            </View>
+          )}
         </View>
         <View style={[c.statusPill, { backgroundColor: st.bg }]}>
           <Ionicons name={st.icon as any} size={11} color={st.color} />
@@ -165,25 +220,43 @@ function BookingCard({ item }: { item: any }) {
 
       <Text style={c.cardLabel} numberOfLines={1}>{item.label}</Text>
 
-      <View style={c.cardMeta}>
-        <View style={c.cardMetaLeft}>
+      <View style={c.cardMetaCol}>
+        <View style={c.cardMetaRow}>
           <Ionicons name="calendar-outline" size={12} color={T.ink3} />
-          <Text style={c.cardMetaTxt}>{item.booking_date}</Text>
+          <Text style={c.cardMetaTxt} numberOfLines={1}>
+            {item.booking_date
+              ? new Date(item.booking_date).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })
+              : '—'}
+          </Text>
         </View>
-        <Text style={[c.cardTotal, { color: tp.color }]}>
-          ₱{Number(item.total_price).toLocaleString()}
-        </Text>
+        <View style={c.cardMeta}>
+          <View style={c.cardMetaLeft}>
+            <Ionicons name="pricetag-outline" size={12} color={T.ink3} />
+            <Text style={c.cardMetaTxt} numberOfLines={1}>Ref: {item.id}</Text>
+          </View>
+          <Text style={[c.cardTotal, { color: tp.color }]}>
+            ₱{Number(item.total_price).toLocaleString()}
+          </Text>
+        </View>
       </View>
 
       {item.status === 'rejected' && item.rejection_reason && (
-        <View style={c.rejectionBox}>
-          <Ionicons name="alert-circle-outline" size={13} color={T.red} />
-          <Text style={c.rejectionTxt} numberOfLines={3}>{item.rejection_reason}</Text>
+        <View style={[c.rejectionBox, isReassigningPackage && c.reassignBox]}>
+          <Ionicons
+            name={isReassigningPackage ? 'sync-outline' : 'alert-circle-outline'}
+            size={13}
+            color={isReassigningPackage ? T.amber : T.red}
+          />
+          <Text style={[c.rejectionTxt, isReassigningPackage && { color: '#92610a' }]} numberOfLines={3}>
+            {isReassigningPackage
+              ? `We're finding you a new guide — no action needed. Previous guide's note: ${item.rejection_reason}`
+              : item.rejection_reason}
+          </Text>
         </View>
       )}
 
       <View style={c.actionRow}>
-        {item.status === 'rejected' && (
+        {item.status === 'rejected' && !isReassigningPackage && (
           <TouchableOpacity
             style={[c.actionBtn, { backgroundColor: T.amberBg, borderColor: T.amber }]}
             onPress={() => router.push(`${TYPE_ROUTES[item.booking_type]}?resubmit=${item.id}` as any)}
@@ -205,19 +278,25 @@ function BookingCard({ item }: { item: any }) {
         )}
         <TouchableOpacity
           style={[c.actionBtn, { backgroundColor: T.sand, borderColor: T.border }]}
-          onPress={() => router.push(`/(tourist)/bookings/BookingDetailScreen?id=${item.id}` as any)}
+          onPress={() => onPress(item)}
           activeOpacity={0.8}
         >
           <Ionicons name="eye-outline" size={14} color={T.ink3} />
           <Text style={[c.actionTxt, { color: T.ink3 }]}>View</Text>
         </TouchableOpacity>
       </View>
-    </View>
+    </TouchableOpacity>
   );
 }
 
-function FilterChip({ label, active, onPress, color }: {
-  label: string; active: boolean; onPress: () => void; color: string;
+// ── Filter Chip with count badge ──────────────────
+function FilterChip({ label, count, active, onPress, color, icon }: {
+  label: string;
+  count?: number;
+  active: boolean;
+  onPress: () => void;
+  color: string;
+  icon?: string;
 }) {
   return (
     <TouchableOpacity
@@ -225,11 +304,22 @@ function FilterChip({ label, active, onPress, color }: {
       onPress={onPress}
       activeOpacity={0.8}
     >
-      <Text style={[f.chipTxt, active && { color: T.white }]}>{label}</Text>
+      <View style={f.chipInner}>
+        {icon && (
+          <Ionicons name={icon as any} size={12} color={active ? T.white : T.ink3} style={{ marginRight: 2 }} />
+        )}
+        <Text style={[f.chipTxt, active && { color: T.white }]}>{label}</Text>
+        {count !== undefined && count > 0 && (
+          <View style={[f.countBadge, active && f.countBadgeActive]}>
+            <Text style={[f.countTxt, active && f.countTxtActive]}>{count}</Text>
+          </View>
+        )}
+      </View>
     </TouchableOpacity>
   );
 }
 
+// ── Main Screen ───────────────────────────────────
 export default function TouristBookingScreen() {
   const insets = useSafeAreaInsets();
 
@@ -238,7 +328,15 @@ export default function TouristBookingScreen() {
   const [refreshing,   setRefreshing]   = useState(false);
   const [sheetVisible, setSheetVisible] = useState(false);
   const [typeFilter,   setTypeFilter]   = useState('all');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('new');
+
+  const navigatingRef = useRef(false);
+  const openDetail = useCallback((item: any) => {
+    if (navigatingRef.current) return;
+    navigatingRef.current = true;
+    router.push(`/(tourist)/bookings/BookingDetailScreen?id=${item.id}` as any);
+    setTimeout(() => { navigatingRef.current = false; }, 800);
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -254,11 +352,22 @@ export default function TouristBookingScreen() {
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  // Refetch every time this screen regains focus (e.g. coming back from
+  // BookingDetailScreen after submitting a rating), not just on first mount.
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load])
+  );
 
   const filtered = bookings.filter(b => {
-    const typeMatch   = typeFilter   === 'all' || b.booking_type === typeFilter;
-    const statusMatch = statusFilter === 'all' || b.status       === statusFilter;
+    const typeMatch = typeFilter === 'all' || b.booking_type === typeFilter;
+    const statusMatch =
+      statusFilter === 'all'         ? true :
+      statusFilter === 'new'         ? isRecentlyUpdated(b) :
+      statusFilter === 'reassigning' ? isReassigning(b) :
+      statusFilter === 'rejected'    ? isPlainRejected(b) :
+      b.status === statusFilter;
     return typeMatch && statusMatch;
   });
 
@@ -266,20 +375,32 @@ export default function TouristBookingScreen() {
   const approvedCount = bookings.filter(b => b.status === 'approved').length;
   const totalCount    = bookings.length;
 
+  // ── Counts per type ───────────────────────────
+  const packageCount     = bookings.filter(b => b.booking_type === 'package').length;
+  const customCount      = bookings.filter(b => b.booking_type === 'custom').length;
+  const serviceCount     = bookings.filter(b => b.booking_type === 'service_only').length;
+  const newCount         = bookings.filter(b => isRecentlyUpdated(b)).length;
+  const reassigningCount = bookings.filter(b => isReassigning(b)).length;
+  const rejectedCount    = bookings.filter(b => isPlainRejected(b)).length;
+  const completedCount   = bookings.filter(b => b.status === 'completed').length;
+  const paidCount        = bookings.filter(b => b.status === 'paid').length;
+
   const TYPE_FILTERS = [
-    { key: 'all',          label: 'All Types',    color: T.ink       },
-    { key: 'package',      label: '🗺️ Package',   color: T.coral     },
-    { key: 'custom',       label: '✏️ Custom',     color: T.coralDark },
-    { key: 'service_only', label: '⚙️ Service',    color: T.amber     },
+    { key: 'all',          label: 'All Types', count: totalCount,    color: T.ink,       icon: 'grid-outline'       },
+    { key: 'package',      label: 'Package',   count: packageCount,  color: T.coral,     icon: 'map-outline'        },
+    { key: 'custom',       label: 'Custom',    count: customCount,   color: T.coralDark, icon: 'create-outline'     },
+    { key: 'service_only', label: 'Service',   count: serviceCount,  color: T.amber,     icon: 'construct-outline'  },
   ];
 
   const STATUS_FILTERS = [
-    { key: 'all',       label: 'All Status', color: T.ink    },
-    { key: 'pending',   label: 'Pending',    color: T.amber  },
-    { key: 'approved',  label: 'Approved',   color: T.coral  },
-    { key: 'rejected',  label: 'Rejected',   color: T.red    },
-    { key: 'completed', label: 'Completed',  color: T.purple },
-    { key: 'paid',      label: 'Paid',       color: T.blue   },
+    { key: 'new',         label: 'New',         count: newCount,         color: T.amber,  icon: 'flash-outline'       },
+    { key: 'all',         label: 'All Status',  count: totalCount,       color: T.ink,    icon: 'list-outline'        },
+    { key: 'pending',     label: 'Pending',     count: pendingCount,     color: T.amber,  icon: 'time-outline'        },
+    { key: 'approved',    label: 'Approved',    count: approvedCount,    color: T.coral,  icon: 'checkmark-circle-outline' },
+    { key: 'reassigning', label: 'Reassigning', count: reassigningCount, color: T.amber,  icon: 'sync-outline'        },
+    { key: 'rejected',    label: 'Rejected',    count: rejectedCount,    color: T.red,    icon: 'close-circle-outline'},
+    { key: 'completed',   label: 'Completed',   count: completedCount,   color: T.purple, icon: 'ribbon-outline'      },
+    { key: 'paid',        label: 'Paid',        count: paidCount,        color: T.blue,   icon: 'card-outline'        },
   ];
 
   return (
@@ -322,12 +443,28 @@ export default function TouristBookingScreen() {
       <View style={s.filtersWrap}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={f.row}>
           {TYPE_FILTERS.map(ft => (
-            <FilterChip key={ft.key} label={ft.label} active={typeFilter === ft.key} onPress={() => setTypeFilter(ft.key)} color={ft.color} />
+            <FilterChip
+              key={ft.key}
+              label={ft.label}
+              count={ft.count}
+              active={typeFilter === ft.key}
+              onPress={() => setTypeFilter(ft.key)}
+              color={ft.color}
+              icon={ft.icon}
+            />
           ))}
         </ScrollView>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[f.row, { paddingTop: 0 }]}>
           {STATUS_FILTERS.map(fs => (
-            <FilterChip key={fs.key} label={fs.label} active={statusFilter === fs.key} onPress={() => setStatusFilter(fs.key)} color={fs.color} />
+            <FilterChip
+              key={fs.key}
+              label={fs.label}
+              count={fs.count}
+              active={statusFilter === fs.key}
+              onPress={() => setStatusFilter(fs.key)}
+              color={fs.color}
+              icon={fs.icon}
+            />
           ))}
         </ScrollView>
       </View>
@@ -345,19 +482,27 @@ export default function TouristBookingScreen() {
           }
           ListEmptyComponent={
             <View style={s.emptyBox}>
-              <Text style={s.emptyIcon}>🗓️</Text>
-              <Text style={s.emptyTitle}>No bookings found</Text>
-              <Text style={s.emptySub}>
-                {typeFilter !== 'all' || statusFilter !== 'all' ? 'Try changing your filters' : 'Tap Book Now to get started'}
+              <View style={s.emptyIconWrap}>
+                <Ionicons name="calendar-outline" size={40} color={T.ink3} />
+              </View>
+              <Text style={s.emptyTitle}>
+                {statusFilter === 'new' ? 'No new activity' : 'No bookings found'}
               </Text>
-              {(typeFilter !== 'all' || statusFilter !== 'all') && (
+              <Text style={s.emptySub}>
+                {statusFilter === 'new'
+                  ? 'Bookings you make or that get updated will show up here for 24 hours.'
+                  : typeFilter !== 'all' || statusFilter !== 'all'
+                    ? 'Try changing your filters'
+                    : 'Tap Book Now to get started'}
+              </Text>
+              {(typeFilter !== 'all' || (statusFilter !== 'all' && statusFilter !== 'new')) && (
                 <TouchableOpacity style={s.clearBtn} onPress={() => { setTypeFilter('all'); setStatusFilter('all'); }}>
-                  <Text style={s.clearBtnTxt}>Clear Filters</Text>
+                  <Text style={s.clearBtnTxt}>View All Bookings</Text>
                 </TouchableOpacity>
               )}
             </View>
           }
-          renderItem={({ item }) => <BookingCard item={item} />}
+          renderItem={({ item }) => <BookingCard item={item} onPress={openDetail} />}
         />
       )}
 
@@ -367,54 +512,66 @@ export default function TouristBookingScreen() {
 }
 
 const s = StyleSheet.create({
-  root:        { flex: 1, backgroundColor: T.bg },
-  center:      { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  header:      { paddingHorizontal: 20, paddingBottom: 18 },
-  headerRow:   { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 },
-  headerTitle: { fontSize: 24, lineHeight: 30 },
-  headerSub:   { color: 'rgba(255,255,255,0.55)', fontSize: 11, marginTop: 1 },
-  bookNowBtn:  { borderRadius: 20, overflow: 'hidden', borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.4)' },
-  bookNowGrad: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 16, paddingVertical: 10 },
-  bookNowTxt:  { color: T.white, fontWeight: '800', fontSize: 13 },
-  statsRow:    { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 14, padding: 12, alignItems: 'center' },
-  statBox:     { flex: 1, alignItems: 'center' },
-  statNum:     { fontSize: 22, fontWeight: '800', color: T.white },
-  statLbl:     { fontSize: 10, color: 'rgba(255,255,255,0.6)', marginTop: 1, fontWeight: '600' },
-  statDivider: { width: 1, height: 32, backgroundColor: 'rgba(255,255,255,0.2)' },
-  filtersWrap: { backgroundColor: T.warmWhite, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: T.border },
-  listContent: { padding: 16, paddingBottom: 100, gap: 10 },
-  emptyBox:    { alignItems: 'center', paddingTop: 60, gap: 8 },
-  emptyIcon:   { fontSize: 52 },
-  emptyTitle:  { fontSize: 17, fontWeight: '700', color: T.ink },
-  emptySub:    { fontSize: 13, color: T.ink3, textAlign: 'center' },
-  clearBtn:    { marginTop: 8, backgroundColor: T.coral, borderRadius: 20, paddingHorizontal: 20, paddingVertical: 8 },
-  clearBtnTxt: { color: T.white, fontWeight: '700', fontSize: 13 },
+  root:         { flex: 1, backgroundColor: T.bg },
+  center:       { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  header:       { paddingHorizontal: 20, paddingBottom: 18 },
+  headerRow:    { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 },
+  headerTitle:  { fontSize: 24, lineHeight: 30 },
+  headerSub:    { color: 'rgba(255,255,255,0.55)', fontSize: 11, marginTop: 1 },
+  bookNowBtn:   { borderRadius: 20, overflow: 'hidden', borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.4)' },
+  bookNowGrad:  { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 16, paddingVertical: 10 },
+  bookNowTxt:   { color: T.white, fontWeight: '800', fontSize: 13 },
+  statsRow:     { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 14, padding: 12, alignItems: 'center' },
+  statBox:      { flex: 1, alignItems: 'center' },
+  statNum:      { fontSize: 22, fontWeight: '800', color: T.white },
+  statLbl:      { fontSize: 10, color: 'rgba(255,255,255,0.6)', marginTop: 1, fontWeight: '600' },
+  statDivider:  { width: 1, height: 32, backgroundColor: 'rgba(255,255,255,0.2)' },
+  filtersWrap:  { backgroundColor: T.warmWhite, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: T.border },
+  listContent:  { padding: 16, paddingBottom: 100, gap: 10 },
+  emptyBox:     { alignItems: 'center', paddingTop: 60, gap: 8 },
+  emptyIconWrap:{ width: 80, height: 80, borderRadius: 40, backgroundColor: T.sand, justifyContent: 'center', alignItems: 'center', marginBottom: 4 },
+  emptyTitle:   { fontSize: 17, fontWeight: '700', color: T.ink },
+  emptySub:     { fontSize: 13, color: T.ink3, textAlign: 'center', paddingHorizontal: 24 },
+  clearBtn:     { marginTop: 8, backgroundColor: T.coral, borderRadius: 20, paddingHorizontal: 20, paddingVertical: 8 },
+  clearBtnTxt:  { color: T.white, fontWeight: '700', fontSize: 13 },
 });
 
 const f = StyleSheet.create({
-  row:     { paddingHorizontal: 16, paddingVertical: 6, gap: 6, flexDirection: 'row' },
-  chip:    { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, backgroundColor: T.sand, borderWidth: 1.5, borderColor: T.border },
-  chipTxt: { fontSize: 12, fontWeight: '600', color: T.ink2 },
+  row:            { paddingHorizontal: 16, paddingVertical: 6, gap: 6, flexDirection: 'row' },
+  chip:           { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, backgroundColor: T.sand, borderWidth: 1.5, borderColor: T.border },
+  chipInner:      { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  chipTxt:        { fontSize: 12, fontWeight: '600', color: T.ink2 },
+  countBadge:     { backgroundColor: 'rgba(0,0,0,0.1)', borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1, minWidth: 18, alignItems: 'center' },
+  countBadgeActive:{ backgroundColor: 'rgba(255,255,255,0.25)' },
+  countTxt:       { fontSize: 10, fontWeight: '800', color: T.ink3 },
+  countTxtActive: { color: T.white },
 });
 
 const c = StyleSheet.create({
-  card:         { backgroundColor: T.white, borderRadius: 16, padding: 14, borderLeftWidth: 4, gap: 8, elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.07, shadowRadius: 4 },
+  card:         { backgroundColor: T.white, borderRadius: 14, padding: 10, borderLeftWidth: 4, gap: 6, elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.07, shadowRadius: 4 },
+  cardNew:      { borderWidth: 1, borderColor: T.amber + '55' },
   cardTop:      { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  typePill:     { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
-  typePillIcon: { fontSize: 11 },
-  typePillTxt:  { fontSize: 11, fontWeight: '700' },
-  statusPill:   { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
-  statusTxt:    { fontSize: 11, fontWeight: '700' },
-  cardLabel:    { fontSize: 15, fontWeight: '800', color: T.ink, letterSpacing: -0.2 },
+  cardTopLeft:  { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
+  typePill:     { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 8 },
+  typePillTxt:  { fontSize: 10, fontWeight: '700' },
+  newPill:      { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: T.amberBg, paddingHorizontal: 6, paddingVertical: 3, borderRadius: 8 },
+  newPillDot:   { width: 5, height: 5, borderRadius: 2.5, backgroundColor: T.amber },
+  newPillTxt:   { fontSize: 9, fontWeight: '800', color: '#92610a', letterSpacing: 0.4 },
+  statusPill:   { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 8 },
+  statusTxt:    { fontSize: 10, fontWeight: '700' },
+  cardLabel:    { fontSize: 13, fontWeight: '800', color: T.ink, letterSpacing: -0.2 },
+  cardMetaCol:  { gap: 3 },
+  cardMetaRow:  { flexDirection: 'row', alignItems: 'center', gap: 4 },
   cardMeta:     { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  cardMetaLeft: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  cardMetaTxt:  { fontSize: 12, color: T.ink3 },
-  cardTotal:    { fontSize: 15, fontWeight: '800' },
-  rejectionBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, backgroundColor: T.redBg, borderRadius: 10, padding: 10 },
-  rejectionTxt: { flex: 1, fontSize: 12, color: '#991b1b', lineHeight: 17 },
+  cardMetaLeft: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, flex: 1, marginRight: 8 },
+  cardMetaTxt:  { fontSize: 11, color: T.ink3, flexShrink: 1 },
+  cardTotal:    { fontSize: 13, fontWeight: '800' },
+  rejectionBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, backgroundColor: T.redBg, borderRadius: 10, padding: 8 },
+  reassignBox:  { backgroundColor: T.amberBg },
+  rejectionTxt: { flex: 1, fontSize: 11, color: '#991b1b', lineHeight: 16 },
   actionRow:    { flexDirection: 'row', gap: 8, marginTop: 2 },
-  actionBtn:    { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, borderWidth: 1.5 },
-  actionTxt:    { fontSize: 12, fontWeight: '700' },
+  actionBtn:    { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, borderWidth: 1.5 },
+  actionTxt:    { fontSize: 11, fontWeight: '700' },
 });
 
 const sh = StyleSheet.create({
@@ -425,7 +582,6 @@ const sh = StyleSheet.create({
   typeList:    { gap: 10 },
   typeCard:    { flexDirection: 'row', alignItems: 'center', backgroundColor: T.sand, borderRadius: 16, padding: 14, gap: 12 },
   typeIconBox: { width: 52, height: 52, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-  typeIcon:    { fontSize: 24 },
   typeInfo:    { flex: 1 },
   typeTitle:   { fontSize: 15, fontWeight: '800', marginBottom: 2 },
   typeDesc:    { fontSize: 12, color: T.ink3, lineHeight: 17 },

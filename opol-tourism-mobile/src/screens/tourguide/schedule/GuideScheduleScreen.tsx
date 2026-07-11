@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View, Text, StyleSheet, SectionList, TouchableOpacity,
-  ActivityIndicator, RefreshControl,
+  ActivityIndicator, RefreshControl, Modal, Alert,
+  StyleProp, ViewStyle,
 } from 'react-native';
+import dayjs from 'dayjs';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -78,19 +80,230 @@ function formatSectionHeader(dateObj: Date) {
   return dateObj.toLocaleDateString('en-PH', { weekday: 'long', month: 'long', day: 'numeric' });
 }
 
+const WEEKDAY_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
+// Builds a 6-row × 7-col grid of dayjs objects (or null for padding cells)
+// for the given month.
+function buildMonthGrid(monthAnchor: dayjs.Dayjs) {
+  const startOfMonth = monthAnchor.startOf('month');
+  const endOfMonth   = monthAnchor.endOf('month');
+  const startWeekday = startOfMonth.day(); // 0 = Sunday
+
+  const cells: (dayjs.Dayjs | null)[] = [];
+  for (let i = 0; i < startWeekday; i++) cells.push(null);
+  for (let d = 0; d < endOfMonth.date(); d++) cells.push(startOfMonth.add(d, 'day'));
+  while (cells.length % 7 !== 0) cells.push(null);
+
+  const weeks: (dayjs.Dayjs | null)[][] = [];
+  for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
+  return weeks;
+}
+
+// ── Calendar Modal ─────────────────────────────────
+function CalendarModal({
+  visible,
+  onClose,
+  bookedDates,
+  unavailableDates,
+  onToggleDate,
+  savingDate,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  bookedDates: Set<string>;
+  unavailableDates: Set<string>;
+  onToggleDate: (dateStr: string) => void;
+  savingDate: string | null;
+}) {
+  const insets = useSafeAreaInsets();
+  const [monthAnchor, setMonthAnchor] = useState(() => dayjs().startOf('month'));
+
+  const weeks = useMemo(() => buildMonthGrid(monthAnchor), [monthAnchor]);
+  const todayStr = dayjs().format('YYYY-MM-DD');
+  const isPastMonth = monthAnchor.isBefore(dayjs().startOf('month'), 'month');
+
+  // Confirms before both blocking AND restoring a date, so the guide
+  // never changes their availability by accident.
+  const handleDatePress = (dateStr: string, isCurrentlyBlocked: boolean) => {
+    const friendlyDate = dayjs(dateStr).format('dddd, MMMM D, YYYY');
+
+    if (isCurrentlyBlocked) {
+      Alert.alert(
+        'Restore Availability?',
+        `You will be marked available again on ${friendlyDate}, and tourists will be able to book you for this date.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Confirm', onPress: () => onToggleDate(dateStr) },
+        ],
+      );
+      return;
+    }
+
+    Alert.alert(
+      'Mark as Unavailable?',
+      `You will be marked unavailable on ${friendlyDate}. Tourists won't be able to book you for this date until you make it available again.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Confirm', style: 'destructive', onPress: () => onToggleDate(dateStr) },
+      ],
+    );
+  };
+
+  return (
+    <Modal visible={visible} transparent animationType="slide">
+      <View style={cm.overlay}>
+        <View style={[cm.card, { paddingBottom: insets.bottom + 16 }]}>
+          <View style={cm.strip} />
+
+          <View style={cm.header}>
+            <TouchableOpacity style={cm.closeBtn} onPress={onClose}>
+              <Ionicons name="close" size={20} color={T.ink3} />
+            </TouchableOpacity>
+            <Text style={cm.title}>Manage Availability</Text>
+            <Text style={cm.sub}>
+              Tap a date to mark it unavailable. Booked dates can't be changed here.
+            </Text>
+          </View>
+
+          {/* Month nav */}
+          <View style={cm.monthNav}>
+            <TouchableOpacity
+              style={cm.navBtn}
+              onPress={() => setMonthAnchor(m => m.subtract(1, 'month'))}
+              disabled={isPastMonth}
+            >
+              <Ionicons name="chevron-back" size={20} color={isPastMonth ? T.border : T.coral} />
+            </TouchableOpacity>
+            <Text style={cm.monthLabel}>{monthAnchor.format('MMMM YYYY')}</Text>
+            <TouchableOpacity
+              style={cm.navBtn}
+              onPress={() => setMonthAnchor(m => m.add(1, 'month'))}
+            >
+              <Ionicons name="chevron-forward" size={20} color={T.coral} />
+            </TouchableOpacity>
+          </View>
+
+          {/* Weekday labels */}
+          <View style={cm.weekRow}>
+            {WEEKDAY_LABELS.map((w, i) => (
+              <Text key={i} style={cm.weekdayTxt}>{w}</Text>
+            ))}
+          </View>
+
+          {/* Grid */}
+          {weeks.map((week, wi) => (
+            <View key={wi} style={cm.weekRow}>
+              {week.map((day, di) => {
+                if (!day) return <View key={di} style={cm.cell} />;
+
+                const dateStr    = day.format('YYYY-MM-DD');
+                const isBooked   = bookedDates.has(dateStr);
+                const isBlocked  = unavailableDates.has(dateStr);
+                const isPast     = day.isBefore(dayjs(), 'day');
+                const isToday    = dateStr === todayStr;
+                const isSaving   = savingDate === dateStr;
+                const disabled   = isBooked || isPast || isSaving;
+
+                let cellStyle: StyleProp<ViewStyle>[] = [cm.cell, cm.dayCell];
+                let txtStyle: any = cm.dayTxt;
+                if (isPast)          { cellStyle.push(cm.dayPast); txtStyle = cm.dayTxtPast; }
+                if (isBooked)        { cellStyle.push(cm.dayBooked); txtStyle = cm.dayTxtOnColor; }
+                else if (isBlocked)  { cellStyle.push(cm.dayBlocked); txtStyle = cm.dayTxtOnColor; }
+                if (isToday && !isBooked && !isBlocked) cellStyle.push(cm.dayToday);
+
+                return (
+                  <TouchableOpacity
+                    key={di}
+                    style={cellStyle}
+                    disabled={disabled}
+                    onPress={() => handleDatePress(dateStr, isBlocked)}
+                    activeOpacity={0.7}
+                  >
+                    {isSaving
+                      ? <ActivityIndicator size="small" color={T.coral} />
+                      : <Text style={txtStyle}>{day.date()}</Text>
+                    }
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          ))}
+
+          {/* Legend */}
+          <View style={cm.legend}>
+            <View style={cm.legendItem}>
+              <View style={[cm.legendDot, { backgroundColor: T.success }]} />
+              <Text style={cm.legendTxt}>Booked</Text>
+            </View>
+            <View style={cm.legendItem}>
+              <View style={[cm.legendDot, { backgroundColor: T.ink3 }]} />
+              <Text style={cm.legendTxt}>Unavailable</Text>
+            </View>
+            <View style={cm.legendItem}>
+              <View style={[cm.legendDot, { backgroundColor: T.white, borderWidth: 1.5, borderColor: T.border }]} />
+              <Text style={cm.legendTxt}>Available</Text>
+            </View>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const cm = StyleSheet.create({
+  overlay:       { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
+  card:          { backgroundColor: T.white, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 20, overflow: 'hidden' },
+  strip:         { height: 4, backgroundColor: T.coral, width: 40, borderRadius: 2, alignSelf: 'center', marginTop: 10, marginBottom: 4 },
+  header:        { alignItems: 'center', paddingTop: 10, paddingBottom: 14 },
+  closeBtn:      { position: 'absolute', top: 4, right: 0, width: 32, height: 32, borderRadius: 16, backgroundColor: T.sand, justifyContent: 'center', alignItems: 'center' },
+  title:         { fontSize: 18, fontWeight: '800', color: T.ink },
+  sub:           { fontSize: 12, color: T.ink3, textAlign: 'center', marginTop: 4, lineHeight: 17, paddingHorizontal: 20 },
+  monthNav:      { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  navBtn:        { width: 36, height: 36, borderRadius: 18, backgroundColor: T.sand, justifyContent: 'center', alignItems: 'center' },
+  monthLabel:    { fontSize: 15, fontWeight: '800', color: T.ink },
+  weekRow:       { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 },
+  weekdayTxt:    { flex: 1, textAlign: 'center', fontSize: 11, fontWeight: '700', color: T.ink3, textTransform: 'uppercase' },
+  cell:          { flex: 1, aspectRatio: 1, justifyContent: 'center', alignItems: 'center', margin: 2 },
+  dayCell:       { borderRadius: 10 },
+  dayTxt:        { fontSize: 13, fontWeight: '700', color: T.ink },
+  dayTxtPast:    { fontSize: 13, fontWeight: '600', color: T.border },
+  dayTxtOnColor: { fontSize: 13, fontWeight: '800', color: T.white },
+  dayPast:       { opacity: 0.5 },
+  dayBooked:     { backgroundColor: T.success },
+  dayBlocked:    { backgroundColor: T.ink3 },
+  dayToday:      { borderWidth: 1.5, borderColor: T.coral },
+  legend:        { flexDirection: 'row', justifyContent: 'center', gap: 18, marginTop: 16, marginBottom: 4 },
+  legendItem:    { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  legendDot:     { width: 10, height: 10, borderRadius: 5 },
+  legendTxt:     { fontSize: 11, color: T.ink3, fontWeight: '600' },
+});
+
+// ── Main Screen ───────────────────────────────────
 export default function GuideScheduleScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
 
-  const [bookings, setBookings]     = useState<any[]>([]);
-  const [loading, setLoading]       = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [bookings, setBookings]         = useState<any[]>([]);
+  const [availability, setAvailability] = useState<{ date: string; status: string }[]>([]);
+  const [loading, setLoading]           = useState(true);
+  const [refreshing, setRefreshing]     = useState(false);
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [savingDate, setSavingDate]     = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const res  = await guideApi.getBookings();
-      const data = res.data?.data ?? res.data ?? [];
-      setBookings(Array.isArray(data) ? data : []);
+      const [bookingsRes, availRes] = await Promise.allSettled([
+        guideApi.getBookings(),
+        guideApi.getAvailability(),
+      ]);
+      if (bookingsRes.status === 'fulfilled') {
+        const data = bookingsRes.value.data?.data ?? bookingsRes.value.data ?? [];
+        setBookings(Array.isArray(data) ? data : []);
+      }
+      if (availRes.status === 'fulfilled') {
+        const data = availRes.value.data ?? [];
+        setAvailability(Array.isArray(data) ? data : []);
+      }
     } catch (err) {
       console.warn('Failed to load schedule:', err);
     }
@@ -113,6 +326,48 @@ export default function GuideScheduleScreen() {
   }, [bookings]);
 
   const sections = useMemo(() => groupByDate(upcoming), [upcoming]);
+
+  // All booked dates (any active status), used to block the calendar
+  // from letting the guide mark an already-booked day unavailable.
+  const bookedDates = useMemo(() => {
+    const set = new Set<string>();
+    bookings.forEach(b => {
+      if (['paid', 'accepted', 'completed'].includes(b.status) && b.booking_date) {
+        set.add(dayjs(b.booking_date).format('YYYY-MM-DD'));
+      }
+    });
+    return set;
+  }, [bookings]);
+
+  const unavailableDates = useMemo(() => {
+    const set = new Set<string>();
+    availability.forEach(a => {
+      if (a.status === 'blocked') set.add(dayjs(a.date).format('YYYY-MM-DD'));
+    });
+    return set;
+  }, [availability]);
+
+  const toggleDate = async (dateStr: string) => {
+    if (bookedDates.has(dateStr)) return;
+
+    const isCurrentlyBlocked = unavailableDates.has(dateStr);
+    const newStatus: 'available' | 'blocked' = isCurrentlyBlocked ? 'available' : 'blocked';
+
+    setSavingDate(dateStr);
+    try {
+      await guideApi.setAvailability([dateStr], newStatus);
+      setAvailability(prev => {
+        const withoutThisDate = prev.filter(a => dayjs(a.date).format('YYYY-MM-DD') !== dateStr);
+        return newStatus === 'blocked'
+          ? [...withoutThisDate, { date: dateStr, status: 'blocked' }]
+          : withoutThisDate;
+      });
+    } catch (err: any) {
+      Alert.alert('Error', err?.response?.data?.message ?? 'Failed to update availability.');
+    } finally {
+      setSavingDate(null);
+    }
+  };
 
   const openDetail = (booking: any) => {
     router.push({
@@ -137,12 +392,21 @@ export default function GuideScheduleScreen() {
             <Ionicons name="arrow-back" size={22} color={T.white} />
           </TouchableOpacity>
           <Text style={s.headerTitle}>Schedule</Text>
-          <View style={{ width: 42 }} />
+          <TouchableOpacity style={s.calBtn} onPress={() => setCalendarOpen(true)}>
+            <Ionicons name="calendar-outline" size={20} color={T.white} />
+          </TouchableOpacity>
         </View>
         <Text style={s.headerSub}>
           {upcoming.length} upcoming {upcoming.length === 1 ? 'tour' : 'tours'}
         </Text>
       </LinearGradient>
+
+      {/* Manage Availability button */}
+      <TouchableOpacity style={s.manageBtn} onPress={() => setCalendarOpen(true)} activeOpacity={0.85}>
+        <Ionicons name="calendar-outline" size={16} color={T.coral} />
+        <Text style={s.manageBtnTxt}>Manage Availability</Text>
+        <Ionicons name="chevron-forward" size={16} color={T.coral} />
+      </TouchableOpacity>
 
       <SectionList
         sections={sections}
@@ -218,6 +482,15 @@ export default function GuideScheduleScreen() {
           </TouchableOpacity>
         )}
       />
+
+      <CalendarModal
+        visible={calendarOpen}
+        onClose={() => setCalendarOpen(false)}
+        bookedDates={bookedDates}
+        unavailableDates={unavailableDates}
+        onToggleDate={toggleDate}
+        savingDate={savingDate}
+      />
     </View>
   );
 }
@@ -229,7 +502,10 @@ const s = StyleSheet.create({
   headerRow:        { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   backBtn:          { width: 42, height: 42, justifyContent: 'center', alignItems: 'center' },
   headerTitle:      { fontSize: 17, fontWeight: '700', color: T.white },
+  calBtn:           { width: 42, height: 42, justifyContent: 'center', alignItems: 'center' },
   headerSub:        { fontSize: 12, color: 'rgba(255,255,255,0.8)', fontWeight: '600', textAlign: 'center', marginTop: 6 },
+  manageBtn:        { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: T.white, marginHorizontal: 16, marginTop: 14, borderRadius: 12, paddingVertical: 12, paddingHorizontal: 14, borderWidth: 1.5, borderColor: T.border },
+  manageBtnTxt:     { flex: 1, fontSize: 13, fontWeight: '700', color: T.coral },
   list:             { padding: 16, paddingBottom: 32 },
   sectionHeader:    { flexDirection: 'row', alignItems: 'baseline', gap: 8, marginTop: 18, marginBottom: 10 },
   sectionHeaderTxt: { fontSize: 15, fontWeight: '800', color: T.ink },
