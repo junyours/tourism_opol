@@ -26,7 +26,7 @@ const T = {
 
 // A package booking's decline auto-reassigns to a new guide — it's a
 // resolved action, not an open problem, so it's tracked separately from
-// a plain custom/service decline (which just sits declined).
+// a plain custom/service decline (which just sits rejected).
 function isReassigningBooking(b: any) {
   return b.status === 'rejected' && b.booking_type === 'package';
 }
@@ -40,7 +40,7 @@ const STATUS_TABS = [
   { key: 'accepted',     label: 'Accepted' },
   { key: 'completed',    label: 'Completed' },
   { key: 'reassigning',  label: 'Reassigning' },
-  { key: 'rejected',     label: 'Declined' },
+  { key: 'rejected',     label: 'Reassigned' },
 ];
 
 function StatusBadge({ status }: { status: string }) {
@@ -58,7 +58,7 @@ function StatusBadge({ status }: { status: string }) {
   const c = cfg[status] ?? { color: T.ink3, bg: '#f4f4f5', icon: 'help-circle-outline' };
   const label =
     status === 'reassigning' ? 'Reassigning' :
-    status === 'rejected'    ? 'Declined' :
+    status === 'rejected'    ? 'Reassigned' :
     status.charAt(0).toUpperCase() + status.slice(1);
   return (
     <View style={[sb.wrap, { backgroundColor: c.bg }]}>
@@ -97,7 +97,7 @@ function DeclineModal({
 
   const handleConfirm = async () => {
     if (!reason.trim()) {
-      Alert.alert('Required', 'Please provide a reason for declining.');
+      Alert.alert('Required', 'Please provide a reason for reassigning.');
       return;
     }
     setLoading(true);
@@ -120,7 +120,7 @@ function DeclineModal({
             <View style={dm.iconWrap}>
               <Ionicons name="close-circle" size={48} color={T.coral} />
             </View>
-            <Text style={dm.title}>Decline Booking</Text>
+            <Text style={dm.title}>Reassign Booking</Text>
             {booking && (
               <Text style={dm.bookingInfo}>
                 {booking.label} · {booking.booking_date}
@@ -151,7 +151,7 @@ function DeclineModal({
             <Text style={dm.inputLabel}>Or type your reason: *</Text>
             <TextInput
               style={dm.input}
-              placeholder="Explain why you need to decline this booking..."
+              placeholder="Explain why you need to reassign this booking..."
               placeholderTextColor={T.ink3}
               value={reason}
               onChangeText={setReason}
@@ -172,7 +172,7 @@ function DeclineModal({
                   ? <ActivityIndicator color={T.white} />
                   : <>
                       <Ionicons name="close-circle-outline" size={16} color={T.white} />
-                      <Text style={dm.declineBtnTxt}>Confirm Decline</Text>
+                      <Text style={dm.declineBtnTxt}>Confirm Reassign</Text>
                     </>
                 }
               </LinearGradient>
@@ -298,12 +298,12 @@ export default function GuideBookingsScreen() {
       setDeclineModal(false);
       setSelectedBooking(null);
       Alert.alert(
-        'Booking Declined',
+        'Booking Reassigned',
         'The admin has been notified and will reassign another guide.',
         [{ text: 'OK' }]
       );
     } catch (err: any) {
-      Alert.alert('Error', err.response?.data?.message ?? 'Failed to decline booking.');
+      Alert.alert('Error', err.response?.data?.message ?? 'Failed to reassign booking.');
     }
   };
 
@@ -413,7 +413,7 @@ export default function GuideBookingsScreen() {
             <Text style={s.emptySub}>
               {activeTab === 'all'
                 ? 'Your bookings will appear here once tourists book you.'
-                : `No ${activeTab === 'reassigning' ? 'bookings being reassigned' : activeTab === 'rejected' ? 'declined' : activeTab} bookings.`}
+                : `No ${activeTab === 'reassigning' ? 'bookings being reassigned' : activeTab === 'rejected' ? 'reassigned' : activeTab} bookings.`}
             </Text>
           </View>
         }
@@ -426,7 +426,7 @@ export default function GuideBookingsScreen() {
 
           // Package declines auto-reassign — this guide's decline is a
           // completed action, not an open problem, so the badge/reason box
-          // read amber "Reassigning" instead of red "Declined".
+          // read amber "Reassigning" instead of the plain "Reassigned" red.
           const isReassigningPackage = isDeclined && isPackage;
 
           // Same rule as the detail screen: a package booking's decline is
@@ -526,7 +526,7 @@ export default function GuideBookingsScreen() {
                     <Ionicons name="chevron-forward" size={13} color={T.coral} />
                   </TouchableOpacity>
 
-                  {/* Decline button — only while still new/paid */}
+                  {/* Reassign button — only while still new/paid */}
                   {canDecline && (
                     <TouchableOpacity
                       style={s.declineBtn}
@@ -534,7 +534,7 @@ export default function GuideBookingsScreen() {
                       activeOpacity={0.8}
                     >
                       <Ionicons name="close-circle-outline" size={13} color={T.coral} />
-                      <Text style={s.declineBtnTxt}>Decline</Text>
+                      <Text style={s.declineBtnTxt}>Reassign</Text>
                     </TouchableOpacity>
                   )}
                 </View>
@@ -544,7 +544,7 @@ export default function GuideBookingsScreen() {
         }}
       />
 
-      {/* Decline Modal */}
+      {/* Reassign Modal */}
       <DeclineModal
         visible={declineModal}
         booking={selectedBooking}

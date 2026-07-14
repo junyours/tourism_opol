@@ -6,8 +6,6 @@ export default function GuideLayout() {
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="bookings/[id]" />
       <Stack.Screen name="schedule" />
-      <Stack.Screen name="spots/index" />
-      <Stack.Screen name="spots/[id]" />
     </Stack>
   );
 }

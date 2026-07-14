@@ -25,6 +25,7 @@ const PIN_CFG = {
   product: { color: COLORS.success, icon: '🛍️', label: 'Products' },
 } as const;
 
+
 type PinType = keyof typeof PIN_CFG;
 
 interface MapItem {

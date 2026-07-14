@@ -369,24 +369,29 @@ class GuideApiController extends Controller
         };
 
         return [
-            'id'               => $b->id,
-            'booking_type'     => $b->booking_type,
-            'label'            => $label,
-            'tourist_name'     => $b->tourist?->full_name ?? '—',
-            'tourist_avatar'   => $b->tourist?->avatar_url ?? null,
-            'tourist_phone'    => $b->tourist?->phone ?? null,
-            'booking_date'     => $b->booking_date,
-            'end_date'         => $b->end_date,
-            'start_time'       => $b->start_time,
-            'end_time'         => $b->end_time,
-            'group_size'       => $b->group_size,
-            'meeting_point'    => $b->meeting_point,
-            'notes'            => $b->notes,
-            'guide_rate'       => (float) $b->guide_rate,
-            'total_price'      => (float) $b->total_price,
-            'status'           => $b->status,
-            'rejection_reason' => $b->rejection_reason,
-            'created_at'       => $b->created_at,
+            'id'                => $b->id,
+            'booking_type'      => $b->booking_type,
+            'label'             => $label,
+            'tourist_name'      => $b->tourist?->full_name ?? '—',
+            'tourist_avatar'    => $b->tourist?->avatar_url ?? null,
+            'tourist_phone'     => $b->tourist?->phone ?? null,
+            'booking_date'      => $b->booking_date,
+            'end_date'          => $b->end_date,
+            'start_time'        => $b->start_time,
+            'end_time'          => $b->end_time,
+            'group_size'        => $b->group_size,
+            'meeting_point'     => $b->meeting_point,
+            'notes'             => $b->notes,
+            'guide_rate'        => (float) $b->guide_rate,
+            'total_price'       => (float) $b->total_price,
+            'status'            => $b->status,
+            'rejection_reason'  => $b->rejection_reason,
+            // ── New: needed for GuideBookingDetailScreen's receipt view,
+            // which already reads booking.payment_reference / paid_at —
+            // these were simply never sent, so the field silently no-oped.
+            'payment_reference' => $b->payment_reference ?? null,
+            'paid_at'           => $b->paid_at ?? null,
+            'created_at'        => $b->created_at,
         ];
     }
 }

@@ -37,6 +37,16 @@ class TourGuideBooking extends Model
         'rejection_reason',
         'is_archived',
         'archived_at',
+
+        // Payment (PayMongo) — previously missing here, so every write
+        // to these columns in TouristBookingApiController was silently
+        // dropped by mass-assignment protection: status flipped to
+        // 'paid' correctly, but the payment details themselves never
+        // saved.
+        'paymongo_link_id',
+        'paymongo_reference',
+        'payment_reference',
+        'paid_at',
     ];
 
     protected $casts = [
@@ -48,6 +58,7 @@ class TourGuideBooking extends Model
         'spot_ids'     => 'array',
         'is_archived'  => 'boolean',
         'archived_at'  => 'datetime',
+        'paid_at'      => 'datetime',
     ];
 
     // ── Payment fee accessors (calculated, not stored) ───────────────

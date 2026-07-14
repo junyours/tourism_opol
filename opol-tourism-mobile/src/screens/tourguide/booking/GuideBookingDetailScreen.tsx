@@ -29,7 +29,7 @@ const STAMP_CONFIG: Record<string, { color: string; bg: string; label: string; i
   paid:      { color: '#047857', bg: '#d1fae5', label: 'PAID',      icon: 'checkmark-circle' },
   accepted:  { color: '#047857', bg: '#d1fae5', label: 'ACCEPTED',  icon: 'checkmark-circle' },
   completed: { color: T.purple,  bg: '#f3e8ff', label: 'COMPLETED', icon: 'trophy' },
-  rejected:  { color: T.coral,   bg: '#fef2f2', label: 'DECLINED',  icon: 'close-circle' },
+  rejected:  { color: T.coral,   bg: '#fef2f2', label: 'REASSIGNED',icon: 'close-circle' },
 };
 
 function StatusBadge({ status }: { status: string }) {
@@ -95,7 +95,7 @@ function DeclineModal({
 
   const handleConfirm = async () => {
     if (!reason.trim()) {
-      Alert.alert('Required', 'Please provide a reason for declining.');
+      Alert.alert('Required', 'Please provide a reason for reassigning.');
       return;
     }
     setLoading(true);
@@ -117,7 +117,7 @@ function DeclineModal({
             <View style={dm.iconWrap}>
               <Ionicons name="close-circle" size={48} color={T.coral} />
             </View>
-            <Text style={dm.title}>Decline Booking</Text>
+            <Text style={dm.title}>Reassign Booking</Text>
             <Text style={dm.sub}>
               Please provide a reason. The admin will be notified and may reassign another guide.
             </Text>
@@ -139,7 +139,7 @@ function DeclineModal({
             <Text style={dm.inputLabel}>Or type your reason: *</Text>
             <TextInput
               style={dm.input}
-              placeholder="Explain why you need to decline this booking..."
+              placeholder="Explain why you need to reassign this booking..."
               placeholderTextColor={T.ink3}
               value={reason}
               onChangeText={setReason}
@@ -159,7 +159,7 @@ function DeclineModal({
                   ? <ActivityIndicator color={T.white} />
                   : <>
                       <Ionicons name="close-circle-outline" size={16} color={T.white} />
-                      <Text style={dm.declineBtnTxt}>Confirm Decline</Text>
+                      <Text style={dm.declineBtnTxt}>Confirm Reassign</Text>
                     </>
                 }
               </LinearGradient>
@@ -288,11 +288,11 @@ export default function GuideBookingDetailScreen() {
       await guideApi.updateBookingStatus(booking.id, 'rejected', reason);
       setBooking((prev: any) => ({ ...prev, status: 'rejected', rejection_reason: reason }));
       setDeclineModal(false);
-      Alert.alert('Booking Declined', 'The admin has been notified and will reassign another guide.', [
+      Alert.alert('Booking Reassigned', 'The admin has been notified and will reassign another guide.', [
         { text: 'OK', onPress: () => router.back() },
       ]);
     } catch (err: any) {
-      Alert.alert('Error', err.response?.data?.message ?? 'Failed to decline booking.');
+      Alert.alert('Error', err.response?.data?.message ?? 'Failed to reassign booking.');
     }
   };
 
@@ -493,9 +493,9 @@ export default function GuideBookingDetailScreen() {
           </View>
         )}
 
-        {/* Declined reason — reframed as "Reassigning Guide" for package
+        {/* Reassign reason — reframed as "Reassigning Guide" for package
             auto-reassign, matching the tourist-side treatment. Custom/
-            service bookings keep the plain red "Declined" box. */}
+            service bookings keep the plain red "Reassigned" box. */}
         {isDeclined && booking.rejection_reason && (
           <View style={[s.card, isReassigningPackage ? s.reassignCard : s.reasonCard]}>
             <Ionicons
@@ -537,7 +537,7 @@ export default function GuideBookingDetailScreen() {
               disabled={completing}
             >
               <Ionicons name="close-circle-outline" size={17} color={T.coral} />
-              <Text style={s.declineActionTxt}>Decline</Text>
+              <Text style={s.declineActionTxt}>Reassign</Text>
             </TouchableOpacity>
           )}
           <TouchableOpacity

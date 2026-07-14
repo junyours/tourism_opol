@@ -8,6 +8,7 @@ use App\Models\TourGuideRating;
 use App\Models\Package;
 use App\Models\Service;
 use App\Models\User;
+use App\Models\TouristAttraction;
 use App\Models\Availability;
 use App\Events\BookingPaid;
 use App\Mail\BookingPaidMail;
@@ -63,6 +64,56 @@ class TouristBookingApiController extends Controller
             ->pluck('user_id');
 
         return response()->json(['blocked_guide_ids' => $blockedIds]);
+    }
+
+    // ── GET /api/guides/{id}/reviews ──────────────────────────
+    // Public review history for one guide, shown to tourists browsing
+    // before they book. Mirrors GuideApiController::ratings() but scoped
+    // by the route param instead of the authenticated guide, and trimmed
+    // to fields that are safe to show a stranger (no tourist_avatar, and
+    // the tourist's name is masked to "First L.").
+    public function guideReviews(string $guideId)
+    {
+        $ratings = TourGuideRating::whereHas('booking', fn($q) =>
+                $q->where('tour_guide_id', $guideId)
+            )
+            ->with(['tourist', 'booking.package', 'booking.service'])
+            ->orderByDesc('created_at')
+            ->limit(20)
+            ->get()
+            ->map(function ($r) {
+                $label = match ($r->booking?->booking_type) {
+                    'package'      => $r->booking?->package?->name ?? 'Package Tour',
+                    'custom'       => 'Custom Tour',
+                    'service_only' => $r->booking?->service?->name ?? 'Service',
+                    default        => 'Tour',
+                };
+
+                return [
+                    'id'           => $r->id,
+                    'rating'       => $r->rating,
+                    'comment'      => $r->comment,
+                    'tourist_name' => $this->maskTouristName($r->tourist?->full_name),
+                    'booking_date' => $r->booking?->booking_date,
+                    'package_name' => $label,
+                ];
+            });
+
+        return response()->json(['data' => $ratings->values()]);
+    }
+
+    // "Juan Dela Cruz" → "Juan D." — public list, so no full surnames.
+    private function maskTouristName(?string $fullName): string
+    {
+        if (!$fullName) {
+            return 'Tourist';
+        }
+
+        $parts = preg_split('/\s+/', trim($fullName));
+        $first = $parts[0];
+        $lastInitial = isset($parts[1]) ? strtoupper($parts[1][0]) . '.' : '';
+
+        return trim("{$first} {$lastInitial}");
     }
 
     // ── GET /api/packages ─────────────────────────────────────
@@ -813,6 +864,37 @@ class TouristBookingApiController extends Controller
 
     private function formatPackage(Package $p): array
     {
+        // Resolve spot_ids (array of UUIDs) into full spot records so the
+        // mobile app's attraction card list has something to render — the
+        // frontend expects a `spots` array with enough detail to show a
+        // real detail view, not just image + name. Archived spots are
+        // excluded so a package never surfaces an attraction an admin has
+        // since taken down.
+        $spots = collect();
+        if (!empty($p->spot_ids)) {
+            $spots = TouristAttraction::whereIn('id', $p->spot_ids)
+                ->where('is_archived', false)
+                ->with(['category', 'barangay'])
+                ->get()
+                ->map(fn($spot) => [
+                    'id'               => $spot->id,
+                    'name'             => $spot->name,
+                    'description'      => $spot->description,
+                    'image_url'        => $spot->image_url,
+                    'images'           => $spot->images ?? [],
+                    'address'          => $spot->address,
+                    'full_address'     => $spot->full_address,
+                    'barangay_name'    => $spot->barangay_name,
+                    'category_name'    => $spot->category?->name,
+                    'entrance_fee'     => $spot->entrance_fee !== null ? (float) $spot->entrance_fee : null,
+                    'operating_hours'  => $spot->operating_hours,
+                    'contact_person'   => $spot->contact_person,
+                    'contact_phone'    => $spot->contact_phone,
+                    'google_maps_link' => $spot->google_maps_link,
+                ])
+                ->values();
+        }
+
         return [
             'id'            => $p->id,
             'name'          => $p->name,
@@ -821,6 +903,7 @@ class TouristBookingApiController extends Controller
             'image_url'     => $p->image_url,
             'images'        => $p->images ?? [],
             'spot_ids'      => $p->spot_ids ?? [],
+            'spots'         => $spots,
             'inclusions'    => $p->inclusions,
             'duration_days' => $p->duration_days,
             'max_pax'       => $p->max_pax,

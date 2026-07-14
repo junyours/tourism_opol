@@ -10,7 +10,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '../../../stores/authStore';
-import { spotsApi, visitsApi, notificationsApi, productsApi, servicesApi, eventsApi } from '../../../services/api';
+import { spotsApi, visitsApi, notificationsApi, productsApi, servicesApi, eventsApi, packagesApi } from '../../../services/api';
 import { BASE_URL } from '../../../services/api';
 
 const { width: W } = Dimensions.get('window');
@@ -38,6 +38,20 @@ const ITEM_W = W * 0.62;
 // How often to silently refresh stats/notifications in the background.
 // No WebSocket involved — this is a plain polling interval.
 const POLL_INTERVAL_MS = 15000;
+
+// ── Storage URL helper ────────────────────────────────────────
+// Several list endpoints (packages, and possibly spots/products/services
+// depending on how their controllers format image_url) return the RAW
+// storage column value — a relative path like "packages/abc.jpg" — not a
+// full URL. Passing that straight into <Image source={{ uri }} /> silently
+// fails since it isn't a resolvable network URI. This mirrors the exact
+// helper already used in PackageBookingScreen.tsx for the same reason.
+const STORAGE_BASE = BASE_URL.replace(/\/api\/?$/, '') + '/storage/';
+function storageUrl(path?: string | null): string | null {
+  if (!path) return null;
+  if (path.startsWith('http://') || path.startsWith('https://')) return path;
+  return STORAGE_BASE + path;
+}
 
 // ── Weather Widget ────────────────────────────────────────────
 function WeatherWidget() {
@@ -260,6 +274,7 @@ export default function HomeScreen() {
   const [suggested, setSuggested]   = useState<any[]>([]);
   const [products, setProducts]     = useState<any[]>([]);
   const [services, setServices]     = useState<any[]>([]);
+  const [packages, setPackages]     = useState<any[]>([]);
   const [events, setEvents]         = useState<any[]>([]);
   const [loading, setLoading]       = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -281,6 +296,10 @@ export default function HomeScreen() {
       servicesApi.list({ per_page: 5 }).then(res => {
         const data = res.data?.data ?? res.data ?? [];
         setServices(Array.isArray(data) ? data : []);
+      }).catch(() => {}),
+      packagesApi.list({ per_page: 6 }).then(res => {
+        const data = res.data?.data ?? res.data ?? [];
+        setPackages(Array.isArray(data) ? data : []);
       }).catch(() => {}),
       eventsApi.list().then(res => {
         const data = res.data?.data ?? res.data ?? [];
@@ -310,10 +329,6 @@ export default function HomeScreen() {
   }, []);
 
   // ── Background refresh ─────────────────────────────────────
-  // Plain polling, no WebSocket/Reverb involved. Mobile doesn't
-  // need real-time here — it just quietly re-checks stats and
-  // notifications every so often. Real-time lives on the web
-  // dashboard only.
   useEffect(() => {
     const interval = setInterval(() => {
       visitsApi.stats().then(res => setStats(res.data)).catch(() => {});
@@ -477,14 +492,16 @@ export default function HomeScreen() {
                 scrollEnabled
                 nestedScrollEnabled
                 contentContainerStyle={{ gap: 12, paddingRight: 16 }}
-                renderItem={({ item: spot }) => (
+                renderItem={({ item: spot }) => {
+                  const spotImgUri = storageUrl(spot.image_url);
+                  return (
                   <TouchableOpacity
                     style={s.spotCard}
                     onPress={() => router.push(`/(tourist)/spots/${spot.id}` as any)}
                     activeOpacity={0.9}
                   >
-                    {spot.image_url
-                      ? <Image source={{ uri: spot.image_url }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
+                    {spotImgUri
+                      ? <Image source={{ uri: spotImgUri }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
                       : <View style={s.imgPlaceholder}><Text style={{ fontSize: 40 }}>🏖️</Text></View>
                     }
                     <LinearGradient colors={['transparent', 'rgba(0,0,0,0.75)']} locations={[0.35, 1]} style={StyleSheet.absoluteFillObject} />
@@ -504,7 +521,8 @@ export default function HomeScreen() {
                       <Text style={s.spotLoc} numberOfLines={1}>📍 {spot.barangay}</Text>
                     </View>
                   </TouchableOpacity>
-                )}
+                  );
+                }}
               />
             </View>
           )}
@@ -526,14 +544,16 @@ export default function HomeScreen() {
                 scrollEnabled
                 nestedScrollEnabled
                 contentContainerStyle={{ gap: 12, paddingRight: 16 }}
-                renderItem={({ item: product }) => (
+                renderItem={({ item: product }) => {
+                  const productImgUri = storageUrl(product.image_url);
+                  return (
                   <TouchableOpacity
                     style={s.serviceCard}
                     onPress={() => router.push(`/(tourist)/products/${product.id}` as any)}
                     activeOpacity={0.9}
                   >
-                    {product.image_url
-                      ? <Image source={{ uri: product.image_url }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
+                    {productImgUri
+                      ? <Image source={{ uri: productImgUri }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
                       : <View style={s.imgPlaceholder}><Text style={{ fontSize: 28 }}>📦</Text></View>
                     }
                     <LinearGradient colors={['transparent', 'rgba(0,0,0,0.75)']} locations={[0.3, 1]} style={StyleSheet.absoluteFillObject} />
@@ -549,7 +569,8 @@ export default function HomeScreen() {
                       )}
                     </View>
                   </TouchableOpacity>
-                )}
+                  );
+                }}
               />
             </View>
           )}
@@ -571,14 +592,16 @@ export default function HomeScreen() {
                 scrollEnabled
                 nestedScrollEnabled
                 contentContainerStyle={{ gap: 12, paddingRight: 16 }}
-                renderItem={({ item: service }) => (
+                renderItem={({ item: service }) => {
+                  const serviceImgUri = storageUrl(service.image_url);
+                  return (
                   <TouchableOpacity
                     style={s.serviceCard}
                     onPress={() => router.push(`/(tourist)/services/${service.id}` as any)}
                     activeOpacity={0.9}
                   >
-                    {service.image_url
-                      ? <Image source={{ uri: service.image_url }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
+                    {serviceImgUri
+                      ? <Image source={{ uri: serviceImgUri }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
                       : <View style={s.imgPlaceholder}><Text style={{ fontSize: 28 }}>🛠️</Text></View>
                     }
                     <LinearGradient colors={['transparent', 'rgba(0,0,0,0.75)']} locations={[0.3, 1]} style={StyleSheet.absoluteFillObject} />
@@ -592,7 +615,65 @@ export default function HomeScreen() {
                       )}
                     </View>
                   </TouchableOpacity>
-                )}
+                  );
+                }}
+              />
+            </View>
+          )}
+
+          {/* ── Tour Packages ── */}
+          {packages.length > 0 && (
+            <View style={s.section}>
+              <View style={s.rowBetween}>
+                <Text style={s.sectionHeader}>🗺️ Tour Packages</Text>
+                <TouchableOpacity onPress={() => router.push('/(tourist)/bookings/PackageBookingScreen' as any)}>
+                  <Text style={s.seeAll}>See All</Text>
+                </TouchableOpacity>
+              </View>
+              <FlatList
+                data={packages}
+                keyExtractor={item => String(item.id)}
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                scrollEnabled
+                nestedScrollEnabled
+                contentContainerStyle={{ gap: 12, paddingRight: 16 }}
+                renderItem={({ item: pkg }) => {
+                  // FIX: pkg.image_url is a raw storage-relative path
+                  // (e.g. "packages/abc.jpg"), not a full URL — passing it
+                  // straight to <Image> silently fails to load. storageUrl()
+                  // prepends the storage host, same fix already applied in
+                  // PackageBookingScreen.tsx for this exact field.
+                  const pkgImgUri = storageUrl(pkg.image_url);
+                  return (
+                  <TouchableOpacity
+                    style={s.spotCard}
+                    onPress={() => router.push(`/(tourist)/packages/${pkg.id}` as any)}
+                    activeOpacity={0.9}
+                  >
+                    {pkgImgUri
+                      ? <Image source={{ uri: pkgImgUri }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
+                      : <View style={s.imgPlaceholder}><Text style={{ fontSize: 40 }}>🗺️</Text></View>
+                    }
+                    <LinearGradient colors={['transparent', 'rgba(0,0,0,0.75)']} locations={[0.35, 1]} style={StyleSheet.absoluteFillObject} />
+                    {(pkg.spots?.length ?? pkg.spot_ids?.length ?? 0) > 0 && (
+                      <View style={s.ratingBadge}>
+                        <Ionicons name="location-outline" size={10} color="#fbbf24" />
+                        <Text style={s.ratingText}>{pkg.spots?.length ?? pkg.spot_ids?.length} spots</Text>
+                      </View>
+                    )}
+                    {pkg.duration_days > 0 && (
+                      <View style={s.feeBadge}>
+                        <Text style={s.feeText}>{pkg.duration_days}d</Text>
+                      </View>
+                    )}
+                    <View style={s.spotBottom}>
+                      <Text style={s.spotName} numberOfLines={1}>{pkg.name}</Text>
+                      <Text style={s.spotLoc} numberOfLines={1}>₱{Number(pkg.price ?? 0).toLocaleString()} / pax</Text>
+                    </View>
+                  </TouchableOpacity>
+                  );
+                }}
               />
             </View>
           )}

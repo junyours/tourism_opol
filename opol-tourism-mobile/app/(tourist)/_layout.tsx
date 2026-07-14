@@ -80,6 +80,7 @@ export default function TouristLayout() {
       <Tabs.Screen name="events"   options={{ href: null }} />
       <Tabs.Screen name="products" options={{ href: null }} />
       <Tabs.Screen name="services" options={{ href: null }} />
+      <Tabs.Screen name="packages/[id]" options={{ href: null }} />
     </Tabs>
   );
 }

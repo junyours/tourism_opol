@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet,
-  ScrollView, ActivityIndicator, Modal, Alert, BackHandler,
+  ScrollView, ActivityIndicator, Modal, Alert, BackHandler, Linking, Dimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { WebView } from 'react-native-webview';
@@ -13,6 +13,7 @@ import { packagesApi, bookingApi, BASE_URL } from '../../../services/api';
 import { T, getAvailableDates, fmtDate, displayDate, formatPeso } from './bookingShared';
 
 const STORAGE_BASE = BASE_URL.replace(/\/api\/?$/, '') + '/storage/';
+const { width: SW } = Dimensions.get('window');
 
 function storageUrl(path?: string | null): string | null {
   if (!path) return null;
@@ -20,13 +21,117 @@ function storageUrl(path?: string | null): string | null {
   return STORAGE_BASE + path;
 }
 
+// Combines a spot's main image_url with its images[] gallery into one
+// de-duped list of full storage URLs — matches PackageDetailScreen.tsx's
+// buildGallery() exactly, so both screens show the same complete photo
+// set instead of PackageBookingScreen only ever showing one image.
+function buildGallery(spot: Spot | null | undefined): string[] {
+  const raw: (string | null | undefined)[] = [spot?.image_url, ...(spot?.images ?? [])];
+  const seen = new Set<string>();
+  const urls: string[] = [];
+  raw.forEach(p => {
+    const full = storageUrl(p);
+    if (full && !seen.has(full)) { seen.add(full); urls.push(full); }
+  });
+  return urls;
+}
+
+// operating_hours can come back as an object keyed by day, a plain array
+// of strings, or a single string — normalize whatever shape it is into
+// display-ready lines rather than assuming one format.
+function formatOperatingHours(hours: Spot['operating_hours']): string[] {
+  if (!hours) return [];
+  if (Array.isArray(hours)) return hours.filter(Boolean);
+  if (typeof hours === 'string') return [hours];
+  if (typeof hours === 'object') {
+    return Object.entries(hours)
+      .filter(([, val]) => !!val)
+      .map(([day, val]) => `${day.charAt(0).toUpperCase()}${day.slice(1)}: ${val}`);
+  }
+  return [];
+}
+
+// ── Swipeable image slider for a spot's full photo set ─────────
+// Mirrors the hero pattern in SpotDetailScreen.tsx (dots + counter pill)
+// so a spot with multiple images is actually browsable here too, instead
+// of only ever showing image_url.
+function SpotImageSlider({ images, height = 220 }: { images: string[]; height?: number }) {
+  const [index, setIndex] = useState(0);
+
+  useEffect(() => { setIndex(0); }, [images]);
+
+  const onScrollEnd = (e: any) => {
+    const idx = Math.round(e.nativeEvent.contentOffset.x / SW);
+    if (idx !== index) setIndex(idx);
+  };
+
+  if (images.length === 0) {
+    return (
+      <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={{ width: '100%', height, justifyContent: 'center', alignItems: 'center' }}>
+        <Ionicons name="location" size={56} color="rgba(255,255,255,0.5)" />
+      </LinearGradient>
+    );
+  }
+
+  return (
+    <View style={{ height }}>
+      <ScrollView
+        horizontal
+        pagingEnabled
+        showsHorizontalScrollIndicator={false}
+        onMomentumScrollEnd={onScrollEnd}
+      >
+        {images.map((uri, i) => (
+          <Image key={i} source={{ uri }} style={{ width: SW, height }} contentFit="cover" transition={250} />
+        ))}
+      </ScrollView>
+      {images.length > 1 && (
+        <>
+          <View style={{ position: 'absolute', bottom: 10, alignSelf: 'center', flexDirection: 'row', gap: 5 }}>
+            {images.map((_, i) => (
+              <View
+                key={i}
+                style={{
+                  width: i === index ? 16 : 6, height: 6, borderRadius: 3,
+                  backgroundColor: i === index ? T.white : 'rgba(255,255,255,0.5)',
+                }}
+              />
+            ))}
+          </View>
+          <View style={{ position: 'absolute', top: 10, right: 10, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(0,0,0,0.45)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4 }}>
+            <Ionicons name="images-outline" size={11} color="rgba(255,255,255,0.9)" />
+            <Text style={{ color: 'rgba(255,255,255,0.9)', fontSize: 11, fontWeight: '700' }}>{index + 1}/{images.length}</Text>
+          </View>
+        </>
+      )}
+    </View>
+  );
+}
+
 type Step = 'packages' | 'date' | 'guide' | 'summary';
 const STEP_ORDER: Step[] = ['packages', 'date', 'guide', 'summary'];
+
+interface Spot {
+  id: string;
+  name: string;
+  description?: string | null;
+  image_url?: string | null;
+  images?: string[];
+  address?: string | null;
+  full_address?: string | null;
+  barangay_name?: string | null;
+  category_name?: string | null;
+  entrance_fee?: number | null;
+  operating_hours?: Record<string, string> | string[] | string | null;
+  contact_person?: string | null;
+  contact_phone?: string | null;
+  google_maps_link?: string | null;
+}
 
 interface Package {
   id: string; name: string; description?: string; price: number;
   image_url?: string; inclusions?: string; spot_ids?: string[];
-  spots?: { id: string; name: string }[];
+  spots?: Spot[];
   duration_days?: number; max_pax?: number;
 }
 
@@ -104,6 +209,8 @@ export default function PackageBookingScreen() {
 
   const [previewPackage, setPreviewPackage] = useState<Package | null>(null);
   const [previewGuide,   setPreviewGuide]   = useState<Guide | null>(null);
+  // Which attraction card was tapped — opens its own detail sheet.
+  const [previewSpot,    setPreviewSpot]    = useState<Spot | null>(null);
 
   // ── Payment flow state ───────────────────────────────────
   const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
@@ -130,16 +237,21 @@ export default function PackageBookingScreen() {
     setStep(STEP_ORDER[index]);
   };
 
+  const closePackagePreview = () => {
+    setPreviewPackage(null);
+  };
+
   useEffect(() => {
     const handler = BackHandler.addEventListener('hardwareBackPress', () => {
       if (checkoutUrl)    { handleWebViewClose(); return true; }
-      if (previewPackage) { setPreviewPackage(null); return true; }
+      if (previewSpot)    { setPreviewSpot(null);    return true; }
+      if (previewPackage) { closePackagePreview();   return true; }
       if (previewGuide)   { setPreviewGuide(null);   return true; }
       if (stepIndex > 0)  { goBack(); return true; }
       return false;
     });
     return () => handler.remove();
-  }, [stepIndex, previewPackage, previewGuide, checkoutUrl]);
+  }, [stepIndex, previewPackage, previewGuide, previewSpot, checkoutUrl]);
 
   const load = useCallback(async () => {
     try {
@@ -448,6 +560,14 @@ export default function PackageBookingScreen() {
                   <View style={s.pkgMetaItem}>
                     <Ionicons name="people-outline" size={12} color={T.teal} />
                     <Text style={s.pkgMetaTxt}>Max {item.max_pax} pax</Text>
+                  </View>
+                )}
+                {(item.spots?.length ?? item.spot_ids?.length ?? 0) > 0 && (
+                  <View style={s.pkgMetaItem}>
+                    <Ionicons name="location-outline" size={12} color={T.teal} />
+                    <Text style={s.pkgMetaTxt}>
+                      {item.spots?.length ?? item.spot_ids?.length} Spot{(item.spots?.length ?? item.spot_ids?.length ?? 0) !== 1 ? 's' : ''}
+                    </Text>
                   </View>
                 )}
                 {item.inclusions && (
@@ -787,7 +907,6 @@ export default function PackageBookingScreen() {
       <View style={s.summarySection}>
         <View style={s.summarySectionHead}>
           <Text style={s.summarySectionTitle}>📦 Package</Text>
-          <TouchableOpacity onPress={() => changeStep(0)}><Text style={s.editLink}>Edit</Text></TouchableOpacity>
         </View>
         <View style={s.summaryRow}><Text style={s.summaryLabel}>Name</Text><Text style={s.summaryVal}>{selectedPackage?.name}</Text></View>
         {selectedPackage?.inclusions && (
@@ -803,7 +922,6 @@ export default function PackageBookingScreen() {
       <View style={s.summarySection}>
         <View style={s.summarySectionHead}>
           <Text style={s.summarySectionTitle}>📅 Schedule</Text>
-          <TouchableOpacity onPress={() => changeStep(1)}><Text style={s.editLink}>Edit</Text></TouchableOpacity>
         </View>
         <View style={s.summaryRow}><Text style={s.summaryLabel}>Date</Text><Text style={s.summaryVal}>{displayDate(selectedDate)}</Text></View>
       </View>
@@ -811,7 +929,6 @@ export default function PackageBookingScreen() {
       <View style={s.summarySection}>
         <View style={s.summarySectionHead}>
           <Text style={s.summarySectionTitle}>🧭 Tour Guide</Text>
-          <TouchableOpacity onPress={() => changeStep(2)}><Text style={s.editLink}>Edit</Text></TouchableOpacity>
         </View>
         <View style={s.summaryGuideRow}>
           {storageUrl(selectedGuide?.avatar_url)
@@ -882,17 +999,19 @@ export default function PackageBookingScreen() {
   // ── Package Modal ─────────────────────────────────────────
   const PackageDetailModal = () => {
     const imgUri = storageUrl(previewPackage?.image_url);
+    const spots  = previewPackage?.spots ?? [];
+
     return (
-      <Modal visible={!!previewPackage} transparent animationType="slide" onRequestClose={() => setPreviewPackage(null)}>
+      <Modal visible={!!previewPackage} transparent animationType="slide" onRequestClose={closePackagePreview}>
         <View style={m.overlay}>
-          <TouchableOpacity style={m.backdrop} activeOpacity={1} onPress={() => setPreviewPackage(null)} />
+          <TouchableOpacity style={m.backdrop} activeOpacity={1} onPress={closePackagePreview} />
           <View style={m.sheet}>
             <View style={m.handleRow}>
               <View style={m.handle} />
-              <TouchableOpacity style={m.closeBtn} onPress={() => setPreviewPackage(null)}>
-                <Ionicons name="close" size={20} color={T.ink3} />
-              </TouchableOpacity>
             </View>
+            <TouchableOpacity style={m.closeBtn} onPress={closePackagePreview}>
+              <Ionicons name="close" size={20} color={T.ink3} />
+            </TouchableOpacity>
             <ScrollView showsVerticalScrollIndicator={false}>
               {imgUri
                 ? <Image source={{ uri: imgUri }} style={m.heroImg} contentFit="cover" transition={300} />
@@ -924,11 +1043,48 @@ export default function PackageBookingScreen() {
                     <Text style={m.sectionBody}>{previewPackage.inclusions}</Text>
                   </View>
                 )}
+
+                {/* ── Included Attractions ─────────────────────────
+                    Card list — thumbnail + name. Tapping a card opens
+                    the spot's own detail modal (image + full description). */}
+                {spots.length > 0 && (
+                  <View style={m.section}>
+                    <Text style={m.sectionTitle}>🗺️ Included Attractions ({spots.length})</Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={m.spotCardRow}>
+                      {spots.map(spot => {
+                        const spotImgUri = storageUrl(spot.image_url);
+                        return (
+                          <TouchableOpacity
+                            key={spot.id}
+                            style={m.spotCard}
+                            onPress={() => setPreviewSpot(spot)}
+                            activeOpacity={0.85}
+                          >
+                            {spotImgUri
+                              ? <Image source={{ uri: spotImgUri }} style={m.spotCardImg} contentFit="cover" transition={250} />
+                              : <View style={[m.spotCardImg, m.spotCardImgPlaceholder]}>
+                                  <Ionicons name="image-outline" size={22} color={T.ink3} />
+                                </View>
+                            }
+                            <View style={m.spotCardBody}>
+                              <Text style={m.spotCardName} numberOfLines={2}>{spot.name}</Text>
+                              <View style={m.spotCardViewRow}>
+                                <Text style={m.spotCardViewTxt}>View</Text>
+                                <Ionicons name="chevron-forward" size={11} color={T.teal} />
+                              </View>
+                            </View>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </ScrollView>
+                  </View>
+                )}
+
                 <TouchableOpacity
                   style={s.nextBtn}
                   onPress={() => {
                     const pkg = previewPackage;
-                    setPreviewPackage(null);
+                    closePackagePreview();
                     if (pkg) { setSelectedPackage(pkg); setStep('date'); }
                   }}
                 >
@@ -937,6 +1093,96 @@ export default function PackageBookingScreen() {
                     <Ionicons name="arrow-forward" size={16} color={T.white} />
                   </LinearGradient>
                 </TouchableOpacity>
+              </View>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+    );
+  };
+
+  // ── Spot (Attraction) Detail Modal ─────────────────────────
+  const SpotDetailModal = () => {
+    const hoursLines = formatOperatingHours(previewSpot?.operating_hours);
+    // FIX: was building the gallery as images[] OR [image_url] — if the
+    // main image_url wasn't also duplicated inside images[], it silently
+    // dropped out and only one photo ever showed. buildGallery() combines
+    // BOTH into one de-duped list, matching PackageDetailScreen.tsx exactly
+    // so both screens show the full available photo set.
+    const spotImages = buildGallery(previewSpot);
+
+    return (
+      <Modal visible={!!previewSpot} transparent animationType="slide" onRequestClose={() => setPreviewSpot(null)}>
+        <View style={m.overlay}>
+          <TouchableOpacity style={m.backdrop} activeOpacity={1} onPress={() => setPreviewSpot(null)} />
+          <View style={m.sheet}>
+            <View style={m.handleRow}>
+              <View style={m.handle} />
+            </View>
+            <TouchableOpacity style={m.closeBtn} onPress={() => setPreviewSpot(null)}>
+              <Ionicons name="close" size={20} color={T.ink3} />
+            </TouchableOpacity>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <SpotImageSlider images={spotImages} />
+              <View style={m.body}>
+                <Text style={m.title}>{previewSpot?.name}</Text>
+
+                {(previewSpot?.category_name || previewSpot?.barangay_name) && (
+                  <View style={m.metaRow}>
+                    {previewSpot?.category_name && (
+                      <View style={m.metaItem}>
+                        <Ionicons name="pricetag-outline" size={14} color={T.teal} />
+                        <Text style={m.metaTxt}>{previewSpot.category_name}</Text>
+                      </View>
+                    )}
+                    {previewSpot?.barangay_name && (
+                      <View style={m.metaItem}>
+                        <Ionicons name="map-outline" size={14} color={T.teal} />
+                        <Text style={m.metaTxt}>Brgy. {previewSpot.barangay_name}</Text>
+                      </View>
+                    )}
+                  </View>
+                )}
+
+                <View style={m.section}>
+                  <Text style={m.sectionTitle}>ℹ️ About This Spot</Text>
+                  <Text style={m.sectionBody}>
+                    {previewSpot?.description ?? 'No additional details available for this spot yet.'}
+                  </Text>
+                </View>
+
+                {(previewSpot?.full_address || previewSpot?.address) && (
+                  <View style={m.section}>
+                    <Text style={m.sectionTitle}>📍 Location</Text>
+                    <Text style={m.sectionBody}>{previewSpot?.full_address ?? previewSpot?.address}</Text>
+                  </View>
+                )}
+
+                {previewSpot?.entrance_fee !== null && previewSpot?.entrance_fee !== undefined && (
+                  <View style={m.section}>
+                    <Text style={m.sectionTitle}>🎟️ Entrance Fee</Text>
+                    <Text style={m.sectionBody}>
+                      {previewSpot.entrance_fee > 0 ? formatPeso(previewSpot.entrance_fee) : 'Free entry'}
+                    </Text>
+                  </View>
+                )}
+
+                {hoursLines.length > 0 && (
+                  <View style={m.section}>
+                    <Text style={m.sectionTitle}>🕒 Operating Hours</Text>
+                    {hoursLines.map((line, i) => (
+                      <Text key={i} style={m.sectionBody}>{line}</Text>
+                    ))}
+                  </View>
+                )}
+
+                {(previewSpot?.contact_person || previewSpot?.contact_phone) && (
+                  <View style={m.section}>
+                    <Text style={m.sectionTitle}>📞 Contact</Text>
+                    {previewSpot?.contact_person && <Text style={m.sectionBody}>{previewSpot.contact_person}</Text>}
+                    {previewSpot?.contact_phone && <Text style={m.sectionBody}>{previewSpot.contact_phone}</Text>}
+                  </View>
+                )}
               </View>
             </ScrollView>
           </View>
@@ -955,10 +1201,10 @@ export default function PackageBookingScreen() {
           <View style={m.sheet}>
             <View style={m.handleRow}>
               <View style={m.handle} />
-              <TouchableOpacity style={m.closeBtn} onPress={() => setPreviewGuide(null)}>
-                <Ionicons name="close" size={20} color={T.ink3} />
-              </TouchableOpacity>
             </View>
+            <TouchableOpacity style={m.closeBtn} onPress={() => setPreviewGuide(null)}>
+              <Ionicons name="close" size={20} color={T.ink3} />
+            </TouchableOpacity>
             <ScrollView showsVerticalScrollIndicator={false}>
               <View style={m.body}>
                 <View style={m.guideHeader}>
@@ -1030,6 +1276,7 @@ export default function PackageBookingScreen() {
       }
 
       <PackageDetailModal />
+      <SpotDetailModal />
       <GuideDetailModal />
     </View>
   );
@@ -1172,7 +1419,7 @@ const m = StyleSheet.create({
   sheet:           { backgroundColor: T.white, borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '88%' },
   handleRow:       { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingTop: 12, paddingHorizontal: 16, marginBottom: 4 },
   handle:          { width: 40, height: 4, borderRadius: 2, backgroundColor: T.border },
-  closeBtn:        { position: 'absolute', right: 16, top: 8, width: 32, height: 32, borderRadius: 16, backgroundColor: T.sand, justifyContent: 'center', alignItems: 'center' },
+  closeBtn:        { position: 'absolute', right: 16, top: 8, width: 32, height: 32, borderRadius: 16, backgroundColor: T.sand, justifyContent: 'center', alignItems: 'center', zIndex: 20, elevation: 20 },
   heroImg:         { width: '100%', height: 220 },
   heroPlaceholder: { width: '100%', height: 220, justifyContent: 'center', alignItems: 'center' },
   body:            { padding: 20, gap: 14 },
@@ -1188,4 +1435,14 @@ const m = StyleSheet.create({
   guideHeader:     { alignItems: 'center', gap: 10 },
   ratingRow:       { flexDirection: 'row', alignItems: 'center', gap: 4 },
   ratingTxt:       { fontSize: 13, color: T.ink3, fontWeight: '600', marginLeft: 4 },
+
+  // ── Included attractions card list ─────────────────────────
+  spotCardRow:            { gap: 10, paddingRight: 4 },
+  spotCard:               { width: 130, backgroundColor: T.white, borderRadius: 12, borderWidth: 1, borderColor: T.border, overflow: 'hidden' },
+  spotCardImg:            { width: '100%', height: 90 },
+  spotCardImgPlaceholder: { backgroundColor: T.sand, justifyContent: 'center', alignItems: 'center' },
+  spotCardBody:           { padding: 8, gap: 4 },
+  spotCardName:           { fontSize: 12, fontWeight: '700', color: T.ink, lineHeight: 16 },
+  spotCardViewRow:        { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  spotCardViewTxt:        { fontSize: 10, fontWeight: '700', color: T.teal },
 });

@@ -32,7 +32,7 @@ function AuthGuard() {
 
       switch (user?.role) {
         case 'tour_guide':
-          router.replace('/(guide)');
+          router.replace('/(guide)/(tabs)');
           break;
         case 'local_provider':
           router.replace('/(provider)');

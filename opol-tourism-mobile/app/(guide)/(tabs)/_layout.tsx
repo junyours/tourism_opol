@@ -44,6 +44,13 @@ export default function GuideTabsLayout() {
       {TABS.map(tab => (
         <Tabs.Screen key={tab.name} name={tab.name} options={{ title: tab.title }} />
       ))}
+
+      {/* FIX: "spots" alone didn't match — the nested files register as
+          spots/index and spots/[id], two separate route names. Both need
+          to be hidden explicitly, or Expo Router shows them as their own
+          tabs (visible in the screenshot as "spots/in..." and "spots/[id]"). */}
+      <Tabs.Screen name="spots/index" options={{ href: null }} />
+      <Tabs.Screen name="spots/[id]"  options={{ href: null }} />
     </Tabs>
   );
 }
