@@ -84,12 +84,25 @@ function ExpandableComment({ text }: { text: string }) {
 // yet — this modal is the right shape for "view a guide mid-booking".
 // A screen only becomes worth it if/when a standalone "Meet the Guides"
 // directory (browsable outside of any booking flow) actually gets built.
+// yet — this modal is the right shape for "view a guide mid-booking",
+// and now ALSO doubles as the guide-detail view for the standalone
+// "Meet the Guides" directory (GuideListScreen) via the mode prop below —
+// still a modal, not a separate screen, since a full screen wasn't
+// needed after all once this directory was actually built.
 export default function GuideDetailModal({
-  previewGuide, onClose, onConfirm,
+  previewGuide, onClose, onConfirm, mode = 'preview',
 }: {
   previewGuide: Guide | null;
   onClose: () => void;
   onConfirm: (guide: Guide) => void;
+  // 'preview' (default) — used mid-booking (PackageBookingScreen,
+  // CustomBookingScreen): button says "Confirm Guide", onConfirm just
+  // sets local state in the caller.
+  // 'booknow' — used from the standalone guide directory
+  // (GuideListScreen): button says "Book Now", onConfirm hands the guide
+  // off to the booking-type picker instead, since there's no in-progress
+  // booking screen to set state on here.
+  mode?: 'preview' | 'booknow';
 }) {
   const avatarUri = storageUrl(previewGuide?.avatar_url);
 
@@ -240,8 +253,8 @@ export default function GuideDetailModal({
                 onPress={() => { if (previewGuide) onConfirm(previewGuide); }}
               >
                 <LinearGradient colors={[T.coral, T.teal]} style={m.nextBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
-                  <Text style={m.nextBtnTxt}>Confirm Guide</Text>
-                  <Ionicons name="checkmark" size={16} color={T.white} />
+                  <Text style={m.nextBtnTxt}>{mode === 'booknow' ? 'Book Now' : 'Confirm Guide'}</Text>
+                  <Ionicons name={mode === 'booknow' ? 'arrow-forward' : 'checkmark'} size={16} color={T.white} />
                 </LinearGradient>
               </TouchableOpacity>
             </View>

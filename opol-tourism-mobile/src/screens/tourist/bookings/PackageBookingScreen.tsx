@@ -416,7 +416,13 @@ export default function PackageBookingScreen() {
   // (or repeated) navigation re-apply, while still not fighting the
   // tourist if they manually go back to step 1 via changeStep(0) without
   // the param changing.
-  const { packageId, bookingRequestId } = useLocalSearchParams<{ packageId?: string; bookingRequestId?: string }>();
+  const { packageId, bookingRequestId, preselectedGuideId, guideRequestId } = useLocalSearchParams<{
+    packageId?: string; bookingRequestId?: string;
+    // Set when arriving from GuideListScreen's "Book Now" flow — the
+    // tourist already chose a guide before choosing what to book.
+    preselectedGuideId?: string; guideRequestId?: string;
+  }>();
+  const lastHandledGuideRequestId = useRef<string | undefined>(undefined);
   const lastHandledRequestId = useRef<string | undefined>(undefined);
 
   const [packages,   setPackages]   = useState<Package[]>([]);
@@ -621,6 +627,23 @@ export default function PackageBookingScreen() {
     lastHandledRequestId.current = bookingRequestId;
   }, [packageId, bookingRequestId, packages]);
 
+  // ── Deep-link: preselect guide from "Book Now" in GuideListScreen ──
+  // The tourist already chose a guide via Meet the Guides, before picking
+  // what to book at all. Once the guides list loads, find and select
+  // them — the actual step-skipping (going straight from Date to
+  // Summary instead of Guide) happens in the Date step's Next button,
+  // and unavailable dates get grayed out using this same guide's id
+  // against the already-fetched blockedByDate range data.
+  useEffect(() => {
+    if (!preselectedGuideId || !guideRequestId || guides.length === 0) return;
+    if (lastHandledGuideRequestId.current === guideRequestId) return;
+    const found = guides.find(g => g.id === preselectedGuideId);
+    if (found) {
+      setSelectedGuide(found);
+    }
+    lastHandledGuideRequestId.current = guideRequestId;
+  }, [preselectedGuideId, guideRequestId, guides]);
+
   const computeTotal = () => (selectedPackage?.price ?? 0) * groupSize;
 
   // ── Fee preview (client-side estimate) ────────────────────
@@ -779,7 +802,6 @@ export default function PackageBookingScreen() {
       } catch (e: any) {
         const msg = (e?.response?.data?.message ?? '').toLowerCase();
         const isJustNotConfirmedYet = msg.includes('not completed yet');
-        const isAlreadyBooked = msg.includes('just booked by someone else');
 
         // Only keep retrying for the specific "still processing" case,
         // and only while attempts remain — anything else (expired,
@@ -800,21 +822,6 @@ export default function PackageBookingScreen() {
           Alert.alert(
             '❌ Payment Cancelled',
             'You cancelled the payment. No booking was made and you have not been charged.\n\nYou can go back and try again anytime.',
-            [{ text: 'OK' }]
-          );
-        } else if (isAlreadyBooked) {
-          // FIX: this is a legitimate double-booking prevention — the
-          // payment genuinely went through, but the guide/date is no
-          // longer available (very plausibly because an EARLIER test
-          // booking already claimed that exact same guide + date slot).
-          // Previously this fell into the generic "Payment Failed, try
-          // again" message, which was actively misleading here — the
-          // payment did NOT fail, but "try again" (paying a second time)
-          // wouldn't fix an availability conflict anyway and risks a
-          // real double-charge for nothing.
-          Alert.alert(
-            '📅 Guide No Longer Available',
-            'You were charged, but this guide is no longer available for the selected date (likely just booked by someone else). Please contact support with your payment reference for a refund or to rebook a different date/guide.',
             [{ text: 'OK' }]
           );
         } else if (isJustNotConfirmedYet) {
@@ -846,25 +853,118 @@ export default function PackageBookingScreen() {
   // ── Payment WebView screen ────────────────────────────────
   if (checkoutUrl) {
     return (
-      <View style={{ flex: 1 }}>
-        <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={[s.header, { paddingTop: insets.top + 12 }]}>
-          <TouchableOpacity onPress={handleWebViewClose} style={s.backBtn}>
-            <Ionicons name="close" size={22} color={T.white} />
-          </TouchableOpacity>
-          <Text style={s.headerTitle}>Payment</Text>
-          <View style={{ width: 36 }} />
-        </LinearGradient>
-        <WebView
-          source={{ uri: checkoutUrl }}
-          onNavigationStateChange={(navState) => handleWebViewNav(navState.url)}
-          startInLoadingState
-          renderLoading={() => (
-            <View style={s.center}>
-              <ActivityIndicator size="large" color={T.coral} />
-              <Text style={{ color: T.ink3, marginTop: 12, fontSize: 13 }}>Loading payment page...</Text>
-            </View>
-          )}
-        />
+      <View style={StyleSheet.absoluteFillObject}>
+        <View style={{ flex: 1, backgroundColor: T.bg }}>
+          <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={[s.header, { paddingTop: insets.top + 12 }]}>
+            <TouchableOpacity onPress={handleWebViewClose} style={s.backBtn}>
+              <Ionicons name="close" size={22} color={T.white} />
+            </TouchableOpacity>
+            <Text style={s.headerTitle}>Payment</Text>
+            <View style={{ width: 36 }} />
+          </LinearGradient>
+          <WebView
+            source={{ uri: checkoutUrl }}
+            onNavigationStateChange={(navState) => handleWebViewNav(navState.url)}
+            startInLoadingState
+            // FIX: PayMongo's hosted checkout page (their own external
+            // content, not something we control the source of) renders its
+            // text and QR code too large to fit the screen width, forcing
+            // the tourist to scroll around just to see the full QR code.
+            // Injected BEFORE the page's own content/scripts run, so it
+            // takes effect from the very first paint rather than fighting
+            // PayMongo's own viewport setup after the fact.
+            injectedJavaScriptBeforeContentLoaded={`
+              (function() {
+                var meta = document.querySelector('meta[name="viewport"]');
+                if (!meta) {
+                  meta = document.createElement('meta');
+                  meta.setAttribute('name', 'viewport');
+                  document.head && document.head.appendChild(meta);
+                }
+                meta.setAttribute('content', 'width=device-width, initial-scale=0.6, maximum-scale=2.0, user-scalable=yes');
+              })();
+              true;
+            `}
+            // FIX: the top "Package Booking / ₱ amount / Subtotal / Fees"
+            // info card has generous padding baked into PayMongo's own
+            // page, pushing the QR code further down than the screen has
+            // room for. We can't inspect PayMongo's actual HTML to target
+            // it by class name, so instead of guessing selectors, this
+            // measures every element's ACTUAL computed padding/margin
+            // once the page has loaded and shrinks anything unusually
+            // large (over 14px) to about 40% of its original size —
+            // reacting to real rendered values rather than assumed class
+            // names, so it should hold up even if PayMongo changes their
+            // page's markup later. Runs once, a beat after load, to give
+            // the page's own layout a moment to settle first.
+            injectedJavaScript={`
+              (function() {
+                setTimeout(function() {
+                  var all = document.querySelectorAll('body *');
+                  for (var i = 0; i < all.length; i++) {
+                    var el = all[i];
+                    // Skip anything containing an image/canvas — almost
+                    // certainly the QR code itself, or close to it. QR
+                    // codes need a minimum white "quiet zone" border to
+                    // stay scannable, so we deliberately leave padding
+                    // around them alone rather than risk breaking that.
+                    if (el.querySelector && el.querySelector('img, canvas, svg')) continue;
+                    var cs = window.getComputedStyle(el);
+                    ['paddingTop','paddingBottom','paddingLeft','paddingRight','marginTop','marginBottom'].forEach(function(prop) {
+                      var val = parseFloat(cs[prop]);
+                      if (val > 14) {
+                        el.style[prop] = (val * 0.4) + 'px';
+                      }
+                    });
+                  }
+                }, 400);
+
+                // FIX: the page initially shows a collapsed "Payment
+                // Method" selector with a Continue button — the QR code
+                // itself only renders once the tourist taps to select/
+                // expand that option. Rather than trying to shrink the
+                // top info card at that exact moment (fragile without
+                // knowing PayMongo's real markup or the precise timing
+                // of their own expand animation), this watches for a
+                // QR-code-sized image/canvas/svg to actually appear
+                // anywhere on the page, and scrolls it fully into view
+                // the moment it does — a much more reliable signal than
+                // guessing when "expanded" happened.
+                var qrScrolledIntoView = false;
+                var observer = new MutationObserver(function() {
+                  if (qrScrolledIntoView) return;
+                  var candidates = document.querySelectorAll('img, canvas, svg');
+                  for (var j = 0; j < candidates.length; j++) {
+                    var el = candidates[j];
+                    var rect = el.getBoundingClientRect();
+                    // A QR code is roughly square and reasonably large —
+                    // filters out small icons/logos (like the QRPh badge
+                    // near the top) so we only react to the real code.
+                    if (rect.width > 150 && rect.height > 150 && Math.abs(rect.width - rect.height) < 30) {
+                      qrScrolledIntoView = true;
+                      setTimeout(function() {
+                        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                      }, 150);
+                      break;
+                    }
+                  }
+                });
+                observer.observe(document.body, { childList: true, subtree: true });
+              })();
+              true;
+            `}
+            // Android — scales the whole rendered page to fit the WebView's
+            // width, as a fallback for pages that don't fully respect the
+            // injected viewport meta tag above.
+            scalesPageToFit
+            renderLoading={() => (
+              <View style={s.center}>
+                <ActivityIndicator size="large" color={T.coral} />
+                <Text style={{ color: T.ink3, marginTop: 12, fontSize: 13 }}>Loading payment page...</Text>
+              </View>
+            )}
+          />
+        </View>
       </View>
     );
   }
@@ -1052,7 +1152,14 @@ export default function PackageBookingScreen() {
                       // range data — otherwise every date would look fully
                       // booked during the brief initial loading window.
                       const noGuides   = !rangeLoading && guides.length > 0 && availCount === 0;
-                      const disabled   = isBlocked || noGuides;
+                      // A guide arrived pre-selected via GuideListScreen's
+                      // "Book Now" flow — gray out any date THIS specific
+                      // guide isn't free for, reusing the same range-wide
+                      // blockedByDate data already fetched for the guide
+                      // step's own filtering.
+                      const isPreselectedGuideBlocked = !!preselectedGuideId
+                        && (blockedByDate[str] ?? []).includes(preselectedGuideId);
+                      const disabled   = isBlocked || noGuides || isPreselectedGuideBlocked;
                       const weekday    = d.toLocaleDateString('en-PH', { weekday: 'short' });
                       const isWeekend  = weekday === 'Sat' || weekday === 'Sun';
                       return (
@@ -1069,12 +1176,22 @@ export default function PackageBookingScreen() {
                               Alert.alert('Date Unavailable', 'You already have a booking on this date.');
                               return;
                             }
+                            if (isPreselectedGuideBlocked) {
+                              Alert.alert('Guide Unavailable', 'Your selected guide is not available on this date. Please choose another date.');
+                              return;
+                            }
                             if (noGuides) {
                               Alert.alert('No Guides Available', 'All guides are already booked on this date. Please choose another date.');
                               return;
                             }
                             setSelectedDate(str);
-                            setSelectedGuide(null);
+                            // Only clear guide selection when it WASN'T a
+                            // pre-selected one — normally picking a new
+                            // date resets guide choice (guide is picked
+                            // AFTER date, based on who's free), but a
+                            // guide chosen via Meet the Guides should
+                            // stick with the tourist across date changes.
+                            if (!preselectedGuideId) setSelectedGuide(null);
                           }}
                           activeOpacity={disabled ? 0.4 : 0.75}
                         >
@@ -1172,14 +1289,14 @@ export default function PackageBookingScreen() {
       <TouchableOpacity
         style={[s.nextBtn, !selectedDate && s.nextBtnDisabled]}
         disabled={!selectedDate}
-        onPress={() => setStep('guide')}
+        onPress={() => setStep(selectedGuide ? 'summary' : 'guide')}
       >
         <LinearGradient
           colors={selectedDate ? [T.coral, T.teal] : ['#ccc', '#aaa']}
           style={s.nextBtnGrad}
           start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
         >
-          <Text style={s.nextBtnTxt}>Choose Guide</Text>
+          <Text style={s.nextBtnTxt}>{selectedGuide ? 'Continue to Summary' : 'Choose Guide'}</Text>
           <Ionicons name="arrow-forward" size={18} color={T.white} />
         </LinearGradient>
       </TouchableOpacity>

@@ -414,12 +414,21 @@ export default function TouristBookingScreen() {
             </Text>
             <Text style={s.headerSub}>Opol Tourism</Text>
           </View>
-          <TouchableOpacity style={s.bookNowBtn} onPress={() => setSheetVisible(true)} activeOpacity={0.85}>
-            <LinearGradient colors={['rgba(255,255,255,0.25)', 'rgba(255,255,255,0.1)']} style={s.bookNowGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
-              <Ionicons name="add" size={16} color={T.white} />
-              <Text style={s.bookNowTxt}>Book Now</Text>
-            </LinearGradient>
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <TouchableOpacity
+              style={s.guidesBtn}
+              onPress={() => router.push('/(tourist)/bookings/GuideListScreen' as any)}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="people-outline" size={18} color={T.white} />
+            </TouchableOpacity>
+            <TouchableOpacity style={s.bookNowBtn} onPress={() => setSheetVisible(true)} activeOpacity={0.85}>
+              <LinearGradient colors={['rgba(255,255,255,0.25)', 'rgba(255,255,255,0.1)']} style={s.bookNowGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
+                <Ionicons name="add" size={16} color={T.white} />
+                <Text style={s.bookNowTxt}>Book Now</Text>
+              </LinearGradient>
+            </TouchableOpacity>
+          </View>
         </View>
 
         <View style={s.statsRow}>
@@ -551,6 +560,7 @@ const s = StyleSheet.create({
   headerTitle:  { fontSize: 24, lineHeight: 30 },
   headerSub:    { color: 'rgba(255,255,255,0.55)', fontSize: 11, marginTop: 1 },
   bookNowBtn:   { borderRadius: 20, overflow: 'hidden', borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.4)' },
+  guidesBtn:    { width: 38, height: 38, borderRadius: 19, backgroundColor: 'rgba(255,255,255,0.15)', borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.4)', justifyContent: 'center', alignItems: 'center' },
   bookNowGrad:  { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 16, paddingVertical: 10 },
   bookNowTxt:   { color: T.white, fontWeight: '800', fontSize: 13 },
   statsRow:     { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 14, padding: 12, alignItems: 'center' },
