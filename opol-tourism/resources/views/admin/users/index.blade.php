@@ -51,7 +51,7 @@
 
         {{-- Stats Cards --}}
         <div class="row g-4 mb-4">
-            <div class="col-md-4">
+            <div class="col-md-3">
                 <div class="stat-card">
                     <div class="d-flex align-items-center">
                         <div class="icon bg-info bg-opacity-10 text-info me-3">
@@ -64,7 +64,7 @@
                     </div>
                 </div>
             </div>
-            <div class="col-md-4">
+            <div class="col-md-3">
                 <div class="stat-card">
                     <div class="d-flex align-items-center">
                         <div class="icon bg-secondary bg-opacity-10 text-secondary me-3">
@@ -77,7 +77,20 @@
                     </div>
                 </div>
             </div>
-            <div class="col-md-4">
+            <div class="col-md-3">
+                <div class="stat-card">
+                    <div class="d-flex align-items-center">
+                        <div class="icon bg-warning bg-opacity-10 text-warning me-3">
+                            <i class="bi bi-shop"></i>
+                        </div>
+                        <div>
+                            <h3 class="mb-0 fw-bold">{{ $counts['local_provider'] ?? 0 }}</h3>
+                            <p class="text-muted mb-0 small">Local Providers</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-3">
                 <div class="stat-card">
                     <div class="d-flex align-items-center">
                         <div class="icon bg-success bg-opacity-10 text-success me-3">
@@ -117,6 +130,13 @@
                                href="{{ route('admin.users.index', array_merge(request()->query(), ['tab' => 'tour_guide'])) }}">
                                 <i class="bi bi-compass-fill text-secondary me-1"></i>Tour Guides
                                 <span class="badge bg-secondary ms-1">{{ $counts['tour_guide'] ?? 0 }}</span>
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link {{ $tab === 'local_provider' ? 'active fw-semibold' : '' }}"
+                               href="{{ route('admin.users.index', array_merge(request()->query(), ['tab' => 'local_provider'])) }}">
+                                <i class="bi bi-shop text-warning me-1"></i>Local Providers
+                                <span class="badge bg-warning ms-1">{{ $counts['local_provider'] ?? 0 }}</span>
                             </a>
                         </li>
                         <li class="nav-item">
@@ -179,7 +199,7 @@
                                 <th>Avg Rating</th>
                             @endif
 
-                            @if(in_array($tab, ['barangay_staff', 'tour_guide']))
+                            @if(in_array($tab, ['barangay_staff', 'tour_guide', 'local_provider']))
                                 <th>Status</th>
                             @endif
 
@@ -192,6 +212,7 @@
                             $rb = match($user->role) {
                                 'barangay_staff' => ['bg-info',      'bi-geo-alt-fill', 'Barangay Staff'],
                                 'tour_guide'     => ['bg-secondary', 'bi-compass-fill', 'Tour Guide'],
+                                'local_provider' => ['bg-warning',   'bi-shop',         'Local Provider'],
                                 'tourist'        => ['bg-success',   'bi-person-fill',  'Tourist'],
                                 default          => ['bg-secondary', 'bi-person',       ucfirst(str_replace('_', ' ', $user->role))],
                             };
@@ -202,7 +223,7 @@
                                 'other_province'   => 'Other Province',
                                 'foreign'          => 'Foreign',
                             ];
-                            $showEditBtn    = $canEdit && in_array($user->role, ['barangay_staff', 'tour_guide']);
+                            $showEditBtn    = $canEdit && in_array($user->role, ['barangay_staff', 'tour_guide', 'local_provider']);
                             $showArchiveBtn = $canEdit && $user->id !== auth()->id() && $user->role !== 'admin';
                         @endphp
                         <tr>
@@ -274,7 +295,7 @@
                                 </td>
                             @endif
 
-                            @if(in_array($tab, ['barangay_staff', 'tour_guide']))
+                            @if(in_array($tab, ['barangay_staff', 'tour_guide', 'local_provider']))
                                 <td>
                                     @if($user->is_active)
                                         <span class="badge bg-success-subtle text-success border border-success-subtle">
@@ -303,6 +324,7 @@
                                             data-is-active="{{ $user->is_active ? '1' : '0' }}"
                                             data-updated="{{ $user->updated_at->format('F d, Y \a\t h:i A') }}"
                                             data-avg-rating="{{ $user->role === 'tour_guide' ? number_format($user->avg_rating ?? 0, 1) : '' }}"
+                                            data-guide-rate="{{ $user->role === 'tour_guide' ? ($user->guide_rate ?? 50) : '' }}"
                                             data-photo="{{ $user->avatar_url ?? 'https://ui-avatars.com/api/?name='.urlencode($user->full_name).'&background=667eea&color=fff&size=128' }}">
                                         <i class="bi bi-eye"></i>
                                     </button>
@@ -317,7 +339,8 @@
                                                 '{{ $user->role }}',
                                                 {{ $user->barangay_id ?? 'null' }},
                                                 {{ $user->is_active ? 'true' : 'false' }},
-                                                '{{ $tab }}'
+                                                '{{ $tab }}',
+                                                {{ $user->guide_rate ?? 50 }}
                                             )">
                                         <i class="bi bi-pencil"></i>
                                     </button>
@@ -425,6 +448,7 @@ function roleBadgeHtml(role) {
     const map = {
         barangay_staff: ['bg-info',      'bi-geo-alt-fill', 'Barangay Staff'],
         tour_guide:     ['bg-secondary', 'bi-compass-fill', 'Tour Guide'],
+        local_provider: ['bg-warning',   'bi-shop',         'Local Provider'],
         tourist:        ['bg-success',   'bi-person-fill',  'Tourist'],
     };
     const b = map[role] || ['bg-secondary', 'bi-person', role.replace(/_/g, ' ')];
@@ -435,6 +459,7 @@ function roleDisplayHtml(role) {
     const map = {
         barangay_staff: { icon: 'bi-geo-alt-fill',  color: 'text-info',      label: 'Barangay Staff' },
         tour_guide:     { icon: 'bi-compass-fill',   color: 'text-secondary', label: 'Tour Guide'     },
+        local_provider: { icon: 'bi-shop',           color: 'text-warning',  label: 'Local Provider' },
         tourist:        { icon: 'bi-person-fill',    color: 'text-success',   label: 'Tourist'        },
     };
     const r = map[role] || { icon: 'bi-person', color: 'text-secondary', label: role.replace(/_/g, ' ') };
@@ -537,7 +562,7 @@ function openViewModal(u) {
     document.getElementById('vRoleBadge').innerHTML = roleBadgeHtml(u.role);
 
     const statusEl = document.getElementById('vStatusBadge');
-    if (['barangay_staff', 'tour_guide'].includes(u.role)) {
+    if (['barangay_staff', 'tour_guide', 'local_provider'].includes(u.role)) {
         statusEl.innerHTML = u.isActive
             ? `<span class="badge bg-success-subtle text-success border border-success-subtle" style="font-size:11px;">
                    <i class="bi bi-circle-fill me-1" style="font-size:7px;"></i>Active
@@ -563,7 +588,14 @@ function openViewModal(u) {
         html += field('Avg Rating',   u.avgRating && parseFloat(u.avgRating) > 0
             ? `<span class="text-warning me-1"><i class="bi bi-star-fill" style="font-size:12px;"></i></span><span class="fw-semibold">${u.avgRating}</span>`
             : `<span class="text-muted fst-italic small">No ratings yet</span>`);
+        html += field('Exceeding Rate (per hour)', u.guideRate
+            ? `<span class="fw-semibold">₱${Number(u.guideRate).toLocaleString('en-PH',{minimumFractionDigits:2})}</span> <span class="text-muted small">/ hr</span>`
+            : `<span class="text-muted fst-italic small">Not set</span>`);
         html += field('Last Updated', `<span class="small text-muted">${u.updated}</span>`);
+    } else if (u.role === 'local_provider') {
+        html += field('Email',        `<span class="small">${u.email}</span>`);
+        html += field('Phone',        u.phone || notSet());
+        html += field('Last Updated', `<span class="small text-muted">${u.updated}</span>`, true);
     } else if (u.role === 'tourist') {
         html += field('Email',        `<span class="small">${u.email}</span>`);
         html += field('Phone',        u.phone || notSet());
@@ -578,7 +610,7 @@ function openViewModal(u) {
     new bootstrap.Modal(document.getElementById('viewUserModal')).show();
 }
 
-function openEditModal(id, name, email, phone, role, barangayId, isActive, tab) {
+function openEditModal(id, name, email, phone, role, barangayId, isActive, tab, guideRate) {
     document.getElementById('editUserForm').action = '{{ url("admin/users") }}/' + id;
     document.getElementById('editTabInput').value  = tab || 'all';
     document.getElementById('editName').value      = name;
@@ -596,6 +628,18 @@ function openEditModal(id, name, email, phone, role, barangayId, isActive, tab) 
     } else {
         barField.classList.add('d-none');
         barSel.required = false;
+    }
+
+    // Exceeding Rate (per hour) — only relevant for tour guide accounts.
+    // Falls back to 50 if the guide record somehow has no rate at all
+    // (e.g. an older account created before this field existed).
+    const rateField = document.getElementById('editGuideRateField');
+    const rateInput = document.getElementById('editGuideRate');
+    if (role === 'tour_guide') {
+        rateField.classList.remove('d-none');
+        rateInput.value = (guideRate !== undefined && guideRate !== null) ? guideRate : 50;
+    } else {
+        rateField.classList.add('d-none');
     }
 
     const toggle   = document.getElementById('editIsActive');
@@ -631,6 +675,7 @@ document.addEventListener('DOMContentLoaded', function () {
             updated:   btn.dataset.updated,
             photo:     btn.dataset.photo || '',
             avgRating: btn.dataset.avgRating || '',
+            guideRate: btn.dataset.guideRate || '',
         });
     });
 
@@ -666,15 +711,37 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     });
 
-    const cRole = document.getElementById('createRoleSelect');
-    const cBar  = document.getElementById('createBarangayField');
-    function updateCreate() {
-        if (!cRole) return;
-        cBar.classList.toggle('d-none', cRole.value !== 'barangay_staff');
-        const bs = cBar.querySelector('select');
-        if (bs) bs.required = cRole.value === 'barangay_staff';
+    // ── Create modal: role-dependent field toggling ────────────────────
+    // Handles BOTH cases: a real <select id="createRoleSelect"> (when the
+    // admin has multiple allowed roles to choose from), AND a fixed
+    // <input type="hidden" name="role"> (when $allowedRoles->count() === 1,
+    // e.g. a barangay_staff admin who can only ever create tour_guide
+    // accounts — in that case there's no select to read from at all, so
+    // relying solely on cRoleSelect would leave the Exceeding Rate field
+    // permanently hidden even though every account created here IS a
+    // tour_guide).
+    const cRoleSelect = document.getElementById('createRoleSelect');
+    const cRoleHidden  = document.querySelector('#createUserForm input[type="hidden"][name="role"]');
+    const cBar         = document.getElementById('createBarangayField');
+    const cRate        = document.getElementById('createGuideRateField');
+
+    function currentCreateRole() {
+        if (cRoleSelect) return cRoleSelect.value;
+        if (cRoleHidden) return cRoleHidden.value;
+        return '';
     }
-    if (cRole) { cRole.addEventListener('change', updateCreate); updateCreate(); }
+
+    function updateCreate() {
+        const role = currentCreateRole();
+        cBar.classList.toggle('d-none', role !== 'barangay_staff');
+        const bs = cBar.querySelector('select');
+        if (bs) bs.required = role === 'barangay_staff';
+
+        cRate.classList.toggle('d-none', role !== 'tour_guide');
+    }
+
+    if (cRoleSelect) cRoleSelect.addEventListener('change', updateCreate);
+    updateCreate(); // run once on load regardless of select vs fixed hidden role
 
     document.getElementById('createTogglePassword')?.addEventListener('click', function () {
         const p = document.getElementById('createPassword');

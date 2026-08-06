@@ -34,8 +34,15 @@ export const guideApi = {
   getEarningsHistory: () =>
     api.get('/guide/earnings/history'),
 
-  getMyRatings: () =>
-    api.get('/guide/ratings'),
+  // FIX: previously took no arguments at all — the backend
+  // (GuideApiController::ratings()) is already properly paginated
+  // (returns reviews_meta.current_page/last_page/total), but this client
+  // method never forwarded a page param, so GuideOwnReviewsModal's
+  // page-2+ requests were silently just re-fetching page 1 every time.
+  // Defaults to 1 so every existing call site (which never passed
+  // anything) keeps working exactly as before.
+  getMyRatings: (page: number = 1) =>
+    api.get('/guide/ratings', { params: { page } }),
 
   // ── Availability ──────────────────────────────────────────
   // Returns array of { date: 'YYYY-MM-DD', status: 'available' | 'blocked' }.

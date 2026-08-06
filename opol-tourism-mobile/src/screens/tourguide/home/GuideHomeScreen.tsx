@@ -118,8 +118,6 @@ export default function GuideHomeScreen() {
     setNotifModal(true);
   };
 
-  // Tapping a notification marks it read — it does NOT navigate away.
-  // Navigation only happens via the explicit "view" arrow button.
   const markNotifRead = async (item: any) => {
     if (item.read_at) return;
     try {
@@ -132,14 +130,6 @@ export default function GuideHomeScreen() {
     });
   };
 
-  // FIX: previously navigated with only the booking id in the URL and no
-  // `booking` param, but GuideBookingDetailScreen reads its data exclusively
-  // from `params.booking` (JSON) — it never fetches by id itself. That's why
-  // tapping "View" from a notification always showed "Booking details
-  // unavailable." Bookings are already loaded in this screen's state (the
-  // full unfiltered list via guideApi.getBookings()), so we look the booking
-  // up locally and pass it along, exactly like every other "View" button
-  // elsewhere in the guide app does.
   const viewNotifBooking = (item: any) => {
     if (!item.related_id) return;
     setNotifModal(false);
@@ -150,9 +140,6 @@ export default function GuideHomeScreen() {
         params: { booking: JSON.stringify(booking) },
       });
     } else {
-      // Booking wasn't in the currently loaded list (rare — e.g. very old
-      // booking not returned by getBookings()). Still navigate so the
-      // person isn't stuck; the detail screen's own empty-state handles it.
       router.push(`/(guide)/bookings/${item.related_id}` as any);
     }
   };
@@ -190,12 +177,17 @@ export default function GuideHomeScreen() {
 
   // Only custom/service_only bookings actually need an accept/decline decision.
   // Package bookings are already considered accepted once paid.
-  const newCount  = bookings.filter(b => b.status === 'paid' && ACCEPT_DECLINE_TYPES.includes(b.booking_type)).length;
+  const needsActionList = bookings
+    .filter(b => b.status === 'paid' && ACCEPT_DECLINE_TYPES.includes(b.booking_type))
+    // Latest submission first — mirrors the same ordering added to the
+    // Bookings tab's "New" filter, so this preview matches what "See All"
+    // actually leads to.
+    .sort((a, b) => new Date(b.created_at ?? 0).getTime() - new Date(a.created_at ?? 0).getTime());
+  const newCount = needsActionList.length;
 
   const today     = new Date().toISOString().split('T')[0];
   const todayList = bookings.filter(b => b.booking_date === today);
 
-  // Recent Bookings now shows this month's completed tours only.
   const now = new Date();
   const completedThisMonth = bookings
     .filter(b => {
@@ -232,10 +224,6 @@ export default function GuideHomeScreen() {
           style={[s.header, { paddingTop: insets.top + 12 }]}
         >
           <View style={s.headerTop}>
-            {/* FIX: wrapped in a flexShrink container with numberOfLines so a
-                long guide name truncates instead of pushing the bell button
-                off-screen. Bell itself now has flexShrink:0 so it never
-                shrinks or gets squeezed out regardless of name length. */}
             <View style={s.headerTextCol}>
               <Text style={s.greeting} numberOfLines={1}>Good {getTimeOfDay()}, {firstName}!</Text>
               <Text style={s.headerSub}>Tour Guide Dashboard</Text>
@@ -264,7 +252,6 @@ export default function GuideHomeScreen() {
 
         <View style={s.body}>
 
-          {/* New bookings alert — only for types that actually need accept/decline */}
           {newCount > 0 && (
             <TouchableOpacity
               style={s.alertCard}
@@ -286,7 +273,6 @@ export default function GuideHomeScreen() {
             </TouchableOpacity>
           )}
 
-          {/* Today's schedule */}
           <View style={s.sectionHead}>
             <Text style={s.sectionTitle}>📅 Today's Schedule</Text>
             <TouchableOpacity onPress={() => router.push('/(guide)/schedule' as any)}>
@@ -326,12 +312,54 @@ export default function GuideHomeScreen() {
             ))
           )}
 
-          {/* Recent completed bookings — this month only */}
+          {/* ── Needs Your Action — top 3, latest submission first ──
+              NEW section: previously the only way to see WHICH bookings
+              needed an accept/decline decision was the alert banner above
+              (count only, no list) or digging into the Bookings tab. This
+              gives an at-a-glance preview, matching the same list-card
+              style already used for "Completed This Month" below, with
+              the same "See All" pattern routing to the pre-filtered New
+              tab (sorted the same way there too). */}
+          <View style={[s.sectionHead, { marginTop: 12 }]}>
+            <Text style={s.sectionTitle}>🔔 Needs Your Action</Text>
+            <TouchableOpacity onPress={() => router.push('/(guide)/bookings?tab=paid' as any)}>
+              <Text style={s.seeAll}>See All</Text>
+            </TouchableOpacity>
+          </View>
+
+          {needsActionList.length === 0 ? (
+            <View style={s.emptyCard}>
+              <Ionicons name="checkmark-done-circle-outline" size={36} color={T.ink3} />
+              <Text style={s.emptyTitle}>All caught up!</Text>
+              <Text style={s.emptySub}>No bookings waiting for your response right now.</Text>
+            </View>
+          ) : (
+            needsActionList.slice(0, 3).map(booking => (
+              <TouchableOpacity
+                key={booking.id}
+                style={s.listCard}
+                onPress={() => openDetail(booking)}
+                activeOpacity={0.85}
+              >
+                <View style={s.listCardLeft}>
+                  <View style={[s.listIcon, { backgroundColor: '#dcfce7' }]}>
+                    <Ionicons name="card-outline" size={16} color={T.success} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.listName} numberOfLines={1}>{booking.label ?? '—'}</Text>
+                    <Text style={s.listDate}>{formatTourDate(booking.booking_date)} · {booking.group_size} pax</Text>
+                  </View>
+                </View>
+                <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                  <StatusBadge status={booking.status} />
+                  <Text style={s.listPrice}>₱{parseFloat(booking.total_price ?? 0).toLocaleString()}</Text>
+                </View>
+              </TouchableOpacity>
+            ))
+          )}
+
           <View style={[s.sectionHead, { marginTop: 12 }]}>
             <Text style={s.sectionTitle}>✅ Completed This Month</Text>
-            {/* FIX: added See All, routing to the bookings list pre-filtered
-                to the Completed tab, since this home section only shows up
-                to 6 and only for the current month. */}
             <TouchableOpacity onPress={() => router.push('/(guide)/bookings?tab=completed' as any)}>
               <Text style={s.seeAll}>See All</Text>
             </TouchableOpacity>
@@ -344,7 +372,9 @@ export default function GuideHomeScreen() {
               <Text style={s.emptySub}>Tours you finish this month will show up here.</Text>
             </View>
           ) : (
-            completedThisMonth.slice(0, 6).map(booking => (
+            // Trimmed from 6 to 3 — this is meant as a quick preview, not
+            // a full list; "See All" already exists for the complete view.
+            completedThisMonth.slice(0, 3).map(booking => (
               <TouchableOpacity
                 key={booking.id}
                 style={s.listCard}
@@ -357,9 +387,6 @@ export default function GuideHomeScreen() {
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={s.listName} numberOfLines={1}>{booking.label ?? '—'}</Text>
-                    {/* FIX: was rendering the raw ISO timestamp
-                        (e.g. "2026-07-11T00:00:00.000000Z") — now formatted
-                        as a short readable date like "Jul 11". */}
                     <Text style={s.listDate}>{formatTourDate(booking.booking_date)} · {booking.group_size} pax</Text>
                   </View>
                 </View>

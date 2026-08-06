@@ -39,7 +39,15 @@ function AuthGuard() {
           break;
         case 'tourist':
         default:
-          router.replace('/(tourist)');
+          // FIX: '/(tourist)' alone is a bare route GROUP reference, not a
+          // concrete leaf screen — Expo Router's typed-routes feature
+          // generates its valid-path union type from actual leaf routes,
+          // so a bare group path isn't recognized as valid at the type
+          // level (hence the red underline), even though it happens to
+          // still resolve correctly at runtime. Pointing at the actual
+          // leaf screen instead, matching how '/(guide)/(tabs)' is
+          // already written just above, resolves the type error.
+          router.replace('/(tourist)/(tabs)');
           break;
       }
     } else if (isAuthenticated && !inAuth) {
@@ -66,7 +74,7 @@ export default function RootLayout() {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
         <Text style={{ fontSize: 20, fontWeight: '500' }}>
-          This experienced is restricted on web.
+          This experience is restricted on web.
         </Text>
         <Text style={{ color: 'gray', marginTop: 8, textAlign: 'center' }}>
           Please open this app on a mobile device to explore the features of Opol Tourism!

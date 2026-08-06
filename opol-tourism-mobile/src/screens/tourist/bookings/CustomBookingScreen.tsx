@@ -9,8 +9,19 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { bookingApi, spotsApi, servicesApi } from '../../../services/api';
+import { bookingApi, spotsApi, servicesApi, BASE_URL } from '../../../services/api';
 import { T, getAvailableDates, fmtDate, displayDate, formatPeso } from './bookingShared';
+import GuideDetailModal from './GuideDetailModal';
+
+const STORAGE_BASE = BASE_URL.replace(/\/api\/?$/, '') + '/storage/';
+function storageUrl(path?: string | null): string | null {
+  if (!path) return null;
+  if (path.startsWith('http://') || path.startsWith('https://')) return path;
+  // Guide avatars come back with '/storage/' already baked into the
+  // path — see PackageBookingScreen.tsx for the full explanation.
+  const cleanPath = path.replace(/^\/?storage\//, '');
+  return STORAGE_BASE + cleanPath;
+}
 
 type Step = 'spots' | 'datetime' | 'services' | 'guide' | 'summary';
 
@@ -409,8 +420,8 @@ export default function CustomBookingScreen() {
       renderItem={({ item: g }) => (
         <View style={[s2.guideCard, selectedGuide?.id === g.id && s2.guideCardActive]}>
           <View style={s2.guideAvatar}>
-            {g.avatar_url
-              ? <Image source={{ uri: g.avatar_url }} style={{ width: 54, height: 54, borderRadius: 27 }} contentFit="cover" />
+            {storageUrl(g.avatar_url)
+              ? <Image source={{ uri: storageUrl(g.avatar_url)! }} style={{ width: 54, height: 54, borderRadius: 27 }} contentFit="cover" />
               : <Text style={s2.guideInitials}>{g.full_name.split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase()}</Text>
             }
           </View>
@@ -623,48 +634,15 @@ export default function CustomBookingScreen() {
         </View>
       </Modal>
 
-      {/* Guide detail modal */}
-      <Modal visible={!!previewGuide} transparent animationType="slide" onRequestClose={() => setPreviewGuide(null)}>
-        <View style={md.overlay}>
-          <View style={md.sheet}>
-            <View style={md.handle} />
-            <View style={md.body}>
-              <View style={md.guideHeader}>
-                <View style={md.guideAvatar}>
-                  {previewGuide?.avatar_url
-                    ? <Image source={{ uri: previewGuide.avatar_url }} style={{ width: 80, height: 80, borderRadius: 40 }} contentFit="cover" />
-                    : <Text style={md.guideInitials}>{previewGuide?.full_name.split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase()}</Text>
-                  }
-                </View>
-                <Text style={md.title}>{previewGuide?.full_name}</Text>
-                {previewGuide?.avg_rating ? (
-                  <View style={md.ratingRow}>
-                    {[1,2,3,4,5].map(i => (
-                      <Ionicons key={i} name="star" size={16} color={i <= Math.round(previewGuide.avg_rating!) ? '#fbbf24' : T.border} />
-                    ))}
-                    <Text style={md.ratingTxt}>{Number(previewGuide.avg_rating).toFixed(1)} · {previewGuide.total_tours} tours</Text>
-                  </View>
-                ) : null}
-              </View>
-              {previewGuide?.bio && <Text style={md.desc}>{previewGuide.bio}</Text>}
-              <View style={md.rateBox}>
-                <Text style={md.rateLabel}>Rate</Text>
-                <Text style={md.rateVal}>{formatPeso(previewGuide?.guide_rate ?? 0)} / hour</Text>
-                {previewGuide?.guide_rate_excess && (
-                  <Text style={md.rateExcess}>Excess rate: {formatPeso(previewGuide.guide_rate_excess)} / hour</Text>
-                )}
-                <Text style={md.rateNote}>Minimum {MIN_HOURS} hours</Text>
-              </View>
-              {previewGuide?.phone && <Text style={md.sub}>📞 {previewGuide.phone}</Text>}
-              <TouchableOpacity style={s2.nextBtn} onPress={() => { setSelectedGuide(previewGuide!); setPreviewGuide(null); }}>
-                <LinearGradient colors={[T.coral, T.teal]} style={s2.nextBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
-                  <Text style={s2.nextBtnTxt}>Select This Guide</Text>
-                </LinearGradient>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
+      {/* Guide detail modal — shared component, matching PackageBookingScreen.
+          Previously this screen had its own inline (buggy, stutter-prone)
+          modal with no reviews list at all; now uses the same fixed,
+          feature-complete component both flows share. */}
+      <GuideDetailModal
+        previewGuide={previewGuide}
+        onClose={() => setPreviewGuide(null)}
+        onConfirm={(guide) => { setSelectedGuide(guide as Guide); setPreviewGuide(null); }}
+      />
     </View>
   );
 }
@@ -789,14 +767,4 @@ const md = StyleSheet.create({
   desc:        { fontSize: 13, color: T.ink3, lineHeight: 20, textAlign: 'center' },
   sub:         { fontSize: 12, color: T.ink3, textAlign: 'center' },
   price:       { fontSize: 17, fontWeight: '800', color: T.coral, textAlign: 'center' },
-  guideHeader: { alignItems: 'center', gap: 8 },
-  guideAvatar: { width: 80, height: 80, borderRadius: 40, backgroundColor: T.teal, justifyContent: 'center', alignItems: 'center' },
-  guideInitials:{ color: T.white, fontWeight: '800', fontSize: 28 },
-  ratingRow:   { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  ratingTxt:   { fontSize: 12, color: T.ink3, fontWeight: '600' },
-  rateBox:     { backgroundColor: T.sand, borderRadius: 12, padding: 14, alignItems: 'center', gap: 4 },
-  rateLabel:   { fontSize: 11, color: T.ink3, fontWeight: '600', textTransform: 'uppercase' },
-  rateVal:     { fontSize: 20, fontWeight: '800', color: T.coral },
-  rateExcess:  { fontSize: 12, color: T.ink3 },
-  rateNote:    { fontSize: 11, color: T.ink3 },
 });

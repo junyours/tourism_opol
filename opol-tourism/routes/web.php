@@ -121,6 +121,9 @@ Route::middleware(['auth', 'role:admin'])
         Route::get('/',                        [ReportController::class, 'index'])->name('index');
         Route::get('/saved',                   [ReportController::class, 'savedReports'])->name('saved');
         Route::delete('/saved/{id}',           [ReportController::class, 'deleteReport'])->name('saved.delete');
+        Route::get('/saved/{id}/download',     [ReportController::class, 'downloadSaved'])->name('saved.download');
+        Route::get('/saved/{id}/preview-excel', [ReportController::class, 'previewSavedExcel'])->name('saved.preview-excel');
+        Route::get('/export-combined',         [ReportController::class, 'exportCombined'])->name('export-combined');
         Route::get('/visitors',                [ReportController::class, 'visitors'])->name('visitors');
         Route::get('/visitors/export',         [ReportController::class, 'exportVisitors'])->name('visitors.export');
         Route::get('/spots',                   [ReportController::class, 'spots'])->name('spots');
@@ -129,11 +132,6 @@ Route::middleware(['auth', 'role:admin'])
         Route::get('/demographics/export',     [ReportController::class, 'exportDemographics'])->name('demographics.export');
         Route::get('/bookings',                [ReportController::class, 'bookings'])->name('bookings');
         Route::get('/bookings/export',         [ReportController::class, 'exportBookings'])->name('bookings.export');
-        Route::get('/salary',                  [ReportController::class, 'salary'])->name('salary');
-        Route::get('/salary/export',           [ReportController::class, 'exportSalary'])->name('salary.export');
-        Route::post('/salary/generate',        [ReportController::class, 'generateSalary'])->name('salary.generate');
-        Route::put('/salary/{id}/status',      [ReportController::class, 'updateSalaryStatus'])->name('salary.status');
-        Route::post('/salary/items/{id}/paid', [ReportController::class, 'markGuideAsPaid'])->name('salary.paid');
     });
 
     // ── Slideshow Manager ─────────────────────────────────────

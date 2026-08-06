@@ -284,7 +284,7 @@ export default function SpotsScreen() {
           renderItem={({ item }) => (
             <SpotCard
               item={item}
-              onPress={() => router.push(`/(tourist)/spots/${item.id}` as any)}
+              onPress={() => router.push({ pathname: '/(tourist)/spots/[id]', params: { id: String(item.id) } } as any)}
             />
           )}
           // ✅ No numColumns — single column feed like Facebook

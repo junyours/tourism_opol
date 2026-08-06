@@ -15,6 +15,7 @@ import { useAuthStore } from '../../../stores/authStore';
 import { guideApi } from '../../../services/guideApi';
 import { authApi, BASE_URL } from '../../../services/api';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../../constants/theme';
+import GuideOwnReviewsModal from './GuideOwnReviewsModal';
 
 const { width: SW, height: SH } = Dimensions.get('window');
 const SERVER = BASE_URL.replace(/\/api\/?$/, '');
@@ -632,6 +633,7 @@ export default function GuideProfileScreen() {
   const [cpModal,      setCpModal]      = useState(false);
   const [viewerVisible, setViewerVisible] = useState(false);
   const [avatarUploading, setAvatarUploading] = useState(false);
+  const [reviewsModalVisible, setReviewsModalVisible] = useState(false);
 
   const avatarUrl = resolveAvatar(user?.avatar_url);
   const initials  = user?.full_name?.split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase() ?? '?';
@@ -676,7 +678,6 @@ export default function GuideProfileScreen() {
       { text: 'Logout', style: 'destructive', onPress: logout },
     ]);
 
-  const isPaid       = summary?.payment_status === 'paid';
   const currentMonth = MONTH_NAMES[(summary?.month ?? new Date().getMonth() + 1) - 1];
   const currentYear  = summary?.year ?? new Date().getFullYear();
 
@@ -687,42 +688,42 @@ export default function GuideProfileScreen() {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={T.teal} />}
       >
-        {/* ── Header ── */}
-        <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={[s.header, { paddingTop: insets.top + 12 }]}>
-          <View style={s.avatarWrap}>
-            {avatarUploading ? (
-              <View style={s.avatarCircle}><ActivityIndicator color={T.white} /></View>
-            ) : avatarUrl ? (
-              <TouchableOpacity onPress={() => setViewerVisible(true)} activeOpacity={0.85}>
-                <Image source={{ uri: avatarUrl }} style={s.avatarImg} contentFit="cover" />
+        {/* ── Header (compact) ── */}
+        <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={[s.header, { paddingTop: insets.top + 10 }]}>
+          <View style={s.headerTopRow}>
+            <View style={s.avatarWrap}>
+              {avatarUploading ? (
+                <View style={s.avatarCircle}><ActivityIndicator color={T.white} /></View>
+              ) : avatarUrl ? (
+                <TouchableOpacity onPress={() => setViewerVisible(true)} activeOpacity={0.85}>
+                  <Image source={{ uri: avatarUrl }} style={s.avatarImg} contentFit="cover" />
+                </TouchableOpacity>
+              ) : (
+                <View style={s.avatarCircle}>
+                  <Text style={s.avatarText}>{initials}</Text>
+                </View>
+              )}
+              <TouchableOpacity style={s.avatarEditBtn} onPress={handleQuickAvatarPick} disabled={avatarUploading}>
+                <Ionicons name="camera" size={11} color={T.white} />
               </TouchableOpacity>
-            ) : (
-              <View style={s.avatarCircle}>
-                <Text style={s.avatarText}>{initials}</Text>
-              </View>
-            )}
-            <TouchableOpacity style={s.avatarEditBtn} onPress={handleQuickAvatarPick} disabled={avatarUploading}>
-              <Ionicons name="camera" size={12} color={T.white} />
-            </TouchableOpacity>
-          </View>
-
-          <Text style={s.name}>{user?.full_name}</Text>
-          <Text style={s.email}>{user?.email}</Text>
-          {user?.phone ? <Text style={s.phone}>{user.phone}</Text> : null}
-          {user?.bio   ? <Text style={s.bio}>{user.bio}</Text>   : null}
-
-          {ratingsData && ratingsData.total > 0 && (
-            <View style={s.ratingBadge}>
-              <Ionicons name="star" size={13} color={T.gold} />
-              <Text style={s.ratingBadgeText}>
-                {ratingsData.avg_rating} · {ratingsData.total} review{ratingsData.total !== 1 ? 's' : ''}
-              </Text>
             </View>
-          )}
 
-          <View style={s.roleBadge}>
-            <Ionicons name="compass-outline" size={13} color={T.white} />
-            <Text style={s.roleText}>Tourist Guide</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={s.name} numberOfLines={1}>{user?.full_name}</Text>
+              <Text style={s.email} numberOfLines={1}>{user?.email}</Text>
+              <View style={s.badgeRow}>
+                <View style={s.roleBadge}>
+                  <Ionicons name="compass-outline" size={11} color={T.white} />
+                  <Text style={s.roleText}>Tour Guide</Text>
+                </View>
+                {ratingsData && ratingsData.total > 0 && (
+                  <View style={s.ratingBadge}>
+                    <Ionicons name="star" size={11} color={T.gold} />
+                    <Text style={s.ratingBadgeText}>{ratingsData.avg_rating} ({ratingsData.total})</Text>
+                  </View>
+                )}
+              </View>
+            </View>
           </View>
 
           <View style={s.statsBar}>
@@ -749,7 +750,6 @@ export default function GuideProfileScreen() {
                 {[
                   { label: 'Bookings Completed', value: `${summary?.completed_bookings ?? 0}/${summary?.total_bookings ?? 0}`, color: T.teal },
                   { label: 'Total Earnings',      value: `₱${Number(summary?.total_earnings ?? 0).toLocaleString()}`, color: T.success },
-                  { label: 'Payment Status',      value: isPaid ? 'PAID' : 'PENDING', color: isPaid ? T.success : '#f59e0b' },
                 ].map(st => (
                   <View key={st.label} style={s.statCard}>
                     <Text style={[s.statCardValue, { color: st.color }]} numberOfLines={1}>{st.value}</Text>
@@ -762,7 +762,14 @@ export default function GuideProfileScreen() {
 
           {/* ── Ratings ── */}
           <View style={s.card}>
-            <Text style={s.sectionTitle}>⭐ Feedback & Ratings</Text>
+            <View style={s.histCardHeader}>
+              <Text style={s.sectionTitle}>⭐ Feedback & Ratings</Text>
+              {ratingsData && ratingsData.total > 3 && (
+                <TouchableOpacity onPress={() => setReviewsModalVisible(true)}>
+                  <Text style={s.histViewAll}>See All</Text>
+                </TouchableOpacity>
+              )}
+            </View>
             {loading ? <ActivityIndicator color={T.teal} style={{ marginVertical: 16 }} /> :
              !ratingsData || ratingsData.total === 0 ? (
               <View style={s.emptyBox}>
@@ -787,7 +794,12 @@ export default function GuideProfileScreen() {
                     ))}
                   </View>
                 </View>
-                {ratingsData.reviews.map(r => <ReviewCard key={r.id} item={r} />)}
+                {/* FIX: previously rendered EVERY review inline — for a
+                    guide with many reviews, this made the card grow
+                    extremely long. Now shows only the latest 3, with
+                    "See All" (in the header above) opening a dedicated
+                    paginated modal for the rest. */}
+                {ratingsData.reviews.slice(0, 3).map(r => <ReviewCard key={r.id} item={r} />)}
               </>
             )}
           </View>
@@ -865,31 +877,32 @@ export default function GuideProfileScreen() {
       <ImageViewerModal uri={avatarUrl} visible={viewerVisible} onClose={() => setViewerVisible(false)} />
       <EditProfileModal visible={editModal} user={user} onClose={() => setEditModal(false)} onSaved={handleProfileSaved} />
       <ChangePasswordModal visible={cpModal} user={user} onClose={() => setCpModal(false)} />
+      <GuideOwnReviewsModal visible={reviewsModalVisible} onClose={() => setReviewsModalVisible(false)} />
     </>
   );
 }
 
 const s = StyleSheet.create({
   container:      { flex: 1, backgroundColor: '#f5f0eb' },
-  header:         { alignItems: 'center', paddingBottom: 20, paddingHorizontal: 20 },
-  avatarWrap:     { position: 'relative', marginBottom: 10 },
-  avatarCircle:   { width: 90, height: 90, borderRadius: 45, backgroundColor: 'rgba(255,255,255,0.25)', justifyContent: 'center', alignItems: 'center', borderWidth: 3, borderColor: 'rgba(255,255,255,0.5)' },
-  avatarImg:      { width: 90, height: 90, borderRadius: 45, borderWidth: 3, borderColor: 'rgba(255,255,255,0.5)' },
-  avatarText:     { fontSize: 32, fontWeight: '800', color: T.white },
-  avatarEditBtn:  { position: 'absolute', bottom: 0, right: 0, width: 26, height: 26, borderRadius: 13, backgroundColor: T.coral, justifyContent: 'center', alignItems: 'center', borderWidth: 2, borderColor: T.white },
-  name:           { fontSize: 22, fontWeight: '800', color: T.white, marginBottom: 2 },
-  email:          { color: 'rgba(255,255,255,0.8)', fontSize: 13 },
-  phone:          { color: 'rgba(255,255,255,0.75)', fontSize: 12, marginTop: 2 },
-  bio:            { color: 'rgba(255,255,255,0.7)', fontSize: 12, marginTop: 4, textAlign: 'center', paddingHorizontal: 20, lineHeight: 18 },
-  ratingBadge:    { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(255,255,255,0.2)', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 5, marginTop: 10 },
-  ratingBadgeText:{ color: T.white, fontSize: 12, fontWeight: '700' },
-  roleBadge:      { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: T.success, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 5, marginTop: 10, marginBottom: 14 },
-  roleText:       { color: T.white, fontSize: 12, fontWeight: '700' },
-  statsBar:       { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 14, padding: 10, width: '100%' },
+  header:         { paddingBottom: 14, paddingHorizontal: 16 },
+  headerTopRow:   { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 },
+  avatarWrap:     { position: 'relative' },
+  avatarCircle:   { width: 62, height: 62, borderRadius: 31, backgroundColor: 'rgba(255,255,255,0.25)', justifyContent: 'center', alignItems: 'center', borderWidth: 2, borderColor: 'rgba(255,255,255,0.5)' },
+  avatarImg:      { width: 62, height: 62, borderRadius: 31, borderWidth: 2, borderColor: 'rgba(255,255,255,0.5)' },
+  avatarText:     { fontSize: 22, fontWeight: '800', color: T.white },
+  avatarEditBtn:  { position: 'absolute', bottom: -2, right: -2, width: 22, height: 22, borderRadius: 11, backgroundColor: T.coral, justifyContent: 'center', alignItems: 'center', borderWidth: 2, borderColor: T.white },
+  name:           { fontSize: 17, fontWeight: '800', color: T.white },
+  email:          { color: 'rgba(255,255,255,0.75)', fontSize: 12, marginTop: 1 },
+  badgeRow:       { flexDirection: 'row', gap: 6, marginTop: 6 },
+  ratingBadge:    { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 },
+  ratingBadgeText:{ color: T.white, fontSize: 11, fontWeight: '700' },
+  roleBadge:      { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: T.success, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 },
+  roleText:       { color: T.white, fontSize: 11, fontWeight: '700' },
+  statsBar:       { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 12, padding: 8 },
   statPill:       { flex: 1, alignItems: 'center', gap: 2 },
   statPillBorder: { borderRightWidth: 1, borderRightColor: 'rgba(255,255,255,0.25)' },
-  statValue:      { fontSize: 16, fontWeight: '800', color: T.white },
-  statLabel:      { fontSize: 10, color: 'rgba(255,255,255,0.65)' },
+  statValue:      { fontSize: 15, fontWeight: '800', color: T.white },
+  statLabel:      { fontSize: 9, color: 'rgba(255,255,255,0.65)' },
   body:           { padding: 16 },
   card:           { backgroundColor: T.white, borderRadius: 16, padding: 14, marginBottom: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 3 },
   sectionTitle:   { fontWeight: '700', fontSize: 14, color: T.ink, marginBottom: 2 },

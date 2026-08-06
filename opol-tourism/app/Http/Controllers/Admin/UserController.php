@@ -62,7 +62,7 @@ class UserController extends Controller
             });
         }
 
-        $allRoleNames = ['admin', 'barangay_staff', 'tour_guide', 'tourist'];
+        $allRoleNames = ['admin', 'barangay_staff', 'tour_guide', 'tourist', 'local_provider'];
 
         $counts = [
             'all'      => User::where('is_archived', false)->count(),
@@ -114,6 +114,12 @@ class UserController extends Controller
             $rules['barangay_id'] = 'required|integer|exists:barangays,id';
         }
 
+        // guide_rate is the tour guide's exceeding-per-hour rate — only
+        // meaningful (and only validated) when creating a tour_guide.
+        if ($request->role === 'tour_guide') {
+            $rules['guide_rate'] = 'nullable|numeric|min:0';
+        }
+
         $validator = Validator::make($request->all(), $rules);
 
         if ($validator->fails()) {
@@ -129,6 +135,7 @@ class UserController extends Controller
     'role'                 => $role,
     'barangay_id'          => $role === 'barangay_staff' ? $request->barangay_id : null,
     'phone'                => $request->phone,
+    'guide_rate'           => $role === 'tour_guide' ? ($request->guide_rate ?? 50) : null,
     'password'             => Hash::make($request->password),
     'is_active'            => true,
     'is_archived'          => false,
@@ -150,13 +157,22 @@ class UserController extends Controller
 
         $editableRoles = array_unique(array_merge($allowedRoles, [$user->role]));
 
-        $validator = Validator::make($request->all(), [
+        $rules = [
             'name'        => 'required|string|max:255',
             'email'       => 'required|email|unique:profiles,email,' . $user->id,
             'role'        => 'required|in:' . implode(',', $editableRoles),
             'barangay_id' => 'required_if:role,barangay_staff|nullable|integer|exists:barangays,id',
             'phone'       => 'nullable|string|max:20',
-        ]);
+        ];
+
+        // guide_rate is the tour guide's exceeding-per-hour rate — only
+        // validated when the account being saved is (or is becoming) a
+        // tour_guide.
+        if ($request->role === 'tour_guide') {
+            $rules['guide_rate'] = 'nullable|numeric|min:0';
+        }
+
+        $validator = Validator::make($request->all(), $rules);
 
         if ($validator->fails()) {
             return back()->withErrors($validator)->withInput();
@@ -168,6 +184,9 @@ class UserController extends Controller
             'role'        => $request->role,
             'phone'       => $request->phone,
             'barangay_id' => $request->role === 'barangay_staff' ? $request->barangay_id : null,
+            // Only tour_guide accounts carry a rate — switching a guide to
+            // another role clears it, same pattern as barangay_id above.
+            'guide_rate'  => $request->role === 'tour_guide' ? ($request->guide_rate ?? 50) : null,
             'is_active'   => $request->boolean('is_active'),
         ]);
 

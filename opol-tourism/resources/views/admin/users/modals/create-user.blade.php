@@ -61,6 +61,26 @@
                         </select>
                         @error('barangay_id')<div class="invalid-feedback">{{ $message }}</div>@enderror
                     </div>
+
+                    {{-- ── Exceeding Rate (per hour) — tour guides only ──
+                         Shown/hidden by updateCreate() in index.blade.php,
+                         same pattern as the barangay field above. Defaults
+                         to 50 if the admin leaves it untouched, matching
+                         UserController::store()'s fallback. --}}
+                    <div class="mb-3 d-none" id="createGuideRateField">
+                        <label class="form-label fw-semibold">Exceeding Rate (per hour)</label>
+                        <div class="input-group">
+                            <span class="input-group-text">₱</span>
+                            <input type="number" name="guide_rate" step="0.01" min="0"
+                                   value="{{ old('guide_rate', 50) }}"
+                                   class="form-control @error('guide_rate') is-invalid @enderror"
+                                   placeholder="50.00">
+                            <span class="input-group-text">/ hour</span>
+                        </div>
+                        <small class="text-muted">Charged for custom tour hours beyond the first 5. Defaults to ₱50 if left blank.</small>
+                        @error('guide_rate')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
+                    </div>
+
                     <hr class="my-3">
                     <div class="mb-3">
                         <label class="form-label fw-semibold">Password <span class="text-danger">*</span></label>

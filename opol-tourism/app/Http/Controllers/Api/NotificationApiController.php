@@ -12,7 +12,7 @@ class NotificationApiController extends Controller
     {
         $notifications = DB::table('notifications')
             ->where('user_id', Auth::id())
-            ->select('id', 'title', 'message', 'type', 'related_id', 'read_at', 'created_at')
+            ->select('id', 'title', 'message', 'type', 'related_id', 'visit_id', 'read_at', 'created_at')
             ->orderBy('created_at', 'desc')
             ->paginate(20);
 
@@ -24,6 +24,13 @@ class NotificationApiController extends Controller
                     'body'       => $n->message ?? '',
                     'type'       => $n->type    ?? null,
                     'related_id' => $n->related_id ?? null,
+                    // Carries which SPECIFIC visit a check-in notification
+                    // is about — without this, tapping "Review this spot"
+                    // has no visit to attach the review to, even though the
+                    // column is correctly populated in the database. Was
+                    // missing from both the select() above and this map(),
+                    // silently stripped before ever reaching the app.
+                    'visit_id'   => $n->visit_id ?? null,
                     'read_at'    => $n->read_at,
                     'created_at' => $n->created_at,
                 ];

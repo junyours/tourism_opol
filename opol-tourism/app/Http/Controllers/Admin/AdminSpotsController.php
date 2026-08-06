@@ -134,7 +134,9 @@ class AdminSpotsController extends Controller
         $barangays      = DB::table('barangays')->where('is_active', true)->orderBy('display_order')->get(['id', 'name']);
         $amenitiesList  = Amenity::active()->ordered()->get();
         $activitiesList = Activity::active()->ordered()->get();
-        return view('admin.spots.create', compact('categories', 'barangays', 'amenitiesList', 'activitiesList'));
+        // Needed by the location-picker map on this form (search / click / drag pin)
+        $mapboxToken    = config('services.mapbox.token', env('MAPBOX_TOKEN', ''));
+        return view('admin.spots.create', compact('categories', 'barangays', 'amenitiesList', 'activitiesList', 'mapboxToken'));
     }
 
     public function checkName(Request $request)
@@ -320,8 +322,10 @@ class AdminSpotsController extends Controller
         $barangays      = DB::table('barangays')->where('is_active', true)->orderBy('display_order')->get(['id', 'name']);
         $amenitiesList  = Amenity::active()->ordered()->get();
         $activitiesList = Activity::active()->ordered()->get();
+        // Needed by the location-picker map on this form (search / click / drag pin)
+        $mapboxToken    = config('services.mapbox.token', env('MAPBOX_TOKEN', ''));
 
-        return view('admin.spots.edit', compact('spot', 'categories', 'barangays', 'amenitiesList', 'activitiesList'));
+        return view('admin.spots.edit', compact('spot', 'categories', 'barangays', 'amenitiesList', 'activitiesList', 'mapboxToken'));
     }
 
     public function update(Request $request, $id)

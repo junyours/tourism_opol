@@ -125,15 +125,20 @@ export default function PackageDetailScreen() {
 
   const handleBack = () => router.back();
 
-  const handleBookNow = () => {
-    // NOTE: PackageBookingScreen currently starts its own step wizard from
-    // "select a package" — it doesn't yet accept a preselected package id
-    // via route params. This just opens the wizard; the tourist re-picks
-    // the same package on step 1. If you want true deep-linking straight
-    // into the Date step with this package pre-filled, PackageBookingScreen
-    // needs a small update to read a `packageId` param and skip step 1.
-    router.push('/(tourist)/bookings/PackageBookingScreen' as any);
-  };
+ const handleBookNow = () => {
+  if (!pkg?.id) return;
+  router.push({
+    pathname: '/(tourist)/bookings/PackageBookingScreen' as any,
+    params: {
+      packageId: pkg.id,
+      // Unique per tap so PackageBookingScreen can tell "this is a new
+      // Book Now request" even when it's the same package as last time —
+      // packageId alone repeats, so a ref keyed only on packageId gets
+      // stuck after the first successful preselect.
+      bookingRequestId: String(Date.now()),
+    },
+  });
+};
 
   if (loading) {
     return (

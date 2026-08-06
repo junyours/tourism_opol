@@ -6,20 +6,40 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router, useLocalSearchParams } from 'expo-router';
-import { bookingApi } from '../../../services/api';
+import { router, useLocalSearchParams, useFocusEffect } from 'expo-router';
+import { bookingApi, reviewsApi } from '../../../services/api';
 import { T, displayDate } from './bookingShared';
 
 export default function RateBookingScreen() {
   const insets = useSafeAreaInsets();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, returnTo } = useLocalSearchParams<{ id: string; returnTo?: string }>();
+
+  // FIX: this screen lives inside the Bookings tab's own nested stack —
+  // navigating to it from a DIFFERENT tab (e.g. Home) switches the active
+  // tab as a side effect of entering that nested stack. A plain
+  // router.back() afterward only pops within whichever tab is now active
+  // (Bookings), not back to wherever the tourist actually started (e.g.
+  // Home, if they got here via a notification). Using the explicit
+  // returnTo param (when the caller provided one) via router.replace()
+  // correctly returns to the real origin instead; falls back to normal
+  // back navigation when no returnTo was given (e.g. reached directly
+  // from within the Bookings tab itself, where back navigation already
+  // behaves correctly).
+  const goBack = () => {
+    if (returnTo) router.replace(returnTo as any);
+    else router.back();
+  };
 
   const [booking,    setBooking]    = useState<any>(null);
   const [loading,    setLoading]    = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [alreadyRated, setAlreadyRated] = useState(false);
 
   const [rating,  setRating]  = useState(0);
   const [comment, setComment] = useState('');
+  const [isAnonymous, setIsAnonymous]     = useState(false);
+  const [anonymousName, setAnonymousName] = useState('');
+  const [shuffling, setShuffling]         = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -27,6 +47,20 @@ export default function RateBookingScreen() {
       const all = res.data?.data ?? [];
       const found = all.find((b: any) => b.id === id);
       setBooking(found ?? null);
+
+      // Already-rated check — previously this only surfaced as a 422
+      // error from the backend after filling out the whole form and
+      // hitting Submit. Checking booking.rating (sent by formatBooking()
+      // as non-null once a rating exists) up front means the tourist
+      // never even sees a form for something they've already reviewed.
+      if (found?.rating !== null && found?.rating !== undefined) {
+        setAlreadyRated(true);
+        Alert.alert(
+          'Already Rated',
+          'You have already rated this tour. Thank you for your feedback!',
+          [{ text: 'OK', onPress: () => goBack() }]
+        );
+      }
     } catch (e) {
       console.warn('RateBooking load error', e);
     } finally {
@@ -34,7 +68,30 @@ export default function RateBookingScreen() {
     }
   }, [id]);
 
-  useEffect(() => { load(); }, [load]);
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load])
+  );
+
+  const shuffleAnonymousName = async () => {
+    setShuffling(true);
+    try {
+      const res = await reviewsApi.randomAnonymousName();
+      setAnonymousName(res.data?.name ?? '');
+    } catch {
+      // Non-fatal — backend generates one server-side if none is sent.
+    } finally {
+      setShuffling(false);
+    }
+  };
+
+  // Fetch an initial alias the moment anonymity is turned on.
+  useEffect(() => {
+    if (isAnonymous && !anonymousName) {
+      shuffleAnonymousName();
+    }
+  }, [isAnonymous]);
 
   const handleSubmit = async () => {
     if (rating === 0) {
@@ -43,9 +100,16 @@ export default function RateBookingScreen() {
     }
     setSubmitting(true);
     try {
-      await bookingApi.rate(id!, { rating, comment: comment.trim() || null });
+      await bookingApi.rate(id!, {
+        rating,
+        comment: comment.trim() || null,
+        is_anonymous: isAnonymous,
+        // The exact alias previewed/shuffled to below — sent as-is so
+        // what the tourist saw is exactly what gets posted.
+        anonymous_name: isAnonymous ? anonymousName : null,
+      });
       Alert.alert('Thank You! 🌟', 'Your rating has been submitted.', [
-        { text: 'OK', onPress: () => router.back() },
+        { text: 'OK', onPress: () => goBack() },
       ]);
     } catch (e: any) {
       Alert.alert('Submission Failed', e?.response?.data?.message ?? 'Could not submit your rating. Please try again.');
@@ -69,6 +133,17 @@ export default function RateBookingScreen() {
         <TouchableOpacity onPress={() => router.back()} style={{ marginTop: 16 }}>
           <Text style={{ color: T.coral, fontWeight: '700' }}>Go Back</Text>
         </TouchableOpacity>
+      </View>
+    );
+  }
+
+  // Never render the rating form once we know it's already been rated —
+  // the Alert above is already navigating back; this just prevents the
+  // form from flashing on screen underneath that alert in the meantime.
+  if (alreadyRated) {
+    return (
+      <View style={s.loadingRoot}>
+        <ActivityIndicator size="large" color={T.coral} />
       </View>
     );
   }
@@ -133,6 +208,49 @@ export default function RateBookingScreen() {
             />
           </View>
 
+          {/* Post anonymously */}
+          <TouchableOpacity
+            style={s.anonRow}
+            onPress={() => setIsAnonymous(p => !p)}
+            activeOpacity={0.8}
+          >
+            <Ionicons
+              name={isAnonymous ? 'checkbox' : 'square-outline'}
+              size={22}
+              color={isAnonymous ? T.teal : T.border}
+            />
+            <View style={{ flex: 1 }}>
+              <Text style={s.anonTitle}>Post anonymously</Text>
+              <Text style={s.anonSub}>
+                {isAnonymous
+                  ? 'Your review will show under a random tourism-themed name instead of your real name.'
+                  : 'Your review will show your real name and photo.'}
+              </Text>
+            </View>
+          </TouchableOpacity>
+
+          {isAnonymous && (
+            <View style={s.aliasRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.aliasLabel}>You'll appear as</Text>
+                {shuffling ? (
+                  <ActivityIndicator size="small" color={T.coral} style={{ marginTop: 4, alignSelf: 'flex-start' }} />
+                ) : (
+                  <Text style={s.aliasName}>{anonymousName || '—'}</Text>
+                )}
+              </View>
+              <TouchableOpacity
+                style={s.shuffleBtn}
+                onPress={shuffleAnonymousName}
+                disabled={shuffling}
+                activeOpacity={0.75}
+              >
+                <Ionicons name="shuffle" size={16} color={T.coral} />
+                <Text style={s.shuffleBtnTxt}>Shuffle</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
           {/* Submit */}
           <TouchableOpacity
             style={[s.submitBtn, (submitting || rating === 0) && { opacity: 0.6 }]}
@@ -175,6 +293,15 @@ const s = StyleSheet.create({
   ratingLabel: { fontSize: 13, fontWeight: '700', color: T.coral, textAlign: 'center' },
 
   textInput: { backgroundColor: T.bg, borderRadius: 12, padding: 13, borderWidth: 1, borderColor: T.border, fontSize: 14, color: T.ink, minHeight: 90, textAlignVertical: 'top' },
+
+  anonRow:  { flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: T.white, borderRadius: 14, padding: 14 },
+  anonTitle:{ fontSize: 13.5, fontWeight: '700', color: T.ink },
+  anonSub:  { fontSize: 11.5, color: T.ink3, marginTop: 2, lineHeight: 16 },
+  aliasRow:    { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: T.white, borderWidth: 1.5, borderColor: T.coral + '40', borderRadius: 14, padding: 14 },
+  aliasLabel:  { fontSize: 10, fontWeight: '700', color: T.ink3, textTransform: 'uppercase', letterSpacing: 0.3 },
+  aliasName:   { fontSize: 16, fontWeight: '800', color: T.coral, marginTop: 2 },
+  shuffleBtn:  { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1.5, borderColor: T.coral, borderRadius: 20, paddingHorizontal: 12, paddingVertical: 8 },
+  shuffleBtnTxt: { fontSize: 12, fontWeight: '700', color: T.coral },
 
   submitBtn:     { borderRadius: 14, overflow: 'hidden', marginTop: 6 },
   submitBtnGrad: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 15 },

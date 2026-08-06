@@ -2,6 +2,10 @@
 
 @section('title', 'Edit Tourist Spot - Admin')
 
+@push('styles')
+<link href="{{ asset('css/mapbox/mapbox-gl.css') }}" rel="stylesheet">
+@endpush
+
 @section('content')
 <div class="d-flex">
     @include('components.sidebar')
@@ -255,26 +259,70 @@
                                 <div class="row">
                                     <div class="col-md-12 mb-3">
                                         <label class="form-label">Address <span class="text-danger">*</span></label>
-                                        <input type="text" name="address"
+                                        <input type="text" name="address" id="spotAddressField"
                                                class="form-control @error('address') is-invalid @enderror"
                                                value="{{ old('address', $spot->address) }}" required>
                                         @error('address')<div class="invalid-feedback">{{ $message }}</div>@enderror
                                     </div>
+
+                                    <div class="col-md-12 mb-2">
+                                        <label class="form-label">Find on Map</label>
+                                        <div class="input-group">
+                                            <input type="text" id="spotGeoSearch" class="form-control"
+                                                   placeholder="Search address or landmark (e.g. Opol Public Market)">
+                                            <button type="button" class="btn btn-outline-primary" id="spotGeoSearchBtn">
+                                                <i class="bi bi-search"></i>
+                                            </button>
+                                        </div>
+                                        <small class="text-muted">Search, click the map, use "My Location", or drag the pin to update the exact location.</small>
+                                    </div>
+
+                                    <div class="col-md-12 mb-2">
+                                        <div id="spotLocationMap" style="height:320px;border-radius:10px;overflow:hidden;position:relative;background:#f1f3f5;">
+                                            <div id="spotMapPlaceholder"
+                                                 style="display:none;position:absolute;inset:0;flex-direction:column;align-items:center;justify-content:center;color:#aaa;">
+                                                <i class="bi bi-map" style="font-size:2.5rem;opacity:.4;"></i>
+                                                <p class="small mt-2 mb-0">Map unavailable — Mapbox token not configured</p>
+                                            </div>
+
+                                            {{-- ── Custom map controls: locate-me + satellite toggle ── --}}
+                                            <div id="mapControlsOverlay" class="map-ctrl-group">
+                                                <button type="button" id="mapLocateBtn" class="map-ctrl-btn" title="Use my current location">
+                                                    <i class="bi bi-crosshair"></i>
+                                                </button>
+                                                <button type="button" id="mapSatelliteBtn" class="map-ctrl-btn" title="Switch to satellite view">
+                                                    <i class="bi bi-globe-americas"></i>
+                                                </button>
+                                            </div>
+
+                                            {{-- ── Recenter button — appears when panned far from the pin ── --}}
+                                            <button type="button" id="mapRecenterBtn" class="map-recenter-btn" style="display:none;">
+                                                <i class="bi bi-arrow-counterclockwise"></i> Recenter
+                                            </button>
+                                        </div>
+                                        <div id="spotAddressSuggestion" class="mt-2" style="display:none;">
+                                            <small class="text-muted">
+                                                Suggested address: <strong id="spotSuggestedAddressTxt"></strong>
+                                                <button type="button" class="btn btn-sm btn-link p-0 ms-1" id="spotUseSuggestedBtn">Use this</button>
+                                            </small>
+                                        </div>
+                                    </div>
+
                                     <div class="col-md-6 mb-3">
                                         <label class="form-label">Latitude</label>
-                                        <input type="number" step="any" name="latitude"
+                                        <input type="number" step="any" name="latitude" id="spotLatField"
                                                class="form-control @error('latitude') is-invalid @enderror"
                                                value="{{ old('latitude', $spot->latitude) }}" placeholder="e.g., 8.5333">
                                         @error('latitude')<div class="invalid-feedback">{{ $message }}</div>@enderror
-                                        <small class="text-muted">Optional - for map integration</small>
+                                        <small class="text-muted">Auto-filled by the map — or type manually</small>
                                     </div>
                                     <div class="col-md-6 mb-3">
                                         <label class="form-label">Longitude</label>
-                                        <input type="number" step="any" name="longitude"
+                                        <input type="number" step="any" name="longitude" id="spotLngField"
                                                class="form-control @error('longitude') is-invalid @enderror"
                                                value="{{ old('longitude', $spot->longitude) }}" placeholder="e.g., 124.5667">
                                         @error('longitude')<div class="invalid-feedback">{{ $message }}</div>@enderror
-                                        <small class="text-muted">Optional - for map integration</small>
+                                        <small class="text-muted">Auto-filled by the map — or type manually</small>
                                     </div>
                                 </div>
                             </div>
@@ -481,7 +529,9 @@
                                     <li class="mb-2">Click any gallery photo to instantly promote it to featured</li>
                                     <li class="mb-2">Drag gallery thumbnails to reorder them</li>
                                     <li class="mb-2">Click the <strong>×</strong> on any thumbnail to remove it</li>
-                                    <li class="mb-0">Use the <strong>+ Add photo</strong> tile to upload more images</li>
+                                    <li class="mb-2">Use the <strong>+ Add photo</strong> tile to upload more images</li>
+                                    <li class="mb-2">Search, click, or drag the pin on the map to update the location</li>
+                                    <li class="mb-0">Use the <strong>crosshair</strong> button to jump to your current location, and the <strong>globe</strong> button to switch to satellite view</li>
                                 </ul>
                             </div>
                         </div>
@@ -597,7 +647,8 @@
 
 {{-- ════════════════════════════════════════════════════
      STYLES  (identical to the working version you sent,
-     plus one new class for the amber drag-over ring)
+     plus one new class for the amber drag-over ring,
+     plus the map control styles copied from create.blade.php)
 ════════════════════════════════════════════════════ --}}
 <style>
 #imgDropZone:hover             { border-color:#378ADD !important; background:#f0f7ff; }
@@ -657,6 +708,35 @@
     background:rgba(255,165,0,.06); pointer-events:none;
 }
 .gal-badge--new { background:rgba(240,113,30,.72) !important; }
+
+/* ── Custom map controls (locate-me / satellite / recenter) ───────────── */
+.map-ctrl-group {
+    position:absolute; top:10px; left:10px; z-index:5;
+    display:flex; flex-direction:column; gap:6px;
+}
+.map-ctrl-btn {
+    width:32px; height:32px; border-radius:6px; border:none;
+    background:#fff; color:#333; box-shadow:0 1px 4px rgba(0,0,0,.25);
+    display:flex; align-items:center; justify-content:center;
+    font-size:15px; cursor:pointer; transition:background .15s, color .15s;
+}
+.map-ctrl-btn:hover     { background:#f0f7ff; color:#185FA5; }
+.map-ctrl-btn.active-map-btn { background:#185FA5; color:#fff; }
+.map-ctrl-btn:disabled  { opacity:.6; cursor:default; }
+
+.map-recenter-btn {
+    position:absolute; bottom:12px; left:50%; transform:translateX(-50%);
+    z-index:5; border:none; border-radius:20px;
+    background:#212529; color:#fff; font-size:12px; font-weight:600;
+    padding:6px 14px; display:flex; align-items:center; gap:6px;
+    box-shadow:0 2px 8px rgba(0,0,0,.35); cursor:pointer;
+    animation:mapRecenterPulse 1.8s ease-in-out infinite;
+}
+.map-recenter-btn:hover { background:#000; }
+@keyframes mapRecenterPulse {
+    0%, 100% { box-shadow:0 2px 8px rgba(0,0,0,.35); }
+    50%      { box-shadow:0 2px 14px rgba(24,95,165,.55); }
+}
 </style>
 
 {{-- ════════════════════════════════════════════════════
@@ -1147,6 +1227,223 @@ function saveActivity() {
         }
     }).catch(e => { err.textContent = 'Error: ' + e.message; err.style.display = 'block'; });
 }
+</script>
+
+{{-- ════════════════════════════════════════════════════
+     LOCATION PICKER MAP — search, click, drag, locate-me,
+     satellite toggle, and recenter-when-panned-far
+     (copied from create.blade.php; only the initial-center
+     comment differs since edit starts from saved coords)
+════════════════════════════════════════════════════ --}}
+<script src="{{ asset('js/mapbox/mapbox-gl.js') }}"></script>
+<script>
+(function () {
+    const MAPBOX_TOKEN = '{{ $mapboxToken ?? '' }}';
+    const IS_TOKEN_SET = MAPBOX_TOKEN && MAPBOX_TOKEN.startsWith('pk.');
+    const OPOL_CENTER  = [124.5975, 8.5080];
+    const OPOL_ZOOM    = 13;
+    const STREETS_STYLE   = 'mapbox://styles/mapbox/streets-v12';
+    const SATELLITE_STYLE = 'mapbox://styles/mapbox/satellite-streets-v12';
+    const FAR_THRESHOLD_KM = 15; // distance from pin/Opol before "Recenter" appears
+
+    const latField        = document.getElementById('spotLatField');
+    const lngField        = document.getElementById('spotLngField');
+    const addressField    = document.getElementById('spotAddressField');
+    const searchInput     = document.getElementById('spotGeoSearch');
+    const searchBtn       = document.getElementById('spotGeoSearchBtn');
+    const suggestBox      = document.getElementById('spotAddressSuggestion');
+    const suggestTxt      = document.getElementById('spotSuggestedAddressTxt');
+    const useSuggestedBtn = document.getElementById('spotUseSuggestedBtn');
+    const controlsOverlay = document.getElementById('mapControlsOverlay');
+    const locateBtn       = document.getElementById('mapLocateBtn');
+    const satelliteBtn    = document.getElementById('mapSatelliteBtn');
+    const recenterBtn     = document.getElementById('mapRecenterBtn');
+
+    if (!IS_TOKEN_SET) {
+        document.getElementById('spotMapPlaceholder').style.display = 'flex';
+        if (controlsOverlay) controlsOverlay.style.display = 'none';
+        if (recenterBtn)     recenterBtn.style.display = 'none';
+        return;
+    }
+
+    mapboxgl.accessToken = MAPBOX_TOKEN;
+
+    // Start at the spot's existing lat/lng — always present here on edit
+    // (unless the spot never had coordinates set), otherwise center on Opol.
+    const initialLat = parseFloat(latField.value) || null;
+    const initialLng = parseFloat(lngField.value) || null;
+    const startCenter = (initialLat && initialLng) ? [initialLng, initialLat] : OPOL_CENTER;
+    const startZoom   = (initialLat && initialLng) ? 15 : OPOL_ZOOM;
+
+    const map = new mapboxgl.Map({
+        container: 'spotLocationMap',
+        style: STREETS_STYLE,
+        center: startCenter,
+        zoom: startZoom,
+    });
+    map.addControl(new mapboxgl.NavigationControl(), 'top-right');
+
+    const marker = new mapboxgl.Marker({ color: '#e85d4f', draggable: true })
+        .setLngLat(startCenter);
+
+    let markerPlaced = false;
+    if (initialLat && initialLng) {
+        marker.addTo(map);
+        markerPlaced = true;
+    }
+
+    function setLocation(lng, lat, { fly = true, reverseGeocode = true } = {}) {
+        latField.value = lat.toFixed(6);
+        lngField.value = lng.toFixed(6);
+        marker.setLngLat([lng, lat]);
+        if (!markerPlaced) {
+            marker.addTo(map);
+            markerPlaced = true;
+        }
+        if (fly) map.flyTo({ center: [lng, lat], zoom: 15, duration: 1000 });
+        if (reverseGeocode) reverseGeocodeAndSuggest(lng, lat);
+    }
+
+    // ── Click on map to drop/move the pin ──────────────────────────────────
+    map.on('click', (e) => {
+        setLocation(e.lngLat.lng, e.lngLat.lat, { fly: false });
+    });
+
+    // ── Drag the pin to fine-tune ───────────────────────────────────────────
+    marker.on('dragend', () => {
+        const { lng, lat } = marker.getLngLat();
+        setLocation(lng, lat, { fly: false });
+    });
+
+    // ── Manual lat/lng typing keeps the pin in sync ────────────────────────
+    function onManualCoordChange() {
+        const lat = parseFloat(latField.value);
+        const lng = parseFloat(lngField.value);
+        if (isNaN(lat) || isNaN(lng)) return;
+        setLocation(lng, lat, { fly: true, reverseGeocode: false });
+    }
+    latField.addEventListener('change', onManualCoordChange);
+    lngField.addEventListener('change', onManualCoordChange);
+
+    // ── Address / landmark search (Mapbox Geocoding, biased to Opol area) ──
+    function runSearch() {
+        const query = searchInput.value.trim();
+        if (!query) return;
+        searchBtn.disabled = true;
+        searchBtn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+        fetch(`https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(query)}.json?access_token=${MAPBOX_TOKEN}&country=PH&proximity=${OPOL_CENTER[0]},${OPOL_CENTER[1]}&limit=1`)
+            .then(r => r.json())
+            .then(data => {
+                if (!data.features || !data.features.length) {
+                    alert('Location not found. Try a different search term.');
+                    return;
+                }
+                const [lng, lat] = data.features[0].center;
+                setLocation(lng, lat, { fly: true, reverseGeocode: true });
+            })
+            .catch(() => alert('Search failed. Please try again.'))
+            .finally(() => {
+                searchBtn.disabled = false;
+                searchBtn.innerHTML = '<i class="bi bi-search"></i>';
+            });
+    }
+    searchBtn.addEventListener('click', runSearch);
+    searchInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); runSearch(); }
+    });
+
+    // ── Reverse geocode the dropped pin → offer to fill the Address field ──
+    // We never overwrite what the admin typed automatically; it's always an
+    // explicit "Use this" click, so manual address edits are never clobbered.
+    let reverseGeocodeToken = 0;
+    function reverseGeocodeAndSuggest(lng, lat) {
+        const myToken = ++reverseGeocodeToken;
+        fetch(`https://api.mapbox.com/geocoding/v5/mapbox.places/${lng},${lat}.json?access_token=${MAPBOX_TOKEN}&limit=1`)
+            .then(r => r.json())
+            .then(data => {
+                if (myToken !== reverseGeocodeToken) return; // stale response, a newer pin move superseded it
+                if (!data.features || !data.features.length) { suggestBox.style.display = 'none'; return; }
+                suggestTxt.textContent = data.features[0].place_name;
+                suggestBox.style.display = 'block';
+            })
+            .catch(() => { suggestBox.style.display = 'none'; });
+    }
+    useSuggestedBtn.addEventListener('click', () => {
+        addressField.value = suggestTxt.textContent;
+        suggestBox.style.display = 'none';
+    });
+
+    // ── Satellite / street toggle ───────────────────────────────────────────
+    // Marker + NavigationControl are separate from the style, so they persist
+    // across setStyle() calls without needing to be re-added.
+    let isSatellite = false;
+    if (satelliteBtn) {
+        satelliteBtn.addEventListener('click', () => {
+            isSatellite = !isSatellite;
+            map.setStyle(isSatellite ? SATELLITE_STYLE : STREETS_STYLE);
+            satelliteBtn.classList.toggle('active-map-btn', isSatellite);
+            satelliteBtn.innerHTML = isSatellite
+                ? '<i class="bi bi-map"></i>'
+                : '<i class="bi bi-globe-americas"></i>';
+            satelliteBtn.title = isSatellite ? 'Switch to street map' : 'Switch to satellite view';
+        });
+    }
+
+    // ── Use my current location ─────────────────────────────────────────────
+    if (locateBtn) {
+        locateBtn.addEventListener('click', () => {
+            if (!navigator.geolocation) {
+                alert('Geolocation is not supported by your browser.');
+                return;
+            }
+            locateBtn.disabled  = true;
+            const originalHtml  = locateBtn.innerHTML;
+            locateBtn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    const { latitude, longitude } = pos.coords;
+                    setLocation(longitude, latitude, { fly: true, reverseGeocode: true });
+                    locateBtn.disabled  = false;
+                    locateBtn.innerHTML = originalHtml;
+                },
+                (err) => {
+                    alert('Could not get your location: ' + err.message);
+                    locateBtn.disabled  = false;
+                    locateBtn.innerHTML = originalHtml;
+                },
+                { enableHighAccuracy: true, timeout: 10000 }
+            );
+        });
+    }
+
+    // ── Recenter button — appears when the map is panned far from the pin ──
+    function haversineKm(lng1, lat1, lng2, lat2) {
+        const R = 6371;
+        const dLat = (lat2 - lat1) * Math.PI / 180;
+        const dLng = (lng2 - lng1) * Math.PI / 180;
+        const a = Math.sin(dLat / 2) ** 2 +
+                  Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+        return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+    function referencePoint() {
+        // Prefer the placed pin; fall back to Opol center
+        return markerPlaced ? marker.getLngLat().toArray() : OPOL_CENTER;
+    }
+    function checkRecenterVisibility() {
+        if (!recenterBtn) return;
+        const center = map.getCenter();
+        const [refLng, refLat] = referencePoint();
+        const dist = haversineKm(center.lng, center.lat, refLng, refLat);
+        recenterBtn.style.display = dist > FAR_THRESHOLD_KM ? 'flex' : 'none';
+    }
+    map.on('moveend', checkRecenterVisibility);
+    if (recenterBtn) {
+        recenterBtn.addEventListener('click', () => {
+            const [refLng, refLat] = referencePoint();
+            map.flyTo({ center: [refLng, refLat], zoom: markerPlaced ? 15 : OPOL_ZOOM, duration: 800 });
+        });
+    }
+})();
 </script>
 
 @endsection

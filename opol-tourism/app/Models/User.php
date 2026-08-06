@@ -23,6 +23,14 @@ class User extends Authenticatable
         'bio', 'avatar_url', 'password', 'remember_token', 'role',
         'is_active', 'is_archived', 'email_verified', 'last_login', 'sex', 'origin',
         'must_change_password', 'approval_status', 'rejection_reason',
+        // FIX: guide_rate was missing from $fillable entirely — every
+        // User::create([...'guide_rate'=>...]) / $user->update(['guide_rate'=>...])
+        // call in UserController was silently discarding this field due to
+        // Laravel's mass-assignment protection, even though the admin form
+        // submitted it correctly. Reads (e.g. $guide->guide_rate in
+        // TourGuideController::guideDetailJson()) were unaffected since
+        // $fillable only governs mass-assignment writes, not attribute reads.
+        'guide_rate',
     ];
 
     protected $hidden = ['password', 'remember_token'];
@@ -36,6 +44,7 @@ class User extends Authenticatable
         'created_at'           => 'datetime',
         'updated_at'           => 'datetime',
         'deleted_at'           => 'datetime',
+        'guide_rate'           => 'decimal:2',
     ];
 
     // ── Role helpers ──────────────────────────────────────────

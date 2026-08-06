@@ -3,6 +3,7 @@
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\AuthApiController;
 use App\Http\Controllers\Api\SpotApiController;
+use App\Http\Controllers\Api\CompanionController;
 use App\Http\Controllers\Api\ProfileApiController;
 use App\Http\Controllers\Api\ReviewApiController;
 use App\Http\Controllers\Api\VisitApiController;
@@ -35,6 +36,7 @@ Route::prefix('auth')->group(function () {
 // ── Public ────────────────────────────────────────────────────────────────────
 Route::get('/spots',         [SpotApiController::class, 'index']);
 Route::get('/spots/{id}',    [SpotApiController::class, 'show']);
+Route::get('/spots/{id}/reviews', [SpotApiController::class, 'reviews']);
 Route::get('/categories',    [SpotApiController::class, 'categories']);
 Route::get('/barangays',     [SpotApiController::class, 'barangays']);
 Route::get('/products',      [ProductApiController::class, 'index']);
@@ -48,7 +50,9 @@ Route::get('/config',        fn() => response()->json(['mapbox_token' => env('MA
 // ── Public Guides & Packages ──────────────────────────────────────────────────
 Route::get('/guides',                             [TouristBookingApiController::class, 'guides']);
 Route::get('/guides/blocked-on-date',             [TouristBookingApiController::class, 'guidesBlockedOnDate']); // ← MOVE UP
+Route::get('/guides/blocked-in-range',            [TouristBookingApiController::class, 'guidesBlockedInRange']);
 Route::get('/guides/{guideId}/blocked-dates',     [TouristBookingApiController::class, 'guideBlockedDates']);
+Route::get('/guides/{guideId}/reviews',           [TouristBookingApiController::class, 'guideReviews']);
 Route::get('/packages',                           [TouristBookingApiController::class, 'packages']);
 Route::get('/packages/{id}',                      [TouristBookingApiController::class, 'showPackage']);
 
@@ -84,12 +88,24 @@ Route::middleware(['auth:sanctum', 'api.role:tourist'])->group(function () {
     Route::get('/profile/logs',               [ProfileApiController::class, 'logs']);
     Route::get('/profile/footprint/{spotId}', [ProfileApiController::class, 'footprint']);
     Route::post('/spots/{id}/checkin',        [SpotApiController::class, 'checkIn']);
+
+    // ── Saved companions & groups (persist across check-ins) ──
+    // Backed by the 'companions' table (persons + named groups). Supports
+    // create/edit/delete for both individual saved companions and groups.
+    Route::get   ('/companions',      [CompanionController::class, 'index']);
+    Route::post  ('/companions',      [CompanionController::class, 'store']);
+    Route::put   ('/companions/{id}', [CompanionController::class, 'update']);
+    Route::delete('/companions/{id}', [CompanionController::class, 'destroy']);
+
     Route::get('/visits',                     [VisitApiController::class, 'index']);
     Route::get('/visits/stats',               [VisitApiController::class, 'stats']);
     Route::post('/reviews',                   [ReviewApiController::class, 'store']);
     Route::put('/reviews/{id}',               [ReviewApiController::class, 'update']);
     Route::get('/reviews/mine',               [ReviewApiController::class, 'mine']);
     Route::delete('/reviews/{id}',            [ReviewApiController::class, 'destroy']);
+    // Preview/reshuffle a random anonymous alias in the UI before
+    // submitting — shared by both the spot-review and guide-rating forms.
+    Route::get('/reviews/random-anonymous-name', [ReviewApiController::class, 'randomAnonymousName']);
 
     Route::get ('/bookings/mine',                 [TouristBookingApiController::class, 'mine']);
      // ── Package draft payment (no booking until paid) ──

@@ -34,13 +34,18 @@ function isPlainRejectedBooking(b: any) {
   return b.status === 'rejected' && b.booking_type !== 'package';
 }
 
+// FIX: icons added to each tab — helps them read at a glance instead of
+// being a wall of same-weight text competing for attention, which was a
+// big part of what made the row feel "messy" at a glance.
 const STATUS_TABS = [
-  { key: 'all',          label: 'All' },
-  { key: 'paid',         label: 'New' },
-  { key: 'accepted',     label: 'Accepted' },
-  { key: 'completed',    label: 'Completed' },
-  { key: 'reassigning',  label: 'Reassigning' },
-  { key: 'rejected',     label: 'Reassigned' },
+  { key: 'all',          label: 'All',           icon: 'apps-outline' },
+  { key: 'paid',         label: 'New',           icon: 'sparkles-outline' },
+  { key: 'paid_upcoming',label: 'Paid',          icon: 'card-outline' },
+  { key: 'to_complete',  label: 'To Complete',   icon: 'checkmark-done-outline' },
+  { key: 'accepted',     label: 'Accepted',      icon: 'checkmark-circle-outline' },
+  { key: 'completed',    label: 'Completed',     icon: 'trophy-outline' },
+  { key: 'reassigning',  label: 'Reassigning',   icon: 'sync-outline' },
+  { key: 'rejected',     label: 'Reassigned',    icon: 'swap-horizontal-outline' },
 ];
 
 function StatusBadge({ status }: { status: string }) {
@@ -54,11 +59,17 @@ function StatusBadge({ status }: { status: string }) {
     reassigning: { color: T.warning, bg: '#fef3c7', icon: 'sync-outline' },
     completed:   { color: '#7c3aed', bg: '#f3e8ff', icon: 'trophy-outline' },
     cancelled:   { color: T.ink3,    bg: '#f4f4f5', icon: 'ban-outline' },
+    // NEW — a paid/accepted booking whose tour date has arrived or
+    // already passed, but the guide hasn't marked it completed yet.
+    // Distinct amber/orange styling so it visually stands out from a
+    // genuinely upcoming "New"/paid booking within the same tab.
+    to_complete: { color: '#c2410c', bg: '#ffedd5', icon: 'checkmark-done-outline' },
   };
   const c = cfg[status] ?? { color: T.ink3, bg: '#f4f4f5', icon: 'help-circle-outline' };
   const label =
     status === 'reassigning' ? 'Reassigning' :
     status === 'rejected'    ? 'Reassigned' :
+    status === 'to_complete' ? 'To Be Completed' :
     status.charAt(0).toUpperCase() + status.slice(1);
   return (
     <View style={[sb.wrap, { backgroundColor: c.bg }]}>
@@ -226,18 +237,12 @@ export default function GuideBookingsScreen() {
   const [bookings, setBookings]         = useState<any[]>([]);
   const [loading, setLoading]           = useState(true);
   const [refreshing, setRefreshing]     = useState(false);
-  // Opens on whichever tab was requested via ?tab=... (e.g. from Home's
-  // "See All" links), falling back to "New" (paid) if none/invalid was given.
   const [activeTab, setActiveTab] = useState(
     params.tab && VALID_TAB_KEYS.includes(params.tab) ? params.tab : 'paid'
   );
   const [declineModal, setDeclineModal] = useState(false);
   const [selectedBooking, setSelectedBooking] = useState<any>(null);
 
-  // Since this is a real tab screen (not a fresh push each time), the
-  // component can stay mounted across navigations. Re-apply the tab param
-  // whenever it changes so tapping a different "See All" link while already
-  // on this screen still jumps to the right pill instead of doing nothing.
   useEffect(() => {
     if (params.tab && VALID_TAB_KEYS.includes(params.tab)) {
       setActiveTab(params.tab);
@@ -258,16 +263,55 @@ export default function GuideBookingsScreen() {
 
   useEffect(() => { load(); }, []);
 
-  const filtered =
-    activeTab === 'all'         ? bookings :
-    activeTab === 'reassigning' ? bookings.filter(isReassigningBooking) :
-    activeTab === 'rejected'    ? bookings.filter(isPlainRejectedBooking) :
-    bookings.filter(b => b.status === activeTab);
+  // FIX: previously the filtered list used whatever order the API
+  // happened to return (effectively random/insertion order from the
+  // tourist's perspective) — a guide with several New bookings had no
+  // reliable way to tell which one came in most recently without opening
+  // each one individually. Now explicitly sorted, latest-first, using the
+  // most relevant date for each tab: submission time for New (when did
+  // the tourist book/pay), tour date for Completed (which tour happened
+  // most recently) and Reassigning (which needs the most urgent
+  // attention), and submission time as a sensible default everywhere
+  // else.
+  // A paid/accepted booking whose tour date has arrived or already
+  // passed, but the guide hasn't marked it completed yet — these need
+  // attention distinct from a genuinely upcoming "New" booking.
+  const isOverdueForCompletion = (b: any) => {
+    if (b.status !== 'paid' && b.status !== 'accepted') return false;
+    if (!b.booking_date) return false;
+    const bookingDay = new Date(b.booking_date);
+    bookingDay.setHours(0, 0, 0, 0);
+    const todayDay = new Date();
+    todayDay.setHours(0, 0, 0, 0);
+    return bookingDay <= todayDay;
+  };
 
-  // Guards against the detail screen getting pushed twice — if the card
-  // and its "View" button both fire onPress in quick succession (or the
-  // user just double-taps), router.push can run twice before the first
-  // navigation completes, stacking two copies of the detail screen.
+  const filtered = (
+    activeTab === 'all'          ? bookings :
+    activeTab === 'reassigning'  ? bookings.filter(isReassigningBooking) :
+    activeTab === 'rejected'     ? bookings.filter(isPlainRejectedBooking) :
+    // 'To Complete' — paid/accepted bookings overdue for completion.
+    activeTab === 'to_complete'  ? bookings.filter(isOverdueForCompletion) :
+    // 'Paid' — genuinely upcoming paid bookings only (tour date hasn't
+    // arrived yet). A separate tab from 'New', which is unchanged below.
+    activeTab === 'paid_upcoming'? bookings.filter(b => b.status === 'paid' && !isOverdueForCompletion(b)) :
+    // 'New' (key: 'paid') — UNCHANGED from original behavior: every paid
+    // booking regardless of date, falls through to this generic status
+    // match exactly like it always did.
+    bookings.filter(b => b.status === activeTab)
+  ).slice().sort((a, b) => {
+    // 'To Complete' — oldest overdue first, since those have been
+    // waiting longest and are the most urgent to address.
+    if (activeTab === 'to_complete') {
+      return new Date(a.booking_date ?? 0).getTime() - new Date(b.booking_date ?? 0).getTime();
+    }
+
+    const dateField = (activeTab === 'completed' || activeTab === 'reassigning')
+      ? 'booking_date'
+      : 'created_at';
+    return new Date(b[dateField] ?? 0).getTime() - new Date(a[dateField] ?? 0).getTime();
+  });
+
   const navigatingRef = useRef(false);
 
   const openDetail = (booking: any) => {
@@ -321,7 +365,6 @@ export default function GuideBookingsScreen() {
   return (
     <View style={[s.root, { paddingTop: insets.top }]}>
 
-      {/* Header — no back button; this is a real tab now, not a pushed screen */}
       <LinearGradient colors={['#7a1a1a', '#c73e2f']} style={s.header}>
         <View style={s.headerRow}>
           <Text style={s.headerTitle}>My Bookings</Text>
@@ -359,40 +402,62 @@ export default function GuideBookingsScreen() {
         )}
       </LinearGradient>
 
-      {/* Tabs — ScrollView kept since 6 tabs may need it on smaller screens now */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={s.tabsWrap}
-        style={s.tabsScroll}
-      >
-        {STATUS_TABS.map(tab => {
-          const count =
-            tab.key === 'all'         ? bookings.length :
-            tab.key === 'reassigning' ? bookings.filter(isReassigningBooking).length :
-            tab.key === 'rejected'    ? bookings.filter(isPlainRejectedBooking).length :
-            bookings.filter(b => b.status === tab.key).length;
-          return (
-            <TouchableOpacity
-              key={tab.key}
-              style={[s.tab, activeTab === tab.key && s.tabActive]}
-              onPress={() => setActiveTab(tab.key)}
-              activeOpacity={0.8}
-            >
-              <Text style={[s.tabTxt, activeTab === tab.key && s.tabTxtActive]}>
-                {tab.label}
-              </Text>
-              {count > 0 && (
-                <View style={[s.tabBadge, activeTab === tab.key && s.tabBadgeActive]}>
-                  <Text style={[s.tabBadgeTxt, activeTab === tab.key && s.tabBadgeTxtActive]}>
-                    {count}
-                  </Text>
-                </View>
-              )}
-            </TouchableOpacity>
-          );
-        })}
-      </ScrollView>
+      {/* ── Filter tabs ──
+          FIX: complete visual redesign. Previously these were 6 small
+          same-weight pills crammed into one horizontally-scrolling row —
+          no icons, tiny badges, cramped spacing, and nothing to visually
+          separate "where you are" from "where else you could go". Now:
+          - Icons on every tab so each one reads at a glance
+          - More generous padding and a taller touch target
+          - The active tab gets a filled background AND a bottom accent
+            bar, so it's unmistakable which filter is active even at a
+            glance while scrolling past
+          - Count badges are bigger and higher-contrast
+          - A subtle card/shadow container separates the whole tab strip
+            from the list below, instead of it blending into a plain
+            border line */}
+      <View style={s.tabsContainer}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={s.tabsWrap}
+        >
+          {STATUS_TABS.map(tab => {
+            const count =
+              tab.key === 'all'          ? bookings.length :
+              tab.key === 'reassigning'  ? bookings.filter(isReassigningBooking).length :
+              tab.key === 'rejected'     ? bookings.filter(isPlainRejectedBooking).length :
+              tab.key === 'to_complete'  ? bookings.filter(isOverdueForCompletion).length :
+              tab.key === 'paid_upcoming'? bookings.filter(b => b.status === 'paid' && !isOverdueForCompletion(b)).length :
+              bookings.filter(b => b.status === tab.key).length;
+            const isActive = activeTab === tab.key;
+            return (
+              <TouchableOpacity
+                key={tab.key}
+                style={[s.tab, isActive && s.tabActive]}
+                onPress={() => setActiveTab(tab.key)}
+                activeOpacity={0.8}
+              >
+                <Ionicons
+                  name={tab.icon as any}
+                  size={14}
+                  color={isActive ? T.white : T.ink3}
+                />
+                <Text style={[s.tabTxt, isActive && s.tabTxtActive]}>
+                  {tab.label}
+                </Text>
+                {count > 0 && (
+                  <View style={[s.tabBadge, isActive && s.tabBadgeActive]}>
+                    <Text style={[s.tabBadgeTxt, isActive && s.tabBadgeTxtActive]}>
+                      {count}
+                    </Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      </View>
 
       {/* List */}
       <FlatList
@@ -411,9 +476,13 @@ export default function GuideBookingsScreen() {
             <Ionicons name="calendar-outline" size={48} color={T.ink3} />
             <Text style={s.emptyTitle}>No bookings yet</Text>
             <Text style={s.emptySub}>
-              {activeTab === 'all'
-                ? 'Your bookings will appear here once tourists book you.'
-                : `No ${activeTab === 'reassigning' ? 'bookings being reassigned' : activeTab === 'rejected' ? 'reassigned' : activeTab} bookings.`}
+              {activeTab === 'all' ? 'Your bookings will appear here once tourists book you.'
+                : activeTab === 'reassigning'   ? 'No bookings being reassigned.'
+                : activeTab === 'rejected'      ? 'No reassigned bookings.'
+                : activeTab === 'to_complete'   ? "No bookings waiting to be marked complete — you're all caught up!"
+                : activeTab === 'paid'          ? 'No new bookings waiting right now.'
+                : activeTab === 'paid_upcoming' ? 'No upcoming paid bookings right now.'
+                : `No ${activeTab} bookings.`}
             </Text>
           </View>
         }
@@ -424,16 +493,8 @@ export default function GuideBookingsScreen() {
           const isPackage   = booking.booking_type === 'package';
           const canComplete = isPaid || isAccepted;
 
-          // Package declines auto-reassign — this guide's decline is a
-          // completed action, not an open problem, so the badge/reason box
-          // read amber "Reassigning" instead of the plain "Reassigned" red.
           const isReassigningPackage = isDeclined && isPackage;
 
-          // Same rule as the detail screen: a package booking's decline is
-          // an appeal to be reassigned (the guide never explicitly chose it),
-          // so it's available any time before the tour date. Custom/service
-          // bookings are an explicit accept/decline decision made up front —
-          // decline only applies while still new/unactioned (paid).
           const bookingDateObj = booking.booking_date ? new Date(booking.booking_date) : null;
           const todayObj = new Date();
           todayObj.setHours(0, 0, 0, 0);
@@ -449,14 +510,12 @@ export default function GuideBookingsScreen() {
               onPress={() => openDetail(booking)}
               activeOpacity={0.88}
             >
-              {/* New booking indicator */}
               {isPaid && (
                 <View style={s.newDot}>
                   <View style={s.newDotInner} />
                 </View>
               )}
 
-              {/* Card header */}
               <View style={s.cardHeader}>
                 <View style={{ flex: 1 }}>
                   <Text style={s.cardLabel} numberOfLines={1}>{booking.label ?? '—'}</Text>
@@ -466,10 +525,15 @@ export default function GuideBookingsScreen() {
                       : '🔧 Service'}
                   </Text>
                 </View>
-                <StatusBadge status={isReassigningPackage ? 'reassigning' : booking.status} />
+                <StatusBadge
+                  status={
+                    isReassigningPackage ? 'reassigning'
+                    : isOverdueForCompletion(booking) ? 'to_complete'
+                    : booking.status
+                  }
+                />
               </View>
 
-              {/* Details — condensed onto one line, plus a reference row */}
               <View style={s.cardDetails}>
                 <View style={s.detailRow}>
                   <Ionicons name="calendar-outline" size={12} color={T.ink3} />
@@ -490,7 +554,6 @@ export default function GuideBookingsScreen() {
                   )}
                 </View>
 
-                {/* Reference row */}
                 <View style={s.detailRow}>
                   <Ionicons name="pricetag-outline" size={12} color={T.ink3} />
                   <Text style={[s.detailTxt, { flex: 1 }]} numberOfLines={1}>Ref: {booking.id}</Text>
@@ -512,7 +575,6 @@ export default function GuideBookingsScreen() {
                 )}
               </View>
 
-              {/* Footer */}
               <View style={s.cardFooter}>
                 <Text style={s.cardPrice}>₱{parseFloat(booking.total_price ?? 0).toLocaleString()}</Text>
 
@@ -526,7 +588,6 @@ export default function GuideBookingsScreen() {
                     <Ionicons name="chevron-forward" size={13} color={T.coral} />
                   </TouchableOpacity>
 
-                  {/* Reassign button — only while still new/paid */}
                   {canDecline && (
                     <TouchableOpacity
                       style={s.declineBtn}
@@ -544,7 +605,6 @@ export default function GuideBookingsScreen() {
         }}
       />
 
-      {/* Reassign Modal */}
       <DeclineModal
         visible={declineModal}
         booking={selectedBooking}
@@ -569,16 +629,16 @@ const s = StyleSheet.create({
   newAlert:        { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: T.white, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
   newAlertTxt:     { fontSize: 12, fontWeight: '600', color: T.coral, flex: 1 },
 
-  // ── Tabs ──
-  tabsScroll:      { backgroundColor: T.white, borderBottomWidth: 1, borderBottomColor: T.border, maxHeight: 44 },
-  tabsWrap:        { paddingHorizontal: 12, paddingVertical: 7, gap: 6, flexDirection: 'row' },
-  tab:             { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, borderWidth: 1.5, borderColor: T.border, backgroundColor: T.white },
+  // ── Tabs (redesigned) ──
+  tabsContainer:   { backgroundColor: T.white, borderBottomWidth: 1, borderBottomColor: T.border, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.04, shadowRadius: 3, elevation: 1 },
+  tabsWrap:        { paddingHorizontal: 12, paddingVertical: 10, gap: 8, flexDirection: 'row' },
+  tab:             { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 13, paddingVertical: 8, borderRadius: 12, borderWidth: 1.5, borderColor: T.border, backgroundColor: T.bg },
   tabActive:       { backgroundColor: T.coral, borderColor: T.coral },
-  tabTxt:          { fontSize: 12, fontWeight: '600', color: T.ink3 },
+  tabTxt:          { fontSize: 12.5, fontWeight: '700', color: T.ink2 },
   tabTxtActive:    { color: T.white },
-  tabBadge:        { backgroundColor: T.border, borderRadius: 999, paddingHorizontal: 5, paddingVertical: 0 },
-  tabBadgeActive:  { backgroundColor: 'rgba(255,255,255,0.25)' },
-  tabBadgeTxt:     { fontSize: 9, fontWeight: '700', color: T.ink3 },
+  tabBadge:        { backgroundColor: T.border, borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1, minWidth: 18, alignItems: 'center' },
+  tabBadgeActive:  { backgroundColor: 'rgba(255,255,255,0.3)' },
+  tabBadgeTxt:     { fontSize: 10, fontWeight: '800', color: T.ink2 },
   tabBadgeTxtActive:{ color: T.white },
 
   list:            { padding: 12, gap: 8 },
@@ -586,7 +646,6 @@ const s = StyleSheet.create({
   emptyTitle:      { fontSize: 16, fontWeight: '700', color: T.ink, marginTop: 12 },
   emptySub:        { fontSize: 13, color: T.ink3, textAlign: 'center', marginTop: 6, lineHeight: 20 },
 
-  // ── Card ──
   card:            { backgroundColor: T.white, borderRadius: 10, padding: 8, borderWidth: 1, borderColor: T.border, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 3, elevation: 1, position: 'relative' },
   cardNew:         { borderColor: T.coral, borderWidth: 1.5 },
   newDot:          { position: 'absolute', top: 8, right: 8, width: 9, height: 9, borderRadius: 5, backgroundColor: T.coral + '30', justifyContent: 'center', alignItems: 'center' },

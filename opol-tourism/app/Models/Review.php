@@ -28,14 +28,25 @@ class Review extends Model
         'is_archived',
         'flagged',
         'flagged_reason',
+        // Ties this review to the specific visit that earned it, letting
+        // a tourist leave a separate review each time they complete a new
+        // visit to the same spot, instead of only ever having one review
+        // per spot overall.
+        'visit_id',
+        // Added for the "post anonymously" feature — without these two,
+        // Review::create([...]) would silently discard both fields on
+        // every write, the same class of bug found on TourGuideRating.
+        'is_anonymous',
+        'anonymous_name',
     ];
 
     protected $casts = [
-        'images'      => 'array',
-        'is_visible'  => 'boolean',
-        'is_archived' => 'boolean',
-        'flagged'     => 'boolean',
-        'rating'      => 'integer',
+        'images'       => 'array',
+        'is_visible'   => 'boolean',
+        'is_archived'  => 'boolean',
+        'flagged'      => 'boolean',
+        'rating'       => 'integer',
+        'is_anonymous' => 'boolean',
     ];
 
     // ── Relationships ─────────────────────────────────────────

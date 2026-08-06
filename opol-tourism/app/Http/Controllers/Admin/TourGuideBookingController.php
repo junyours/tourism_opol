@@ -80,7 +80,16 @@ class TourGuideBookingController extends Controller
         if ($search) {
             $query->where(function ($q) use ($search) {
                 $q->whereHas('tourist', fn($q) => $q->where('full_name', 'like', "%{$search}%"))
-                  ->orWhereHas('tourGuide', fn($q) => $q->where('full_name', 'like', "%{$search}%"));
+                  ->orWhereHas('tourGuide', fn($q) => $q->where('full_name', 'like', "%{$search}%"))
+                  // Payment transaction reference (human-readable, when set)
+                  ->orWhere('payment_reference', 'like', "%{$search}%")
+                  // PayMongo's own link id — fallback payment ref when
+                  // payment_reference isn't populated
+                  ->orWhere('paymongo_link_id', 'like', "%{$search}%")
+                  // Booking's own id ("Booking Ref #") — always exists,
+                  // even before any payment has been made, so admin can
+                  // search by it independent of payment status.
+                  ->orWhere('id', 'like', "%{$search}%");
             });
         }
 
@@ -139,13 +148,26 @@ class TourGuideBookingController extends Controller
             default        => 'Booking',
         };
 
+        // FIX: this was one shared 'type' => 'booking' for BOTH 'accepted'
+        // and 'completed' notifications. A booking can be marked completed
+        // from THREE different places in this app — the tourist confirming
+        // it themselves, the guide marking it directly, or an admin marking
+        // it here — and only the first two had been updated to use
+        // 'rating' as their notification type (which the tourist app's
+        // Home screen checks for to show the "Rate your guide" action
+        // button). This admin path was the one still missing that update,
+        // which is exactly why a booking completed by an admin never
+        // showed the rating button — the notification existed and looked
+        // right, but its type didn't match what the button check expects.
+        // 'accepted' correctly stays as 'booking' — there's nothing to
+        // rate yet at that stage.
         $messages = [
-            'accepted'  => ['✅ Booking Approved!', "Your booking for {$label} on {$booking->booking_date} has been approved!"],
-            'completed' => ['🏆 Tour Completed!',    "Your tour for {$label} has been marked as completed. Please rate your guide!"],
+            'accepted'  => ['✅ Booking Approved!', "Your booking for {$label} on {$booking->booking_date} has been approved!", 'booking'],
+            'completed' => ['🎉 Tour Completed!',   "Your {$label} tour is complete. Tap here to rate your guide!", 'rating'],
         ];
 
         if (isset($messages[$validated['status']])) {
-            [$title, $body] = $messages[$validated['status']];
+            [$title, $body, $notifType] = $messages[$validated['status']];
             DB::table('notifications')->insert([
                 'id'           => Str::uuid(),
                 'user_id'      => $booking->tourist_id,
@@ -155,7 +177,7 @@ class TourGuideBookingController extends Controller
                 // panel/notifications screen, but that assumption was wrong —
                 // this caused a "column not found" crash on every insert.
                 'message'      => $body,
-                'type'         => 'booking',
+                'type'         => $notifType,
                 'related_type' => 'booking',
                 'related_id'   => $booking->id,
                 'is_read'      => false,

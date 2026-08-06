@@ -63,9 +63,14 @@ return [
     | will be used by the PHP date and date-time functions. The timezone
     | is set to "UTC" by default as it is suitable for most use cases.
     |
+    | FIX: was 'UTC', which made every now()/timestamp across the whole app
+    | (including "Generated: ..." on PDF reports) show UTC time instead of
+    | actual Philippine time — 8 hours behind local, which was making
+    | freshly-generated PDFs look like old, previously-saved files.
+    |
     */
 
-    'timezone' => 'UTC',
+    'timezone' => 'Asia/Manila',
 
     /*
     |--------------------------------------------------------------------------

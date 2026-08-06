@@ -144,8 +144,22 @@ class PayMongoService
         $resource = $event['data']['attributes']['data'] ?? null;
         if (!$resource) return null;
 
-        // payment_intent webhook events carry the parent checkout session id
-        // in the attributes; fall back to checking included relationships.
+        // FIX: for 'checkout_session.payment.paid' events (confirmed via
+        // an actual production webhook payload), the inner resource IS
+        // the checkout session itself (type: "checkout_session") — its
+        // own top-level 'id' is directly the session id we want. This
+        // was previously missed entirely; the code only checked for a
+        // payment/payment_intent resource that REFERENCES a parent
+        // session via checkout_session_id or a relationship, which
+        // doesn't apply here since this resource already IS the session.
+        if (($resource['type'] ?? null) === 'checkout_session' && !empty($resource['id'])) {
+            return $resource['id'];
+        }
+
+        // Fallback for other event types (e.g. payment_intent.succeeded,
+        // payment.paid) where the resource is a payment/payment_intent
+        // that references its parent checkout session instead of being
+        // one itself.
         return $resource['attributes']['checkout_session_id']
             ?? $resource['relationships']['checkout_session']['data']['id']
             ?? null;

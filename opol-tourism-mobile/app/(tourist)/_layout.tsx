@@ -1,103 +1,44 @@
-import { Tabs } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { View, StyleSheet } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { COLORS, FONTS } from '../../src/constants/theme';
+import { Stack } from 'expo-router';
 
-export default function TouristLayout() {
-  const insets = useSafeAreaInsets();
-
+// This replaces the old Tabs-only layout. The actual Tabs navigator now
+// lives one level deeper, at app/(tourist)/(tabs)/_layout.tsx.
+//
+// WHY: 'spots' was previously registered as a hidden tab (options={{ href:
+// null }}) inside the Tabs navigator. Tabs in React Navigation/Expo Router
+// keep their own internal stack alive in the background even when you
+// switch to a different tab — that stack is never reset. So every time a
+// spot was opened from a DIFFERENT tab (Home, a notification, etc.), it
+// kept PUSHING onto that same persistent 'spots' stack rather than
+// resetting it. Over time this stack silently accumulated every spot ever
+// visited across the whole session, so pressing "back" could pop all the
+// way down to a spot opened much earlier — exactly the reported bug.
+//
+// By moving 'spots' OUT of the Tabs and making it a sibling Stack screen
+// at this root level instead, opening a spot from any tab pushes a fresh
+// screen onto THIS root stack (which reflects real, current navigation
+// history) rather than onto a tab-specific stack that persists forever in
+// the background. "Back" now correctly returns to whichever screen you
+// actually came from.
+//
+// FIX: 'packages/[id]' added here too. A folder search confirmed its
+// actual location on disk is app/(tourist)/packages/[id].tsx (a sibling
+// of (tabs)) — and critically, Expo Router's own error message confirmed
+// there is NO index.tsx inside that folder, only [id].tsx, so
+// "packages/[id]" (not a bare "packages") is the real, exact route name
+// that exists. It was previously declared as a hidden Tabs.Screen inside
+// (tabs)/_layout.tsx, pointing at a route that never existed there at
+// all — that mismatch (not the exact spelling) was the actual cause of
+// the persistent "Too many screens... extraneous" / "No route named...
+// exists" warnings the whole time. Registering it here with its correct
+// full name, in the layout where its folder actually lives, resolves it.
+export default function TouristRootLayout() {
   return (
-    <Tabs
-      screenOptions={{
-        headerShown: false,
-        tabBarStyle: {
-          backgroundColor: COLORS.white,
-          borderTopColor:  COLORS.border,
-          paddingBottom:   insets.bottom + 4,
-          paddingTop:      4,
-          height:          60 + insets.bottom,
-        },
-        tabBarActiveTintColor:   COLORS.primary,
-        tabBarInactiveTintColor: COLORS.textMuted,
-        tabBarLabelStyle: { fontSize: FONTS.sizes.xs, fontWeight: '600' },
-      }}
-    >
-      {/* ── Visible tabs ── */}
-      <Tabs.Screen
-        name="index"
-        options={{
-          title: 'Home',
-          tabBarIcon: ({ focused, color, size }) => (
-            <Ionicons name={focused ? 'home' : 'home-outline'} size={size} color={color} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="map"
-        options={{
-          title: 'Map',
-          tabBarIcon: ({ focused, color, size }) => (
-            <Ionicons name={focused ? 'map' : 'map-outline'} size={size} color={color} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="scanner"
-        options={{
-          title: '',
-          tabBarIcon: () => (
-            <View style={styles.scannerBtn}>
-              <Ionicons name="qr-code-outline" size={28} color={COLORS.white} />
-            </View>
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="bookings"
-        options={{
-          title: 'Bookings',
-          tabBarIcon: ({ focused, color, size }) => (
-            <Ionicons name={focused ? 'calendar' : 'calendar-outline'} size={size} color={color} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="profile"
-        options={{
-          title: 'Profile',
-          tabBarIcon: ({ focused, color, size }) => (
-            <Ionicons name={focused ? 'person' : 'person-outline'} size={size} color={color} />
-          ),
-        }}
-      />
-
-      {/* ── Hidden screens ── */}
-      <Tabs.Screen name="spots"    options={{ href: null }} />
-      <Tabs.Screen name="browse"   options={{ href: null }} />
-      <Tabs.Screen name="logs"     options={{ href: null }} />
-      <Tabs.Screen name="shop"     options={{ href: null }} />
-      <Tabs.Screen name="events"   options={{ href: null }} />
-      <Tabs.Screen name="products" options={{ href: null }} />
-      <Tabs.Screen name="services" options={{ href: null }} />
-      <Tabs.Screen name="packages/[id]" options={{ href: null }} />
-    </Tabs>
+    <Stack screenOptions={{ headerShown: false }}>
+      <Stack.Screen name="(tabs)" />
+      <Stack.Screen name="spots" options={{ animation: 'slide_from_right' }} />
+      <Stack.Screen name="products" options={{ animation: 'slide_from_right' }} />
+      <Stack.Screen name="services" options={{ animation: 'slide_from_right' }} />
+      <Stack.Screen name="packages/[id]" options={{ animation: 'slide_from_right' }} />
+    </Stack>
   );
 }
-
-const styles = StyleSheet.create({
-  scannerBtn: {
-    width:           58,
-    height:          58,
-    borderRadius:    29,
-    backgroundColor: COLORS.primary,
-    justifyContent:  'center',
-    alignItems:      'center',
-    marginBottom:    20,
-    shadowColor:     COLORS.primary,
-    shadowOffset:    { width: 0, height: 4 },
-    shadowOpacity:   0.4,
-    shadowRadius:    8,
-    elevation:       8,
-  },
-});

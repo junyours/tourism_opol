@@ -483,19 +483,51 @@ export default function TouristBookingScreen() {
           ListEmptyComponent={
             <View style={s.emptyBox}>
               <View style={s.emptyIconWrap}>
-                <Ionicons name="calendar-outline" size={40} color={T.ink3} />
+                <Ionicons
+                  name={totalCount === 0 ? 'map-outline' : 'calendar-outline'}
+                  size={40}
+                  color={T.ink3}
+                />
               </View>
               <Text style={s.emptyTitle}>
-                {statusFilter === 'new' ? 'No new activity' : 'No bookings found'}
+                {totalCount === 0
+                  ? 'No bookings yet'
+                  : statusFilter === 'new' ? 'No new activity' : 'No bookings found'}
               </Text>
               <Text style={s.emptySub}>
-                {statusFilter === 'new'
-                  ? 'Bookings you make or that get updated will show up here for 24 hours.'
-                  : typeFilter !== 'all' || statusFilter !== 'all'
-                    ? 'Try changing your filters'
-                    : 'Tap Book Now to get started'}
+                {totalCount === 0
+                  ? 'Start exploring Opol — book a tour package, a custom trip, or a local service.'
+                  : statusFilter === 'new'
+                    ? 'Bookings you make or that get updated will show up here for 24 hours.'
+                    : typeFilter !== 'all' || statusFilter !== 'all'
+                      ? 'Try changing your filters'
+                      : 'Tap Book Now to get started'}
               </Text>
-              {(typeFilter !== 'all' || (statusFilter !== 'all' && statusFilter !== 'new')) && (
+
+              {/* Prominent Book Now CTA, shown directly in the empty state
+                  — for a fresh account with no bookings at all, and for the
+                  "New" filter with nothing recent — instead of only having
+                  the small button up in the header. Not shown for the
+                  generic "no matches for these filters" case, since
+                  "View All Bookings" below is the more relevant action there. */}
+              {(totalCount === 0 || statusFilter === 'new') && (
+                <TouchableOpacity
+                  style={s.emptyBookNowBtn}
+                  onPress={() => setSheetVisible(true)}
+                  activeOpacity={0.85}
+                >
+                  <LinearGradient
+                    colors={[T.coral, T.coralDark]}
+                    style={s.emptyBookNowGrad}
+                    start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+                  >
+                    <Ionicons name="add-circle-outline" size={18} color={T.white} />
+                    <Text style={s.emptyBookNowTxt}>Book Now</Text>
+                  </LinearGradient>
+                </TouchableOpacity>
+              )}
+
+              {totalCount > 0 && (typeFilter !== 'all' || (statusFilter !== 'all' && statusFilter !== 'new')) && (
                 <TouchableOpacity style={s.clearBtn} onPress={() => { setTypeFilter('all'); setStatusFilter('all'); }}>
                   <Text style={s.clearBtnTxt}>View All Bookings</Text>
                 </TouchableOpacity>
@@ -534,6 +566,9 @@ const s = StyleSheet.create({
   emptySub:     { fontSize: 13, color: T.ink3, textAlign: 'center', paddingHorizontal: 24 },
   clearBtn:     { marginTop: 8, backgroundColor: T.coral, borderRadius: 20, paddingHorizontal: 20, paddingVertical: 8 },
   clearBtnTxt:  { color: T.white, fontWeight: '700', fontSize: 13 },
+  emptyBookNowBtn:  { marginTop: 14, borderRadius: 24, overflow: 'hidden' },
+  emptyBookNowGrad: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 28, paddingVertical: 13 },
+  emptyBookNowTxt:  { color: T.white, fontWeight: '800', fontSize: 15 },
 });
 
 const f = StyleSheet.create({

@@ -51,6 +51,21 @@
                         </select>
                     </div>
 
+                    {{-- ── Exceeding Rate (per hour) — tour guides only ──
+                         Shown/hidden and pre-filled by openEditModal() in
+                         index.blade.php, mirroring the barangay field above.
+                         Falls back to 50 if the guide never had a rate set. --}}
+                    <div class="mb-3 d-none" id="editGuideRateField">
+                        <label class="form-label fw-semibold">Exceeding Rate (per hour)</label>
+                        <div class="input-group">
+                            <span class="input-group-text">₱</span>
+                            <input type="number" name="guide_rate" id="editGuideRate"
+                                   step="0.01" min="0" class="form-control" placeholder="50.00">
+                            <span class="input-group-text">/ hour</span>
+                        </div>
+                        <small class="text-muted">Charged for custom tour hours beyond the first 5.</small>
+                    </div>
+
                     <div class="mb-1">
                         <label class="form-label fw-semibold">Account Status</label>
                         <div class="d-flex align-items-center gap-3 p-3 rounded border bg-light">

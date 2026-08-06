@@ -179,14 +179,24 @@ class GuideApiController extends Controller
             DB::table('notifications')->insert([
                 'id'           => Str::uuid(),
                 'user_id'      => $booking->tourist_id,
-                'title'        => '✅ Tour Completed!',
+                'title'        => '🎉 Tour Completed!',
                 // FIX: the notifications table has a 'message' column, not
                 // 'body'. This mismatch caused a "column not found" SQL
                 // error every time a guide marked a tour complete —
                 // same bug already fixed in TourGuideBookingController's
                 // updateStatus(), just missed here.
-                'message'      => "Your tour for {$label} on {$booking->booking_date} is complete. You can now rate your guide!",
-                'type'         => 'booking',
+                'message'      => "Your {$label} tour is complete. Tap here to rate your guide!",
+                // FIX: this was still 'booking' — a completely separate,
+                // never-updated code path from
+                // TouristBookingApiController::confirm(), which handles
+                // the OTHER way a booking reaches "completed" (tourist
+                // confirms it themselves). Since a booking can be marked
+                // completed from either side (tourist confirming, or the
+                // guide marking it directly here), both paths need the
+                // same 'rating' type — otherwise the "Rate your guide"
+                // action button on Home never appears for bookings
+                // completed via this route, exactly as reported.
+                'type'         => 'rating',
                 'related_type' => 'booking',
                 'related_id'   => $booking->id,
                 'is_read'      => false,
@@ -322,30 +332,41 @@ class GuideApiController extends Controller
 
     // ── Ratings ───────────────────────────────────────────────
 
-    public function ratings()
+    public function ratings(Request $request)
     {
         $guideId = Auth::id();
 
-        $ratings = TourGuideRating::whereHas('booking', fn($q) =>
-                $q->where('tour_guide_id', $guideId)
-            )
-            ->with(['tourist', 'booking'])
-            ->orderByDesc('created_at')
-            ->get();
+        $baseQuery = fn() => TourGuideRating::whereHas('booking', fn($q) =>
+            $q->where('tour_guide_id', $guideId)
+        );
 
-        $avg   = $ratings->count() > 0 ? round($ratings->avg('rating'), 1) : 0;
-        $total = $ratings->count();
+        // FIX: previously fetched every rating this guide has EVER
+        // received in one unbounded ->get() call — fine for a handful of
+        // reviews, but guaranteed to get slower (and eventually
+        // memory-heavy) as a guide accumulates hundreds of ratings over
+        // time. Stats now come from lightweight aggregate queries
+        // (avg/count) instead of pulling every row into PHP just to tally
+        // them, and the reviews list itself is now properly paginated —
+        // 10 per page, matching the same pattern already used for spot
+        // reviews (SpotApiController::reviews()).
+        $avg   = $baseQuery()->avg('rating');
+        $total = $baseQuery()->count();
 
         $breakdown = [];
         for ($i = 5; $i >= 1; $i--) {
-            $breakdown[$i] = $ratings->where('rating', $i)->count();
+            $breakdown[$i] = $baseQuery()->where('rating', $i)->count();
         }
 
+        $paginated = $baseQuery()
+            ->with(['tourist', 'booking'])
+            ->orderByDesc('created_at')
+            ->paginate(10);
+
         return response()->json([
-            'avg_rating' => $avg,
+            'avg_rating' => $avg ? round($avg, 1) : 0,
             'total'      => $total,
             'breakdown'  => $breakdown,
-            'reviews'    => $ratings->map(fn($r) => [
+            'reviews'    => collect($paginated->items())->map(fn($r) => [
                 'id'             => $r->id,
                 'rating'         => $r->rating,
                 'comment'        => $r->comment,
@@ -354,6 +375,11 @@ class GuideApiController extends Controller
                 'tourist_avatar' => $r->tourist?->avatar_url,
                 'booking_type'   => $r->booking?->booking_type,
             ])->values(),
+            'reviews_meta' => [
+                'current_page' => $paginated->currentPage(),
+                'last_page'    => $paginated->lastPage(),
+                'total'        => $paginated->total(),
+            ],
         ]);
     }
 

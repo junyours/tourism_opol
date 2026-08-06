@@ -836,14 +836,15 @@ function loadGuideDetail(id) {
                         : `<div class="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center fw-bold fs-5" style="width:48px;height:48px">${g.full_name.charAt(0).toUpperCase()}</div>`}
                     <div>
                         <h5 class="fw-bold mb-0">${g.full_name}</h5>
-                        <small class="text-muted">${g.email} · ${g.phone ?? '—'}</small>
+                        <small class="text-muted">${g.email} · ${g.phone ?? '—'} · ₱${Number(g.guide_rate ?? 50).toLocaleString('en-PH',{minimumFractionDigits:2})}/hr</small>
                     </div>
                 </div>`;
             document.getElementById('guideDetailStats').innerHTML = `
                 <div class="col-md-3"><div class="stat-card text-center"><div class="text-warning fs-3"><i class="bi bi-star-fill"></i></div><h4 class="fw-bold mb-0">${data.avg_rating}</h4><small class="text-muted">Average Rating</small></div></div>
                 <div class="col-md-3"><div class="stat-card text-center"><div class="text-info fs-3"><i class="bi bi-calendar-check"></i></div><h4 class="fw-bold mb-0">${data.total_bookings}</h4><small class="text-muted">Total Bookings</small></div></div>
                 <div class="col-md-3"><div class="stat-card text-center"><div class="text-success fs-3"><i class="bi bi-cash-coin"></i></div><h4 class="fw-bold mb-0">₱${Number(data.total_earnings).toLocaleString('en-PH',{minimumFractionDigits:2})}</h4><small class="text-muted">Total Earnings</small></div></div>
-                <div class="col-md-3"><div class="stat-card text-center"><div class="text-primary fs-3"><i class="bi bi-star"></i></div><h4 class="fw-bold mb-0">${data.ratings.length}</h4><small class="text-muted">Total Reviews</small></div></div>`;
+                <div class="col-md-3"><div class="stat-card text-center"><div class="text-primary fs-3"><i class="bi bi-star"></i></div><h4 class="fw-bold mb-0">${data.ratings.length}</h4><small class="text-muted">Total Reviews</small></div></div>
+                <div class="col-md-3"><div class="stat-card text-center"><div class="text-secondary fs-3"><i class="bi bi-cash-stack"></i></div><h4 class="fw-bold mb-0">₱${Number(g.guide_rate ?? 50).toLocaleString('en-PH',{minimumFractionDigits:2})}</h4><small class="text-muted">Exceeding Rate / hr</small></div></div>`;
             document.getElementById('guideMonthlyStats').innerHTML = data.monthly_stats.length
                 ? data.monthly_stats.map(s => `
                     <div class="d-flex justify-content-between align-items-center px-3 py-2 border-bottom">

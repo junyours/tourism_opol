@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet,
   ScrollView, ActivityIndicator, Modal, Alert, BackHandler, Linking, Dimensions,
@@ -8,9 +8,10 @@ import { WebView } from 'react-native-webview';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { packagesApi, bookingApi, BASE_URL } from '../../../services/api';
 import { T, getAvailableDates, fmtDate, displayDate, formatPeso } from './bookingShared';
+import GuideDetailModal from './GuideDetailModal';
 
 const STORAGE_BASE = BASE_URL.replace(/\/api\/?$/, '') + '/storage/';
 const { width: SW } = Dimensions.get('window');
@@ -18,7 +19,14 @@ const { width: SW } = Dimensions.get('window');
 function storageUrl(path?: string | null): string | null {
   if (!path) return null;
   if (path.startsWith('http://') || path.startsWith('https://')) return path;
-  return STORAGE_BASE + path;
+  // Guide avatars come back with '/storage/' already baked into the path
+  // (e.g. Laravel's Storage::url() style) — unlike spot/package images,
+  // which return a bare relative path expecting the frontend to add the
+  // prefix. Blindly prepending STORAGE_BASE regardless produced a
+  // doubled '/storage//storage/...' path that 404'd, showing blank/white
+  // avatars for every guide that actually had one uploaded.
+  const cleanPath = path.replace(/^\/?storage\//, '');
+  return STORAGE_BASE + cleanPath;
 }
 
 // Combines a spot's main image_url with its images[] gallery into one
@@ -137,6 +145,7 @@ interface Package {
 
 interface Guide {
   id: string; full_name: string; bio?: string; avatar_url?: string;
+  email?: string; phone?: string;
   guide_rate: number; avg_rating?: number; total_tours?: number;
 }
 
@@ -188,9 +197,227 @@ const sb = StyleSheet.create({
   line:     { flex: 1, height: 2, backgroundColor: T.border, marginBottom: 14 },
 });
 
+// ── Package Detail Modal ────────────────────────────────────────
+// FIX: previously these three modals were defined as functions INSIDE
+// PackageBookingScreen's own render body (e.g. `const PackageDetailModal
+// = () => {...}`). Since a new function is created on every single
+// re-render of the parent, React sees a "different" component type each
+// time and fully unmounts + remounts the whole modal — restarting its
+// slide-in animation from scratch. The guide reviews effect fires several
+// rapid state updates right when that modal opens (marking it as viewed,
+// then loading → loaded), each one forcing a fresh remount — exactly the
+// "loads once, then loads again" stutter that was reported. Moving these
+// to stable, top-level components (receiving their data via props
+// instead of closures) means React correctly recognizes them as the SAME
+// component across re-renders, so opening a modal mounts it once and
+// subsequent state updates simply update its content in place.
+function PackageDetailModal({
+  previewPackage, onClose, onSelectSpot, onBookPackage,
+}: {
+  previewPackage: Package | null;
+  onClose: () => void;
+  onSelectSpot: (spot: Spot) => void;
+  onBookPackage: (pkg: Package) => void;
+}) {
+  const imgUri = storageUrl(previewPackage?.image_url);
+  const spots  = previewPackage?.spots ?? [];
+
+  return (
+    <Modal visible={!!previewPackage} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={m.overlay}>
+        <TouchableOpacity style={m.backdrop} activeOpacity={1} onPress={onClose} />
+        <View style={m.sheet}>
+          <View style={m.handleRow}>
+            <View style={m.handle} />
+          </View>
+          <TouchableOpacity style={m.closeBtn} onPress={onClose}>
+            <Ionicons name="close" size={20} color={T.ink3} />
+          </TouchableOpacity>
+          <ScrollView showsVerticalScrollIndicator={false}>
+            {imgUri
+              ? <Image source={{ uri: imgUri }} style={m.heroImg} contentFit="cover" transition={300} />
+              : <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={m.heroPlaceholder}>
+                  <Text style={{ fontSize: 64 }}>🗺️</Text>
+                </LinearGradient>
+            }
+            <View style={m.body}>
+              <Text style={m.title}>{previewPackage?.name}</Text>
+              <Text style={m.price}>{formatPeso(previewPackage?.price ?? 0)}</Text>
+              {previewPackage?.description && <Text style={m.desc}>{previewPackage.description}</Text>}
+              <View style={m.metaRow}>
+                {previewPackage?.duration_days && (
+                  <View style={m.metaItem}>
+                    <Ionicons name="time-outline" size={16} color={T.teal} />
+                    <Text style={m.metaTxt}>{previewPackage.duration_days} Day(s)</Text>
+                  </View>
+                )}
+                {previewPackage?.max_pax && (
+                  <View style={m.metaItem}>
+                    <Ionicons name="people-outline" size={16} color={T.teal} />
+                    <Text style={m.metaTxt}>Max {previewPackage.max_pax} pax</Text>
+                  </View>
+                )}
+              </View>
+              {previewPackage?.inclusions && (
+                <View style={m.section}>
+                  <Text style={m.sectionTitle}>✅ What's Included</Text>
+                  <Text style={m.sectionBody}>{previewPackage.inclusions}</Text>
+                </View>
+              )}
+
+              {spots.length > 0 && (
+                <View style={m.section}>
+                  <Text style={m.sectionTitle}>🗺️ Included Attractions ({spots.length})</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={m.spotCardRow}>
+                    {spots.map(spot => {
+                      const spotImgUri = storageUrl(spot.image_url);
+                      return (
+                        <TouchableOpacity
+                          key={spot.id}
+                          style={m.spotCard}
+                          onPress={() => onSelectSpot(spot)}
+                          activeOpacity={0.85}
+                        >
+                          {spotImgUri
+                            ? <Image source={{ uri: spotImgUri }} style={m.spotCardImg} contentFit="cover" transition={250} />
+                            : <View style={[m.spotCardImg, m.spotCardImgPlaceholder]}>
+                                <Ionicons name="image-outline" size={22} color={T.ink3} />
+                              </View>
+                          }
+                          <View style={m.spotCardBody}>
+                            <Text style={m.spotCardName} numberOfLines={2}>{spot.name}</Text>
+                            <View style={m.spotCardViewRow}>
+                              <Text style={m.spotCardViewTxt}>View</Text>
+                              <Ionicons name="chevron-forward" size={11} color={T.teal} />
+                            </View>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+              )}
+
+              <TouchableOpacity
+                style={s.nextBtn}
+                onPress={() => { if (previewPackage) onBookPackage(previewPackage); }}
+              >
+                <LinearGradient colors={[T.coral, T.teal]} style={s.nextBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
+                  <Text style={s.nextBtnTxt}>Book This Package</Text>
+                  <Ionicons name="arrow-forward" size={16} color={T.white} />
+                </LinearGradient>
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+// ── Spot (Attraction) Detail Modal ─────────────────────────────
+function SpotDetailModal({ previewSpot, onClose }: { previewSpot: Spot | null; onClose: () => void }) {
+  const hoursLines = formatOperatingHours(previewSpot?.operating_hours);
+  const spotImages = buildGallery(previewSpot);
+
+  return (
+    <Modal visible={!!previewSpot} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={m.overlay}>
+        <TouchableOpacity style={m.backdrop} activeOpacity={1} onPress={onClose} />
+        <View style={m.sheet}>
+          <View style={m.handleRow}>
+            <View style={m.handle} />
+          </View>
+          <TouchableOpacity style={m.closeBtn} onPress={onClose}>
+            <Ionicons name="close" size={20} color={T.ink3} />
+          </TouchableOpacity>
+          <ScrollView showsVerticalScrollIndicator={false}>
+            <SpotImageSlider images={spotImages} />
+            <View style={m.body}>
+              <Text style={m.title}>{previewSpot?.name}</Text>
+
+              {(previewSpot?.category_name || previewSpot?.barangay_name) && (
+                <View style={m.metaRow}>
+                  {previewSpot?.category_name && (
+                    <View style={m.metaItem}>
+                      <Ionicons name="pricetag-outline" size={14} color={T.teal} />
+                      <Text style={m.metaTxt}>{previewSpot.category_name}</Text>
+                    </View>
+                  )}
+                  {previewSpot?.barangay_name && (
+                    <View style={m.metaItem}>
+                      <Ionicons name="map-outline" size={14} color={T.teal} />
+                      <Text style={m.metaTxt}>Brgy. {previewSpot.barangay_name}</Text>
+                    </View>
+                  )}
+                </View>
+              )}
+
+              <View style={m.section}>
+                <Text style={m.sectionTitle}>ℹ️ About This Spot</Text>
+                <Text style={m.sectionBody}>
+                  {previewSpot?.description ?? 'No additional details available for this spot yet.'}
+                </Text>
+              </View>
+
+              {(previewSpot?.full_address || previewSpot?.address) && (
+                <View style={m.section}>
+                  <Text style={m.sectionTitle}>📍 Location</Text>
+                  <Text style={m.sectionBody}>{previewSpot?.full_address ?? previewSpot?.address}</Text>
+                </View>
+              )}
+
+              {previewSpot?.entrance_fee !== null && previewSpot?.entrance_fee !== undefined && (
+                <View style={m.section}>
+                  <Text style={m.sectionTitle}>🎟️ Entrance Fee</Text>
+                  <Text style={m.sectionBody}>
+                    {previewSpot.entrance_fee > 0 ? formatPeso(previewSpot.entrance_fee) : 'Free entry'}
+                  </Text>
+                </View>
+              )}
+
+              {hoursLines.length > 0 && (
+                <View style={m.section}>
+                  <Text style={m.sectionTitle}>🕒 Operating Hours</Text>
+                  {hoursLines.map((line, i) => (
+                    <Text key={i} style={m.sectionBody}>{line}</Text>
+                  ))}
+                </View>
+              )}
+
+              {(previewSpot?.contact_person || previewSpot?.contact_phone) && (
+                <View style={m.section}>
+                  <Text style={m.sectionTitle}>📞 Contact</Text>
+                  {previewSpot?.contact_person && <Text style={m.sectionBody}>{previewSpot.contact_person}</Text>}
+                  {previewSpot?.contact_phone && <Text style={m.sectionBody}>{previewSpot.contact_phone}</Text>}
+                </View>
+              )}
+            </View>
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+
 export default function PackageBookingScreen() {
   const insets = useSafeAreaInsets();
   const [step, setStep] = useState<Step>('packages');
+
+  // Deep-link param from PackageDetailScreen's "Book Now" — the id of the
+  // package the tourist already viewed and decided on before tapping.
+  //
+  // Guarded by lastAppliedPackageId (not a plain boolean) because this
+  // screen instance can be reused across separate "Book Now" navigations
+  // — a one-shot boolean ref would fire once and then permanently block
+  // every later deep link, which is exactly the "works once, then stuck
+  // on package list" bug. Comparing against the specific id lets a new
+  // (or repeated) navigation re-apply, while still not fighting the
+  // tourist if they manually go back to step 1 via changeStep(0) without
+  // the param changing.
+  const { packageId, bookingRequestId } = useLocalSearchParams<{ packageId?: string; bookingRequestId?: string }>();
+  const lastHandledRequestId = useRef<string | undefined>(undefined);
 
   const [packages,   setPackages]   = useState<Package[]>([]);
   const [guides,     setGuides]     = useState<Guide[]>([]);
@@ -202,10 +429,24 @@ export default function PackageBookingScreen() {
   const [guideAvailLoading, setGuideAvailLoading] = useState(false);
   const [guidesLoaded,      setGuidesLoaded]      = useState(false);
 
+  // ── Range-wide guide availability, for the whole visible Date grid ──
+  // Maps a date string ('YYYY-MM-DD') to the array of guide ids blocked
+  // that day, fetched once in a single request instead of one call per
+  // date. Used to gray out fully-booked dates and show a per-date
+  // "X guides available" count on each chip.
+  const [blockedByDate, setBlockedByDate] = useState<Record<string, string[]>>({});
+  const [rangeLoading, setRangeLoading]   = useState(false);
+
   const [selectedPackage, setSelectedPackage] = useState<Package | null>(null);
   const [selectedDate,    setSelectedDate]    = useState('');
   const [groupSize,       setGroupSize]       = useState(1);
   const [selectedGuide,   setSelectedGuide]   = useState<Guide | null>(null);
+  // Guide ids whose full detail modal has actually been opened at least
+  // once (either via the card's "Info" button, or forced open by tapping
+  // "Select Guide" before ever viewing details). Gates the transition to
+  // Summary — a tourist can't skip straight past a guide's details
+  // without having seen them at least once.
+  const [viewedGuideIds,  setViewedGuideIds]  = useState<Set<string>>(new Set());
 
   const [previewPackage, setPreviewPackage] = useState<Package | null>(null);
   const [previewGuide,   setPreviewGuide]   = useState<Guide | null>(null);
@@ -225,15 +466,21 @@ export default function PackageBookingScreen() {
     ? guides.filter(g => !blockedGuideIds.includes(g.id))
     : guides;
 
+  // ── Per-date available guide count, from the range-wide fetch ──────
+  const availableGuideCountForDate = (dateStr: string): number => {
+    const blocked = blockedByDate[dateStr] ?? [];
+    return Math.max(0, guides.length - blocked.length);
+  };
+
   const goBack = () => {
     if (stepIndex > 0) setStep(STEP_ORDER[stepIndex - 1]);
     else router.back();
   };
 
   const changeStep = (index: number) => {
-    if (index <= 0) { setSelectedPackage(null); setSelectedDate(''); setGroupSize(1); setSelectedGuide(null); }
-    else if (index <= 1) { setSelectedDate(''); setGroupSize(1); setSelectedGuide(null); }
-    else if (index <= 2) { setSelectedGuide(null); }
+    if (index <= 0) { setSelectedPackage(null); setSelectedDate(''); setGroupSize(1); setSelectedGuide(null); setViewedGuideIds(new Set()); }
+    else if (index <= 1) { setSelectedDate(''); setGroupSize(1); setSelectedGuide(null); setViewedGuideIds(new Set()); }
+    else if (index <= 2) { setSelectedGuide(null); setViewedGuideIds(new Set()); }
     setStep(STEP_ORDER[index]);
   };
 
@@ -299,6 +546,26 @@ export default function PackageBookingScreen() {
     }
   }, []);
 
+  // ── Fetch blocked-guide info for the WHOLE visible date range in one
+  // call, so every date chip can show its own "X guides available" count
+  // and fully-booked dates can be grayed out immediately — no need to
+  // wait for the tourist to tap a date first. ──
+  const loadBlockedGuidesInRange = useCallback(async () => {
+    if (dates.length === 0) return;
+    setRangeLoading(true);
+    try {
+      const start = fmtDate(dates[0]);
+      const end   = fmtDate(dates[dates.length - 1]);
+      const res = await bookingApi.guidesBlockedInRange(start, end);
+      setBlockedByDate(res.data?.blocked_by_date ?? {});
+    } catch (e) {
+      console.warn('loadBlockedGuidesInRange error', e);
+      setBlockedByDate({});
+    } finally {
+      setRangeLoading(false);
+    }
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
       setLoading(true);
@@ -310,8 +577,9 @@ export default function PackageBookingScreen() {
     useCallback(() => {
       if (step === 'date' || step === 'guide') {
         loadGuidesAndMyBookings();
+        loadBlockedGuidesInRange();
       }
-    }, [step, loadGuidesAndMyBookings])
+    }, [step, loadGuidesAndMyBookings, loadBlockedGuidesInRange])
   );
 
   useEffect(() => {
@@ -321,6 +589,37 @@ export default function PackageBookingScreen() {
       setBlockedGuideIds([]);
     }
   }, [selectedDate, loadBlockedGuidesForDate]);
+
+  // Marks a guide's details as "viewed" the moment their info modal opens,
+  // whether that's from tapping the card's Info button (browsing) or from
+  // the footer's Select Guide button force-opening it (verification gate)
+  // — either way, once they've actually seen it, they shouldn't be forced
+  // to see it again for the same guide.
+  useEffect(() => {
+    if (previewGuide) {
+      setViewedGuideIds(prev => {
+        if (prev.has(previewGuide.id)) return prev;
+        const next = new Set(prev);
+        next.add(previewGuide.id);
+        return next;
+      });
+    }
+  }, [previewGuide]);
+
+  // ── Deep-link: preselect package from "Book Now" on the detail screen ──
+  // If we arrived here with a packageId param (tourist already viewed the
+  // package and tapped Book Now), find it in the loaded list, select it,
+  // and skip straight to the Date step instead of making them pick again.
+  useEffect(() => {
+    if (!packageId || !bookingRequestId || packages.length === 0) return;
+    if (lastHandledRequestId.current === bookingRequestId) return;
+    const found = packages.find(p => p.id === packageId);
+    if (found) {
+      setSelectedPackage(found);
+      setStep('date');
+    }
+    lastHandledRequestId.current = bookingRequestId;
+  }, [packageId, bookingRequestId, packages]);
 
   const computeTotal = () => (selectedPackage?.price ?? 0) * groupSize;
 
@@ -419,59 +718,129 @@ export default function PackageBookingScreen() {
   };
 
   // ── WebView navigation handler ────────────────────────────
-  // Auto-detects success, cancel, expired, and failed URLs so
-  // the tourist never has to wonder what happened or tap X manually.
-  const handleWebViewNav = async (url: string) => {
+  // PayMongo only ever redirects to ONE of the two URLs we configured
+  // ourselves (see PayMongoService::createPaymentLink — success_url and
+  // cancel_url). There is no distinct "expired" or "failed" redirect at
+  // all. The specific reason (expired vs cancelled vs failed) is
+  // determined by asking the backend, which checks PayMongo's real
+  // session/payment status — exactly like handleWebViewClose (the X
+  // button) already correctly does below.
+  //
+  // FIX: this previously tried to guess success/cancel/expired/failed
+  // directly from generic keywords anywhere in the URL — including
+  // url.includes('payment_intent'), which never appears in either
+  // configured redirect URL at all. PayMongo's hosted checkout flow
+  // passes through several of ITS OWN intermediate pages first (bank
+  // 3DS/OTP authentication, etc.), and those pages very plausibly
+  // reference "payment_intent" or contain "success" internally as part
+  // of PayMongo's own UI — triggering this handler to call
+  // confirmPackageDraft() prematurely, before the payment had actually
+  // gone through. The backend then correctly rejected it (nothing was
+  // paid yet), producing exactly the "contact support if you were
+  // charged" message even on tours that DID end up paying successfully
+  // moments later.
+  // Small delay helper for the retry loop below.
+  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-    // ── Success ───────────────────────────────────────────
-    if (
-      url.includes('success') ||
-      url.includes('paid') ||
-      url.includes('payment_intent') ||
-      url.includes('paymongo.com/success')
-    ) {
-      setCheckoutUrl(null);
-      setCheckingPay(true);
+  const handleWebViewNav = async (url: string) => {
+    const reachedSuccessUrl = url.includes('/payment/success');
+    const reachedCancelUrl  = url.includes('/payment/cancel');
+
+    // Still somewhere mid-checkout (PayMongo's own hosted pages, bank
+    // authentication steps, etc.) — not a real outcome yet, ignore it.
+    if (!reachedSuccessUrl && !reachedCancelUrl) return;
+
+    setCheckoutUrl(null);
+    setCheckingPay(true);
+
+    // FIX: PayMongo's checkout page can redirect to OUR success_url the
+    // instant the payment method is submitted — but PayMongo's own
+    // backend can take a few extra seconds to actually finish marking
+    // the underlying payment_intent as "succeeded". Calling
+    // confirmPackageDraft() exactly once, immediately on redirect, could
+    // see a stale "not paid yet" (422) status on a payment that had
+    // genuinely already gone through — which is exactly what happened:
+    // the tourist was charged, saw "Payment Failed", and only saw the
+    // real booking appear after manually refreshing later (once
+    // PayMongo's status had caught up). Retrying a few times with a
+    // short delay — but ONLY when we're on the success path and the
+    // specific reason is "not confirmed yet" — gives PayMongo's backend
+    // time to catch up before we give up and show an error.
+    const maxAttempts = reachedSuccessUrl ? 5 : 1;
+    const retryDelayMs = 2500;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         const res     = await bookingApi.confirmPackageDraft(linkId!);
         const booking = res.data?.data;
         goToReceipt(booking);
-      } catch (e: any) {
-        Alert.alert(
-          'Payment Issue',
-          e?.response?.data?.message ?? 'Could not confirm your booking. Please contact support if you were charged.'
-        );
-      } finally {
         setCheckingPay(false);
+        return;
+      } catch (e: any) {
+        const msg = (e?.response?.data?.message ?? '').toLowerCase();
+        const isJustNotConfirmedYet = msg.includes('not completed yet');
+        const isAlreadyBooked = msg.includes('just booked by someone else');
+
+        // Only keep retrying for the specific "still processing" case,
+        // and only while attempts remain — anything else (expired,
+        // cancelled, a genuine decline) fails immediately, no point
+        // retrying those.
+        if (isJustNotConfirmedYet && attempt < maxAttempts) {
+          await sleep(retryDelayMs);
+          continue;
+        }
+
+        if (msg.includes('expired')) {
+          Alert.alert(
+            '⏱️ Session Expired',
+            'Your payment session has expired. No booking was made and you have not been charged.\n\nPlease go back and try again.',
+            [{ text: 'OK' }]
+          );
+        } else if (msg.includes('cancelled') || msg.includes('canceled')) {
+          Alert.alert(
+            '❌ Payment Cancelled',
+            'You cancelled the payment. No booking was made and you have not been charged.\n\nYou can go back and try again anytime.',
+            [{ text: 'OK' }]
+          );
+        } else if (isAlreadyBooked) {
+          // FIX: this is a legitimate double-booking prevention — the
+          // payment genuinely went through, but the guide/date is no
+          // longer available (very plausibly because an EARLIER test
+          // booking already claimed that exact same guide + date slot).
+          // Previously this fell into the generic "Payment Failed, try
+          // again" message, which was actively misleading here — the
+          // payment did NOT fail, but "try again" (paying a second time)
+          // wouldn't fix an availability conflict anyway and risks a
+          // real double-charge for nothing.
+          Alert.alert(
+            '📅 Guide No Longer Available',
+            'You were charged, but this guide is no longer available for the selected date (likely just booked by someone else). Please contact support with your payment reference for a refund or to rebook a different date/guide.',
+            [{ text: 'OK' }]
+          );
+        } else if (isJustNotConfirmedYet) {
+          // Exhausted all retries specifically on the SUCCESS path —
+          // deliberately does NOT say "try again" or suggest the
+          // payment didn't work, since it may well have gone through
+          // and just hasn't finished confirming on PayMongo's side yet.
+          // Encouraging a second payment attempt here risks a real
+          // double-charge.
+          Alert.alert(
+            '⏳ Still Verifying Your Payment',
+            "We're taking a bit longer than usual to confirm your payment with PayMongo. If you completed the payment, please do NOT pay again — check your Bookings list in a few minutes, or contact support with your payment reference if it doesn't appear.",
+            [{ text: 'OK' }]
+          );
+        } else {
+          Alert.alert(
+            '⚠️ Payment Failed',
+            e?.response?.data?.message ?? 'Your payment was not successful. No booking was made and you have not been charged.\n\nPlease try again or use a different payment method.',
+            [{ text: 'Try Again' }]
+          );
+        }
+        break;
       }
-
-    // ── Cancelled — tourist chose to cancel on PayMongo page ──
-    } else if (url.includes('/payment/cancel') || url.includes('cancel_url')) {
-      setCheckoutUrl(null);
-      Alert.alert(
-        '❌ Payment Cancelled',
-        'You cancelled the payment. No booking was made and you have not been charged.\n\nYou can go back and try again anytime.',
-        [{ text: 'OK' }]
-      );
-
-    // ── Expired — session timed out ───────────────────────
-    } else if (url.includes('expired')) {
-      setCheckoutUrl(null);
-      Alert.alert(
-        '⏱️ Session Expired',
-        'Your payment session has expired. No booking was made and you have not been charged.\n\nPlease go back and try again.',
-        [{ text: 'OK' }]
-      );
-
-    // ── Failed — payment attempt was declined ─────────────
-    } else if (url.includes('failed') || url.includes('failure')) {
-      setCheckoutUrl(null);
-      Alert.alert(
-        '⚠️ Payment Failed',
-        'Your payment was not successful. No booking was made and you have not been charged.\n\nPlease try again or use a different payment method.',
-        [{ text: 'Try Again' }]
-      );
     }
+
+    setCheckingPay(false);
   };
 
   // ── Payment WebView screen ────────────────────────────────
@@ -625,17 +994,30 @@ export default function PackageBookingScreen() {
         <View style={s.legendRow}>
           <View style={s.legendItem}>
             <View style={[s.legendDot, { backgroundColor: T.coral }]} />
-            <Text style={s.legendTxt}>Available</Text>
+            <Text style={s.legendTxt}>Selected</Text>
           </View>
           <View style={s.legendItem}>
-            <View style={[s.legendDot, { backgroundColor: T.border }]} />
-            <Text style={s.legendTxt}>Already Booked</Text>
+            <View style={[s.legendDot, { backgroundColor: T.ink3 + '35', borderWidth: 1, borderColor: T.ink3 + '80' }]} />
+            <Text style={s.legendTxt}>Booked / No Guides</Text>
           </View>
           <View style={s.legendItem}>
             <View style={[s.legendDot, { backgroundColor: T.coral + '40', borderWidth: 1, borderColor: T.coral }]} />
             <Text style={s.legendTxt}>Weekend</Text>
           </View>
+          <View style={s.legendItem}>
+            <View style={s.legendBadgeSwatch}>
+              <View style={s.legendBadgeSwatchInner} />
+            </View>
+            <Text style={s.legendTxt}>Few Guides Left</Text>
+          </View>
         </View>
+
+        {rangeLoading && guides.length === 0 && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 }}>
+            <ActivityIndicator size="small" color={T.teal} />
+            <Text style={{ fontSize: 11, color: T.ink3 }}>Checking guide availability across dates…</Text>
+          </View>
+        )}
 
         {(() => {
           const groups: { label: string; dates: Date[] }[] = [];
@@ -645,57 +1027,91 @@ export default function PackageBookingScreen() {
             if (last && last.label === label) last.dates.push(d);
             else groups.push({ label, dates: [d] });
           });
-          return groups.map(g => (
-            <View key={g.label} style={{ gap: 6 }}>
-              <Text style={s.monthLabel}>{g.label}</Text>
-              <View style={s.compactDateGrid}>
-                {g.dates.map(d => {
-                  const str        = fmtDate(d);
-                  const isSelected = selectedDate === str;
-                  const isBlocked  = myBlockedDates.has(str);
-                  const weekday    = d.toLocaleDateString('en-PH', { weekday: 'short' });
-                  const isWeekend  = weekday === 'Sat' || weekday === 'Sun';
-                  return (
-                    <TouchableOpacity
-                      key={str}
-                      style={[
-                        s.compactChip,
-                        isSelected && s.compactChipActive,
-                        isBlocked  && s.compactChipBlocked,
-                        isWeekend && !isSelected && !isBlocked && s.compactChipWeekend,
-                      ]}
-                      onPress={() => {
-                        if (isBlocked) {
-                          Alert.alert('Date Unavailable', 'You already have a booking on this date.');
-                          return;
-                        }
-                        setSelectedDate(str);
-                        setSelectedGuide(null);
-                      }}
-                      activeOpacity={isBlocked ? 0.4 : 0.75}
-                    >
-                      <Text style={[
-                        s.compactChipDay,
-                        isSelected && s.compactChipTxtActive,
-                        isBlocked  && s.compactChipTxtBlocked,
-                        isWeekend && !isSelected && !isBlocked && { color: T.coral },
-                      ]}>
-                        {weekday}
-                      </Text>
-                      <Text style={[
-                        s.compactChipNum,
-                        isSelected && s.compactChipTxtActive,
-                        isBlocked  && s.compactChipTxtBlocked,
-                      ]}>
-                        {d.getDate()}
-                      </Text>
-                      {isBlocked && <Ionicons name="close" size={9} color={T.ink3} />}
-                    </TouchableOpacity>
-                  );
-                })}
+          return groups.map(g => {
+            // Chunk this month's dates into rows of 7. Each chip below uses
+            // flex:1 so every row — including a short final row — always
+            // stretches to fill the full card width evenly, instead of
+            // fixed-width chips wrapping unevenly and leaving empty space
+            // on the right.
+            const weeks: Date[][] = [];
+            for (let i = 0; i < g.dates.length; i += 7) {
+              weeks.push(g.dates.slice(i, i + 7));
+            }
+            return (
+              <View key={g.label} style={{ gap: 8 }}>
+                <Text style={s.monthLabel}>{g.label}</Text>
+                {weeks.map((week, wi) => (
+                  <View key={wi} style={s.compactDateRow}>
+                    {week.map(d => {
+                      const str        = fmtDate(d);
+                      const isSelected = selectedDate === str;
+                      const isBlocked  = myBlockedDates.has(str);
+                      const availCount = availableGuideCountForDate(str);
+                      // Only treat "0 available guides" as a hard block once we
+                      // actually know how many guides exist AND have loaded the
+                      // range data — otherwise every date would look fully
+                      // booked during the brief initial loading window.
+                      const noGuides   = !rangeLoading && guides.length > 0 && availCount === 0;
+                      const disabled   = isBlocked || noGuides;
+                      const weekday    = d.toLocaleDateString('en-PH', { weekday: 'short' });
+                      const isWeekend  = weekday === 'Sat' || weekday === 'Sun';
+                      return (
+                        <TouchableOpacity
+                          key={str}
+                          style={[
+                            s.compactChip,
+                            isSelected && s.compactChipActive,
+                            disabled && s.compactChipBlocked,
+                            isWeekend && !isSelected && !disabled && s.compactChipWeekend,
+                          ]}
+                          onPress={() => {
+                            if (isBlocked) {
+                              Alert.alert('Date Unavailable', 'You already have a booking on this date.');
+                              return;
+                            }
+                            if (noGuides) {
+                              Alert.alert('No Guides Available', 'All guides are already booked on this date. Please choose another date.');
+                              return;
+                            }
+                            setSelectedDate(str);
+                            setSelectedGuide(null);
+                          }}
+                          activeOpacity={disabled ? 0.4 : 0.75}
+                        >
+                          {/* Notification-bell-style badge — top-right corner,
+                              only shown for open dates once guide data has
+                              loaded. Coral once guides are down to 2 or fewer
+                              (scarcity warning), teal otherwise. */}
+                          {!disabled && !rangeLoading && guides.length > 0 && (
+                            <View style={[s.compactChipBadge, availCount <= 2 && s.compactChipBadgeLow]}>
+                              <Text style={[s.compactChipBadgeTxt, availCount <= 2 && s.compactChipBadgeTxtLow]}>{availCount}</Text>
+                            </View>
+                          )}
+
+                          <Text style={[
+                            s.compactChipDay,
+                            isSelected && s.compactChipTxtActive,
+                            disabled  && s.compactChipTxtBlocked,
+                            isWeekend && !isSelected && !disabled && { color: T.coral },
+                          ]}>
+                            {weekday}
+                          </Text>
+                          <Text style={[
+                            s.compactChipNum,
+                            isSelected && s.compactChipTxtActive,
+                            disabled  && s.compactChipTxtBlocked,
+                          ]}>
+                            {d.getDate()}
+                          </Text>
+                          {disabled && <Ionicons name="close" size={9} color={T.ink3} />}
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                ))}
               </View>
-            </View>
-          ));
+            );
+          });
         })()}
 
         {selectedDate && (
@@ -736,8 +1152,12 @@ export default function PackageBookingScreen() {
             <Ionicons name="add" size={20} color={groupSize >= maxPax ? T.border : T.ink} />
           </TouchableOpacity>
         </View>
-        <View style={s.gsPresets}>
-          {[1, 2, 3, 4, 5].filter(n => n <= maxPax).map(n => (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={s.gsPresets}
+        >
+          {Array.from({ length: maxPax }, (_, i) => i + 1).map(n => (
             <TouchableOpacity
               key={n}
               style={[s.gsPreset, groupSize === n && s.gsPresetActive]}
@@ -746,17 +1166,7 @@ export default function PackageBookingScreen() {
               <Text style={[s.gsPresetTxt, groupSize === n && s.gsPresetTxtActive]}>{n}</Text>
             </TouchableOpacity>
           ))}
-          {maxPax > 5 && (
-            <TouchableOpacity
-              style={[s.gsPreset, groupSize > 5 && s.gsPresetActive]}
-              onPress={() => {}}
-            >
-              <Text style={[s.gsPresetTxt, groupSize > 5 && s.gsPresetTxtActive]}>
-                {groupSize > 5 ? groupSize : '6+'}
-              </Text>
-            </TouchableOpacity>
-          )}
-        </View>
+        </ScrollView>
       </View>
 
       <TouchableOpacity
@@ -853,7 +1263,12 @@ export default function PackageBookingScreen() {
                   : <Text style={s.guideRatingTxt}>No ratings yet</Text>
                 }
                 {g.bio ? <Text style={s.guideBio} numberOfLines={1}>{g.bio}</Text> : null}
-                <Text style={s.guideRate}>{formatPeso(g.guide_rate)}/hr</Text>
+                {g.phone ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 1 }}>
+                    <Ionicons name="call-outline" size={10} color={T.ink3} />
+                    <Text style={s.guideRatingTxt}>{g.phone}</Text>
+                  </View>
+                ) : null}
               </View>
               <View style={s.guideBtns}>
                 <TouchableOpacity style={s.viewBtn} onPress={() => setPreviewGuide(g)}>
@@ -883,9 +1298,22 @@ export default function PackageBookingScreen() {
                   <Text style={{ color: T.coral, fontWeight: '700', fontSize: 12 }}>Change</Text>
                 </TouchableOpacity>
               </View>
-              <TouchableOpacity style={s.nextBtn} onPress={() => setStep('summary')}>
+              <TouchableOpacity
+                style={s.nextBtn}
+                onPress={() => {
+                  if (viewedGuideIds.has(selectedGuide.id)) {
+                    setStep('summary');
+                  } else {
+                    // Haven't viewed this guide's full details yet — show
+                    // them the info modal first instead of letting them
+                    // skip straight to Summary blind. The modal's own
+                    // "Confirm Guide" button is what actually proceeds.
+                    setPreviewGuide(selectedGuide);
+                  }
+                }}
+              >
                 <LinearGradient colors={[T.coral, T.teal]} style={s.nextBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
-                  <Text style={s.nextBtnTxt}>Review Summary</Text>
+                  <Text style={s.nextBtnTxt}>Select Guide</Text>
                   <Ionicons name="arrow-forward" size={18} color={T.white} />
                 </LinearGradient>
               </TouchableOpacity>
@@ -944,7 +1372,6 @@ export default function PackageBookingScreen() {
               </View>
             ) : null}
           </View>
-          <Text style={s.guideRate}>{formatPeso(selectedGuide?.guide_rate ?? 0)}/hr</Text>
         </View>
       </View>
 
@@ -996,264 +1423,6 @@ export default function PackageBookingScreen() {
     </ScrollView>
   );
 
-  // ── Package Modal ─────────────────────────────────────────
-  const PackageDetailModal = () => {
-    const imgUri = storageUrl(previewPackage?.image_url);
-    const spots  = previewPackage?.spots ?? [];
-
-    return (
-      <Modal visible={!!previewPackage} transparent animationType="slide" onRequestClose={closePackagePreview}>
-        <View style={m.overlay}>
-          <TouchableOpacity style={m.backdrop} activeOpacity={1} onPress={closePackagePreview} />
-          <View style={m.sheet}>
-            <View style={m.handleRow}>
-              <View style={m.handle} />
-            </View>
-            <TouchableOpacity style={m.closeBtn} onPress={closePackagePreview}>
-              <Ionicons name="close" size={20} color={T.ink3} />
-            </TouchableOpacity>
-            <ScrollView showsVerticalScrollIndicator={false}>
-              {imgUri
-                ? <Image source={{ uri: imgUri }} style={m.heroImg} contentFit="cover" transition={300} />
-                : <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={m.heroPlaceholder}>
-                    <Text style={{ fontSize: 64 }}>🗺️</Text>
-                  </LinearGradient>
-              }
-              <View style={m.body}>
-                <Text style={m.title}>{previewPackage?.name}</Text>
-                <Text style={m.price}>{formatPeso(previewPackage?.price ?? 0)}</Text>
-                {previewPackage?.description && <Text style={m.desc}>{previewPackage.description}</Text>}
-                <View style={m.metaRow}>
-                  {previewPackage?.duration_days && (
-                    <View style={m.metaItem}>
-                      <Ionicons name="time-outline" size={16} color={T.teal} />
-                      <Text style={m.metaTxt}>{previewPackage.duration_days} Day(s)</Text>
-                    </View>
-                  )}
-                  {previewPackage?.max_pax && (
-                    <View style={m.metaItem}>
-                      <Ionicons name="people-outline" size={16} color={T.teal} />
-                      <Text style={m.metaTxt}>Max {previewPackage.max_pax} pax</Text>
-                    </View>
-                  )}
-                </View>
-                {previewPackage?.inclusions && (
-                  <View style={m.section}>
-                    <Text style={m.sectionTitle}>✅ What's Included</Text>
-                    <Text style={m.sectionBody}>{previewPackage.inclusions}</Text>
-                  </View>
-                )}
-
-                {/* ── Included Attractions ─────────────────────────
-                    Card list — thumbnail + name. Tapping a card opens
-                    the spot's own detail modal (image + full description). */}
-                {spots.length > 0 && (
-                  <View style={m.section}>
-                    <Text style={m.sectionTitle}>🗺️ Included Attractions ({spots.length})</Text>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={m.spotCardRow}>
-                      {spots.map(spot => {
-                        const spotImgUri = storageUrl(spot.image_url);
-                        return (
-                          <TouchableOpacity
-                            key={spot.id}
-                            style={m.spotCard}
-                            onPress={() => setPreviewSpot(spot)}
-                            activeOpacity={0.85}
-                          >
-                            {spotImgUri
-                              ? <Image source={{ uri: spotImgUri }} style={m.spotCardImg} contentFit="cover" transition={250} />
-                              : <View style={[m.spotCardImg, m.spotCardImgPlaceholder]}>
-                                  <Ionicons name="image-outline" size={22} color={T.ink3} />
-                                </View>
-                            }
-                            <View style={m.spotCardBody}>
-                              <Text style={m.spotCardName} numberOfLines={2}>{spot.name}</Text>
-                              <View style={m.spotCardViewRow}>
-                                <Text style={m.spotCardViewTxt}>View</Text>
-                                <Ionicons name="chevron-forward" size={11} color={T.teal} />
-                              </View>
-                            </View>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </ScrollView>
-                  </View>
-                )}
-
-                <TouchableOpacity
-                  style={s.nextBtn}
-                  onPress={() => {
-                    const pkg = previewPackage;
-                    closePackagePreview();
-                    if (pkg) { setSelectedPackage(pkg); setStep('date'); }
-                  }}
-                >
-                  <LinearGradient colors={[T.coral, T.teal]} style={s.nextBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
-                    <Text style={s.nextBtnTxt}>Book This Package</Text>
-                    <Ionicons name="arrow-forward" size={16} color={T.white} />
-                  </LinearGradient>
-                </TouchableOpacity>
-              </View>
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-    );
-  };
-
-  // ── Spot (Attraction) Detail Modal ─────────────────────────
-  const SpotDetailModal = () => {
-    const hoursLines = formatOperatingHours(previewSpot?.operating_hours);
-    // FIX: was building the gallery as images[] OR [image_url] — if the
-    // main image_url wasn't also duplicated inside images[], it silently
-    // dropped out and only one photo ever showed. buildGallery() combines
-    // BOTH into one de-duped list, matching PackageDetailScreen.tsx exactly
-    // so both screens show the full available photo set.
-    const spotImages = buildGallery(previewSpot);
-
-    return (
-      <Modal visible={!!previewSpot} transparent animationType="slide" onRequestClose={() => setPreviewSpot(null)}>
-        <View style={m.overlay}>
-          <TouchableOpacity style={m.backdrop} activeOpacity={1} onPress={() => setPreviewSpot(null)} />
-          <View style={m.sheet}>
-            <View style={m.handleRow}>
-              <View style={m.handle} />
-            </View>
-            <TouchableOpacity style={m.closeBtn} onPress={() => setPreviewSpot(null)}>
-              <Ionicons name="close" size={20} color={T.ink3} />
-            </TouchableOpacity>
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <SpotImageSlider images={spotImages} />
-              <View style={m.body}>
-                <Text style={m.title}>{previewSpot?.name}</Text>
-
-                {(previewSpot?.category_name || previewSpot?.barangay_name) && (
-                  <View style={m.metaRow}>
-                    {previewSpot?.category_name && (
-                      <View style={m.metaItem}>
-                        <Ionicons name="pricetag-outline" size={14} color={T.teal} />
-                        <Text style={m.metaTxt}>{previewSpot.category_name}</Text>
-                      </View>
-                    )}
-                    {previewSpot?.barangay_name && (
-                      <View style={m.metaItem}>
-                        <Ionicons name="map-outline" size={14} color={T.teal} />
-                        <Text style={m.metaTxt}>Brgy. {previewSpot.barangay_name}</Text>
-                      </View>
-                    )}
-                  </View>
-                )}
-
-                <View style={m.section}>
-                  <Text style={m.sectionTitle}>ℹ️ About This Spot</Text>
-                  <Text style={m.sectionBody}>
-                    {previewSpot?.description ?? 'No additional details available for this spot yet.'}
-                  </Text>
-                </View>
-
-                {(previewSpot?.full_address || previewSpot?.address) && (
-                  <View style={m.section}>
-                    <Text style={m.sectionTitle}>📍 Location</Text>
-                    <Text style={m.sectionBody}>{previewSpot?.full_address ?? previewSpot?.address}</Text>
-                  </View>
-                )}
-
-                {previewSpot?.entrance_fee !== null && previewSpot?.entrance_fee !== undefined && (
-                  <View style={m.section}>
-                    <Text style={m.sectionTitle}>🎟️ Entrance Fee</Text>
-                    <Text style={m.sectionBody}>
-                      {previewSpot.entrance_fee > 0 ? formatPeso(previewSpot.entrance_fee) : 'Free entry'}
-                    </Text>
-                  </View>
-                )}
-
-                {hoursLines.length > 0 && (
-                  <View style={m.section}>
-                    <Text style={m.sectionTitle}>🕒 Operating Hours</Text>
-                    {hoursLines.map((line, i) => (
-                      <Text key={i} style={m.sectionBody}>{line}</Text>
-                    ))}
-                  </View>
-                )}
-
-                {(previewSpot?.contact_person || previewSpot?.contact_phone) && (
-                  <View style={m.section}>
-                    <Text style={m.sectionTitle}>📞 Contact</Text>
-                    {previewSpot?.contact_person && <Text style={m.sectionBody}>{previewSpot.contact_person}</Text>}
-                    {previewSpot?.contact_phone && <Text style={m.sectionBody}>{previewSpot.contact_phone}</Text>}
-                  </View>
-                )}
-              </View>
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-    );
-  };
-
-  // ── Guide Modal ───────────────────────────────────────────
-  const GuideDetailModal = () => {
-    const avatarUri = storageUrl(previewGuide?.avatar_url);
-    return (
-      <Modal visible={!!previewGuide} transparent animationType="slide" onRequestClose={() => setPreviewGuide(null)}>
-        <View style={m.overlay}>
-          <TouchableOpacity style={m.backdrop} activeOpacity={1} onPress={() => setPreviewGuide(null)} />
-          <View style={m.sheet}>
-            <View style={m.handleRow}>
-              <View style={m.handle} />
-            </View>
-            <TouchableOpacity style={m.closeBtn} onPress={() => setPreviewGuide(null)}>
-              <Ionicons name="close" size={20} color={T.ink3} />
-            </TouchableOpacity>
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <View style={m.body}>
-                <View style={m.guideHeader}>
-                  {avatarUri
-                    ? <Image source={{ uri: avatarUri }} style={{ width: 90, height: 90, borderRadius: 45 }} contentFit="cover" transition={300} />
-                    : <Initials name={previewGuide?.full_name ?? ''} size={90} />
-                  }
-                  <Text style={m.title}>{previewGuide?.full_name}</Text>
-                  {previewGuide?.avg_rating
-                    ? <View style={m.ratingRow}>
-                        {[1,2,3,4,5].map(i => (
-                          <Ionicons key={i} name="star" size={18} color={i <= Math.round(previewGuide.avg_rating!) ? '#fbbf24' : T.border} />
-                        ))}
-                        <Text style={m.ratingTxt}>{Number(previewGuide.avg_rating).toFixed(1)} · {previewGuide.total_tours} tours</Text>
-                      </View>
-                    : <Text style={[m.ratingTxt, { textAlign: 'center' }]}>No ratings yet</Text>
-                  }
-                </View>
-                <View style={m.section}>
-                  <Text style={m.sectionTitle}>💰 Rate</Text>
-                  <Text style={m.price}>{formatPeso(previewGuide?.guide_rate ?? 0)} / hour</Text>
-                </View>
-                {previewGuide?.bio && (
-                  <View style={m.section}>
-                    <Text style={m.sectionTitle}>👤 About</Text>
-                    <Text style={m.sectionBody}>{previewGuide.bio}</Text>
-                  </View>
-                )}
-                <TouchableOpacity
-                  style={s.nextBtn}
-                  onPress={() => {
-                    const guide = previewGuide;
-                    setPreviewGuide(null);
-                    if (guide) setSelectedGuide(guide);
-                  }}
-                >
-                  <LinearGradient colors={[T.coral, T.teal]} style={s.nextBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
-                    <Text style={s.nextBtnTxt}>Select This Guide</Text>
-                    <Ionicons name="checkmark" size={16} color={T.white} />
-                  </LinearGradient>
-                </TouchableOpacity>
-              </View>
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-    );
-  };
-
   // ── Root render ───────────────────────────────────────────
   return (
     <View style={s.root}>
@@ -1275,9 +1444,29 @@ export default function PackageBookingScreen() {
         : renderSummary()
       }
 
-      <PackageDetailModal />
-      <SpotDetailModal />
-      <GuideDetailModal />
+      <PackageDetailModal
+        previewPackage={previewPackage}
+        onClose={closePackagePreview}
+        onSelectSpot={(spot) => setPreviewSpot(spot)}
+        onBookPackage={(pkg) => {
+          closePackagePreview();
+          setSelectedPackage(pkg);
+          setStep('date');
+        }}
+      />
+      <SpotDetailModal
+        previewSpot={previewSpot}
+        onClose={() => setPreviewSpot(null)}
+      />
+      <GuideDetailModal
+        previewGuide={previewGuide}
+        onClose={() => setPreviewGuide(null)}
+        onConfirm={(guide) => {
+          setPreviewGuide(null);
+          setSelectedGuide(guide);
+          setStep('summary');
+        }}
+      />
     </View>
   );
 }
@@ -1304,6 +1493,8 @@ const s = StyleSheet.create({
   legendRow:   { flexDirection: 'row', gap: 14, flexWrap: 'wrap' },
   legendItem:  { flexDirection: 'row', alignItems: 'center', gap: 5 },
   legendDot:   { width: 10, height: 10, borderRadius: 5 },
+  legendBadgeSwatch:      { width: 14, height: 14, borderRadius: 7, backgroundColor: T.sand, justifyContent: 'center', alignItems: 'center' },
+  legendBadgeSwatchInner: { width: 9, height: 9, borderRadius: 4.5, backgroundColor: T.white, borderWidth: 1.5, borderColor: T.coral },
   legendTxt:   { fontSize: 11, color: T.ink3, fontWeight: '600' },
 
   pkgCard:           { backgroundColor: T.white, borderRadius: 16, overflow: 'hidden', elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.07, shadowRadius: 4, borderWidth: 1.5, borderColor: 'transparent' },
@@ -1342,13 +1533,17 @@ const s = StyleSheet.create({
   sectionSub:   { fontSize: 11, color: T.ink3, fontWeight: '600' },
 
   monthLabel:            { fontSize: 11, fontWeight: '700', color: T.ink3, textTransform: 'uppercase', letterSpacing: 0.5 },
-  compactDateGrid:       { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  compactChip:           { alignItems: 'center', paddingHorizontal: 8, paddingVertical: 6, borderRadius: 10, backgroundColor: T.bg, borderWidth: 1.5, borderColor: T.border, minWidth: 44 },
+  compactDateRow:        { flexDirection: 'row', gap: 8 },
+  compactChip:           { flex: 1, alignItems: 'center', paddingHorizontal: 6, paddingVertical: 8, borderRadius: 10, backgroundColor: T.bg, borderWidth: 1.5, borderColor: T.border, position: 'relative', overflow: 'visible' },
   compactChipActive:     { backgroundColor: T.coral, borderColor: T.coral },
   compactChipBlocked:    { backgroundColor: T.border + '40', borderColor: T.border, opacity: 0.5 },
   compactChipWeekend:    { borderColor: T.coral + '50', backgroundColor: T.coral + '08' },
   compactChipDay:        { fontSize: 9, fontWeight: '700', color: T.ink3 },
   compactChipNum:        { fontSize: 15, fontWeight: '800', color: T.ink },
+  compactChipBadge:      { position: 'absolute', top: -6, right: -6, minWidth: 16, height: 16, borderRadius: 8, backgroundColor: T.white, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 3, borderWidth: 1.5, borderColor: T.teal, zIndex: 5 },
+  compactChipBadgeLow:   { borderColor: T.coral },
+  compactChipBadgeTxt:   { fontSize: 8, fontWeight: '800', color: T.teal },
+  compactChipBadgeTxtLow:{ color: T.coral },
   compactChipTxtActive:  { color: T.white },
   compactChipTxtBlocked: { color: T.ink3 },
 
@@ -1361,7 +1556,7 @@ const s = StyleSheet.create({
   gsDisplay:         { alignItems: 'center', minWidth: 56 },
   gsNum:             { fontSize: 32, fontWeight: '800', color: T.ink, lineHeight: 36 },
   gsPaxLbl:          { fontSize: 11, color: T.ink3, fontWeight: '600' },
-  gsPresets:         { flexDirection: 'row', gap: 8, justifyContent: 'center', flexWrap: 'wrap' },
+  gsPresets:         { flexDirection: 'row', gap: 8, paddingHorizontal: 2 },
   gsPreset:          { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 20, borderWidth: 1.5, borderColor: T.border, backgroundColor: T.bg },
   gsPresetActive:    { backgroundColor: T.teal, borderColor: T.teal },
   gsPresetTxt:       { fontSize: 13, fontWeight: '700', color: T.ink3 },
@@ -1434,6 +1629,11 @@ const m = StyleSheet.create({
   metaTxt:         { fontSize: 13, fontWeight: '600', color: T.teal },
   guideHeader:     { alignItems: 'center', gap: 10 },
   ratingRow:       { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  reviewItem:      { backgroundColor: T.white, borderRadius: 10, padding: 10, borderWidth: 1, borderColor: T.border },
+  reviewHead:      { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 3 },
+  reviewName:      { fontSize: 12.5, fontWeight: '700', color: T.ink },
+  reviewMeta:      { fontSize: 10.5, color: T.teal, fontWeight: '600', marginBottom: 3 },
+  reviewComment:   { fontSize: 12.5, color: T.ink3, fontStyle: 'italic', lineHeight: 18 },
   ratingTxt:       { fontSize: 13, color: T.ink3, fontWeight: '600', marginLeft: 4 },
 
   // ── Included attractions card list ─────────────────────────

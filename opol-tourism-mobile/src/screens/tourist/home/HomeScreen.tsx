@@ -391,15 +391,38 @@ export default function HomeScreen() {
     } catch {}
   };
 
-  const handleLater = async (item: any) => {
-    if (!item.read_at) await handleMarkAsRead(item.id);
-    setExpandedId(null);
-  };
-
   const handleReview = (item: any) => {
     if (item.type === 'checkin' && item.related_id) {
       setNotifModal(false);
-      router.push(`/(tourist)/spots/${item.related_id}?autoReview=true` as any);
+      // Using navigate() (not push()) here specifically because 'spots' is
+      // a hidden shared tab (see app/(tourist)/_layout.tsx) with its own
+      // persistent stack that survives switching away to other tabs.
+      // push() from Home would keep stacking a fresh entry onto that
+      // tab's stack on every single visit, so pressing "back" later could
+      // walk through spots opened long ago instead of returning to Home —
+      // navigate() reuses/settles into the target instead of accumulating.
+      if (item.visit_id) {
+        router.navigate({
+          pathname: '/(tourist)/spots/[id]',
+          params: { id: String(item.related_id), autoReview: 'true', visitId: String(item.visit_id) },
+        } as any);
+      } else {
+        // Older notifications created before visit_id existed on this
+        // table won't have one — still let them open the spot, just
+        // without forcing the review prompt (they can review manually
+        // from there if a recent, unreviewed visit exists).
+        router.navigate({ pathname: '/(tourist)/spots/[id]', params: { id: String(item.related_id) } } as any);
+      }
+    }
+  };
+
+  const handleRateGuide = (item: any) => {
+    if (item.type === 'rating' && item.related_id) {
+      setNotifModal(false);
+      router.navigate({
+        pathname: '/(tourist)/bookings/RateBookingScreen',
+        params: { id: String(item.related_id), returnTo: '/(tourist)/(tabs)' },
+      } as any);
     }
   };
 
@@ -497,7 +520,7 @@ export default function HomeScreen() {
                   return (
                   <TouchableOpacity
                     style={s.spotCard}
-                    onPress={() => router.push(`/(tourist)/spots/${spot.id}` as any)}
+                    onPress={() => router.navigate({ pathname: '/(tourist)/spots/[id]', params: { id: String(spot.id) } } as any)}
                     activeOpacity={0.9}
                   >
                     {spotImgUri
@@ -734,7 +757,14 @@ export default function HomeScreen() {
                       >
                         <View style={s.notifIcon}>
                           <Ionicons
-                            name={item.type === 'checkin' ? 'checkmark-circle' : 'notifications-outline'}
+                            name={
+                              item.type === 'checkin' ? 'checkmark-circle'
+                              : item.type === 'review' ? 'checkmark-done-circle'
+                              : item.type === 'rating' ? 'star'
+                              : item.type === 'rating_submitted' ? 'checkmark-done-circle'
+                              : item.type === 'rating_received' ? 'star'
+                              : 'notifications-outline'
+                            }
                             size={18}
                             color={T.coral}
                           />
@@ -758,10 +788,10 @@ export default function HomeScreen() {
                               <Text style={s.reviewActionText}>Review this spot</Text>
                             </TouchableOpacity>
                           )}
-                          {item.type === 'checkin' && (
-                            <TouchableOpacity style={s.laterActionBtn} onPress={() => handleLater(item)}>
-                              <Ionicons name="time-outline" size={18} color={T.ink3} />
-                              <Text style={s.laterActionText}>Later</Text>
+                          {item.type === 'rating' && (
+                            <TouchableOpacity style={s.reviewActionBtn} onPress={() => handleRateGuide(item)}>
+                              <Ionicons name="star-outline" size={18} color={T.coral} />
+                              <Text style={s.reviewActionText}>Rate your guide</Text>
                             </TouchableOpacity>
                           )}
                         </View>
@@ -830,9 +860,7 @@ const s = StyleSheet.create({
   notifMessage:     { fontSize: 12, color: T.ink3, lineHeight: 18 },
   notifTime:        { fontSize: 10, color: T.ink3, marginTop: 4 },
   unreadDot:        { width: 8, height: 8, borderRadius: 4, backgroundColor: T.coral, marginTop: 4 },
-  expandedActions:  { flexDirection: 'row', justifyContent: 'flex-end', gap: 16, paddingHorizontal: 12, paddingBottom: 12, backgroundColor: T.white, borderBottomWidth: 1, borderBottomColor: T.border },
-  reviewActionBtn:  { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 20, backgroundColor: T.coral + '10' },
+  expandedActions:  { paddingHorizontal: 12, paddingBottom: 12, backgroundColor: T.white, borderBottomWidth: 1, borderBottomColor: T.border },
+  reviewActionBtn:  { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 10, borderRadius: 12, backgroundColor: T.coral + '10' },
   reviewActionText: { color: T.coral, fontWeight: '600', fontSize: 13 },
-  laterActionBtn:   { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 20, backgroundColor: T.sand },
-  laterActionText:  { color: T.ink3, fontWeight: '600', fontSize: 13 },
 });

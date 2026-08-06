@@ -107,6 +107,9 @@
 .ts-time { font-size:.67rem; color:var(--blue); font-weight:600; }
 .ts-sub  { font-size:.63rem; color:var(--ink-3); }
 
+/* ── Booking / payment ref columns ── */
+.ref-hint { font-weight:600; color:var(--ink-3); cursor:default; display:inline-flex; align-items:center; gap:5px; font-size:.72rem; }
+
 /* ── Modals ── */
 .modal-bd { position:fixed; inset:0; background:rgba(0,0,0,.5); backdrop-filter:blur(4px); z-index:9999; display:none; align-items:center; justify-content:center; padding:20px; }
 .modal-bd.open { display:flex; }
@@ -294,7 +297,7 @@
             <div class="search-input-wrap">
                 <i class="bi bi-search"></i>
                 <input type="text" name="search" class="search-input"
-                    placeholder="Search by tourist or guide name..."
+                    placeholder="Search by tourist, guide, booking ref, or payment ref..."
                     value="{{ $search }}">
             </div>
             <button type="submit" class="btn-sm btn-primary" style="border-radius:999px;padding:8px 16px;border:none;background:var(--red);color:#fff;font-size:.78rem;font-weight:700;display:inline-flex;align-items:center;gap:5px;">
@@ -319,12 +322,21 @@
                         <th>Submitted</th>
                         <th>Pax</th>
                         <th>Total</th>
+                        <th>Booking Ref #</th>
+                        <th>Payment Ref #</th>
                         <th>Status</th>
                         <th>Actions</th>
                     </tr>
                 </thead>
                 <tbody>
                     @forelse($bookings as $booking)
+                    @php
+                        // Payment transaction reference to display/search on
+                        // this row — prefer the human-facing payment_reference,
+                        // fall back to the PayMongo link id if that's all we
+                        // have. Can be null/empty for unpaid bookings.
+                        $paymentRef = $booking->payment_reference ?? $booking->paymongo_link_id;
+                    @endphp
                     <tr class="{{ $booking->status === 'rejected' ? 'reassign-row' : '' }} {{ $booking->is_archived ? 'archived-row' : '' }}">
                         <td>
                             <div style="font-weight:700;">{{ $booking->tourist?->full_name ?? '—' }}</div>
@@ -391,6 +403,20 @@
                             ₱{{ number_format($booking->total_price, 2) }}
                         </td>
                         <td>
+                            <span class="ref-hint" title="{{ $booking->id }}">
+                                <i class="bi bi-bookmark"></i>…{{ Str::substr($booking->id, -5) }}
+                            </span>
+                        </td>
+                        <td>
+                            @if($paymentRef)
+                            <span class="ref-hint" title="{{ $paymentRef }}">
+                                <i class="bi bi-receipt"></i>…{{ Str::substr($paymentRef, -5) }}
+                            </span>
+                            @else
+                            <span style="color:var(--ink-3);">—</span>
+                            @endif
+                        </td>
+                        <td>
                             @php
                                 $badgeClass = match($booking->status) {
                                     'paid'                 => 'badge-paid',
@@ -441,7 +467,9 @@
                                         '{{ $booking->booking_date }}',
                                         '{{ $booking->tour_guide_id }}',
                                         {{ (!$booking->is_archived && in_array($booking->status, ['rejected', 'paid'])) ? 'true' : 'false' }},
-                                        {{ (!$booking->is_archived && in_array($booking->status, ['paid', 'pending', 'accepted'])) ? 'true' : 'false' }}
+                                        {{ (!$booking->is_archived && in_array($booking->status, ['paid', 'pending', 'accepted'])) ? 'true' : 'false' }},
+                                        '{{ $booking->id }}',
+                                        '{{ addslashes($paymentRef ?? '') }}'
                                     )"
                                 ><i class="bi bi-eye"></i></button>
 
@@ -472,7 +500,7 @@
                     </tr>
                     @empty
                     <tr>
-                        <td colspan="9" style="text-align:center;color:var(--ink-3);padding:32px;">
+                        <td colspan="11" style="text-align:center;color:var(--ink-3);padding:32px;">
                             <i class="bi bi-calendar-x" style="font-size:2rem;display:block;margin-bottom:8px;"></i>
                             No bookings found.
                         </td>
@@ -579,6 +607,30 @@
                 <div class="view-section" style="flex:1;">
                     <div class="view-label">Total</div>
                     <div class="view-value" style="color:var(--red);" id="viewTotal">—</div>
+                </div>
+            </div>
+
+            {{-- Booking Ref # (always present) + Payment Ref # (only if paid) --}}
+            <div class="view-row">
+                <div class="view-section" style="flex:1;">
+                    <div class="view-label">Booking Ref #</div>
+                    <div style="display:flex;align-items:center;gap:8px;">
+                        <div class="view-value" style="font-family:monospace;font-size:.78rem;font-weight:600;" id="viewBookingRefTxt">—</div>
+                        <button type="button" title="Copy" onclick="copyRefField('viewBookingRefTxt', this)"
+                            style="border:1.5px solid var(--border);background:var(--off-white);color:var(--ink-2);border-radius:8px;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;font-size:.72rem;">
+                            <i class="bi bi-clipboard"></i>
+                        </button>
+                    </div>
+                </div>
+                <div class="view-section" id="viewPaymentRefBox" style="flex:1;display:none;">
+                    <div class="view-label">Payment Ref #</div>
+                    <div style="display:flex;align-items:center;gap:8px;">
+                        <div class="view-value" style="font-family:monospace;font-size:.78rem;font-weight:600;" id="viewPaymentRefTxt">—</div>
+                        <button type="button" title="Copy" onclick="copyRefField('viewPaymentRefTxt', this)"
+                            style="border:1.5px solid var(--border);background:var(--off-white);color:var(--ink-2);border-radius:8px;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;font-size:.72rem;">
+                            <i class="bi bi-clipboard"></i>
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -713,6 +765,18 @@ function completeFromView() {
         }
     });
 }
+
+// Generic copy-to-clipboard helper — works for either ref field by
+// element id, used by both Booking Ref # and Payment Ref # copy buttons.
+function copyRefField(elementId, btn) {
+    const txt = document.getElementById(elementId).textContent;
+    if (!txt || txt === '—') return;
+    navigator.clipboard.writeText(txt).then(() => {
+        const original = btn.innerHTML;
+        btn.innerHTML = '<i class="bi bi-check2"></i>';
+        setTimeout(() => { btn.innerHTML = original; }, 1200);
+    }).catch(() => {});
+}
 </script>
 
 <script>
@@ -771,7 +835,7 @@ function confirmArchive(btn) {
 </script>
 
 <script>
-function openView(bookingId, touristName, touristEmail, typeLabel, packageName, meetingPoint, spotCount, guideName, guideEmail, tourDate, submitted, pax, total, statusLabel, statusClass, rejectionReason, notes, tourDateRaw, tourGuideId, canReassign, canComplete) {
+function openView(bookingId, touristName, touristEmail, typeLabel, packageName, meetingPoint, spotCount, guideName, guideEmail, tourDate, submitted, pax, total, statusLabel, statusClass, rejectionReason, notes, tourDateRaw, tourGuideId, canReassign, canComplete, bookingRef, paymentRef) {
     currentViewBooking = {
         id: bookingId,
         touristName: touristName,
@@ -839,6 +903,18 @@ function openView(bookingId, touristName, touristEmail, typeLabel, packageName, 
         document.getElementById('viewNotesTxt').textContent = notes;
     } else {
         notesBox.style.display = 'none';
+    }
+
+    // Booking Ref # always exists (it's the booking's own id)
+    document.getElementById('viewBookingRefTxt').textContent = bookingRef || '—';
+
+    // Payment Ref # only shown once a payment actually exists
+    const paymentRefBox = document.getElementById('viewPaymentRefBox');
+    if (paymentRef) {
+        paymentRefBox.style.display = 'block';
+        document.getElementById('viewPaymentRefTxt').textContent = paymentRef;
+    } else {
+        paymentRefBox.style.display = 'none';
     }
 
     document.getElementById('viewModal').classList.add('open');

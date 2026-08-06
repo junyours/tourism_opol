@@ -1,457 +1,19 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity,
-  ActivityIndicator, Animated, Vibration, Modal,
-  TextInput, ScrollView, Alert,
+  ActivityIndicator, Animated, Vibration, ScrollView,
 } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
-import { spotsApi, reviewsApi } from '../../../services/api';
-
-const T = {
-  coral:   '#e85d4f',
-  coralDk: '#c73e2f',
-  success: '#0e9f6e',
-  warning: '#f59e0b',
-  danger:  '#e85d4f',
-  ink:     '#2d1f1c',
-  ink3:    '#9b7b6e',
-  border:  '#f0e4dc',
-  sand:    '#f0ebe0',
-  white:   '#ffffff',
-  muted:   '#9b7b6e',
-};
-
-const MAX_COMPANIONS = 10;
-
-const ORIGIN_OPTIONS = [
-  { value: 'opol',             label: 'Opol (This Municipality)' },
-  { value: 'misamis_oriental', label: 'Misamis Oriental (This Province)' },
-  { value: 'other_province',   label: 'Other Province' },
-  { value: 'foreign',          label: 'Foreign Country' },
-];
-
-const SEX_OPTIONS = ['Male', 'Female'];
-
-function parseQrData(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (/^SPOT-.+$/i.test(trimmed)) return trimmed;
-  if (/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(trimmed)) return trimmed;
-  const urlMatch = trimmed.match(/\/spots\/([a-f0-9-]{36})/i);
-  if (urlMatch) return urlMatch[1];
-  return null;
-}
-
-type ScanState = 'idle' | 'scanning' | 'success' | 'error';
-type VisitType = 'solo' | 'me_and_companions' | 'others_only';
-
-interface Companion {
-  name: string;
-  sex: string;
-  origin: string;
-}
-
-interface ReceiptEntry {
-  name: string;
-  status: 'checked_in' | 'already_visited';
-}
-
-// ── Star Rating ───────────────────────────────────────────────
-function StarRating({ rating, onRate }: { rating: number; onRate: (r: number) => void }) {
-  return (
-    <View style={{ flexDirection: 'row', gap: 8, justifyContent: 'center', marginVertical: 12 }}>
-      {[1, 2, 3, 4, 5].map(i => (
-        <TouchableOpacity key={i} onPress={() => onRate(i)} activeOpacity={0.7}>
-          <Ionicons
-            name={i <= rating ? 'star' : 'star-outline'}
-            size={36}
-            color={i <= rating ? '#fbbf24' : T.border}
-          />
-        </TouchableOpacity>
-      ))}
-    </View>
-  );
-}
-
-// ── Review Modal ──────────────────────────────────────────────
-function ReviewModal({
-  visible, spotId, spotName, onClose, onSubmit,
-}: {
-  visible: boolean; spotId: string; spotName: string;
-  onClose: () => void; onSubmit: () => void;
-}) {
-  const [rating, setRating]   = useState(0);
-  const [comment, setComment] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError]     = useState('');
-
-  const handleSubmit = async () => {
-    if (rating === 0) { setError('Please select a star rating.'); return; }
-    setLoading(true); setError('');
-    try {
-      await reviewsApi.store({ tourist_spot_id: spotId, rating, comment: comment.trim() || null });
-      onSubmit();
-    } catch (err: any) {
-      setError(err.response?.data?.message ?? 'Failed to submit review.');
-    } finally { setLoading(false); }
-  };
-
-  return (
-    <Modal visible={visible} transparent animationType="slide">
-      <View style={rm.overlay}>
-        <View style={rm.card}>
-          <View style={rm.strip} />
-          <ScrollView contentContainerStyle={rm.body} keyboardShouldPersistTaps="handled">
-            <TouchableOpacity style={rm.closeBtn} onPress={onClose}>
-              <Ionicons name="close" size={18} color={T.muted} />
-            </TouchableOpacity>
-            <Text style={rm.emoji}>⭐</Text>
-            <Text style={rm.title}>Rate Your Visit</Text>
-            <Text style={rm.sub}>
-              How was your experience at{'\n'}
-              <Text style={{ color: T.coral, fontWeight: '700' }}>{spotName}</Text>?
-            </Text>
-            <StarRating rating={rating} onRate={setRating} />
-            {rating > 0 && (
-              <Text style={rm.ratingLabel}>
-                {['', 'Poor', 'Fair', 'Good', 'Very Good', 'Excellent'][rating]}
-              </Text>
-            )}
-            <View style={rm.inputWrap}>
-              <TextInput
-                style={rm.input}
-                placeholder="Share your experience (optional)..."
-                placeholderTextColor={T.muted}
-                value={comment}
-                onChangeText={setComment}
-                multiline numberOfLines={4} textAlignVertical="top"
-              />
-            </View>
-            {!!error && <Text style={rm.error}>{error}</Text>}
-            <TouchableOpacity onPress={handleSubmit} disabled={loading} activeOpacity={0.88} style={{ borderRadius: 12, overflow: 'hidden', marginTop: 8 }}>
-              <LinearGradient colors={[T.coral, T.coralDk]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={rm.btn}>
-                {loading ? <ActivityIndicator color={T.white} /> : (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <Ionicons name="send-outline" size={16} color={T.white} />
-                    <Text style={rm.btnText}>Submit Review</Text>
-                  </View>
-                )}
-              </LinearGradient>
-            </TouchableOpacity>
-            <TouchableOpacity style={rm.skipBtn} onPress={onClose}>
-              <Text style={rm.skipText}>Maybe Later</Text>
-            </TouchableOpacity>
-          </ScrollView>
-        </View>
-      </View>
-    </Modal>
-  );
-}
-
-const rm = StyleSheet.create({
-  overlay:     { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-  card:        { backgroundColor: T.white, borderTopLeftRadius: 28, borderTopRightRadius: 28, overflow: 'hidden', maxHeight: '90%' },
-  strip:       { height: 4, backgroundColor: T.coral },
-  body:        { padding: 24, alignItems: 'center', paddingBottom: 40 },
-  closeBtn:    { position: 'absolute', top: 12, right: 12, width: 32, height: 32, borderRadius: 16, backgroundColor: T.sand, justifyContent: 'center', alignItems: 'center' },
-  emoji:       { fontSize: 48, marginTop: 8 },
-  title:       { fontSize: 22, fontWeight: '800', color: T.ink, marginTop: 8 },
-  sub:         { fontSize: 13, color: T.muted, textAlign: 'center', marginTop: 6, lineHeight: 20 },
-  ratingLabel: { fontSize: 14, fontWeight: '700', color: T.coral, marginTop: -4 },
-  inputWrap:   { width: '100%', borderWidth: 1.5, borderColor: T.border, borderRadius: 12, marginTop: 12, backgroundColor: '#fefcf8' },
-  input:       { padding: 12, fontSize: 14, color: T.ink, minHeight: 90 },
-  error:       { color: T.danger, fontSize: 12, marginTop: 8, textAlign: 'center' },
-  btn:         { paddingVertical: 14, alignItems: 'center', justifyContent: 'center' },
-  btnText:     { color: T.white, fontWeight: '700', fontSize: 15 },
-  skipBtn:     { marginTop: 12 },
-  skipText:    { color: T.muted, fontSize: 13, fontWeight: '600' },
-});
-
-// ── Origin Picker ─────────────────────────────────────────────
-function OriginPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const selected = ORIGIN_OPTIONS.find(o => o.value === value);
-
-  return (
-    <View>
-      <TouchableOpacity
-        style={[cm.fieldInput, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}
-        onPress={() => setOpen(p => !p)}
-        activeOpacity={0.8}
-      >
-        <Text style={{ fontSize: 14, color: value ? T.ink : T.muted, flex: 1 }}>
-          {selected ? selected.label : 'Select origin...'}
-        </Text>
-        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={14} color={T.muted} />
-      </TouchableOpacity>
-      {open && (
-        <View style={cm.originDropdown}>
-          {ORIGIN_OPTIONS.map(opt => (
-            <TouchableOpacity
-              key={opt.value}
-              style={[cm.originOption, value === opt.value && cm.originOptionActive]}
-              onPress={() => { onChange(opt.value); setOpen(false); }}
-              activeOpacity={0.8}
-            >
-              <Text style={[cm.originOptionTxt, value === opt.value && cm.originOptionTxtActive]}>
-                {opt.label}
-              </Text>
-              {value === opt.value && <Ionicons name="checkmark" size={14} color={T.coral} />}
-            </TouchableOpacity>
-          ))}
-        </View>
-      )}
-    </View>
-  );
-}
-
-// ── Check-in Setup Modal ──────────────────────────────────────
-function CheckInSetupModal({
-  visible, onStart, onClose,
-}: {
-  visible: boolean;
-  onStart: (type: VisitType, companions: Companion[]) => void;
-  onClose: () => void;
-}) {
-  const [visitType, setVisitType]   = useState<VisitType>('solo');
-  const [companions, setCompanions] = useState<Companion[]>([]);
-
-  const atMax = companions.length >= MAX_COMPANIONS;
-
-  const addCompanion = () => {
-    if (atMax) return;
-    setCompanions(prev => [...prev, { name: '', sex: '', origin: '' }]);
-  };
-
-  const removeCompanion = (index: number) => {
-    setCompanions(prev => prev.filter((_, i) => i !== index));
-  };
-
-  const updateCompanion = (index: number, field: keyof Companion, value: string) => {
-    setCompanions(prev => prev.map((c, i) => i === index ? { ...c, [field]: value } : c));
-  };
-
-  const handleStart = () => {
-    if (visitType !== 'solo') {
-      if (companions.length === 0) {
-        Alert.alert('Add People', 'Please add at least one person.');
-        return;
-      }
-      if (companions.length > MAX_COMPANIONS) {
-        Alert.alert('Too Many', `Maximum of ${MAX_COMPANIONS} companions per check-in.`);
-        return;
-      }
-      for (let i = 0; i < companions.length; i++) {
-        const c     = companions[i];
-        const num   = i + 1;
-        const label = c.name.trim() ? c.name : `Person ${num}`;
-        if (!c.name.trim()) {
-          Alert.alert('Missing Info', `Please fill in the name for person ${num}.`);
-          return;
-        }
-        if (!c.sex) {
-          Alert.alert('Missing Info', `Please select the sex for ${label}.`);
-          return;
-        }
-        if (!c.origin) {
-          Alert.alert('Missing Info', `Please select the origin for ${label}.`);
-          return;
-        }
-      }
-    }
-    onStart(visitType, visitType === 'solo' ? [] : companions);
-  };
-
-  return (
-    <Modal visible={visible} transparent animationType="slide">
-      <View style={cm.overlay}>
-        <View style={cm.card}>
-          <View style={cm.strip} />
-          <ScrollView contentContainerStyle={cm.body} keyboardShouldPersistTaps="handled">
-
-            <TouchableOpacity style={cm.closeBtn} onPress={onClose}>
-              <Ionicons name="arrow-back" size={18} color={T.muted} />
-            </TouchableOpacity>
-
-            <Text style={cm.emoji}>🏖️</Text>
-            <Text style={cm.title}>Who is checking in?</Text>
-            <Text style={cm.sub}>Fill up the details before scanning the QR code</Text>
-
-            {/* Visit Type */}
-            <View style={cm.typeRow}>
-              {([
-                { type: 'solo',              label: 'Just Me',     icon: 'person' },
-                { type: 'me_and_companions', label: 'Me + Others', icon: 'people' },
-                { type: 'others_only',       label: 'Others Only', icon: 'people-outline' },
-              ] as { type: VisitType; label: string; icon: string }[]).map(opt => (
-                <TouchableOpacity
-                  key={opt.type}
-                  style={[cm.typeBtn, visitType === opt.type && cm.typeBtnActive]}
-                  onPress={() => {
-                    setVisitType(opt.type);
-                    if (opt.type === 'solo') setCompanions([]);
-                  }}
-                  activeOpacity={0.8}
-                >
-                  <Ionicons
-                    name={opt.icon as any}
-                    size={22}
-                    color={visitType === opt.type ? T.white : T.coral}
-                  />
-                  <Text style={[cm.typeBtnTxt, visitType === opt.type && cm.typeBtnTxtActive]}>
-                    {opt.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            {/* Companion Forms */}
-            {visitType !== 'solo' && (
-              <View style={cm.companionsWrap}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                  <Text style={cm.companionsLabel}>
-                    {visitType === 'me_and_companions' ? 'Companion Details' : 'Person Details'}
-                  </Text>
-                  <Text style={{ fontSize: 11, color: atMax ? T.danger : T.muted, fontWeight: '600' }}>
-                    {companions.length}/{MAX_COMPANIONS}
-                  </Text>
-                </View>
-
-                {companions.map((companion, index) => (
-                  <View key={index} style={cm.companionCard}>
-                    <View style={cm.companionHeader}>
-                      <Text style={cm.companionNum}>
-                        {visitType === 'me_and_companions' ? `Companion ${index + 1}` : `Person ${index + 1}`}
-                      </Text>
-                      <TouchableOpacity onPress={() => removeCompanion(index)}>
-                        <Ionicons name="close-circle" size={20} color={T.danger} />
-                      </TouchableOpacity>
-                    </View>
-
-                    <Text style={cm.fieldLabel}>Full Name *</Text>
-                    <TextInput
-                      style={cm.fieldInput}
-                      placeholder="Enter full name"
-                      placeholderTextColor={T.muted}
-                      value={companion.name}
-                      onChangeText={v => updateCompanion(index, 'name', v)}
-                    />
-
-                    <Text style={cm.fieldLabel}>Sex *</Text>
-                    <View style={cm.sexRow}>
-                      {SEX_OPTIONS.map(sex => (
-                        <TouchableOpacity
-                          key={sex}
-                          style={[cm.sexBtn, companion.sex === sex && cm.sexBtnActive]}
-                          onPress={() => updateCompanion(index, 'sex', sex)}
-                          activeOpacity={0.8}
-                        >
-                          <Ionicons
-                            name={sex === 'Male' ? 'male' : 'female'}
-                            size={14}
-                            color={companion.sex === sex ? T.white : T.muted}
-                          />
-                          <Text style={[cm.sexBtnTxt, companion.sex === sex && cm.sexBtnTxtActive]}>
-                            {sex}
-                          </Text>
-                        </TouchableOpacity>
-                      ))}
-                    </View>
-
-                    <Text style={cm.fieldLabel}>Origin *</Text>
-                    <OriginPicker
-                      value={companion.origin}
-                      onChange={v => updateCompanion(index, 'origin', v)}
-                    />
-                  </View>
-                ))}
-
-                <TouchableOpacity
-                  style={[cm.addBtn, atMax && { opacity: 0.4 }]}
-                  onPress={atMax ? undefined : addCompanion}
-                  activeOpacity={0.8}
-                >
-                  <Ionicons
-                    name={atMax ? 'ban-outline' : 'add-circle-outline'}
-                    size={20}
-                    color={T.coral}
-                  />
-                  <Text style={cm.addBtnTxt}>
-                    {atMax
-                      ? `Maximum ${MAX_COMPANIONS} reached`
-                      : companions.length === 0
-                      ? (visitType === 'me_and_companions' ? 'Add Companion' : 'Add Person')
-                      : 'Add Another'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            )}
-
-            {/* Scan Button */}
-            <TouchableOpacity
-              onPress={handleStart}
-              activeOpacity={0.88}
-              style={{ borderRadius: 12, overflow: 'hidden', marginTop: 20, width: '100%' }}
-            >
-              <LinearGradient
-                colors={[T.coral, T.coralDk]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 0 }}
-                style={cm.scanBtn}
-              >
-                <Ionicons name="qr-code-outline" size={20} color={T.white} />
-                <Text style={cm.scanBtnTxt}>Scan QR Code</Text>
-              </LinearGradient>
-            </TouchableOpacity>
-
-            <View style={{ height: 20 }} />
-          </ScrollView>
-        </View>
-      </View>
-    </Modal>
-  );
-}
-
-const cm = StyleSheet.create({
-  overlay:               { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-  card:                  { backgroundColor: T.white, borderTopLeftRadius: 28, borderTopRightRadius: 28, overflow: 'hidden', maxHeight: '92%' },
-  strip:                 { height: 4, backgroundColor: T.coral },
-  body:                  { padding: 24, alignItems: 'center', paddingBottom: 20 },
-  closeBtn:              { position: 'absolute', top: 12, right: 12, width: 32, height: 32, borderRadius: 16, backgroundColor: T.sand, justifyContent: 'center', alignItems: 'center', zIndex: 10 },
-  emoji:                 { fontSize: 48, marginTop: 8 },
-  title:                 { fontSize: 22, fontWeight: '800', color: T.ink, marginTop: 8 },
-  sub:                   { fontSize: 13, color: T.muted, textAlign: 'center', marginTop: 6, lineHeight: 20, marginBottom: 20 },
-  typeRow:               { flexDirection: 'row', gap: 8, width: '100%', marginBottom: 20 },
-  typeBtn:               { flex: 1, alignItems: 'center', gap: 6, paddingVertical: 12, borderRadius: 12, borderWidth: 1.5, borderColor: T.coral, backgroundColor: T.white },
-  typeBtnActive:         { backgroundColor: T.coral, borderColor: T.coral },
-  typeBtnTxt:            { fontSize: 11, fontWeight: '700', color: T.coral, textAlign: 'center' },
-  typeBtnTxtActive:      { color: T.white },
-  companionsWrap:        { width: '100%' },
-  companionsLabel:       { fontSize: 14, fontWeight: '700', color: T.ink },
-  companionCard:         { backgroundColor: '#fefcf8', borderRadius: 14, padding: 14, marginBottom: 12, borderWidth: 1, borderColor: T.border },
-  companionHeader:       { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
-  companionNum:          { fontSize: 13, fontWeight: '700', color: T.coral },
-  fieldLabel:            { fontSize: 12, fontWeight: '600', color: T.muted, marginBottom: 6, marginTop: 8 },
-  fieldInput:            { borderWidth: 1.5, borderColor: T.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14, color: T.ink, backgroundColor: T.white },
-  sexRow:                { flexDirection: 'row', gap: 8 },
-  sexBtn:                { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 10, borderRadius: 8, borderWidth: 1.5, borderColor: T.border },
-  sexBtnActive:          { backgroundColor: T.coral, borderColor: T.coral },
-  sexBtnTxt:             { fontSize: 13, fontWeight: '600', color: T.muted },
-  sexBtnTxtActive:       { color: T.white },
-  addBtn:                { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 12, paddingHorizontal: 16, borderRadius: 10, borderWidth: 1.5, borderColor: T.coral, borderStyle: 'dashed', width: '100%', justifyContent: 'center', marginTop: 4 },
-  addBtnTxt:             { color: T.coral, fontWeight: '700', fontSize: 14 },
-  scanBtn:               { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, paddingVertical: 16 },
-  scanBtnTxt:            { color: T.white, fontWeight: '800', fontSize: 16 },
-  originDropdown:        { borderWidth: 1.5, borderColor: T.border, borderRadius: 10, backgroundColor: T.white, marginTop: 4, overflow: 'hidden' },
-  originOption:          { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: T.sand },
-  originOptionActive:    { backgroundColor: 'rgba(232,93,79,0.05)' },
-  originOptionTxt:       { fontSize: 13, color: T.muted, flex: 1 },
-  originOptionTxtActive: { color: T.coral, fontWeight: '700' },
-});
+import { spotsApi, companionsApi } from '../../../services/api';
+import {
+  T, MAX_COMPANIONS, parseQrData,
+  CheckInSetupModal, ReviewModal,
+  Companion, VisitType, ScanState, ReceiptEntry,
+} from './CheckInComponents';
 
 // ── Main Scanner Screen ───────────────────────────────────────
 export default function ScannerScreen() {
@@ -463,15 +25,33 @@ export default function ScannerScreen() {
   const [message, setMessage]           = useState('');
   const [spotName, setSpotName]         = useState('');
   const [spotId, setSpotId]             = useState('');
+  const [visitId, setVisitId]           = useState('');
   const [showReview, setShowReview]     = useState(false);
   const [reviewDone, setReviewDone]     = useState(false);
   const [showSetup, setShowSetup]       = useState(true);
   const [visitType, setVisitType]       = useState<VisitType>('solo');
   const [companions, setCompanions]     = useState<Companion[]>([]);
+  // Fully resolved individual companion ids (from individual Recent
+  // Companion selections AND from selected groups' members, with any
+  // per-visit exclusions already applied) — the backend only ever
+  // receives explicit companion_id values, never group_ids.
+  const [selectedPersonIds, setSelectedPersonIds] = useState<string[]>([]);
+  const [saveAsGroup, setSaveAsGroup]   = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
   const [totalPeople, setTotalPeople]   = useState(1);
   const [receipt, setReceipt]           = useState<ReceiptEntry[]>([]);
   const pulseAnim  = useRef(new Animated.Value(1)).current;
   const resultAnim = useRef(new Animated.Value(0)).current;
+
+  // Synchronous re-entrancy lock. CameraView's onBarcodeScanned can fire
+  // multiple times in rapid succession for the same physical QR (it keeps
+  // scanning every frame until the camera stops), and React state updates
+  // (setScanState) don't take effect until the next render — so a plain
+  // `if (scanState !== 'idle') return` guard has a race window where two
+  // near-simultaneous callback firings both still see 'idle' and both
+  // proceed, sending two separate check-in requests for one scan. A ref
+  // updates immediately/synchronously, closing that race window entirely.
+  const isScanningRef = useRef(false);
 
   useEffect(() => {
     if (!permission?.granted) requestPermission();
@@ -488,18 +68,27 @@ export default function ScannerScreen() {
     return () => pulse.stop();
   }, []);
 
+  const resetAllState = () => {
+    isScanningRef.current = false;
+    setScanState('idle');
+    setMessage('');
+    setSpotName('');
+    setSpotId('');
+    setVisitId('');
+    setReviewDone(false);
+    setVisitType('solo');
+    setCompanions([]);
+    setSelectedPersonIds([]);
+    setSaveAsGroup(false);
+    setNewGroupName('');
+    setTotalPeople(1);
+    setReceipt([]);
+    setCameraActive(false);
+  };
+
   useFocusEffect(
     useCallback(() => {
-      setScanState('idle');
-      setMessage('');
-      setSpotName('');
-      setSpotId('');
-      setReviewDone(false);
-      setVisitType('solo');
-      setCompanions([]);
-      setTotalPeople(1);
-      setReceipt([]);
-      setCameraActive(false);
+      resetAllState();
       setShowSetup(true);
     }, [])
   );
@@ -510,46 +99,42 @@ export default function ScannerScreen() {
 
   const reset = () => {
     Animated.timing(resultAnim, { toValue: 0, duration: 180, useNativeDriver: true }).start(() => {
-      setScanState('idle');
-      setMessage('');
-      setSpotName('');
-      setSpotId('');
-      setReviewDone(false);
-      setVisitType('solo');
-      setCompanions([]);
-      setTotalPeople(1);
-      setReceipt([]);
-      setCameraActive(false);
+      resetAllState();
       setShowSetup(true);
     });
   };
 
   const handleDone = () => {
     Animated.timing(resultAnim, { toValue: 0, duration: 180, useNativeDriver: true }).start(() => {
-      setScanState('idle');
-      setMessage('');
-      setSpotName('');
-      setSpotId('');
-      setReviewDone(false);
-      setVisitType('solo');
-      setCompanions([]);
-      setTotalPeople(1);
-      setReceipt([]);
-      setCameraActive(false);
+      resetAllState();
       setShowSetup(false);
       router.back();
     });
   };
 
-  const handleSetupDone = (type: VisitType, comps: Companion[]) => {
+  const handleSetupDone = (
+    type: VisitType,
+    manualCompanions: Companion[],
+    finalPersonIds: string[],
+    wantsSaveAsGroup: boolean,
+    groupName: string,
+  ) => {
     setVisitType(type);
-    setCompanions(comps);
+    setCompanions(manualCompanions);
+    setSelectedPersonIds(finalPersonIds);
+    setSaveAsGroup(wantsSaveAsGroup);
+    setNewGroupName(groupName);
     setShowSetup(false);
     setCameraActive(true);
   };
 
   const handleScan = async ({ data }: { data: string }) => {
-    if (scanState !== 'idle' || !cameraActive) return;
+    // Ref check first — this is the actual reentrancy guard. The
+    // scanState/cameraActive checks remain as a secondary sanity check,
+    // but the ref is what actually prevents the double-submission race.
+    if (isScanningRef.current || scanState !== 'idle' || !cameraActive) return;
+    isScanningRef.current = true;
+
     setScanState('scanning');
     setCameraActive(false);
     Vibration.vibrate(60);
@@ -559,22 +144,49 @@ export default function ScannerScreen() {
       setScanState('error');
       setMessage('This QR code is not a valid Opol tourist spot.');
       showResult();
+      isScanningRef.current = false;
       return;
     }
 
+    // Manual ad-hoc companions + saved-person selections, all as explicit
+    // individual entries — no group_ids sent at all, so any per-visit
+    // exclusions made in the setup modal are always honored correctly.
+    const companionsPayload = [
+      ...companions.map(c => ({ name: c.name, sex: c.sex, origin: c.origin })),
+      ...selectedPersonIds.map(id => ({ companion_id: id })),
+    ];
+
     try {
       const res = await spotsApi.checkIn(qrData, {
-        method:     'qr_scan',
-        visit_type: visitType,
-        companions: companions.length > 0 ? companions : undefined,
+        method:      'qr_scan',
+        visit_type:  visitType,
+        companions:  companionsPayload.length > 0 ? companionsPayload : undefined,
       });
 
       setScanState('success');
       setSpotName(res.data.spot?.name ?? '');
       setSpotId(res.data.spot_id ?? res.data.spot?.id ?? '');
+      setVisitId(res.data.visit_id ?? '');
       setMessage(res.data.message ?? 'Check-in processed!');
       setTotalPeople(res.data.total_people ?? 0);
       setReceipt(res.data.receipt ?? []);
+
+      // ── Save as group (if requested) ───────────────────────
+      // Uses the ids the backend resolved for every companion actually
+      // checked in — covers both saved companions reused and brand-new
+      // ones just created — so the group reflects exactly who was in this
+      // visit (post per-visit exclusions). Non-fatal if it fails: the
+      // check-in itself already succeeded.
+      if (saveAsGroup && newGroupName.trim()) {
+        const ids: string[] = res.data.companion_ids ?? [];
+        if (ids.length > 0) {
+          try {
+            await companionsApi.create({ type: 'group', name: newGroupName.trim(), member_ids: ids });
+          } catch {
+            console.warn('Failed to save group after check-in');
+          }
+        }
+      }
 
       Vibration.vibrate([0, 80, 60, 80]);
       showResult();
@@ -583,10 +195,17 @@ export default function ScannerScreen() {
       setMessage(err.response?.data?.message ?? 'Check-in failed. Please try again.');
       showResult();
     }
+    // isScanningRef intentionally stays `true` after this point — the
+    // camera is stopped once a scan resolves (success or error), and a
+    // brand-new scan session only begins via resetAllState(), which
+    // explicitly resets the lock back to false.
   };
 
   const newCount = receipt.filter(r => r.status === 'checked_in').length;
   const dupCount = receipt.filter(r => r.status === 'already_visited').length;
+
+  // For the "you + N companion(s)" badge shown over the camera
+  const companionCountForBadge = companions.length + selectedPersonIds.length;
 
   if (!permission?.granted) {
     return (
@@ -656,8 +275,8 @@ export default function ScannerScreen() {
               {visitType === 'solo'
                 ? 'Solo visit'
                 : visitType === 'me_and_companions'
-                ? `You + ${companions.length} companion(s)`
-                : `${companions.length} other(s)`}
+                ? `You + ${companionCountForBadge} companion(s)`
+                : `${companionCountForBadge} other(s)`}
             </Text>
           </View>
         )}
@@ -677,12 +296,10 @@ export default function ScannerScreen() {
             },
           ]}
         >
-          {/* Close button — fixed outside scroll */}
           <TouchableOpacity style={s.closeBtn} onPress={reset} activeOpacity={0.8}>
             <Ionicons name="close" size={18} color={T.muted} />
           </TouchableOpacity>
 
-          {/* Scrollable content */}
           <ScrollView
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{ alignItems: 'center', paddingTop: 4, paddingBottom: 8, width: '100%' }}
@@ -717,7 +334,6 @@ export default function ScannerScreen() {
             {spotName ? <Text style={s.resultSpot}>{spotName}</Text> : null}
             <Text style={s.resultMsg}>{message}</Text>
 
-            {/* Receipt */}
             {scanState === 'success' && receipt.length > 0 && (
               <View style={s.namesBox}>
                 <View style={s.namesHeader}>
@@ -768,7 +384,6 @@ export default function ScannerScreen() {
               </View>
             )}
 
-            {/* Buttons */}
             <View style={s.resultBtns}>
               {scanState === 'success' && !reviewDone && newCount > 0 && visitType !== 'others_only' && (
                 <>
@@ -845,6 +460,7 @@ export default function ScannerScreen() {
           visible={showReview}
           spotId={spotId}
           spotName={spotName}
+          visitId={visitId}
           onClose={() => setShowReview(false)}
           onSubmit={() => { setShowReview(false); setReviewDone(true); }}
         />

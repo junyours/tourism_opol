@@ -49,10 +49,25 @@ export const authApi = {
 
 export const spotsApi = {
   list:       (params?: any)           => api.get('/spots', { params }),
-  show:       (id: string)             => api.get(`/spots/${id}`),
+  show:       (id: string, params?: any)  => api.get(`/spots/${id}`, { params }),
   checkIn:    (id: string, data?: any) => api.post(`/spots/${id}/checkin`, data),
   categories: ()                       => api.get('/categories'),
   barangays:  ()                       => api.get('/barangays'),
+  // Fetches any page of a spot's public reviews (page 1 already comes
+  // bundled with show(), so this is really only called for page 2+).
+  reviews:    (id: string, page: number) => api.get(`/spots/${id}/reviews`, { params: { page } }),
+};
+
+// ── Saved companions & groups ───────────────────────────────────
+// Backed by the 'companions' table (persons + named groups). Used by the
+// check-in setup modal to offer tap-to-select cards instead of retyping
+// companion details every scan, and to let the tourist edit/delete their
+// saved companions or manage group membership.
+export const companionsApi = {
+  list:   ()                      => api.get('/companions'),
+  create: (data: any)              => api.post('/companions', data),
+  update: (id: string, data: any)  => api.put(`/companions/${id}`, data),
+  delete: (id: string)             => api.delete(`/companions/${id}`),
 };
 
 export const visitsApi = {
@@ -65,6 +80,9 @@ export const reviewsApi = {
   update: (id: string, data: any) => api.put(`/reviews/${id}`, data),
   mine:   ()                      => api.get('/reviews/mine'),
   delete: (id: string)            => api.delete(`/reviews/${id}`),
+  // Preview/reshuffle a random anonymous alias before submitting — shared
+  // by both the spot-review and guide-rating forms.
+  randomAnonymousName: () => api.get('/reviews/random-anonymous-name'),
 };
 
 export const profileApi = {
@@ -114,8 +132,22 @@ export const bookingApi = {
   // Get blocked dates for a specific guide (used to filter unavailable dates)
   guideBlockedDates: (guideId: string) => api.get(`/guides/${guideId}/blocked-dates`),
 
+  // Public review history for a guide (masked tourist names) — shown in
+  // the guide detail view before booking. Paginated (10/page) — matches
+  // spotsApi.reviews() above. FIX: previously took no page argument at
+  // all, silently ignoring it if passed, so every "page 2+" request from
+  // GuideDetailModal.tsx was actually just re-fetching page 1 again.
+  guideReviews: (guideId: string, page: number = 1) =>
+    api.get(`/guides/${guideId}/reviews`, { params: { page } }),
+
   // Batched: get all guide IDs blocked on a specific date (1 request instead of N)
   guidesBlockedOnDate: (date: string) => api.get('/guides/blocked-on-date', { params: { date } }),
+
+  // Range-wide: get blocked guide ids for EVERY date in [start, end] in one
+  // request, so the Date step can show per-date availability counts and
+  // gray out fully-booked dates without one request per date.
+  guidesBlockedInRange: (start: string, end: string) =>
+    api.get('/guides/blocked-in-range', { params: { start, end } }),
 
   // My bookings list
   mine: () => api.get('/bookings/mine'),

@@ -703,4 +703,4 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { closeReassign(); closeReject(); closeView(); }
 });
 </script>
-@endsection
+@endsection 
