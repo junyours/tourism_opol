@@ -65,6 +65,14 @@ Route::middleware(['auth', 'role:admin'])
 
     Route::get('/map', [AdminMapController::class, 'index'])->name('map.index');
 
+// ── Historical Monthly Stats ──────────────────────────
+    Route::prefix('historical-stats')->name('historical-stats.')->group(function () {
+    Route::get('/', [\App\Http\Controllers\Admin\HistoricalStatsController::class, 'index'])->name('index');
+    Route::post('/', [\App\Http\Controllers\Admin\HistoricalStatsController::class, 'store'])->name('store');
+    Route::get('/monthly', [\App\Http\Controllers\Admin\HistoricalStatsController::class, 'monthlyBreakdown'])->name('monthly');
+    Route::get('/yearly', [\App\Http\Controllers\Admin\HistoricalStatsController::class, 'yearlyTotals'])->name('yearly');
+});
+
     // ── Tour Guide Bookings (standalone controller) ─────────────
     Route::prefix('tour-guide-bookings')->name('tour-guide-bookings.')->group(function () {
         Route::get   ('/',               [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'index'])        ->name('index');

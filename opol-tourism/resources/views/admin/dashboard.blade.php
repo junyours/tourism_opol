@@ -27,6 +27,10 @@
 .dash-topbar { display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; flex-wrap:wrap; gap:10px; }
 .dash-topbar-left h4 { font-size:1.15rem; font-weight:800; color:var(--ink); margin:0; }
 .dash-topbar-left p  { font-size:.74rem; color:var(--ink-3); margin:2px 0 0; }
+.dash-topbar-right { display:flex; align-items:center; gap:8px; }
+.historical-btn { display:inline-flex; align-items:center; gap:7px; background:var(--white); border:1.5px solid var(--border); color:var(--ink-2); font-size:.76rem; font-weight:700; padding:8px 16px; border-radius:999px; text-decoration:none; transition:all .15s; box-shadow:0 1px 5px rgba(0,0,0,.04); }
+.historical-btn:hover { border-color:var(--red); color:var(--red); background:var(--red-light); }
+.historical-btn i { color:var(--red); font-size:.85rem; }
 .period-bar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:8px; background:var(--white); border:1px solid var(--border); border-radius:999px; padding:5px 8px 5px 14px; box-shadow:0 1px 6px rgba(0,0,0,.04); }
 .period-bar-left  { display:flex; align-items:center; gap:8px; }
 .period-bar-label { font-size:.62rem; font-weight:700; color:var(--ink-3); text-transform:uppercase; letter-spacing:.6px; }
@@ -208,6 +212,11 @@
                 <h4>Opol Tourism Dashboard</h4>
                 <p><i class="bi bi-calendar3 me-1"></i>{{ now()->format('l, F d Y') }}
                     &nbsp;·&nbsp; Welcome back, {{ explode(' ', auth()->user()->full_name)[0] }}!</p>
+            </div>
+            <div class="dash-topbar-right">
+                <a href="{{ route('admin.historical-stats.index') }}" class="historical-btn">
+                    <i class="bi bi-bar-chart-steps"></i> Hybrid Statistics
+                </a>
             </div>
         </div>
 
@@ -812,7 +821,6 @@ switchPeriod('overall');
 
     const channel = pusher.subscribe('private-checkins');
 
-    // ── Keepalive ping/pong ───────────────────────────────────
     channel.bind('pusher:ping', function () {
         pusher.connection.socket.send(JSON.stringify({ event: 'pusher:pong', data: {} }));
     });
@@ -821,14 +829,12 @@ switchPeriod('overall');
         console.error('Reverb subscription error:', err);
     });
 
-    // ── Helper: get current gender counts from DOM ────────────
     function getCurrentGender() {
         const m = parseInt(document.getElementById('genderMale')?.textContent?.replace(/,/g, '') || '0', 10);
         const f = parseInt(document.getElementById('genderFemale')?.textContent?.replace(/,/g, '') || '0', 10);
         return { male: m, female: f };
     }
 
-    // ── Helper: update gender UI ──────────────────────────────
     function updateGenderUI(male, female) {
         const total = male + female || 1;
         const mp    = Math.round((male / total) * 100);
@@ -842,7 +848,6 @@ switchPeriod('overall');
         document.getElementById('gFootF').textContent          = `Female ${fp}%`;
     }
 
-    // ── Helper: update origins ────────────────────────────────
     function updateOriginUI(origin) {
         if (!origin) return;
         const body  = document.getElementById('originsBody');
@@ -862,7 +867,6 @@ switchPeriod('overall');
             if (c > maxCnt) maxCnt = c;
         });
 
-        // Recalculate bar widths
         items.forEach(item => {
             const cntEl  = item.querySelector('.ori-cnt');
             const fillEl = item.querySelector('.ori-fill');
@@ -870,7 +874,6 @@ switchPeriod('overall');
             fillEl.style.width = Math.round((parseInt(cntEl.textContent, 10) / maxCnt) * 100) + '%';
         });
 
-        // Add new origin if not found
         if (!found) {
             const empty = body.querySelector('.ori-empty');
             if (empty) empty.remove();
@@ -887,7 +890,6 @@ switchPeriod('overall');
         }
     }
 
-    // ── Helper: increment visits trend chart ──────────────────
     function updateChart() {
         if (!window.vcI) return;
         const labels = window.vcI.data.labels;
@@ -902,7 +904,6 @@ switchPeriod('overall');
         }
     }
 
-    // ── Helper: update spot card visit count ──────────────────
     function updateSpotCard(spotId) {
         const grid = document.getElementById('spotsGrid');
         if (!grid) return;
@@ -921,7 +922,6 @@ switchPeriod('overall');
         });
     }
 
-    // ── Helper: build + insert a Recent Visits row (with companions) ──
     function insertRecentVisitRow(data) {
         const panel = document.getElementById('recentVisitsPanel');
         if (!panel) return;
@@ -973,7 +973,6 @@ switchPeriod('overall');
             row.insertAdjacentElement('afterend', compBox);
         }
 
-        // keep max 10 top-level rows (rows + their companion boxes)
         const rows = panel.querySelectorAll('.vr-row');
         if (rows.length > 10) {
             const last = rows[rows.length - 1];
@@ -987,29 +986,23 @@ switchPeriod('overall');
         setTimeout(() => row.style.background = '', 2500);
     }
 
-    // ── Main: handle new-checkin event ────────────────────────
     channel.bind('new-checkin', function (data) {
 
         const companions = Array.isArray(data.companions) ? data.companions : [];
 
-        // Build a flat list of every person in this check-in transaction
-        // (main person, if they have sex/origin set — plus every companion).
         const people = [];
         if (data.sex || data.origin) {
             people.push({ sex: data.sex, origin: data.origin });
         }
         companions.forEach(c => people.push({ sex: c.sex, origin: c.origin }));
 
-        // 1 ── Total visits counter
         const kpi      = document.getElementById('kpiVisits');
         const current  = parseInt(kpi.textContent.replace(/,/g, ''), 10) || 0;
         const addCount = data.totalPeople && data.totalPeople > 0 ? data.totalPeople : 1;
         kpi.textContent = (current + addCount).toLocaleString();
 
-        // 2 ── Recent visits panel (grouped, with companions + type badge)
         insertRecentVisitRow(data);
 
-        // 3 ── Gender stats — count every person in this transaction, not just the main one
         const genderPeople = people.filter(p => p.sex);
         if (genderPeople.length > 0) {
             const g = getCurrentGender();
@@ -1021,17 +1014,13 @@ switchPeriod('overall');
             updateGenderUI(g.male, g.female);
         }
 
-        // 4 ── Visitor origins — same: one bump per person, not per transaction
         people.filter(p => p.origin).forEach(p => updateOriginUI(p.origin));
 
-        // 5 ── Most visited spots counter (spot visit count already increments
-        //      by totalPeople server-side, so bump the card display the same way)
         if (data.spotId) {
             const bumps = data.totalPeople && data.totalPeople > 0 ? data.totalPeople : 1;
             for (let i = 0; i < bumps; i++) updateSpotCard(data.spotId);
         }
 
-        // 6 ── Visits trend chart — one point per person checked in
         const chartBumps = data.totalPeople && data.totalPeople > 0 ? data.totalPeople : 1;
         for (let i = 0; i < chartBumps; i++) updateChart();
     });
