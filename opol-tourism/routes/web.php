@@ -2,6 +2,7 @@
 
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\LandingPage\LandingController;
 use App\Http\Controllers\Admin\AdminSpotsController;
 use App\Http\Controllers\Admin\UserController as AdminUserController;
 use App\Http\Controllers\Admin\DashboardController as AdminDashboardController;
@@ -16,7 +17,7 @@ use App\Http\Controllers\BarangayStaff\CategoryController;
 use App\Http\Controllers\Admin\SlideshowController;
 
 // ── Root ──────────────────────────────────────────────────────
-Route::get('/', fn() => redirect()->route('login'));
+Route::get('/', [LandingController::class, 'index']);
 
 // ── Auth (guests only) ────────────────────────────────────────
 Route::middleware('guest')->group(function () {
@@ -65,13 +66,13 @@ Route::middleware(['auth', 'role:admin'])
 
     Route::get('/map', [AdminMapController::class, 'index'])->name('map.index');
 
-// ── Historical Monthly Stats ──────────────────────────
+    // ── Historical Monthly Stats ──────────────────────────
     Route::prefix('historical-stats')->name('historical-stats.')->group(function () {
-    Route::get('/', [\App\Http\Controllers\Admin\HistoricalStatsController::class, 'index'])->name('index');
-    Route::post('/', [\App\Http\Controllers\Admin\HistoricalStatsController::class, 'store'])->name('store');
-    Route::get('/monthly', [\App\Http\Controllers\Admin\HistoricalStatsController::class, 'monthlyBreakdown'])->name('monthly');
-    Route::get('/yearly', [\App\Http\Controllers\Admin\HistoricalStatsController::class, 'yearlyTotals'])->name('yearly');
-});
+        Route::get('/', [\App\Http\Controllers\Admin\HistoricalStatsController::class, 'index'])->name('index');
+        Route::post('/', [\App\Http\Controllers\Admin\HistoricalStatsController::class, 'store'])->name('store');
+        Route::get('/monthly', [\App\Http\Controllers\Admin\HistoricalStatsController::class, 'monthlyBreakdown'])->name('monthly');
+        Route::get('/yearly', [\App\Http\Controllers\Admin\HistoricalStatsController::class, 'yearlyTotals'])->name('yearly');
+    });
 
     // ── Tour Guide Bookings (standalone controller) ─────────────
     Route::prefix('tour-guide-bookings')->name('tour-guide-bookings.')->group(function () {
@@ -142,7 +143,27 @@ Route::middleware(['auth', 'role:admin'])
         Route::get('/bookings/export',         [ReportController::class, 'exportBookings'])->name('bookings.export');
     });
 
-    // ── Slideshow Manager ─────────────────────────────────────
+    // ── Content Manager (login slideshows + landing page highlights) ──
+    // IMPORTANT: Hero, Terrain, and section-background routes are all
+    // defined BEFORE the wildcard '/{id}' route below. Laravel matches
+    // routes in definition order — if '/{id}' came first, a request to
+    // e.g. '/slideshow/hero' would be matched by it FIRST, treating the
+    // literal word "hero" as the {id} parameter and routing to update()
+    // instead of updateHero(). This exact bug caused "The platform field
+    // is required" errors when saving the Hero section — update()
+    // requires platform, updateHero() doesn't, but the wrong method was
+    // being hit before either validation ran.
+    Route::put('/slideshow/hero',            [SlideshowController::class, 'updateHero'])->name('slideshow.hero.update');
+    Route::put('/slideshow/terrain/{id}',    [SlideshowController::class, 'updateTerrainCard'])->name('slideshow.terrain.update');
+    // Optional text-only/photo/video background for About, Highlights,
+    // Spots, and Get the App — {section} is one of about|highlights|
+    // spots|get-app, validated inside updateSectionMedia() itself.
+    Route::put('/slideshow/section/{section}', [SlideshowController::class, 'updateSectionMedia'])->name('slideshow.section.update');
+    // Media library — reuse or permanently delete a previously-uploaded
+    // file for any of the 5 media contexts (hero + the 4 sections above).
+    Route::put('/slideshow/media/{context}/{assetId}/use', [SlideshowController::class, 'useLibraryAsset'])->name('slideshow.media.use');
+    Route::delete('/slideshow/media/{context}/{assetId}', [SlideshowController::class, 'deleteLibraryAsset'])->name('slideshow.media.delete');
+
     Route::prefix('slideshow')->name('slideshow.')->group(function () {
         Route::get('/',             [SlideshowController::class, 'index'])->name('index');
         Route::post('/',            [SlideshowController::class, 'store'])->name('store');
@@ -150,6 +171,14 @@ Route::middleware(['auth', 'role:admin'])
         Route::post('/{id}/toggle', [SlideshowController::class, 'toggle'])->name('toggle');
         Route::post('/reorder',     [SlideshowController::class, 'reorder'])->name('reorder');
         Route::delete('/{id}',      [SlideshowController::class, 'destroy'])->name('destroy');
+    });
+
+    Route::prefix('slideshow/highlights')->name('slideshow.highlights.')->group(function () {
+        Route::post('/',            [SlideshowController::class, 'storeHighlight'])->name('store');
+        Route::put('/{id}',         [SlideshowController::class, 'updateHighlight'])->name('update');
+        Route::post('/{id}/toggle', [SlideshowController::class, 'toggleHighlight'])->name('toggle');
+        Route::post('/reorder',     [SlideshowController::class, 'reorderHighlights'])->name('reorder');
+        Route::delete('/{id}',      [SlideshowController::class, 'destroyHighlight'])->name('destroy');
     });
 });
 

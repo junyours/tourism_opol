@@ -13,6 +13,25 @@ use Intervention\Image\Drivers\Gd\Driver;
 class SlideshowController extends Controller
 {
     private string $table = 'login_slides';
+    // Separate table for the landing page's "Highlights" gallery — same
+    // shape/pattern as login_slides (title, media, sort order, active
+    // toggle, audit fields), plus a media_type distinguishing uploaded
+    // images from external video links.
+    private string $highlightsTable = 'landing_highlights';
+
+    // Public-facing section key -> DB discriminator value, covering ALL
+    // 5 media-carrying contexts (Hero + the 4 optional section
+    // backgrounds). Used by the media-library methods below. Sections
+    // outside 'hero' also use the same map for updateSectionMedia — but
+    // that method explicitly rejects 'hero' since it has its own
+    // dedicated updateHero()/route.
+    private array $mediaContexts = [
+        'hero'       => 'hero',
+        'about'      => 'about_bg',
+        'highlights' => 'highlights_bg',
+        'spots'      => 'spots_bg',
+        'get-app'    => 'appband_bg',
+    ];
 
     // ── Admin: index ──────────────────────────────────────────
 
@@ -38,8 +57,77 @@ class SlideshowController extends Controller
             })
             ->toArray();
 
-        return view('admin.slideshow.index', compact('webSlides', 'mobileSlides'));
+        $highlights = DB::table($this->highlightsTable)
+            ->where('section', 'highlight')
+            ->orderBy('sort_order', 'asc')
+            ->get()
+            ->map(function ($item) {
+                $item->display_url = $item->media_type === 'image'
+                    ? $this->buildUrl($item->media_url)
+                    : $item->media_url; // video: already a full external URL
+                return (array) $item;
+            })
+            ->toArray();
+
+        // Single-row hero content.
+        $hero = DB::table($this->highlightsTable)->where('section', 'hero')->first();
+        if ($hero) {
+            $hero = (array) $hero;
+            // The shared table's actual column is 'description' — mapped
+            // to 'subtitle' here since that's the name the admin form and
+            // public landing page were built against for the Hero's copy.
+            $hero['subtitle'] = $hero['description'];
+            $hero['display_url'] = $hero['media_type'] === 'image' && $hero['media_url']
+                ? $this->buildUrl($hero['media_url'])
+                : $hero['media_url'];
+        }
+
+        // 3 terrain cards, in display order.
+        $terrainCards = DB::table($this->highlightsTable)
+            ->where('section', 'terrain')
+            ->orderBy('sort_order', 'asc')
+            ->get()
+            ->map(fn($c) => (array) $c)
+            ->toArray();
+
+        // Optional background media for About / Highlights / Spots /
+        // Get the App — one row each (seeded by migration, section
+        // values 'about_bg' / 'highlights_bg' / 'spots_bg' /
+        // 'appband_bg'). Missing rows just resolve to 'none' so this
+        // never breaks the admin page before that migration runs.
+        $sectionBackgrounds = [];
+        foreach ($this->mediaContexts as $publicKey => $dbSection) {
+            if ($publicKey === 'hero') continue; // Hero has its own dedicated form above
+            $row = DB::table($this->highlightsTable)->where('section', $dbSection)->first();
+            $mediaType = $row->media_type ?? 'none';
+            $mediaUrl  = $row->media_url ?? null;
+            $sectionBackgrounds[$publicKey] = [
+                'media_type'  => $mediaType,
+                'media_url'   => $mediaUrl,
+                'display_url' => $mediaType === 'image' && $mediaUrl ? $this->buildUrl($mediaUrl) : $mediaUrl,
+            ];
+        }
+
+        // Media library — every past local upload for each of the 5
+        // contexts, so the admin can reuse or permanently delete old
+        // files instead of them silently building up on disk every time
+        // something gets replaced.
+        $mediaLibrary = [];
+        foreach ($this->mediaContexts as $publicKey => $dbContext) {
+            $mediaLibrary[$publicKey] = DB::table('landing_media_library')
+                ->where('context', $dbContext)
+                ->orderByDesc('created_at')
+                ->get()
+                ->map(function ($item) {
+                    $item->display_url = $item->media_type === 'image' ? $this->buildUrl($item->media_url) : $item->media_url;
+                    return (array) $item;
+                })
+                ->toArray();
+        }
+
+        return view('admin.slideshow.index', compact('webSlides', 'mobileSlides', 'highlights', 'hero', 'terrainCards', 'sectionBackgrounds', 'mediaLibrary'));
     }
+
 
     // ── Admin: store ──────────────────────────────────────────
 
@@ -57,18 +145,24 @@ class SlideshowController extends Controller
         $ext      = strtolower($file->getClientOriginalExtension());
         $fileName = 'slideshow/' . $request->platform . '-' . Str::uuid() . '.' . $ext;
 
-        $manager = new ImageManager(new Driver());
-        $img     = $manager->read($file);
-        
-        if ($request->platform === 'mobile') {
-            $img->scale(width: 1080, height: 1920);
-        } else {
-            $img->scale(width: 1920, height: 1080);
+        try {
+            $manager = new ImageManager(new Driver());
+            $img     = $manager->read($file);
+
+            if ($request->platform === 'mobile') {
+                $img->scale(width: 1080, height: 1920);
+            } else {
+                $img->scale(width: 1920, height: 1080);
+            }
+
+            $imageContent = $img->toJpeg(85);
+            $path         = Storage::disk('public')->put($fileName, $imageContent);
+        } catch (\Throwable $e) {
+            // Same class of issue as the highlights upload — a file can
+            // pass the 'image' validation rule but still fail here.
+            return back()->withErrors(['image' => 'This file could not be processed as an image. Please try a different photo.']);
         }
-        
-        $imageContent = $img->toJpeg(85);
-        $path         = Storage::disk('public')->put($fileName, $imageContent);
-        
+
         if (!$path) {
             return back()->withErrors(['image' => 'Failed to upload image.']);
         }
@@ -201,6 +295,217 @@ class SlideshowController extends Controller
             ->with('active_tab', $platform);
     }
 
+    // ═══════════════════════════════════════════════════════════
+    //  Landing Page Highlights — mirrors the slide methods above,
+    //  same conventions, targeting landing_highlights instead.
+    // ═══════════════════════════════════════════════════════════
+
+    // ── Admin: store highlight ─────────────────────────────────
+    public function storeHighlight(Request $request)
+    {
+        $request->validate([
+            'title'       => 'required|string|max:255',
+            'description' => 'nullable|string|max:500',
+            'media_type'  => 'required|in:image,video',
+            'video_source' => 'nullable|in:link,upload', // which video sub-option was used
+            // Image required only when media_type=image; video_url or
+            // video_file required only when media_type=video —
+            // validated below rather than with required_if, so the
+            // error messaging can stay specific to which one is
+            // actually missing.
+            'image'       => 'nullable|image|mimes:jpeg,jpg,png,webp|max:20480',
+            'video_url'   => 'nullable|url|max:500',
+            // 50MB cap — generous for a short, compressed clip (a few
+            // seconds to under a minute), but deliberately far below
+            // what a full-length or uncompressed video would need. No
+            // server-side transcoding happens here — the admin is
+            // responsible for uploading an already-compressed,
+            // web-friendly file (MP4/H.264 recommended).
+            'video_file'  => 'nullable|mimetypes:video/mp4,video/webm,video/quicktime|max:51200',
+        ]);
+
+        if ($request->media_type === 'image' && !$request->hasFile('image')) {
+            return back()->withErrors(['image' => 'Please choose a photo to upload.'])->with('active_tab', 'landing');
+        }
+        if ($request->media_type === 'video' && !$request->filled('video_url') && !$request->hasFile('video_file')) {
+            return back()->withErrors(['video_url' => 'Please provide a video link or upload a short clip.'])->with('active_tab', 'landing');
+        }
+
+        if ($request->media_type === 'image') {
+            $file     = $request->file('image');
+            $ext      = strtolower($file->getClientOriginalExtension());
+            $fileName = 'landing-highlights/' . Str::uuid() . '.' . $ext;
+
+            try {
+                $manager = new ImageManager(new Driver());
+                $img     = $manager->read($file)->scale(width: 1600);
+                $path    = Storage::disk('public')->put($fileName, $img->toJpeg(85));
+            } catch (\Throwable $e) {
+                // A file can pass the 'image' validation rule but still
+                // fail here — truncated upload, unusual encoding,
+                // corrupted file. Caught explicitly so this returns a
+                // clean, specific error instead of a raw 500 crash.
+                return back()->withErrors(['image' => 'This file could not be processed as an image. Please try a different photo.'])->with('active_tab', 'landing');
+            }
+
+            if (!$path) {
+                return back()->withErrors(['image' => 'Failed to upload image.'])->with('active_tab', 'landing');
+            }
+            $mediaUrl = $fileName;
+        } elseif ($request->hasFile('video_file')) {
+            // Uploaded clip — stored as-is, no processing/transcoding.
+            $videoFile = $request->file('video_file');
+            $ext       = strtolower($videoFile->getClientOriginalExtension());
+            $fileName  = Str::uuid() . '.' . $ext;
+
+            try {
+                // storeAs() streams the file to disk rather than
+                // loading it fully into PHP memory first (which
+                // file_get_contents() would do) — meaningful for a
+                // file that can be up to 50MB.
+                $path = $videoFile->storeAs('landing-highlights', 'video-' . $fileName, 'public');
+            } catch (\Throwable $e) {
+                return back()->withErrors(['video_file' => 'This video could not be uploaded. Please try a different file.'])->with('active_tab', 'landing');
+            }
+
+            if (!$path) {
+                return back()->withErrors(['video_file' => 'Failed to upload video clip.'])->with('active_tab', 'landing');
+            }
+            $mediaUrl = $path;
+        } else {
+            $mediaUrl = $request->video_url;
+        }
+
+        $maxSortOrder = DB::table($this->highlightsTable)->where('section', 'highlight')->max('sort_order') ?? 0;
+        $user = auth()->user();
+
+        $saved = DB::table($this->highlightsTable)->insert([
+            'id'              => (string) Str::uuid(),
+            'section'         => 'highlight',
+            'title'           => $request->title,
+            'description'     => $request->description,
+            'media_type'      => $request->media_type,
+            'media_url'       => $mediaUrl,
+            'sort_order'      => $maxSortOrder + 1,
+            'is_active'       => true,
+            'created_by_id'   => $user->id,
+            'created_by_name' => $user->full_name,
+            'updated_by_id'   => $user->id,
+            'updated_by_name' => $user->full_name,
+            'created_at'      => now(),
+            'updated_at'      => now(),
+        ]);
+
+        if (!$saved) {
+            if ($request->media_type === 'image') {
+                Storage::disk('public')->delete($mediaUrl);
+            }
+            return back()->withErrors(['title' => 'Upload succeeded but the entry failed to save.'])->with('active_tab', 'landing');
+        }
+
+        return back()
+            ->with('success', 'Highlight "' . $request->title . '" added to the landing page.')
+            ->with('active_tab', 'landing');
+    }
+
+    // ── Admin: update highlight ────────────────────────────────
+    public function updateHighlight(Request $request, string $id)
+    {
+        $request->validate([
+            'title'       => 'required|string|max:255',
+            'description' => 'nullable|string|max:500',
+        ]);
+
+        $user = auth()->user();
+
+        DB::table($this->highlightsTable)
+            ->where('id', $id)
+            ->update([
+                'title'           => $request->title,
+                'description'     => $request->description,
+                'updated_by_id'   => $user->id,
+                'updated_by_name' => $user->full_name,
+                'updated_at'      => now(),
+            ]);
+
+        return back()
+            ->with('success', 'Highlight updated.')
+            ->with('active_tab', 'landing');
+    }
+
+    // ── Admin: toggle highlight ─────────────────────────────────
+    public function toggleHighlight(Request $request, string $id)
+    {
+        $request->validate(['is_active' => 'required|boolean']);
+
+        $user = auth()->user();
+
+        DB::table($this->highlightsTable)
+            ->where('id', $id)
+            ->update([
+                'is_active'       => $request->boolean('is_active'),
+                'updated_by_id'   => $user->id,
+                'updated_by_name' => $user->full_name,
+                'updated_at'      => now(),
+            ]);
+
+        return response()->json(['success' => true]);
+    }
+
+    // ── Admin: reorder highlights ───────────────────────────────
+    public function reorderHighlights(Request $request)
+    {
+        $request->validate([
+            'order'   => 'required|array',
+            'order.*' => 'string',
+        ]);
+
+        foreach ($request->order as $index => $id) {
+            DB::table($this->highlightsTable)
+                ->where('id', $id)
+                ->update(['sort_order' => $index + 1]);
+        }
+
+        return response()->json(['success' => true]);
+    }
+
+    // ── Admin: delete highlight ──────────────────────────────────
+    public function destroyHighlight(string $id)
+    {
+        $item = DB::table($this->highlightsTable)->where('id', $id)->first();
+
+        if ($item && $item->media_type === 'image' && $item->media_url) {
+            $path = str_starts_with($item->media_url, 'http')
+                ? str_replace('/storage/', '', parse_url($item->media_url, PHP_URL_PATH))
+                : $item->media_url;
+            Storage::disk('public')->delete($path);
+        }
+
+        DB::table($this->highlightsTable)->where('id', $id)->delete();
+
+        return back()
+            ->with('success', 'Highlight deleted.')
+            ->with('active_tab', 'landing');
+    }
+
+    // ── Public: highlights for the landing page itself ──────────
+    public function publicHighlights()
+    {
+        $highlights = DB::table($this->highlightsTable)
+            ->where('section', 'highlight')
+            ->where('is_active', true)
+            ->orderBy('sort_order', 'asc')
+            ->get()
+            ->map(function ($item) {
+                $item->display_url = $item->media_type === 'image'
+                    ? $this->buildUrl($item->media_url)
+                    : $item->media_url;
+                return $item;
+            });
+
+        return response()->json($highlights);
+    }
+
     // ── Public API ────────────────────────────────────────────
 
     public function publicWebSlides()
@@ -227,6 +532,295 @@ class SlideshowController extends Controller
             });
 
         return response()->json($slides);
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    //  Landing Page — Hero & Terrain Cards
+    // ═══════════════════════════════════════════════════════════
+
+    // ── Admin: update hero ──────────────────────────────────────
+    // Single row, so this is always an update, never a create — the row
+    // is seeded once by the migration and never deleted.
+    public function updateHero(Request $request)
+    {
+        $request->validate([
+            'eyebrow'    => 'nullable|string|max:255',
+            'title'      => 'required|string|max:255',
+            'subtitle'   => 'nullable|string|max:1000',
+            'media_type' => 'required|in:none,image,video',
+            'image'      => 'nullable|image|mimes:jpeg,jpg,png,webp|max:20480',
+            'video_url'  => 'nullable|url|max:500',
+            'video_file' => 'nullable|mimetypes:video/mp4,video/webm,video/quicktime|max:51200',
+        ]);
+
+        $update = [
+            'eyebrow'     => $request->eyebrow,
+            'title'       => $request->title,
+            'description' => $request->subtitle, // 'subtitle' is the Hero-facing name; the shared table's actual column is 'description'
+            'media_type'  => $request->media_type,
+        ];
+
+        if ($request->media_type === 'image' && $request->hasFile('image')) {
+            $file     = $request->file('image');
+            $ext      = strtolower($file->getClientOriginalExtension());
+            $fileName = 'landing-hero/' . Str::uuid() . '.' . $ext;
+
+            try {
+                $manager = new ImageManager(new Driver());
+                $img     = $manager->read($file)->scale(width: 2400);
+                $path    = Storage::disk('public')->put($fileName, $img->toJpeg(85));
+            } catch (\Throwable $e) {
+                return back()->withErrors(['image' => 'This file could not be processed as an image. Please try a different photo.'])->with('active_tab', 'landing');
+            }
+
+            if (!$path) {
+                return back()->withErrors(['image' => 'Failed to upload image.'])->with('active_tab', 'landing');
+            }
+            $update['media_url'] = $fileName;
+            $this->addToLibrary('hero', 'image', $fileName, $file->getClientOriginalName());
+        } elseif ($request->media_type === 'video') {
+            if ($request->hasFile('video_file')) {
+                $videoFile = $request->file('video_file');
+                $ext       = strtolower($videoFile->getClientOriginalExtension());
+                $fileName  = Str::uuid() . '.' . $ext;
+
+                try {
+                    $path = $videoFile->storeAs('landing-hero', 'video-' . $fileName, 'public');
+                } catch (\Throwable $e) {
+                    return back()->withErrors(['video_file' => 'This video could not be uploaded. Please try a different file.'])->with('active_tab', 'landing');
+                }
+
+                if (!$path) {
+                    return back()->withErrors(['video_file' => 'Failed to upload video clip.'])->with('active_tab', 'landing');
+                }
+                $update['media_url'] = $path;
+                $this->addToLibrary('hero', 'video', $path, $videoFile->getClientOriginalName());
+            } elseif ($request->filled('video_url')) {
+                $update['media_url'] = $request->video_url;
+            } else {
+                return back()->withErrors(['video_url' => 'Please provide a video link or upload a short clip.'])->with('active_tab', 'landing');
+            }
+        } elseif ($request->media_type === 'none') {
+            $update['media_url'] = null;
+        }
+        // If media_type is image/video but no NEW file/url was submitted
+        // (admin only changed the title, say), the existing media_url is
+        // left untouched — $update simply doesn't include that key.
+
+        $user = auth()->user();
+        $update['updated_by_id']   = $user->id;
+        $update['updated_by_name'] = $user->full_name;
+
+        DB::table($this->highlightsTable)->where('section', 'hero')->limit(1)->update($update);
+
+        return back()->with('success', 'Hero section updated.')->with('active_tab', 'landing');
+    }
+
+    // ── Admin: update one terrain card ───────────────────────────
+    // No create/delete — always exactly 3 cards (Coastal/Plains/
+    // Hinterland), matching the fixed 3-terrain concept the whole
+    // "About" section is built around. Only title/description editable.
+    public function updateTerrainCard(Request $request, string $id)
+    {
+        $request->validate([
+            'title'       => 'required|string|max:100',
+            'description' => 'required|string|max:300',
+        ]);
+
+        $user = auth()->user();
+
+        DB::table($this->highlightsTable)
+            ->where('id', $id)
+            ->where('section', 'terrain')
+            ->update([
+                'title'           => $request->title,
+                'description'     => $request->description,
+                'updated_by_id'   => $user->id,
+                'updated_by_name' => $user->full_name,
+                'updated_at'      => now(),
+            ]);
+
+        return back()->with('success', 'Terrain card updated.')->with('active_tab', 'landing');
+    }
+
+    // ── Admin: update a section's optional background media ─────
+    // Generic handler covering About / Highlights / Spots / Get the App
+    // — identical shape to updateHero minus the title/eyebrow fields
+    // these sections don't have, so one method replaces four
+    // near-duplicate copies. $section is validated against the known
+    // whitelist before touching the DB.
+    public function updateSectionMedia(Request $request, string $section)
+    {
+        if (!array_key_exists($section, $this->mediaContexts) || $section === 'hero') {
+            abort(404);
+        }
+        $dbSection = $this->mediaContexts[$section];
+
+        $request->validate([
+            'media_type' => 'required|in:none,image,video',
+            'image'      => 'nullable|image|mimes:jpeg,jpg,png,webp|max:20480',
+            'video_url'  => 'nullable|url|max:500',
+            'video_file' => 'nullable|mimetypes:video/mp4,video/webm,video/quicktime|max:51200',
+        ]);
+
+        $update = ['media_type' => $request->media_type];
+
+        if ($request->media_type === 'image' && $request->hasFile('image')) {
+            $file     = $request->file('image');
+            $ext      = strtolower($file->getClientOriginalExtension());
+            $fileName = 'landing-sections/' . $section . '-' . Str::uuid() . '.' . $ext;
+
+            try {
+                $manager = new ImageManager(new Driver());
+                $img     = $manager->read($file)->scale(width: 2400);
+                $path    = Storage::disk('public')->put($fileName, $img->toJpeg(85));
+            } catch (\Throwable $e) {
+                return back()->withErrors(['image' => 'This file could not be processed as an image. Please try a different photo.'])->with('active_tab', 'landing');
+            }
+
+            if (!$path) {
+                return back()->withErrors(['image' => 'Failed to upload image.'])->with('active_tab', 'landing');
+            }
+            $update['media_url'] = $fileName;
+            $this->addToLibrary($dbSection, 'image', $fileName, $file->getClientOriginalName());
+        } elseif ($request->media_type === 'video') {
+            if ($request->hasFile('video_file')) {
+                $videoFile = $request->file('video_file');
+                $ext       = strtolower($videoFile->getClientOriginalExtension());
+                $fileName  = Str::uuid() . '.' . $ext;
+
+                try {
+                    $path = $videoFile->storeAs('landing-sections', $section . '-video-' . $fileName, 'public');
+                } catch (\Throwable $e) {
+                    return back()->withErrors(['video_file' => 'This video could not be uploaded. Please try a different file.'])->with('active_tab', 'landing');
+                }
+
+                if (!$path) {
+                    return back()->withErrors(['video_file' => 'Failed to upload video clip.'])->with('active_tab', 'landing');
+                }
+                $update['media_url'] = $path;
+                $this->addToLibrary($dbSection, 'video', $path, $videoFile->getClientOriginalName());
+            } elseif ($request->filled('video_url')) {
+                $update['media_url'] = $request->video_url;
+            } else {
+                return back()->withErrors(['video_url' => 'Please provide a video link or upload a short clip.'])->with('active_tab', 'landing');
+            }
+        } elseif ($request->media_type === 'none') {
+            $update['media_url'] = null;
+        }
+        // If media_type is image/video but no NEW file/url was submitted,
+        // the existing media_url is left untouched, same as updateHero.
+
+        $user = auth()->user();
+        $update['updated_by_id']   = $user->id;
+        $update['updated_by_name'] = $user->full_name;
+        $update['updated_at']      = now();
+
+        // The row should already exist from the seed migration, but
+        // insert-if-missing as a safety net rather than a hard failure.
+        $exists = DB::table($this->highlightsTable)->where('section', $dbSection)->exists();
+        if ($exists) {
+            DB::table($this->highlightsTable)->where('section', $dbSection)->limit(1)->update($update);
+        } else {
+            DB::table($this->highlightsTable)->insert(array_merge($update, [
+                'id'              => (string) Str::uuid(),
+                'section'         => $dbSection,
+                'title'           => '',
+                'sort_order'      => 0,
+                'is_active'       => true,
+                'created_by_id'   => $user->id,
+                'created_by_name' => $user->full_name,
+                'created_at'      => now(),
+            ]));
+        }
+
+        $label = ucfirst(str_replace('-', ' ', $section));
+        return back()->with('success', $label . ' background updated.')->with('active_tab', 'landing');
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    //  Media Library — tracks every locally-uploaded file across
+    //  Hero + the 4 section backgrounds, so replacing one no longer
+    //  just orphans the old file on disk. Old uploads stay listed
+    //  here until explicitly reused or deleted.
+    // ═══════════════════════════════════════════════════════════
+
+    // Called after every successful local file upload (never for
+    // external video links — nothing to track/clean up for those,
+    // since there's no file of ours sitting on disk).
+    private function addToLibrary(string $dbContext, string $mediaType, string $mediaUrl, ?string $originalFilename): void
+    {
+        if (str_starts_with($mediaUrl, 'http')) return;
+
+        $user = auth()->user();
+        DB::table('landing_media_library')->insert([
+            'id'                => (string) Str::uuid(),
+            'context'           => $dbContext,
+            'media_type'        => $mediaType,
+            'media_url'         => $mediaUrl,
+            'original_filename' => $originalFilename,
+            'created_by_id'     => $user->id,
+            'created_by_name'   => $user->full_name,
+            'created_at'        => now(),
+        ]);
+    }
+
+    // ── Admin: point a section back at a previously-uploaded asset ──
+    public function useLibraryAsset(string $context, string $assetId)
+    {
+        if (!array_key_exists($context, $this->mediaContexts)) {
+            abort(404);
+        }
+        $dbContext = $this->mediaContexts[$context];
+
+        $asset = DB::table('landing_media_library')->where('id', $assetId)->where('context', $dbContext)->first();
+        if (!$asset) {
+            return back()->withErrors(['media' => 'That item no longer exists.'])->with('active_tab', 'landing');
+        }
+
+        $user = auth()->user();
+        $update = [
+            'media_type'      => $asset->media_type,
+            'media_url'       => $asset->media_url,
+            'updated_by_id'   => $user->id,
+            'updated_by_name' => $user->full_name,
+            'updated_at'      => now(),
+        ];
+
+        DB::table($this->highlightsTable)->where('section', $dbContext)->limit(1)->update($update);
+
+        return back()->with('success', 'Now using that item.')->with('active_tab', 'landing');
+    }
+
+    // ── Admin: permanently delete a library asset (DB row + disk file) ──
+    public function deleteLibraryAsset(string $context, string $assetId)
+    {
+        if (!array_key_exists($context, $this->mediaContexts)) {
+            abort(404);
+        }
+        $dbContext = $this->mediaContexts[$context];
+
+        $asset = DB::table('landing_media_library')->where('id', $assetId)->where('context', $dbContext)->first();
+        if (!$asset) {
+            return back()->with('success', 'Already removed.')->with('active_tab', 'landing');
+        }
+
+        // If this asset is the one currently active for its section,
+        // reset that section back to text-only rather than leaving it
+        // pointing at a file that's about to be deleted from disk.
+        $current = DB::table($this->highlightsTable)->where('section', $dbContext)->first();
+        if ($current && $current->media_url === $asset->media_url) {
+            DB::table($this->highlightsTable)->where('section', $dbContext)->limit(1)->update([
+                'media_type' => 'none',
+                'media_url'  => null,
+                'updated_at' => now(),
+            ]);
+        }
+
+        Storage::disk('public')->delete($asset->media_url);
+        DB::table('landing_media_library')->where('id', $assetId)->delete();
+
+        return back()->with('success', 'Deleted from the media library.')->with('active_tab', 'landing');
     }
 
     // ── Helper: build URL from relative or absolute ───────────

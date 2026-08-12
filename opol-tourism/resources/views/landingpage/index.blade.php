@@ -1,0 +1,1024 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Wonderful Opol — Coast, Highland, and Everything Between</title>
+<meta name="description" content="Opol Tourism — coastal barangays, hinterland trails, and living culture in Misamis Oriental.">
+<script>
+// Applied before anything renders, so there's no visible flash of the
+// default dark theme before switching to a saved light preference.
+(function () {
+    try {
+        const saved = localStorage.getItem('opol-theme');
+        if (saved === 'light') document.documentElement.setAttribute('data-theme', 'light');
+    } catch (e) {}
+})();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
+<style>
+:root {
+    --void:       #050e14;
+    --void-rgb:   5,14,20;
+    --depth:      #0a1a24;
+    --depth-2:    #0f2530;
+    --glow-teal:  #2dd4bf;
+    --glow-teal-rgb: 45,212,191;
+    --glow-teal-dim: #1a8a7d;
+    --glow-coral: #ff6b5e;
+    --glow-coral-rgb: 255,107,94;
+    --foam:       #e8f4f2;
+    --mist:       #7ba8a3;
+    --line:       rgba(45,212,191,0.14);
+    --shadow-strong: rgba(0,0,0,.5);
+    --shadow-soft:   rgba(0,0,0,.7);
+    /* Shared motion tokens — one easing curve, used everywhere, so every
+       transition on the page feels like it belongs to the same hand.
+       Fast enough that UI feedback (buttons, dropdown, hovers) reads as
+       instant response rather than decoration. */
+    --ease: cubic-bezier(.16,1,.3,1);
+    --dur-fast: 120ms;
+    --dur-base: 200ms;
+    --dur-slow: 400ms;
+}
+/* Light theme — same coastal concept, inverted: pale sea-foam/shallow-
+   water background instead of deep night ocean, darker teal/coral for
+   contrast on a light surface instead of glowing on dark. */
+[data-theme="light"] {
+    --void:       #dceae6;
+    --void-rgb:   220,234,230;
+    --depth:      #f4faf8;
+    --depth-2:    #d3e6e1;
+    --glow-teal:  #0b7d72;
+    --glow-teal-rgb: 11,125,114;
+    --glow-teal-dim: #0a655d;
+    --glow-coral: #d94f40;
+    --glow-coral-rgb: 217,79,64;
+    --foam:       #0a1c22;
+    --mist:       #3c5c57;
+    --line:       rgba(11,125,114,0.32);
+    --shadow-strong: rgba(15,37,48,.22);
+    --shadow-soft:   rgba(15,37,48,.15);
+}
+body { transition:background-color var(--dur-slow) var(--ease), color var(--dur-slow) var(--ease); }
+* { margin:0; padding:0; box-sizing:border-box; }
+html { scroll-behavior:smooth; }
+body {
+    background:var(--void);
+    color:var(--foam);
+    font-family:'Inter', sans-serif;
+    -webkit-font-smoothing:antialiased;
+}
+h1,h2,h3,h4 { font-family:'Space Grotesk', sans-serif; letter-spacing:-0.01em; }
+.mono { font-family:'JetBrains Mono', monospace; }
+a { color:inherit; text-decoration:none; }
+
+.stack-wrap { position:relative; }
+.stack-panel {
+    position:sticky; top:0; height:100vh; overflow-y:auto; overflow-x:hidden;
+    background:rgba(var(--void-rgb),0.96);
+    display:flex; flex-direction:column; justify-content:center;
+    transform-origin:center top;
+    will-change:transform, filter;
+    transition:background-color var(--dur-slow) var(--ease);
+    scrollbar-width:none;
+    -ms-overflow-style:none;
+}
+.stack-panel::-webkit-scrollbar { display:none; }
+.stack-panel .section { padding-top:20px; padding-bottom:20px; }
+
+@media (max-width:900px) {
+    .stack-panel { position:static; height:auto; overflow:visible; transform:none !important; filter:none !important; }
+    .stack-wrap { height:auto !important; }
+}
+
+img { max-width:100%; display:block; }
+
+#particleField { position:fixed; inset:0; z-index:0; pointer-events:none; opacity:0.55; transition:opacity var(--dur-slow) var(--ease); }
+[data-theme="light"] #particleField { opacity:0.35; }
+
+.nav {
+    position:fixed; top:0; left:0; right:0; z-index:100;
+    display:flex; align-items:center; justify-content:space-between;
+    padding:22px 5vw;
+    transition:background var(--dur-slow) var(--ease), backdrop-filter var(--dur-slow) var(--ease), padding var(--dur-slow) var(--ease), border-color var(--dur-slow) var(--ease);
+    border-bottom:1px solid transparent;
+}
+.nav.scrolled {
+    background:rgba(var(--void-rgb),0.75);
+    backdrop-filter:blur(16px);
+    -webkit-backdrop-filter:blur(16px);
+    padding:14px 5vw;
+    border-bottom-color:var(--line);
+}
+.nav-brand { display:flex; align-items:center; gap:10px; font-family:'Space Grotesk',sans-serif; font-weight:700; font-size:1.05rem; color:var(--foam); }
+.nav-brand-logo { width:28px; height:28px; object-fit:contain; }
+.nav-brand-dot { width:9px; height:9px; border-radius:50%; background:var(--glow-teal); box-shadow:0 0 12px 3px var(--glow-teal); animation:pulse 2.6s ease-in-out infinite; }
+@keyframes pulse { 0%,100%{opacity:1;transform:scale(1);} 50%{opacity:.6;transform:scale(.8);} }
+.nav-right { position:relative; }
+.nav-settings-btn {
+    width:40px; height:40px; border-radius:12px; border:1.5px solid var(--line);
+    background:var(--depth); color:var(--mist); font-size:1.1rem; cursor:pointer;
+    display:flex; align-items:center; justify-content:center;
+    transition:border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+}
+.nav-settings-btn:hover, .nav-settings-btn.open { border-color:var(--glow-teal); color:var(--glow-teal); background:rgba(var(--glow-teal-rgb),0.06); }
+.nav-settings-btn:active { transform:scale(.92); }
+.nav-dropdown {
+    position:absolute; top:calc(100% + 10px); right:0; min-width:220px;
+    background:var(--depth); border:1px solid var(--line); border-radius:14px;
+    padding:8px; box-shadow:0 20px 50px -12px var(--shadow-strong);
+    opacity:0; visibility:hidden; transform:translateY(-6px) scale(.98);
+    transition:opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease), visibility var(--dur-fast);
+}
+.nav-dropdown.open { opacity:1; visibility:visible; transform:translateY(0) scale(1); }
+.dropdown-item {
+    display:flex; align-items:center; gap:10px; width:100%; text-align:left;
+    padding:10px 12px; border-radius:9px; font-size:.83rem; font-weight:500;
+    color:var(--foam); background:none; border:none; cursor:pointer;
+    transition:background var(--dur-fast) var(--ease);
+}
+.dropdown-item i { color:var(--glow-teal); font-size:.95rem; width:16px; text-align:center; }
+.dropdown-item:hover { background:rgba(var(--glow-teal-rgb),0.08); color:var(--foam); }
+.dropdown-item-muted { color:var(--mist); }
+.dropdown-item-muted i { color:var(--mist); }
+.dropdown-item-muted:hover { color:var(--foam); }
+.dropdown-divider { height:1px; background:var(--line); margin:6px 4px; }
+
+.hero {
+    position:relative; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; text-align:center;
+    padding:70px 6vw 24px; z-index:1;
+}
+.hero::before {
+    content:''; position:absolute; inset:0;
+    background:
+        radial-gradient(ellipse 60% 50% at 50% 0%, rgba(var(--glow-teal-rgb),0.16), transparent 60%),
+        radial-gradient(ellipse 40% 40% at 80% 90%, rgba(var(--glow-coral-rgb),0.10), transparent 60%);
+    pointer-events:none;
+}
+/* Fades the bottom of the hero into the panel's own background color,
+   so a hero photo/video doesn't end in a visible hard-edged rectangle
+   right where the stats strip begins below it. */
+.hero::after {
+    content:''; position:absolute; left:0; right:0; bottom:0; height:140px;
+    background:linear-gradient(to bottom, transparent, var(--void));
+    pointer-events:none; z-index:0;
+}
+.hero-bg-video {
+    position:absolute; inset:0; width:100%; height:100%;
+    object-fit:cover; z-index:0;
+}
+.hero-bg-video-overlay {
+    position:absolute; inset:0; z-index:0;
+    background:linear-gradient(180deg, rgba(var(--void-rgb),.6) 0%, rgba(var(--void-rgb),.82) 60%, var(--void) 100%);
+}
+.hero > *:not(.hero-bg-video):not(.hero-bg-video-overlay) { position:relative; z-index:1; }
+.hero-eyebrow {
+    display:inline-flex; align-items:center; gap:8px;
+    font-family:'JetBrains Mono',monospace; font-size:.72rem; letter-spacing:.12em; text-transform:uppercase;
+    color:var(--glow-teal); background:rgba(var(--glow-teal-rgb),0.08); border:1px solid var(--line);
+    padding:7px 16px; border-radius:999px; margin-bottom:18px;
+}
+.hero h1 {
+    font-size:clamp(2rem, 4.6vw, 3.4rem); font-weight:700; line-height:1.08; color:var(--foam);
+    max-width:19ch; margin-bottom:16px;
+}
+.hero h1 em { font-style:normal; color:var(--glow-teal); }
+.hero-sub { font-size:clamp(.92rem,1.6vw,1.05rem); color:var(--mist); max-width:52ch; line-height:1.55; margin-bottom:26px; }
+.hero-actions { display:flex; align-items:center; gap:18px; flex-wrap:wrap; justify-content:center; }
+.btn-primary {
+    font-family:'Space Grotesk',sans-serif; font-weight:600; font-size:.92rem; color:var(--void);
+    background:var(--glow-teal); padding:16px 34px; border-radius:999px; display:inline-flex; align-items:center; gap:10px;
+    transition:box-shadow var(--dur-base) var(--ease), transform var(--dur-fast) var(--ease);
+}
+.btn-primary:hover { box-shadow:0 0 34px 6px rgba(var(--glow-teal-rgb),.5); transform:translateY(-2px); color:var(--void); }
+.btn-primary:active { transform:translateY(0) scale(.97); transition-duration:var(--dur-fast); }
+.btn-ghost {
+    font-family:'Space Grotesk',sans-serif; font-weight:600; font-size:.92rem; color:var(--foam);
+    border:1.5px solid var(--line); padding:15px 30px; border-radius:999px; display:inline-flex; align-items:center; gap:8px;
+    transition:border-color var(--dur-base) var(--ease), background var(--dur-base) var(--ease), transform var(--dur-fast) var(--ease);
+}
+.btn-ghost:hover { border-color:var(--glow-teal); background:rgba(var(--glow-teal-rgb),0.06); color:var(--foam); }
+.btn-ghost:active { transform:scale(.97); }
+
+.stats {
+    position:relative; z-index:1; display:grid; grid-template-columns:repeat(4,1fr);
+    width:100%; max-width:1100px; margin:0 auto; padding:0 6vw 30px; gap:16px;
+}
+.stat-item { text-align:center; }
+.stat-val { font-family:'JetBrains Mono',monospace; font-size:clamp(1.5rem,2.8vw,2.1rem); font-weight:700; color:var(--glow-teal); line-height:1; }
+.stat-lbl { font-size:.68rem; color:var(--mist); text-transform:uppercase; letter-spacing:.08em; margin-top:6px; }
+
+.reveal { opacity:0; transform:translateY(32px); filter:blur(5px); transition:opacity .65s var(--ease), transform .65s var(--ease), filter .65s var(--ease); }
+.reveal.visible { opacity:1; transform:translateY(0); filter:blur(0); }
+.reveal-delay-1.visible { transition-delay:.1s; }
+.reveal-delay-2.visible { transition-delay:.2s; }
+.reveal-delay-3.visible { transition-delay:.3s; }
+.reveal-delay-4.visible { transition-delay:.4s; }
+
+/* ── Reusable section background media ── generalized version of the
+   hero's photo/video-background pattern, so About, Highlights, Spots,
+   and Get the App can each optionally carry the same text-only / photo
+   / video treatment instead of it being hero-exclusive. */
+.section-media-bg { position:relative; overflow:hidden; }
+/* Same idea as .section-media-bg but for the full-height .stack-panel
+   wrapper instead of the .section itself — the section's own box is
+   only as tall as its content, so a background applied there doesn't
+   reach the full viewport the way Hero's does. .stack-panel is already
+   position:sticky (a positioned value), so this deliberately skips
+   position/overflow — setting position:relative here would silently
+   override and break the sticky scroll effect for that panel. */
+.panel-media-bg > *:not(.section-bg-video):not(.section-bg-video-overlay):not(.section-bg-video-overlay-flat) { position:relative; z-index:1; }
+.section-bg-video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; z-index:0; }
+.section-bg-video-overlay {
+    position:absolute; inset:0; z-index:0;
+    background:linear-gradient(180deg, rgba(var(--void-rgb),.6) 0%, rgba(var(--void-rgb),.82) 60%, var(--void) 100%);
+}
+/* Flat-tone variant for panel-level backgrounds (About/Highlights/
+   Spots) — these fill a whole standalone 100vh panel rather than
+   fading into content below them within the same panel like Hero
+   does, so fading down to a fully solid color partway through just
+   hides a big chunk of the actual photo/video for no reason. */
+.section-bg-video-overlay-flat {
+    position:absolute; inset:0; z-index:0;
+    background:linear-gradient(rgba(var(--void-rgb),.58), rgba(var(--void-rgb),.7));
+}
+.section-media-bg > *:not(.section-bg-video):not(.section-bg-video-overlay) { position:relative; z-index:1; }
+
+.section { position:relative; z-index:1; width:100%; padding:110px 6vw; max-width:1280px; margin:0 auto; }
+.section-eyebrow { font-family:'JetBrains Mono',monospace; font-size:.7rem; letter-spacing:.14em; text-transform:uppercase; color:var(--glow-coral); margin-bottom:10px; display:flex; align-items:center; gap:10px; }
+.section-eyebrow::before { content:''; width:22px; height:1px; background:var(--glow-coral); }
+.section h2 { font-size:clamp(1.7rem,3.4vw,2.5rem); font-weight:700; color:var(--foam); max-width:18ch; margin-bottom:14px; }
+.section-lede { font-size:.98rem; color:var(--mist); max-width:58ch; line-height:1.55; margin-bottom:28px; }
+
+.about-copy { max-width:70ch; margin-bottom:28px; }
+.about-copy p { color:var(--mist); line-height:1.6; font-size:.94rem; margin-bottom:10px; }
+.about-copy p strong { color:var(--foam); font-weight:600; }
+.terrain-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:16px; }
+.terrain-card {
+    position:relative; background:linear-gradient(155deg, var(--depth), var(--depth-2));
+    border:1px solid var(--line); border-radius:16px; padding:20px 18px;
+    transition:border-color var(--dur-base) var(--ease), transform var(--dur-base) var(--ease);
+}
+.terrain-card:hover { border-color:var(--glow-teal); transform:translateY(-6px) scale(1.015); }
+.terrain-icon { width:36px; height:36px; border-radius:10px; background:rgba(var(--glow-teal-rgb),.1); display:flex; align-items:center; justify-content:center; color:var(--glow-teal); font-size:1.1rem; margin-bottom:12px; }
+.terrain-card h4 { font-size:.98rem; color:var(--foam); margin-bottom:5px; }
+.terrain-card p { font-size:.8rem; color:var(--mist); line-height:1.5; }
+
+.carousel-wrap {
+    position:relative; width:100%; height:360px; display:flex; align-items:center; justify-content:center;
+    perspective:1400px; margin-bottom:20px;
+    touch-action:pan-y;
+    user-select:none;
+}
+.carousel-track { position:relative; width:100%; height:100%; transform-style:preserve-3d; }
+.carousel-card {
+    position:absolute; top:50%; left:50%; width:250px; height:330px;
+    margin:-165px 0 0 -125px;
+    border-radius:18px; overflow:hidden; border:1px solid var(--line); background:var(--depth);
+    cursor:pointer;
+    transition:transform .55s var(--ease), opacity .55s var(--ease), filter var(--dur-slow) var(--ease);
+    transform-style:preserve-3d;
+}
+.carousel-card img, .carousel-card video { width:100%; height:100%; object-fit:cover; display:block; pointer-events:none; }
+.carousel-fallback { width:100%; height:100%; display:flex; align-items:center; justify-content:center; background:linear-gradient(155deg,var(--depth),var(--depth-2)); }
+.carousel-fallback i { font-size:2.6rem; color:var(--glow-teal); filter:drop-shadow(0 0 12px rgba(var(--glow-teal-rgb),.5)); }
+.carousel-play-badge {
+    position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+    width:52px; height:52px; border-radius:50%; background:rgba(var(--void-rgb),.55); backdrop-filter:blur(4px);
+    display:flex; align-items:center; justify-content:center; pointer-events:none;
+}
+.carousel-play-badge i { color:#fff; font-size:1.4rem; margin-left:3px; }
+.carousel-caption {
+    position:absolute; left:0; right:0; bottom:0; padding:14px;
+    background:linear-gradient(to top, rgba(var(--void-rgb),.95) 20%, transparent);
+    pointer-events:none;
+}
+.carousel-caption-title { font-family:'Space Grotesk',sans-serif; font-weight:700; font-size:.85rem; color:var(--foam); }
+.carousel-caption-desc { font-size:.72rem; color:var(--mist); margin-top:3px; line-height:1.4; }
+.carousel-arrow {
+    position:absolute; top:50%; transform:translateY(-50%); z-index:50;
+    width:42px; height:42px; border-radius:50%; border:1.5px solid var(--line);
+    background:var(--depth); opacity:.9; color:var(--foam);
+    display:flex; align-items:center; justify-content:center; cursor:pointer; font-size:1.1rem;
+    transition:border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease);
+}
+.carousel-arrow:hover { border-color:var(--glow-teal); background:rgba(var(--glow-teal-rgb),.12); opacity:1; }
+.carousel-arrow:active { transform:translateY(-50%) scale(.9); }
+.carousel-arrow-left { left:0; }
+.carousel-arrow-right { right:0; }
+.carousel-dots { display:flex; justify-content:center; gap:7px; }
+.carousel-dot { width:7px; height:7px; border-radius:50%; border:none; background:var(--line); cursor:pointer; transition:all var(--dur-base) var(--ease); padding:0; }
+.carousel-dot.active { width:22px; border-radius:4px; background:var(--glow-teal); }
+.carousel-dot:active { transform:scale(.85); }
+
+.video-lightbox { position:fixed; inset:0; background:rgba(var(--void-rgb),0.94); backdrop-filter:blur(8px); z-index:1000; display:none; align-items:center; justify-content:center; padding:5vw; }
+.video-lightbox.open { display:flex; }
+.video-lightbox-inner { position:relative; width:100%; max-width:900px; aspect-ratio:16/9; background:var(--depth); border-radius:16px; overflow:hidden; border:1px solid var(--line); }
+.video-lightbox-inner iframe { width:100%; height:100%; border:none; }
+.video-lightbox-close { position:absolute; top:-46px; right:0; background:none; border:none; color:var(--foam); font-size:1.3rem; cursor:pointer; padding:8px; transition:color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease); }
+.video-lightbox-close:hover { color:var(--glow-teal); }
+.video-lightbox-close:active { transform:scale(.85); }
+
+.spots-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:22px; }
+.spot-card {
+    position:relative; border-radius:18px; overflow:hidden; aspect-ratio:3/4;
+    border:1px solid var(--line); background:var(--depth);
+    transition:transform var(--dur-base) var(--ease), border-color var(--dur-base) var(--ease);
+}
+.spot-card:hover { transform:translateY(-8px) scale(1.01); border-color:var(--glow-teal); }
+.spot-card img { width:100%; height:100%; object-fit:cover; transition:transform .6s var(--ease); opacity:.8; }
+.spot-card:hover img { transform:scale(1.08); opacity:1; }
+.spot-ph { width:100%; height:100%; display:flex; align-items:center; justify-content:center; font-size:2.6rem; background:linear-gradient(155deg,var(--depth),var(--depth-2)); }
+.spot-overlay { position:absolute; inset:0; background:linear-gradient(to top, rgba(var(--void-rgb),0.94) 0%, rgba(var(--void-rgb),0.2) 55%, transparent 80%); display:flex; flex-direction:column; justify-content:flex-end; padding:22px; }
+.spot-name { font-family:'Space Grotesk',sans-serif; font-weight:600; font-size:1.02rem; color:var(--foam); margin-bottom:4px; }
+.spot-meta { font-size:.74rem; color:var(--glow-teal); font-family:'JetBrains Mono',monospace; display:flex; align-items:center; gap:5px; }
+
+.app-band {
+    position:relative; z-index:1; margin:0 6vw 24px; padding:0;
+    border-radius:28px; overflow:hidden;
+    background:linear-gradient(155deg, var(--depth), var(--depth-2));
+    border:1px solid var(--line);
+}
+.app-band-inner { display:grid; grid-template-columns:1.3fr 1fr; align-items:center; gap:0; }
+.app-copy { padding:40px 44px; }
+.app-copy h2 { margin-bottom:16px; }
+.app-copy p { color:var(--mist); font-size:1rem; line-height:1.7; max-width:42ch; margin-bottom:28px; }
+.app-features { display:flex; flex-direction:column; gap:12px; margin-bottom:8px; }
+.app-feature { display:flex; align-items:center; gap:10px; font-size:.85rem; color:var(--foam); }
+.app-feature i { color:var(--glow-teal); font-size:1rem; }
+.app-qr-side {
+    position:relative; padding:56px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:18px;
+    background:radial-gradient(ellipse 80% 80% at 50% 50%, rgba(var(--glow-teal-rgb),.08), transparent 70%);
+    border-left:1px solid var(--line);
+}
+.app-qr-box { background:#ffffff; padding:16px; border-radius:16px; box-shadow:0 0 40px rgba(var(--glow-teal-rgb),.25); }
+.app-qr-box img { width:150px; height:150px; display:block; }
+.app-qr-label { font-family:'JetBrains Mono',monospace; font-size:.7rem; color:var(--mist); text-align:center; letter-spacing:.04em; }
+.app-qr-label strong { color:var(--glow-teal); display:block; font-size:.78rem; margin-bottom:4px; }
+
+.footer { position:relative; z-index:1; border-top:1px solid var(--line); padding:26px 6vw 20px; }
+.footer-row { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:20px; margin-bottom:30px; }
+.footer-brand { display:flex; align-items:center; gap:10px; font-family:'Space Grotesk',sans-serif; font-weight:700; }
+.footer-links { display:flex; gap:26px; flex-wrap:wrap; }
+.footer-links a { font-size:.8rem; color:var(--mist); transition:color var(--dur-base) var(--ease); }
+.footer-links a:hover { color:var(--glow-teal); }
+.footer-fine { font-size:.72rem; color:var(--mist); opacity:.6; font-family:'JetBrains Mono',monospace; }
+
+@media(max-width:900px) {
+    .stats { grid-template-columns:repeat(2,1fr); row-gap:36px; }
+    .terrain-grid { grid-template-columns:1fr; }
+    .spots-grid { grid-template-columns:repeat(2,1fr); }
+    .carousel-wrap { height:360px; }
+    .carousel-card { width:230px; height:310px; margin:-155px 0 0 -115px; }
+    .app-band-inner { grid-template-columns:1fr; }
+    .app-qr-side { border-left:none; border-top:1px solid var(--line); }
+    .app-copy { padding:44px 32px; }
+    .section { padding:70px 6vw; }
+}
+@media(max-width:520px) {
+    .spots-grid { grid-template-columns:1fr; }
+    .carousel-wrap { height:300px; }
+    .carousel-card { width:190px; height:260px; margin:-130px 0 0 -95px; }
+    .carousel-arrow { width:36px; height:36px; font-size:1rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .reveal { transition:none; opacity:1; transform:none; filter:none; }
+    #particleField { display:none; }
+    .nav-brand-dot { animation:none; }
+    html { scroll-behavior:auto; }
+}
+
+a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outline-offset:3px; border-radius:4px; }
+</style>
+</head>
+<body>
+
+<canvas id="particleField"></canvas>
+
+<nav class="nav" id="mainNav">
+    <div class="nav-brand">
+        <img src="{{ asset('storage/images/logo_opol.png') }}" alt="Opol Tourism" class="nav-brand-logo" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-block';">
+        <span class="nav-brand-dot" style="display:none;"></span>
+        Wonderful Opol
+    </div>
+    <div class="nav-right">
+        <button class="nav-settings-btn" id="navSettingsBtn" aria-label="Menu" aria-expanded="false">
+            <i class="bi bi-list"></i>
+        </button>
+        <div class="nav-dropdown" id="navDropdown">
+            <a href="#about" class="dropdown-item"><i class="bi bi-info-circle"></i> About Opol</a>
+            <a href="#highlights" class="dropdown-item"><i class="bi bi-images"></i> Highlights</a>
+            <a href="#get-app" class="dropdown-item"><i class="bi bi-qr-code"></i> Get the App</a>
+            <div class="dropdown-divider"></div>
+            <button class="dropdown-item dropdown-theme-toggle" id="themeToggleBtn">
+                <i class="bi bi-moon-stars" id="themeToggleIcon"></i> <span id="themeToggleLabel">Dark Mode</span>
+            </button>
+            <div class="dropdown-divider"></div>
+            <a href="{{ route('login') }}" class="dropdown-item dropdown-item-muted"><i class="bi bi-gear"></i> Staff Portal</a>
+        </div>
+    </div>
+</nav>
+
+<div class="stack-wrap" style="height:130vh;">
+<div class="stack-panel" id="panel1" style="z-index:1;">
+
+@php
+    // Same text-only / photo / video pattern as Hero, generalized so it
+    // can be reused for About, Highlights, Spots, and Get the App too.
+    // $sectionMedia is expected from the controller as e.g.
+    // ['about' => ['media_type' => 'image', 'media_url' => '...'], ...].
+    // Falls back to 'none' for any section the backend hasn't wired up
+    // yet, so this template doesn't break before that migration lands.
+    $sectionMediaData = $sectionMedia ?? [];
+    $resolveSectionMedia = function ($key) use ($sectionMediaData) {
+        $entry = $sectionMediaData[$key] ?? [];
+        $type  = $entry['media_type'] ?? 'none';
+        $url   = $entry['media_url'] ?? null;
+        $hasMedia  = !empty($url);
+        $isVideoBg = $type === 'video' && $hasMedia
+            && preg_match('/\.(mp4|webm|mov|m4v)(\?.*)?$/i', $url);
+        return [
+            'type'      => $type,
+            'url'       => $url,
+            'hasMedia'  => $hasMedia,
+            'isVideoBg' => $isVideoBg,
+        ];
+    };
+@endphp
+
+@php
+    $heroMediaType = $hero['media_type'] ?? 'none';
+    $heroHasMedia  = !empty($hero['media_url']);
+    $heroVideoIsBackground = $heroMediaType === 'video' && $heroHasMedia
+        && preg_match('/\.(mp4|webm|mov|m4v)(\?.*)?$/i', $hero['media_url']);
+@endphp
+<section class="hero"
+    @if($heroMediaType === 'image' && $heroHasMedia)
+        style="background-image:linear-gradient(180deg, rgba(var(--void-rgb),.6) 0%, rgba(var(--void-rgb),.82) 60%, var(--void) 100%),url('{{ $hero['media_url'] }}');background-size:cover;background-position:center;"
+    @endif>
+    @if($heroVideoIsBackground)
+        <video class="hero-bg-video" src="{{ $hero['media_url'] }}" autoplay muted loop playsinline></video>
+        <div class="hero-bg-video-overlay"></div>
+    @endif
+    <div class="hero-eyebrow"><i class="bi bi-compass"></i> {{ $hero['eyebrow'] ?? 'Misamis Oriental, Philippines' }}</div>
+    <h1>{{ $hero['title'] ?? 'Coast, plains, and hinterland — all one municipality.' }}</h1>
+    @if(!empty($hero['subtitle']))
+        <p class="hero-sub">{{ $hero['subtitle'] }}</p>
+    @endif
+    <div class="hero-actions">
+        <a href="#get-app" class="btn-primary"><i class="bi bi-qr-code"></i> Get the Tourist App</a>
+        @if($heroMediaType === 'video' && $heroHasMedia && !$heroVideoIsBackground)
+            <a href="javascript:void(0)" class="btn-ghost" onclick="openVideoLightbox('{{ $hero['media_url'] }}', 'Opol')"><i class="bi bi-play-circle"></i> Watch Video</a>
+        @else
+            <a href="#highlights" class="btn-ghost"><i class="bi bi-images"></i> See the Highlights</a>
+        @endif
+    </div>
+</section>
+
+<div class="stats">
+    <div class="stat-item reveal">
+        <div class="stat-val mono" data-count="{{ $stats['total_spots'] }}">0</div>
+        <div class="stat-lbl">Tourist Spots</div>
+    </div>
+    <div class="stat-item reveal reveal-delay-1">
+        <div class="stat-val mono" data-count="{{ $stats['total_visits'] }}">0</div>
+        <div class="stat-lbl">Recorded Visits</div>
+    </div>
+    <div class="stat-item reveal reveal-delay-2">
+        <div class="stat-val mono" data-count="{{ $stats['total_guides'] }}">0</div>
+        <div class="stat-lbl">Local Guides</div>
+    </div>
+    <div class="stat-item reveal reveal-delay-3">
+        <div class="stat-val mono" data-decimal="{{ $stats['avg_rating'] }}">0.0</div>
+        <div class="stat-lbl">Avg. Guide Rating</div>
+    </div>
+</div>
+
+</div>
+</div>
+
+<div class="stack-wrap" style="height:130vh;">
+@php $aboutMedia = $resolveSectionMedia('about'); @endphp
+<div class="stack-panel @if(($aboutMedia['type']==='image' || $aboutMedia['isVideoBg']) && $aboutMedia['hasMedia']) panel-media-bg @endif" id="panel2"
+    style="z-index:2;@if($aboutMedia['type']==='image' && $aboutMedia['hasMedia'])background-image:linear-gradient(rgba(var(--void-rgb),.58), rgba(var(--void-rgb),.7)),url('{{ $aboutMedia['url'] }}');background-size:cover;background-position:center;@endif">
+    @if($aboutMedia['isVideoBg'])
+        <video class="section-bg-video" src="{{ $aboutMedia['url'] }}" autoplay muted loop playsinline></video>
+        <div class="section-bg-video-overlay-flat"></div>
+    @endif
+
+<section class="section" id="about">
+    <div class="section-eyebrow">The Municipality</div>
+    <h2>One coastline. One set of plains. One hinterland.</h2>
+    <div class="about-copy reveal">
+        <p>Opol sits along <strong>Macajalar Bay</strong> in Misamis Oriental, but the bay is only one edge of it. Moving inland, the terrain flattens into <strong>farmland and residential plains</strong>, then rises again through <strong>hinterland barangays</strong> in the highlands — three genuinely different landscapes inside one municipality.</p>
+        <p>This app is how it's actually tracked: <strong>real check-ins</strong> at real attractions across all three terrains, <strong>rated tour guides</strong> you can book directly, and packages built around what's genuinely here.</p>
+    </div>
+    <div class="terrain-grid">
+        @foreach($terrainCards as $i => $card)
+        <div class="terrain-card reveal reveal-delay-{{ $i }}">
+            <div class="terrain-icon"><i class="bi {{ $card['icon'] }}"></i></div>
+            <h4>{{ $card['title'] }}</h4>
+            <p>{{ $card['description'] }}</p>
+        </div>
+        @endforeach
+    </div>
+</section>
+
+</div>
+</div>
+
+<div class="stack-wrap" style="height:130vh;">
+@php $highlightsMedia = $resolveSectionMedia('highlights'); @endphp
+<div class="stack-panel @if(($highlightsMedia['type']==='image' || $highlightsMedia['isVideoBg']) && $highlightsMedia['hasMedia']) panel-media-bg @endif" id="panel3"
+    style="z-index:3;@if($highlightsMedia['type']==='image' && $highlightsMedia['hasMedia'])background-image:linear-gradient(rgba(var(--void-rgb),.58), rgba(var(--void-rgb),.7)),url('{{ $highlightsMedia['url'] }}');background-size:cover;background-position:center;@endif">
+    @if($highlightsMedia['isVideoBg'])
+        <video class="section-bg-video" src="{{ $highlightsMedia['url'] }}" autoplay muted loop playsinline></video>
+        <div class="section-bg-video-overlay-flat"></div>
+    @endif
+
+<section class="section" id="highlights">
+    <div class="section-eyebrow">The Beauty of Opol</div>
+    <h2>What it actually looks like.</h2>
+    <p class="section-lede">Curated by the Tourism Office — real photos and video from Opol itself, no stock imagery.</p>
+
+    @php
+        $carouselItems = $highlights->take(12)->map(function ($item) {
+            $thumb = ['type' => 'generic', 'src' => null];
+            if ($item['media_type'] === 'image') {
+                $thumb = ['type' => 'image', 'src' => $item['url']];
+            } elseif (preg_match('/\.(mp4|webm|mov|m4v)(\?.*)?$/i', $item['url'])) {
+                $thumb = ['type' => 'video-frame', 'src' => $item['url']];
+            } elseif (preg_match('/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([a-zA-Z0-9_-]{11})/', $item['url'], $m)) {
+                $thumb = ['type' => 'image', 'src' => "https://img.youtube.com/vi/{$m[1]}/hqdefault.jpg"];
+            }
+            $item['thumb'] = $thumb;
+            return $item;
+        });
+    @endphp
+
+    @if($carouselItems->isEmpty())
+        <p style="color:var(--mist);">Highlights are being curated — check back soon.</p>
+    @else
+        <div class="carousel-wrap reveal">
+            <button class="carousel-arrow carousel-arrow-left" onclick="carouselMove(-1)" aria-label="Previous"><i class="bi bi-chevron-left"></i></button>
+            <div class="carousel-track" id="carouselTrack">
+                @foreach($carouselItems as $i => $item)
+                <div class="carousel-card" data-index="{{ $i }}"
+                     onclick="carouselCardClick({{ $i }}, {{ $item['media_type'] === 'video' ? 'true' : 'false' }}, '{{ $item['url'] }}', '{{ addslashes($item['title']) }}')">
+                    @if($item['thumb']['type'] === 'image')
+                        <img src="{{ $item['thumb']['src'] }}" alt="{{ $item['title'] }}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';">
+                        <div class="carousel-fallback" style="display:none;"><i class="bi bi-image"></i></div>
+                    @elseif($item['thumb']['type'] === 'video-frame')
+                        <video src="{{ $item['thumb']['src'] }}" preload="metadata" muted playsinline></video>
+                        <div class="carousel-play-badge"><i class="bi bi-play-fill"></i></div>
+                    @else
+                        <div class="carousel-fallback"><i class="bi bi-play-circle-fill"></i></div>
+                    @endif
+                    <div class="carousel-caption">
+                        <div class="carousel-caption-title">{{ $item['title'] }}</div>
+                        @if(!empty($item['description']))
+                            <div class="carousel-caption-desc">{{ $item['description'] }}</div>
+                        @endif
+                    </div>
+                </div>
+                @endforeach
+            </div>
+            <button class="carousel-arrow carousel-arrow-right" onclick="carouselMove(1)" aria-label="Next"><i class="bi bi-chevron-right"></i></button>
+        </div>
+        <div class="carousel-dots" id="carouselDots">
+            @foreach($carouselItems as $i => $item)
+                <button class="carousel-dot {{ $i === 0 ? 'active' : '' }}" onclick="carouselGoTo({{ $i }})" aria-label="Go to slide {{ $i + 1 }}"></button>
+            @endforeach
+        </div>
+    @endif
+</section>
+
+</div>
+</div>
+
+<div class="stack-wrap" style="height:130vh;">
+@php $spotsMedia = $resolveSectionMedia('spots'); @endphp
+<div class="stack-panel @if(($spotsMedia['type']==='image' || $spotsMedia['isVideoBg']) && $spotsMedia['hasMedia']) panel-media-bg @endif" id="panel4"
+    style="z-index:4;@if($spotsMedia['type']==='image' && $spotsMedia['hasMedia'])background-image:linear-gradient(rgba(var(--void-rgb),.58), rgba(var(--void-rgb),.7)),url('{{ $spotsMedia['url'] }}');background-size:cover;background-position:center;@endif">
+    @if($spotsMedia['isVideoBg'])
+        <video class="section-bg-video" src="{{ $spotsMedia['url'] }}" autoplay muted loop playsinline></video>
+        <div class="section-bg-video-overlay-flat"></div>
+    @endif
+
+<section class="section" id="spots">
+    <div class="section-eyebrow">Most Visited</div>
+    <h2>What people are actually checking into.</h2>
+    <p class="section-lede">Ranked by real recorded visits, not curated guesswork.</p>
+    <div class="spots-grid">
+        @forelse($featuredSpots as $i => $spot)
+        <div class="spot-card reveal reveal-delay-{{ min($i, 3) }}">
+            @if(!empty($spot->img))
+                <img src="{{ $spot->img }}" alt="{{ $spot->name }}" loading="lazy" onerror="this.closest('.spot-card').style.display='none'">
+            @else
+                <div class="spot-ph">🏝️</div>
+            @endif
+            <div class="spot-overlay">
+                <div class="spot-name">{{ $spot->name }}</div>
+                @if($spot->visit_count > 0)
+                    <div class="spot-meta"><i class="bi bi-broadcast"></i> {{ number_format($spot->visit_count) }} visits logged</div>
+                @else
+                    <div class="spot-meta"><i class="bi bi-sparkle"></i> Newly listed</div>
+                @endif
+            </div>
+        </div>
+        @empty
+        <p style="color:var(--mist);">Spots are being added — check back soon.</p>
+        @endforelse
+    </div>
+</section>
+
+</div>
+</div>
+
+<div class="stack-wrap" style="height:100vh;">
+<div class="stack-panel" id="panel5" style="z-index:5;">
+
+@php $appBandMedia = $resolveSectionMedia('get-app'); @endphp
+<div class="app-band reveal section-media-bg" id="get-app"
+    @if($appBandMedia['type']==='image' && $appBandMedia['hasMedia'])
+        style="background-image:linear-gradient(180deg, rgba(var(--void-rgb),.5) 0%, rgba(var(--void-rgb),.75) 100%),url('{{ $appBandMedia['url'] }}');background-size:cover;background-position:center;"
+    @endif>
+    @if($appBandMedia['isVideoBg'])
+        <video class="section-bg-video" src="{{ $appBandMedia['url'] }}" autoplay muted loop playsinline></video>
+        <div class="section-bg-video-overlay"></div>
+    @endif
+    <div class="app-band-inner">
+        <div class="app-copy">
+            <div class="section-eyebrow" style="margin-bottom:12px;">For Tourists</div>
+            <h2>Take Opol with you.</h2>
+            <p>Scan to install the Wonderful Opol app — browse packages, book a rated local guide, check in at spots with your camera, and track your own visit history as you go.</p>
+            <div class="app-features">
+                <div class="app-feature"><i class="bi bi-check-circle"></i> Book guides &amp; packages directly</div>
+                <div class="app-feature"><i class="bi bi-check-circle"></i> QR check-in at every listed spot</div>
+                <div class="app-feature"><i class="bi bi-check-circle"></i> Rate guides after your tour</div>
+            </div>
+        </div>
+        <div class="app-qr-side">
+            <div class="app-qr-box">
+                <img src="https://api.qrserver.com/v1/create-qr-code/?size=300x300&data={{ urlencode($appDownloadUrl ?? url('/download')) }}" alt="Scan to download the Wonderful Opol app" width="150" height="150">
+            </div>
+            <div class="app-qr-label"><strong>SCAN TO DOWNLOAD</strong>Wonderful Opol — Tourist App</div>
+        </div>
+    </div>
+</div>
+
+</div>
+</div>
+
+<div class="video-lightbox" id="videoLightbox" onclick="closeVideoLightbox(event)">
+    <div class="video-lightbox-inner">
+        <button class="video-lightbox-close" onclick="closeVideoLightbox(event)"><i class="bi bi-x-lg"></i></button>
+        <div id="videoLightboxFrame"></div>
+    </div>
+</div>
+
+<footer class="footer">
+    <div class="footer-row">
+        <div class="footer-brand"><img src="{{ asset('storage/images/logo_opol.png') }}" alt="Opol Tourism" class="nav-brand-logo" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-block';"><span class="nav-brand-dot" style="display:none;"></span> Wonderful Opol</div>
+        <div class="footer-links">
+            <a href="#about">About</a>
+            <a href="#highlights">Highlights</a>
+            <a href="#get-app">Get the App</a>
+        </div>
+    </div>
+    <div class="footer-fine">© {{ date('Y') }} Opol Tourism Office · Misamis Oriental, Philippines</div>
+</footer>
+
+<script>
+(function () {
+    const track = document.getElementById('carouselTrack');
+    if (!track) return;
+
+    const cards = Array.from(track.querySelectorAll('.carousel-card'));
+    const dots  = Array.from(document.querySelectorAll('.carousel-dot'));
+    let activeIndex = 0;
+
+    const wrap = document.querySelector('.carousel-wrap');
+
+    function updateCarousel() {
+        const n = cards.length;
+        // Computed directly from the section's own CSS rules (max-width:
+        // 1280px, padding: 6vw) rather than measuring wrap.offsetWidth —
+        // that measurement was coming back far narrower than the section's
+        // actual rendered width, which was the real cause of the cards
+        // staying clustered/overlapping in the middle.
+        const sidePadding = Math.max(24, window.innerWidth * 0.06);
+        const containerWidth = Math.min(window.innerWidth, 1280) - sidePadding * 2;
+        const cardHalf = (cards[0]?.offsetWidth || 250) / 2;
+        const arrowSpace = 64;
+        const spread = Math.max(130, containerWidth / 2 - cardHalf - arrowSpace);
+        cards.forEach((card, i) => {
+            let offset = i - activeIndex;
+            if (offset > n / 2) offset -= n;
+            if (offset < -n / 2) offset += n;
+
+            const abs = Math.abs(offset);
+            if (abs > 3) {
+                card.style.opacity = '0';
+                card.style.pointerEvents = 'none';
+                card.style.zIndex = 0;
+                return;
+            }
+            const translateX = offset * spread;
+            const rotateY    = offset * -32;
+            const translateZ = -abs * 90;
+            const scale      = 1 - abs * 0.14;
+            const opacity    = 1 - abs * 0.3;
+            card.style.transform = `translateX(${translateX}px) translateZ(${translateZ}px) rotateY(${rotateY}deg) scale(${scale})`;
+            card.style.opacity = String(Math.max(opacity, 0.15));
+            card.style.zIndex = String(100 - abs);
+            card.style.pointerEvents = 'auto';
+        });
+        dots.forEach((dot, i) => dot.classList.toggle('active', i === activeIndex));
+    }
+
+    window.carouselMove = function (direction) {
+        activeIndex = (activeIndex + direction + cards.length) % cards.length;
+        updateCarousel();
+    };
+    window.carouselGoTo = function (index) {
+        activeIndex = index;
+        updateCarousel();
+    };
+    window.carouselCardClick = function (index, isVideo, url, title) {
+        if (index !== activeIndex) {
+            activeIndex = index;
+            updateCarousel();
+            return;
+        }
+        if (isVideo) openVideoLightbox(url, title);
+    };
+
+    let startX = 0, isDragging = false, dragMoved = false;
+    function dragStart(x) { startX = x; isDragging = true; dragMoved = false; }
+    function dragEnd(x) {
+        if (!isDragging) return;
+        const diff = startX - x;
+        if (Math.abs(diff) > 40) {
+            dragMoved = true;
+            carouselMove(diff > 0 ? 1 : -1);
+        }
+        isDragging = false;
+    }
+
+    track.addEventListener('touchstart', e => dragStart(e.touches[0].clientX), { passive: true });
+    track.addEventListener('touchend', e => dragEnd(e.changedTouches[0].clientX));
+
+    track.addEventListener('mousedown', e => { dragStart(e.clientX); e.preventDefault(); });
+    window.addEventListener('mouseup', e => { if (isDragging) dragEnd(e.clientX); });
+
+    track.addEventListener('click', e => {
+        if (dragMoved) { e.stopPropagation(); dragMoved = false; }
+    }, true);
+
+    let autoTimer = null;
+    let resumeTimer = null;
+
+    function startAuto() {
+        clearInterval(autoTimer);
+        autoTimer = setInterval(() => carouselMove(1), 4000);
+    }
+    function pauseAuto() {
+        clearInterval(autoTimer);
+        clearTimeout(resumeTimer);
+        resumeTimer = setTimeout(startAuto, 5000);
+    }
+
+    wrap.addEventListener('mouseenter', pauseAuto);
+    wrap.addEventListener('touchstart', pauseAuto, { passive: true });
+    const _move = window.carouselMove, _goTo = window.carouselGoTo;
+    window.carouselMove = (d) => { _move(d); pauseAuto(); };
+    window.carouselGoTo = (i) => { _goTo(i); pauseAuto(); };
+
+    window.addEventListener('resize', updateCarousel);
+
+    startAuto();
+    updateCarousel();
+})();
+
+function toEmbedUrl(url) {
+    const yt = url.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([a-zA-Z0-9_-]{11})/);
+    if (yt) return `https://www.youtube.com/embed/${yt[1]}?autoplay=1`;
+    const vimeo = url.match(/vimeo\.com\/(\d+)/);
+    if (vimeo) return `https://player.vimeo.com/video/${vimeo[1]}?autoplay=1`;
+    return url;
+}
+
+function isUploadedVideoFile(url) {
+    return /\.(mp4|webm|mov|m4v)(\?.*)?$/i.test(url);
+}
+
+function openVideoLightbox(url, title) {
+    const frame = document.getElementById('videoLightboxFrame');
+    if (isUploadedVideoFile(url)) {
+        frame.innerHTML = `<video src="${url}" title="${title}" controls autoplay playsinline style="width:100%;height:100%;background:#000;"></video>`;
+    } else {
+        frame.innerHTML = `<iframe src="${toEmbedUrl(url)}" title="${title}" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
+    }
+    document.getElementById('videoLightbox').classList.add('open');
+    document.body.style.overflow = 'hidden';
+}
+function closeVideoLightbox(e) {
+    if (e.target.id !== 'videoLightbox' && !e.target.closest('.video-lightbox-close')) return;
+    document.getElementById('videoLightbox').classList.remove('open');
+    document.getElementById('videoLightboxFrame').innerHTML = '';
+    document.body.style.overflow = '';
+}
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+        document.getElementById('videoLightbox').classList.remove('open');
+        document.getElementById('videoLightboxFrame').innerHTML = '';
+        document.body.style.overflow = '';
+    }
+});
+
+const themeToggleBtn   = document.getElementById('themeToggleBtn');
+const themeToggleIcon  = document.getElementById('themeToggleIcon');
+const themeToggleLabel = document.getElementById('themeToggleLabel');
+
+function applyThemeUI(theme) {
+    themeToggleIcon.className = theme === 'light' ? 'bi bi-sun' : 'bi bi-moon-stars';
+    themeToggleLabel.textContent = theme === 'light' ? 'Light Mode' : 'Dark Mode';
+}
+applyThemeUI(document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark');
+
+themeToggleBtn.addEventListener('click', () => {
+    const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+    const next = isLight ? 'dark' : 'light';
+    if (next === 'light') document.documentElement.setAttribute('data-theme', 'light');
+    else document.documentElement.removeAttribute('data-theme');
+    try { localStorage.setItem('opol-theme', next); } catch (e) {}
+    applyThemeUI(next);
+    if (window.updateParticleTheme) window.updateParticleTheme(next);
+});
+
+const navSettingsBtn = document.getElementById('navSettingsBtn');
+const navDropdown = document.getElementById('navDropdown');
+navSettingsBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isOpen = navDropdown.classList.toggle('open');
+    navSettingsBtn.classList.toggle('open', isOpen);
+    navSettingsBtn.setAttribute('aria-expanded', isOpen);
+});
+document.addEventListener('click', (e) => {
+    if (!navDropdown.contains(e.target) && e.target !== navSettingsBtn) {
+        navDropdown.classList.remove('open');
+        navSettingsBtn.classList.remove('open');
+        navSettingsBtn.setAttribute('aria-expanded', 'false');
+    }
+});
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+        navDropdown.classList.remove('open');
+        navSettingsBtn.classList.remove('open');
+    }
+});
+navDropdown.querySelectorAll('a[href^="#"]').forEach(link => {
+    link.addEventListener('click', () => {
+        navDropdown.classList.remove('open');
+        navSettingsBtn.classList.remove('open');
+    });
+});
+
+const stackWraps = Array.from(document.querySelectorAll('.stack-wrap')).slice(0, -2);
+
+function updateStackDepth() {
+    const viewportH = window.innerHeight;
+    stackWraps.forEach(wrap => {
+        const panel = wrap.querySelector('.stack-panel');
+        if (!panel) return;
+        const scrollableHeight = wrap.offsetHeight - viewportH;
+        if (scrollableHeight <= 0) { panel.style.transform = ''; panel.style.filter = ''; return; }
+        const rect = wrap.getBoundingClientRect();
+        const scrolledPast = -rect.top;
+        const progress = Math.min(Math.max(scrolledPast / scrollableHeight, 0), 1);
+        const scale = 1 - progress * 0.08;
+        const brightness = 1 - progress * 0.35;
+        panel.style.transform = `scale(${scale})`;
+        panel.style.filter = `brightness(${brightness})`;
+    });
+}
+
+let stackTicking = false;
+window.addEventListener('scroll', () => {
+    if (stackTicking) return;
+    stackTicking = true;
+    requestAnimationFrame(() => { updateStackDepth(); stackTicking = false; });
+}, { passive: true });
+window.addEventListener('resize', updateStackDepth);
+updateStackDepth();
+
+const nav = document.getElementById('mainNav');
+window.addEventListener('scroll', () => {
+    nav.classList.toggle('scrolled', window.scrollY > 40);
+}, { passive: true });
+
+const revealEls = document.querySelectorAll('.reveal');
+const revealObserver = new IntersectionObserver((entries) => {
+    entries.forEach(entry => {
+        if (entry.isIntersecting) {
+            entry.target.classList.add('visible');
+            revealObserver.unobserve(entry.target);
+        }
+    });
+}, { threshold: 0.15, rootMargin: '0px 0px -60px 0px' });
+revealEls.forEach(el => revealObserver.observe(el));
+
+function animateCount(el, target, decimal = false) {
+    const duration = 1400;
+    const start = performance.now();
+    function tick(now) {
+        const progress = Math.min((now - start) / duration, 1);
+        const eased = 1 - Math.pow(1 - progress, 3);
+        const value = target * eased;
+        el.textContent = decimal ? value.toFixed(1) : Math.floor(value).toLocaleString();
+        if (progress < 1) requestAnimationFrame(tick);
+        else el.textContent = decimal ? target.toFixed(1) : target.toLocaleString();
+    }
+    requestAnimationFrame(tick);
+}
+const counters = document.querySelectorAll('[data-count], [data-decimal]');
+const countObserver = new IntersectionObserver((entries) => {
+    entries.forEach(entry => {
+        if (entry.isIntersecting) {
+            const el = entry.target;
+            if (el.dataset.count) animateCount(el, parseInt(el.dataset.count, 10));
+            else animateCount(el, parseFloat(el.dataset.decimal), true);
+            countObserver.unobserve(el);
+        }
+    });
+}, { threshold: 0.5 });
+counters.forEach(el => countObserver.observe(el));
+
+if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const canvas = document.getElementById('particleField');
+    const ctx = canvas.getContext('2d');
+    let particles = [];
+
+    function resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = document.body.scrollHeight;
+    }
+    resize();
+    window.addEventListener('resize', resize);
+
+    function initParticles() {
+        const count = Math.min(70, Math.floor(window.innerWidth / 22));
+        particles = Array.from({ length: count }, () => ({
+            x: Math.random() * canvas.width,
+            y: Math.random() * canvas.height,
+            r: Math.random() * 1.6 + 0.4,
+            speed: Math.random() * 0.25 + 0.05,
+            drift: Math.random() * 0.3 - 0.15,
+            alpha: Math.random() * 0.5 + 0.15,
+            isCoral: Math.random() > 0.82,
+        }));
+    }
+    initParticles();
+
+    function getParticleColors() {
+        const styles = getComputedStyle(document.documentElement);
+        return {
+            teal:  styles.getPropertyValue('--glow-teal-rgb').trim()  || '45,212,191',
+            coral: styles.getPropertyValue('--glow-coral-rgb').trim() || '255,107,94',
+            isLight: document.documentElement.getAttribute('data-theme') === 'light',
+        };
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const { teal, coral, isLight } = getParticleColors();
+        const blurAmount = isLight ? 3 : 6;
+        particles.forEach(p => {
+            p.y -= p.speed;
+            p.x += p.drift;
+            if (p.y < -10) { p.y = canvas.height + 10; p.x = Math.random() * canvas.width; }
+            const hue = p.isCoral ? coral : teal;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+            ctx.fillStyle = `rgba(${hue},${p.alpha})`;
+            ctx.shadowBlur = blurAmount;
+            ctx.shadowColor = `rgba(${hue},0.8)`;
+            ctx.fill();
+        });
+        requestAnimationFrame(draw);
+    }
+    draw();
+
+    window.updateParticleTheme = () => {};
+}
+</script>
+
+</body>
+</html>

@@ -55,6 +55,33 @@ html, body {
 
 .lp-blob { position: absolute; border-radius: 50%; pointer-events: none; z-index: 0; display: none; }
 
+.lp-back-btn {
+    position: fixed;
+    top: 22px;
+    left: 22px;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 9px 16px 9px 12px;
+    background: rgba(0,0,0,.4);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border: 1px solid rgba(255,255,255,.15);
+    border-radius: 999px;
+    color: #fff;
+    font-family: 'Outfit', sans-serif;
+    font-size: 12.5px;
+    font-weight: 500;
+    text-decoration: none;
+    transition: background .2s ease, transform .2s ease;
+}
+.lp-back-btn:hover { background: rgba(0,0,0,.55); color: #fff; transform: translateX(-2px); }
+.lp-back-btn i { font-size: 14px; }
+@media (max-width: 768px) {
+    .lp-back-btn { top: 14px; left: 14px; padding: 7px 13px 7px 10px; font-size: 11.5px; }
+}
+
 .lp-card {
     display: flex;
     width: 100%;
@@ -281,6 +308,9 @@ html, body {
 @endpush
 
 @section('content')
+<a href="{{ url('/') }}" class="lp-back-btn">
+    <i class="bi bi-arrow-left"></i> Back to Website
+</a>
 <div class="lp-wrap">
     <div class="lp-card">
         {{-- LEFT: Slideshow with fixed logo --}}
