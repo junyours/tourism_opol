@@ -97,6 +97,14 @@ Route::middleware(['auth:sanctum', 'api.role:tourist'])->group(function () {
     Route::put   ('/companions/{id}', [CompanionController::class, 'update']);
     Route::delete('/companions/{id}', [CompanionController::class, 'destroy']);
 
+    // ── Event/Activity "Notify Me" subscriptions ──────────────
+    // /events and /events/{id} themselves stay public (above) so
+    // logged-out tourists can still browse — these two are the only
+    // notify-related pieces that actually need a logged-in tourist,
+    // since a subscription has to belong to someone.
+    Route::get ('/events/notified-ids', [EventApiController::class, 'notifiedIds']);
+    Route::post('/events/{id}/notify',  [EventApiController::class, 'toggleNotify']);
+
     Route::get('/visits',                     [VisitApiController::class, 'index']);
     Route::get('/visits/stats',               [VisitApiController::class, 'stats']);
     Route::post('/reviews',                   [ReviewApiController::class, 'store']);

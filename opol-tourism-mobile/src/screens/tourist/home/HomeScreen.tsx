@@ -138,132 +138,6 @@ const w = StyleSheet.create({
   location: { fontSize: 10, color: T.coral, fontWeight: '600', marginTop: 2 },
 });
 
-// ── Events Banner ─────────────────────────────────────────────
-function EventsBanner({ events }: { events: any[] }) {
-  const upcoming = events[0];
-
-  return (
-    <View style={ev.wrap}>
-      <View style={ev.headerRow}>
-        <View style={ev.headerLeft}>
-          <Text style={ev.emoji}>🎉</Text>
-          <View>
-            <Text style={ev.sectionTitle}>Calendar of Activity</Text>
-            <Text style={ev.sectionSub}>Upcoming celebrations in Opol</Text>
-          </View>
-        </View>
-        <TouchableOpacity style={ev.comingSoonBadge} activeOpacity={0.8}>
-          <Ionicons name="time-outline" size={11} color={T.coral} />
-          <Text style={ev.comingSoonText}>Coming Soon</Text>
-        </TouchableOpacity>
-      </View>
-
-      {upcoming ? (
-        <TouchableOpacity style={ev.featuredCard} activeOpacity={0.88}>
-          {upcoming.poster_url ? (
-            <Image source={{ uri: upcoming.poster_url }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
-          ) : (
-            <LinearGradient colors={['#7a1a1a', '#c73e2f']} style={StyleSheet.absoluteFillObject} />
-          )}
-          <LinearGradient colors={['transparent', 'rgba(0,0,0,0.82)']} locations={[0.3, 1]} style={StyleSheet.absoluteFillObject} />
-          <View style={ev.featuredContent}>
-            <View style={ev.dateBadge}>
-              <Text style={ev.dateText}>
-                {new Date(upcoming.start_date).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })}
-              </Text>
-            </View>
-            <Text style={ev.featuredTitle} numberOfLines={2}>{upcoming.name}</Text>
-            {upcoming.location && (
-              <View style={ev.locationRow}>
-                <Ionicons name="location-outline" size={12} color="rgba(255,255,255,0.75)" />
-                <Text style={ev.locationText} numberOfLines={1}>{upcoming.location}</Text>
-              </View>
-            )}
-          </View>
-        </TouchableOpacity>
-      ) : (
-        <View style={ev.placeholderCard}>
-          <LinearGradient colors={['#7a1a1a', '#c73e2f']} style={StyleSheet.absoluteFillObject} />
-          <View style={ev.deco1} />
-          <View style={ev.deco2} />
-          <View style={ev.deco3} />
-          <View style={ev.placeholderContent}>
-            <Text style={ev.placeholderEmoji}>🎊</Text>
-            <Text style={ev.placeholderTitle}>Fiesta Season Coming!</Text>
-            <Text style={ev.placeholderSub}>
-              Stay tuned for upcoming festivals,{'\n'}cultural events & celebrations in Opol.
-            </Text>
-            <View style={ev.notifyRow}>
-              <Ionicons name="notifications-outline" size={13} color="rgba(255,255,255,0.7)" />
-              <Text style={ev.notifyText}>You'll be notified when events are added</Text>
-            </View>
-          </View>
-        </View>
-      )}
-
-      {events.length > 1 && (
-        <View style={ev.miniList}>
-          {events.slice(1, 3).map((ev2, i) => (
-            <View key={ev2.id} style={[ev.miniItem, i < events.slice(1, 3).length - 1 && ev.miniItemBorder]}>
-              <View style={ev.miniDateBox}>
-                <Text style={ev.miniMonth}>
-                  {new Date(ev2.start_date).toLocaleDateString('en-PH', { month: 'short' })}
-                </Text>
-                <Text style={ev.miniDay}>{new Date(ev2.start_date).getDate()}</Text>
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={ev.miniName} numberOfLines={1}>{ev2.name}</Text>
-                <Text style={ev.miniLoc} numberOfLines={1}>📍 {ev2.location ?? 'Opol'}</Text>
-              </View>
-              <View style={ev.miniStatusBadge}>
-                <Text style={ev.miniStatusText}>{ev2.status ?? 'Upcoming'}</Text>
-              </View>
-            </View>
-          ))}
-        </View>
-      )}
-    </View>
-  );
-}
-
-const ev = StyleSheet.create({
-  wrap:              { backgroundColor: T.white, borderRadius: 20, padding: 16, marginTop: 20, marginBottom: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 3, borderWidth: 1, borderColor: T.border },
-  headerRow:         { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },
-  headerLeft:        { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  emoji:             { fontSize: 24 },
-  sectionTitle:      { fontSize: 15, fontWeight: '800', color: T.ink },
-  sectionSub:        { fontSize: 11, color: T.ink3, marginTop: 1 },
-  comingSoonBadge:   { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: T.coral + '12', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, borderWidth: 1, borderColor: T.coral + '30' },
-  comingSoonText:    { fontSize: 11, fontWeight: '700', color: T.coral },
-  featuredCard:      { height: 180, borderRadius: 16, overflow: 'hidden', backgroundColor: T.sand },
-  featuredContent:   { position: 'absolute', bottom: 0, left: 0, right: 0, padding: 14 },
-  dateBadge:         { alignSelf: 'flex-start', backgroundColor: T.coral, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3, marginBottom: 8 },
-  dateText:          { color: T.white, fontSize: 11, fontWeight: '700' },
-  featuredTitle:     { color: T.white, fontSize: 17, fontWeight: '800', marginBottom: 6, lineHeight: 22 },
-  locationRow:       { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  locationText:      { color: 'rgba(255,255,255,0.75)', fontSize: 11 },
-  placeholderCard:   { height: 180, borderRadius: 16, overflow: 'hidden', justifyContent: 'center', alignItems: 'center' },
-  deco1:             { position: 'absolute', width: 180, height: 180, borderRadius: 90, backgroundColor: 'rgba(255,255,255,0.04)', top: -60, right: -40 },
-  deco2:             { position: 'absolute', width: 120, height: 120, borderRadius: 60, backgroundColor: 'rgba(255,255,255,0.04)', bottom: -30, left: -20 },
-  deco3:             { position: 'absolute', width: 60, height: 60, borderRadius: 30, backgroundColor: 'rgba(232,93,79,0.15)', top: 20, left: 20 },
-  placeholderContent:{ alignItems: 'center', paddingHorizontal: 24 },
-  placeholderEmoji:  { fontSize: 40, marginBottom: 10 },
-  placeholderTitle:  { color: T.white, fontSize: 17, fontWeight: '800', marginBottom: 6, textAlign: 'center' },
-  placeholderSub:    { color: 'rgba(255,255,255,0.65)', fontSize: 12, textAlign: 'center', lineHeight: 18, marginBottom: 12 },
-  notifyRow:         { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
-  notifyText:        { color: 'rgba(255,255,255,0.7)', fontSize: 11 },
-  miniList:          { marginTop: 12, borderTopWidth: 1, borderTopColor: T.border },
-  miniItem:          { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 },
-  miniItemBorder:    { borderBottomWidth: 1, borderBottomColor: T.border },
-  miniDateBox:       { width: 40, height: 44, backgroundColor: T.sand, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  miniMonth:         { fontSize: 9, fontWeight: '700', color: T.coral, textTransform: 'uppercase' },
-  miniDay:           { fontSize: 18, fontWeight: '800', color: T.ink, lineHeight: 20 },
-  miniName:          { fontSize: 13, fontWeight: '700', color: T.ink, marginBottom: 2 },
-  miniLoc:           { fontSize: 11, color: T.ink3 },
-  miniStatusBadge:   { backgroundColor: T.coral + '15', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
-  miniStatusText:    { fontSize: 10, fontWeight: '700', color: T.coral, textTransform: 'capitalize' },
-});
-
 // ── Main Home Screen ──────────────────────────────────────────
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
@@ -301,7 +175,7 @@ export default function HomeScreen() {
         const data = res.data?.data ?? res.data ?? [];
         setPackages(Array.isArray(data) ? data : []);
       }).catch(() => {}),
-      eventsApi.list().then(res => {
+      eventsApi.list({ scope: 'upcoming', per_page: 7 }).then(res => {
         const data = res.data?.data ?? res.data ?? [];
         setEvents(Array.isArray(data) ? data : []);
       }).catch(() => {}),
@@ -423,6 +297,13 @@ export default function HomeScreen() {
         pathname: '/(tourist)/bookings/RateBookingScreen',
         params: { id: String(item.related_id), returnTo: '/(tourist)/(tabs)' },
       } as any);
+    }
+  };
+
+  const handleViewEvent = (item: any) => {
+    if (item.type === 'event_reminder' && item.related_id) {
+      setNotifModal(false);
+      router.push({ pathname: '/(tourist)/events/[id]', params: { id: String(item.related_id) } } as any);
     }
   };
 
@@ -701,7 +582,66 @@ export default function HomeScreen() {
             </View>
           )}
 
-          <EventsBanner events={events} />
+          {/* ── Events & Activities ──
+               Always rendered (unlike Tour Packages, which hides
+               entirely when empty) — an explicit placeholder with a
+               reminder is shown instead of just disappearing, since
+               "no events right now" is itself useful information here,
+               not a state worth hiding. Finished events drop off this
+               list automatically: eventsApi.list({{ scope: 'upcoming' }})
+               filters server-side on end_date >= now(), evaluated fresh
+               on every request, so nothing extra is needed here for
+               that — a done event just stops being returned. ── */}
+          <View style={s.section}>
+            <View style={s.rowBetween}>
+              <Text style={s.sectionHeader}>🎉 Events & Activities</Text>
+              <TouchableOpacity onPress={() => router.push('/(tourist)/events' as any)}>
+                <Text style={s.seeAll}>See All</Text>
+              </TouchableOpacity>
+            </View>
+            {events.length > 0 ? (
+              <FlatList
+                data={events.slice(0, 7)}
+                keyExtractor={item => String(item.id)}
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                scrollEnabled
+                nestedScrollEnabled
+                contentContainerStyle={{ gap: 12, paddingRight: 16 }}
+                renderItem={({ item: ev }) => (
+                  <TouchableOpacity
+                    style={s.spotCard}
+                    onPress={() => router.push({ pathname: '/(tourist)/events/[id]', params: { id: String(ev.id) } } as any)}
+                    activeOpacity={0.9}
+                  >
+                    {ev.poster_url
+                      ? <Image source={{ uri: ev.poster_url }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
+                      : <View style={s.imgPlaceholder}><Text style={{ fontSize: 40 }}>🎉</Text></View>
+                    }
+                    <LinearGradient colors={['transparent', 'rgba(0,0,0,0.75)']} locations={[0.35, 1]} style={StyleSheet.absoluteFillObject} />
+                    <View style={s.ratingBadge}>
+                      <Text style={s.ratingText}>{ev.type_label ?? (ev.type === 'activity' ? 'Activity' : 'Event')}</Text>
+                    </View>
+                    <View style={s.feeBadge}>
+                      <Text style={s.feeText}>
+                        {new Date(ev.start_date).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })}
+                      </Text>
+                    </View>
+                    <View style={s.spotBottom}>
+                      <Text style={s.spotName} numberOfLines={1}>{ev.name}</Text>
+                      <Text style={s.spotLoc} numberOfLines={1}>📍 {ev.location ?? 'Opol'}</Text>
+                    </View>
+                  </TouchableOpacity>
+                )}
+              />
+            ) : (
+              <View style={s.eventsEmptyCard}>
+                <Text style={{ fontSize: 30 }}>📅</Text>
+                <Text style={s.eventsEmptyTitle}>No events right now</Text>
+                <Text style={s.eventsEmptySub}>Check back soon — you'll be notified when a new event or activity is added.</Text>
+              </View>
+            )}
+          </View>
 
           <View style={s.footer}>
             <Image
@@ -763,6 +703,7 @@ export default function HomeScreen() {
                               : item.type === 'rating' ? 'star'
                               : item.type === 'rating_submitted' ? 'checkmark-done-circle'
                               : item.type === 'rating_received' ? 'star'
+                              : item.type === 'event_reminder' ? 'calendar'
                               : 'notifications-outline'
                             }
                             size={18}
@@ -792,6 +733,12 @@ export default function HomeScreen() {
                             <TouchableOpacity style={s.reviewActionBtn} onPress={() => handleRateGuide(item)}>
                               <Ionicons name="star-outline" size={18} color={T.coral} />
                               <Text style={s.reviewActionText}>Rate your guide</Text>
+                            </TouchableOpacity>
+                          )}
+                          {item.type === 'event_reminder' && (
+                            <TouchableOpacity style={s.reviewActionBtn} onPress={() => handleViewEvent(item)}>
+                              <Ionicons name="calendar-outline" size={18} color={T.coral} />
+                              <Text style={s.reviewActionText}>View event</Text>
                             </TouchableOpacity>
                           )}
                         </View>
@@ -829,6 +776,9 @@ const s = StyleSheet.create({
   seeAll:           { color: T.coral, fontSize: 13, fontWeight: '600' },
   spotCard:         { width: CARD_W, height: CARD_H, borderRadius: 16, overflow: 'hidden', backgroundColor: T.sand },
   imgPlaceholder:   { ...StyleSheet.absoluteFillObject, justifyContent: 'center', alignItems: 'center', backgroundColor: T.sand },
+  eventsEmptyCard:  { backgroundColor: T.sand, borderRadius: 16, padding: 24, alignItems: 'center', gap: 4 },
+  eventsEmptyTitle: { fontSize: 14, fontWeight: '700', color: T.ink, marginTop: 4 },
+  eventsEmptySub:   { fontSize: 12, color: T.ink3, textAlign: 'center', lineHeight: 18, paddingHorizontal: 12, marginTop: 2 },
   ratingBadge:      { position: 'absolute', top: 10, right: 10, flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3 },
   ratingText:       { color: '#fbbf24', fontSize: 11, fontWeight: '700' },
   feeBadge:         { position: 'absolute', top: 10, left: 10, backgroundColor: 'rgba(232,93,79,0.9)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },

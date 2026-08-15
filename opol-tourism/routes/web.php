@@ -19,6 +19,11 @@ use App\Http\Controllers\Admin\SlideshowController;
 // ── Root ──────────────────────────────────────────────────────
 Route::get('/', [LandingController::class, 'index']);
 
+// ── Public event check-in (reached by scanning a QR with the phone's
+//    plain camera — no login, no app involved) ──────────────────
+Route::get('/events/checkin/{id}',  [\App\Http\Controllers\EventCheckinController::class, 'show'])->name('events.checkin.show');
+Route::post('/events/checkin/{id}', [\App\Http\Controllers\EventCheckinController::class, 'store'])->name('events.checkin.store');
+
 // ── Auth (guests only) ────────────────────────────────────────
 Route::middleware('guest')->group(function () {
     Route::get('/login',                  [AuthController::class, 'showLogin'])->name('login');
@@ -179,6 +184,22 @@ Route::middleware(['auth', 'role:admin'])
         Route::post('/{id}/toggle', [SlideshowController::class, 'toggleHighlight'])->name('toggle');
         Route::post('/reorder',     [SlideshowController::class, 'reorderHighlights'])->name('reorder');
         Route::delete('/{id}',      [SlideshowController::class, 'destroyHighlight'])->name('destroy');
+    });
+
+    // ── Events & Activities ────────────────────────────────────
+    // Same specific-before-wildcard discipline as Content Manager above:
+    // '/events/archived' and '/events/{id}/...' action routes are all
+    // literal/suffixed, so no route-ordering conflict risk here — but
+    // kept in this same explicit style regardless for consistency.
+    Route::prefix('events')->name('events.')->group(function () {
+        Route::get('/',                    [\App\Http\Controllers\Admin\EventController::class, 'index'])->name('index');
+        Route::post('/',                   [\App\Http\Controllers\Admin\EventController::class, 'store'])->name('store');
+        Route::post('/toggle-device-lock', [\App\Http\Controllers\Admin\EventController::class, 'toggleDeviceLock'])->name('toggleDeviceLock');
+        Route::get('/{id}',                [\App\Http\Controllers\Admin\EventController::class, 'show'])->name('show');
+        Route::put('/{id}',                [\App\Http\Controllers\Admin\EventController::class, 'update'])->name('update');
+        Route::post('/{id}/archive',       [\App\Http\Controllers\Admin\EventController::class, 'archive'])->name('archive');
+        Route::post('/{id}/restore',       [\App\Http\Controllers\Admin\EventController::class, 'restore'])->name('restore');
+        Route::post('/{id}/regenerate-qr', [\App\Http\Controllers\Admin\EventController::class, 'regenerateQR'])->name('regenerateQR');
     });
 });
 

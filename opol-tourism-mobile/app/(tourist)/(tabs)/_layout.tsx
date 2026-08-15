@@ -82,14 +82,26 @@ export default function TouristTabsLayout() {
           this Tabs navigator — that mismatch is exactly what caused the
           "Too many screens defined... extraneous" warning, regardless of
           how the name was spelled ('packages/[id]' or plain 'packages').
-          The remaining ones below (browse, logs, shop, events) are left
-          exactly as they were — only move one of these out the same way
-          if it turns out to have the same "back goes to an old screen"
+
+          'events' is a FOLDER (events/index.tsx + events/[id].tsx), not
+          a flat file — Expo Router auto-registers folder children as
+          their own nested routes named 'events/index' and 'events/[id]',
+          neither of which matches the plain name 'events'. A bare
+          `name="events"` entry silently hides nothing (it points at a
+          route that doesn't exist), which is exactly why both nested
+          screens were showing up as two separate duplicate tabs. Each
+          actual leaf route has to be referenced by its full nested name
+          to be hidden — hence the two entries below instead of one.
+
+          The remaining ones (browse, logs, shop) are left exactly as
+          they were — only move one of these out the same way if it
+          turns out to have the same "back goes to an old screen"
           symptom. */}
       <Tabs.Screen name="browse" options={{ href: null }} />
       <Tabs.Screen name="logs"   options={{ href: null }} />
       <Tabs.Screen name="shop"   options={{ href: null }} />
-      <Tabs.Screen name="events" options={{ href: null }} />
+      <Tabs.Screen name="events/index" options={{ href: null }} />
+      <Tabs.Screen name="events/[id]"  options={{ href: null }} />
     </Tabs>
   );
 }

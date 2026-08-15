@@ -4,11 +4,12 @@
             ['route' => 'admin.dashboard',                 'icon' => 'speedometer2',   'label' => 'Dashboard'],
             ['route' => 'admin.users.index',               'icon' => 'people',         'label' => 'Users'],
             ['route' => 'admin.spots.index',               'icon' => 'geo-alt',        'label' => 'Tourist Attractions'],
+            ['route' => 'admin.events.index',               'icon' => 'calendar-event', 'label' => 'Events & Activities'],
             ['route' => 'admin.tour-guide-bookings.index', 'icon' => 'box-seam',       'label' => ' Tour Bookings'],
             ['route' => 'admin.tourguides.packages',       'icon' => 'bag-check',      'label' => ' Tour Packages'],
             ['route' => 'admin.map.index',                 'icon' => 'map',            'label' => 'Map'],
             ['route' => 'admin.reports.index',             'icon' => 'bar-chart-line', 'label' => 'Reports'],
-            ['route' => 'admin.slideshow.index',           'icon' => 'images',         'label' => 'Slideshow Manager'],
+            ['route' => 'admin.slideshow.index',           'icon' => 'images',         'label' => 'Content Manager'],
         ],
         'barangay_staff' => [
             ['route' => 'barangay.dashboard',       'icon' => 'speedometer2',  'label' => 'Dashboard',          'badge' => null],
@@ -46,11 +47,39 @@
     }
 @endphp
 
+<style>
+    /* Scoped fix for the sidebar overflowing the viewport once a 9th
+       nav item (Events & Activities) was added — Logout was being
+       pushed entirely below the visible screen with no way to reach
+       it. Tightens vertical spacing so everything fits on a normal
+       laptop screen, and adds overflow-y:auto as a safety net for
+       anything still taller than the viewport (e.g. very short
+       screens, browser zoom) so nothing is ever fully unreachable.
+       !important is used deliberately here since the base .sidebar/
+       .nav-link styles live in an external stylesheet this file
+       doesn't have access to edit directly. */
+    .sidebar {
+        display: flex !important;
+        flex-direction: column !important;
+        height: 100vh !important;
+        overflow-y: auto !important;
+        padding-top: 14px !important;
+        padding-bottom: 10px !important;
+    }
+    .sidebar .nav-link {
+        padding-top: 8px !important;
+        padding-bottom: 8px !important;
+        font-size: 0.92rem !important;
+    }
+    .sidebar hr { margin-top: 8px !important; margin-bottom: 8px !important; }
+    .sidebar .text-center.mb-3 { margin-bottom: 10px !important; }
+</style>
+
 <div class="sidebar">
     <div class="text-center mb-3">
-        <div style="width:110px;height:110px;display:flex;align-items:center;justify-content:center;margin:0 auto 10px;">
+        <div style="width:80px;height:80px;display:flex;align-items:center;justify-content:center;margin:0 auto 8px;">
             <img src="{{ asset('storage/images/logo_opol.png') }}" alt="Opol Tourism"
-                 style="width:100px;height:100px;object-fit:contain;">
+                 style="width:72px;height:72px;object-fit:contain;">
         </div>
         <h5 class="mb-1" style="font-family:'Playfair Display',serif;font-size:0.95rem;font-weight:700;"></h5>
         <p class="small mb-0" style="font-size:0.85rem;">{{ $user->full_name }}</p>

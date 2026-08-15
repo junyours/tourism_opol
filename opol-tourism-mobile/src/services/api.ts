@@ -100,9 +100,22 @@ export const productsApi = {
   show: (id: string)   => api.get(`/products/${id}`),
 };
 
+// ── Events & Activities (read-only for the mobile app) ──────────
+// Check-in itself never happens through the app — the QR opens a
+// public web page in the phone's own browser (see routes/web.php:
+// /events/checkin/{id}), no login involved. These two endpoints only
+// power the Home banner and the "See All" list/detail screens.
 export const eventsApi = {
-  list: ()           => api.get('/events'),
-  show: (id: string) => api.get(`/events/${id}`),
+  // No params → soonest upcoming/ongoing events first (what the Home
+  // screen's EventsBanner uses). Pass { scope: 'past' } for the Past
+  // section of the "See All" screen.
+  list: (params?: any) => api.get('/events', { params }),
+  show: (id: string)   => api.get(`/events/${id}`),
+  // Which event ids the logged-in tourist is subscribed to — call once
+  // per screen load and merge locally; 401s if not logged in (caller
+  // should catch and just treat that as "nothing subscribed").
+  notifiedIds:   () => api.get('/events/notified-ids'),
+  toggleNotify:  (id: string) => api.post(`/events/${id}/notify`),
 };
 
 export const notificationsApi = {

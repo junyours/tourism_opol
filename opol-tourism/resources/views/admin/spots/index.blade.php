@@ -25,84 +25,64 @@
                 </div>
             </div>
 
-            <!-- Stats Row 1 -->
-            <div class="row g-3 mb-4">
-                <div class="col-md-4">
-                    <div class="stat-card">
-                        <div class="d-flex align-items-center">
-                            <div class="icon bg-primary bg-opacity-10 text-primary me-3"><i class="bi bi-geo-alt"></i></div>
-                            <div>
-                                <div class="h3 mb-0">{{ $stats['total'] }}</div>
-                                <div class="text-muted small">Total Attractions</div>
-                            </div>
-                        </div>
+            <!-- Stat pills — 3 columns x 2 rows -->
+            <style>
+                .stat-pill {
+                    transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+                    cursor: default;
+                }
+                .stat-pill:hover {
+                    transform: translateY(-3px);
+                    box-shadow: 0 6px 14px rgba(0,0,0,.09);
+                }
+            </style>
+            <div class="row g-2 mb-4">
+                <div class="col-4">
+                    <div class="stat-pill d-flex align-items-center gap-2 px-3 py-2 justify-content-center" style="background:rgba(13,110,253,.07);border:1px solid rgba(13,110,253,.25);border-radius:999px;">
+                        <i class="bi bi-geo-alt" style="color:#0d6efd;font-size:.9rem;"></i>
+                        <span class="small" style="color:#5c6370;">Total Attractions</span>
+                        <span class="fw-bold" style="font-size:.95rem;color:#0d6efd;">{{ $stats['total'] }}</span>
                     </div>
                 </div>
-                <div class="col-md-4">
-                    <div class="stat-card">
-                        <div class="d-flex align-items-center">
-                            <div class="icon bg-info bg-opacity-10 text-info me-3"><i class="bi bi-eye"></i></div>
-                            <div>
-                                <div class="h3 mb-0" id="liveVisitsCount">{{ number_format($totalVisits ?? 0) }}</div>
-                                <div class="text-muted small">Total Visits <span class="badge bg-success ms-1" style="font-size:0.6rem;">LIVE</span></div>
-                            </div>
-                        </div>
+                <div class="col-4">
+                    <div class="stat-pill d-flex align-items-center gap-2 px-3 py-2 justify-content-center" style="background:rgba(13,202,240,.08);border:1px solid rgba(13,202,240,.3);border-radius:999px;">
+                        <i class="bi bi-eye" style="color:#0dcaf0;font-size:.9rem;"></i>
+                        <span class="small" style="color:#5c6370;">Total Visits</span>
+                        <span class="fw-bold" id="liveVisitsCount" style="font-size:.95rem;color:#0dcaf0;">{{ number_format($totalVisits ?? 0) }}</span>
                     </div>
                 </div>
-                <div class="col-md-4">
-                    <div class="stat-card">
-                        <div class="d-flex align-items-center">
-                            <div class="icon bg-warning bg-opacity-10 text-warning me-3"><i class="bi bi-star-fill"></i></div>
-                            <div>
-                                <div class="h3 mb-0">{{ number_format($averageRating ?? 0, 1) }}</div>
-                                <div class="text-muted small">Avg. Rating</div>
-                            </div>
-                        </div>
+                <div class="col-4">
+                    <div class="stat-pill d-flex align-items-center gap-2 px-3 py-2 justify-content-center" style="background:rgba(255,193,7,.1);border:1px solid rgba(255,193,7,.35);border-radius:999px;">
+                        <i class="bi bi-star-fill" style="color:#e0a800;font-size:.9rem;"></i>
+                        <span class="small" style="color:#5c6370;">Avg. Rating</span>
+                        <span class="fw-bold" style="font-size:.95rem;color:#c69500;">{{ number_format($averageRating ?? 0, 1) }}</span>
                     </div>
                 </div>
-            </div>
-
-            <!-- Stats Row 2 -->
-            <div class="row g-3 mb-4">
-                <div class="col-md-4">
-                    <div class="stat-card">
-                        <div class="d-flex align-items-center">
-                            <div class="icon bg-danger bg-opacity-10 text-danger me-3"><i class="bi bi-trophy"></i></div>
-                            <div class="flex-grow-1">
-                                <div class="fw-bold">{{ $mostPopularSpot->name ?? 'No visits yet' }}</div>
-                                <div class="text-muted small">Most Popular Attractions</div>
-                                @if(isset($mostPopularSpot) && $mostPopularSpot->visits_count > 0)
-                                    <small class="text-muted">{{ $mostPopularSpot->visits_count }} total visits</small>
-                                @endif
-                            </div>
-                        </div>
+                <div class="col-4">
+                    <div class="stat-pill d-flex align-items-center gap-2 px-3 py-2 justify-content-center" style="background:rgba(111,66,193,.07);border:1px solid rgba(111,66,193,.25);border-radius:999px;">
+                        <i class="bi bi-chat-square-text" style="color:#6f42c1;font-size:.9rem;"></i>
+                        <span class="small" style="color:#5c6370;">Total Reviews</span>
+                        <span class="fw-bold" style="font-size:.95rem;color:#6f42c1;">{{ $totalReviews ?? 0 }}</span>
                     </div>
                 </div>
-                <div class="col-md-4">
-                    <div class="stat-card">
-                        <div class="d-flex align-items-center">
-                            <div class="icon bg-success bg-opacity-10 text-success me-3"><i class="bi bi-star"></i></div>
-                            <div class="flex-grow-1">
-                                <div class="fw-bold">{{ $highestRatedSpot->name ?? 'No ratings yet' }}</div>
-                                <div class="text-muted small">Highest Rated</div>
-                                @if(isset($highestRatedSpot) && $highestRatedSpot->average_rating > 0)
-                                    <small class="text-muted">⭐ {{ number_format($highestRatedSpot->average_rating, 1) }} / 5.0</small>
-                                @endif
-                            </div>
-                        </div>
+                @if(isset($mostPopularSpot))
+                <div class="col-4">
+                    <div class="stat-pill d-flex align-items-center gap-2 px-3 py-2 justify-content-center" style="background:rgba(220,53,69,.06);border:1px solid rgba(220,53,69,.25);border-radius:999px;">
+                        <i class="bi bi-trophy" style="color:#dc3545;font-size:.9rem;flex-shrink:0;"></i>
+                        <span class="small flex-shrink-0" style="color:#5c6370;">Most Popular:</span>
+                        <span class="fw-bold text-truncate" style="font-size:.85rem;color:#dc3545;">{{ $mostPopularSpot->name ?? 'No visits yet' }}</span>
                     </div>
                 </div>
-                <div class="col-md-4">
-                    <div class="stat-card">
-                        <div class="d-flex align-items-center">
-                            <div class="icon bg-purple bg-opacity-10 text-purple me-3" style="font-size:1.8rem;">📝</div>
-                            <div>
-                                <div class="h3 mb-0">{{ $totalReviews ?? 0 }}</div>
-                                <div class="text-muted small">Total Reviews</div>
-                            </div>
-                        </div>
+                @endif
+                @if(isset($highestRatedSpot))
+                <div class="col-4">
+                    <div class="stat-pill d-flex align-items-center gap-2 px-3 py-2 justify-content-center" style="background:rgba(25,135,84,.07);border:1px solid rgba(25,135,84,.25);border-radius:999px;">
+                        <i class="bi bi-star" style="color:#198754;font-size:.9rem;flex-shrink:0;"></i>
+                        <span class="small flex-shrink-0" style="color:#5c6370;">Highest Rated:</span>
+                        <span class="fw-bold text-truncate" style="font-size:.85rem;color:#198754;">{{ $highestRatedSpot->name ?? 'No ratings yet' }}</span>
                     </div>
                 </div>
+                @endif
             </div>
 
             <!-- Flash Messages -->
@@ -188,13 +168,13 @@
                         <span class="badge bg-secondary">Search: "{{ request('search') }}"</span>
                     @endif
                     @if(request('category'))
-                        <span class="badge bg-info">Category: {{ $categories->firstWhere('id', request('category'))?->name }}</span>
+                        <span class="badge" style="background:rgba(13,110,253,.1);color:#0d6efd;">Category: {{ $categories->firstWhere('id', request('category'))?->name }}</span>
                     @endif
                     @if(request('barangay_id'))
-                        <span class="badge bg-info">Barangay: {{ $barangays->firstWhere('id', request('barangay_id'))?->name }}</span>
+                        <span class="badge" style="background:rgba(13,110,253,.1);color:#0d6efd;">Barangay: {{ $barangays->firstWhere('id', request('barangay_id'))?->name }}</span>
                     @endif
                     @if(request('status'))
-                        <span class="badge bg-info text-capitalize">Status: {{ request('status') }}</span>
+                        <span class="badge text-capitalize" style="background:rgba(13,110,253,.1);color:#0d6efd;">Status: {{ request('status') }}</span>
                     @endif
                     <a href="{{ route('admin.spots.index') }}" class="text-danger small">Clear all</a>
                 </div>
@@ -237,7 +217,7 @@
                                                 </div>
                                             </td>
                                             <td>{{ $spot->barangay?->name ?? 'N/A' }}</td>
-                                            <td><span class="badge bg-info">{{ $spot->category->name ?? 'N/A' }}</span></td>
+                                            <td><span class="badge" style="background:rgba(13,110,253,.1);color:#0d6efd;font-weight:600;">{{ $spot->category->name ?? 'N/A' }}</span></td>
                                             <td>
                                                 @if($spot->is_active)
                                                     <span class="badge bg-success">Active</span>
@@ -774,4 +754,4 @@ document.getElementById('filterForm').addEventListener('submit', function () {
 .btn-restore:disabled { opacity: .6; cursor: not-allowed; }
 #archivedSearch:focus { box-shadow: none; border-color: #ced4da; }
 </style>
-@endsection 
+@endsection
