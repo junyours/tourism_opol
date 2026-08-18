@@ -26,11 +26,13 @@ class SlideshowController extends Controller
     // that method explicitly rejects 'hero' since it has its own
     // dedicated updateHero()/route.
     private array $mediaContexts = [
-        'hero'       => 'hero',
-        'about'      => 'about_bg',
-        'highlights' => 'highlights_bg',
-        'spots'      => 'spots_bg',
-        'get-app'    => 'appband_bg',
+        'hero'         => 'hero',
+        'events'       => 'events_bg',
+        'about'        => 'about_bg',
+        'highlights'   => 'highlights_bg',
+        'spots'        => 'spots_bg',
+        'get-app'      => 'appband_bg',
+        'get-app-card' => 'appband_card_bg',
     ];
 
     // ── Admin: index ──────────────────────────────────────────
@@ -105,6 +107,13 @@ class SlideshowController extends Controller
                 'media_type'  => $mediaType,
                 'media_url'   => $mediaUrl,
                 'display_url' => $mediaType === 'image' && $mediaUrl ? $this->buildUrl($mediaUrl) : $mediaUrl,
+                // Same eyebrow/title/description columns Hero already uses on
+                // this shared table — every section's heading text is now
+                // editable the same way, not just its background media.
+                'eyebrow'          => $row->eyebrow ?? null,
+                'title'            => $row->title ?? null,
+                'description'      => $row->description ?? null,
+                'updated_by_name'  => $row->updated_by_name ?? null,
             ];
         }
 
@@ -125,7 +134,21 @@ class SlideshowController extends Controller
                 ->toArray();
         }
 
-        return view('admin.slideshow.index', compact('webSlides', 'mobileSlides', 'highlights', 'hero', 'terrainCards', 'sectionBackgrounds', 'mediaLibrary'));
+        // Same setting the public landing page reads for its QR — shown
+        // here with a live preview so the admin can see exactly what
+        // they're publishing before saving, not just paste a URL blind.
+        $appDownloadUrl = \Illuminate\Support\Facades\Cache::get('app_download_url') ?: url('/download');
+        $appQrPreview = null;
+        try {
+            $appQrPreview = 'data:image/svg+xml;base64,' . base64_encode(
+                \SimpleSoftwareIO\QrCode\Facades\QrCode::format('svg')->size(200)->margin(1)->errorCorrection('H')->generate($appDownloadUrl)
+            );
+        } catch (\Throwable $e) {
+            // Leave null — the admin view shows a plain fallback state
+            // instead of a broken image if QR generation ever fails.
+        }
+
+        return view('admin.slideshow.index', compact('webSlides', 'mobileSlides', 'highlights', 'hero', 'terrainCards', 'sectionBackgrounds', 'mediaLibrary', 'appDownloadUrl', 'appQrPreview'));
     }
 
 
@@ -307,28 +330,29 @@ class SlideshowController extends Controller
             'title'       => 'required|string|max:255',
             'description' => 'nullable|string|max:500',
             'media_type'  => 'required|in:image,video',
-            'video_source' => 'nullable|in:link,upload', // which video sub-option was used
-            // Image required only when media_type=image; video_url or
-            // video_file required only when media_type=video —
-            // validated below rather than with required_if, so the
-            // error messaging can stay specific to which one is
-            // actually missing.
+            // Image required only when media_type=image; video_file
+            // required only when media_type=video — validated below
+            // rather than with required_if, so the error messaging can
+            // stay specific to which one is actually missing.
             'image'       => 'nullable|image|mimes:jpeg,jpg,png,webp|max:20480',
-            'video_url'   => 'nullable|url|max:500',
-            // 50MB cap — generous for a short, compressed clip (a few
-            // seconds to under a minute), but deliberately far below
-            // what a full-length or uncompressed video would need. No
-            // server-side transcoding happens here — the admin is
-            // responsible for uploading an already-compressed,
-            // web-friendly file (MP4/H.264 recommended).
+            // 50MB cap, paired with a 90-second-max client-side duration
+            // check (see validateVideoFile() in the view) — tight enough
+            // to keep this a genuinely short background-style clip, not
+            // a full-length video. No server-side transcoding happens
+            // here — the admin is responsible for uploading an
+            // already-compressed, web-friendly file (MP4/H.264
+            // recommended). Duration itself isn't re-verified server-
+            // side (would need a new ffprobe/getID3 dependency this
+            // project doesn't have) — this is a UX safeguard, not a
+            // hard security boundary.
             'video_file'  => 'nullable|mimetypes:video/mp4,video/webm,video/quicktime|max:51200',
         ]);
 
         if ($request->media_type === 'image' && !$request->hasFile('image')) {
             return back()->withErrors(['image' => 'Please choose a photo to upload.'])->with('active_tab', 'landing');
         }
-        if ($request->media_type === 'video' && !$request->filled('video_url') && !$request->hasFile('video_file')) {
-            return back()->withErrors(['video_url' => 'Please provide a video link or upload a short clip.'])->with('active_tab', 'landing');
+        if ($request->media_type === 'video' && !$request->hasFile('video_file')) {
+            return back()->withErrors(['video_file' => 'Please upload a short clip.'])->with('active_tab', 'landing');
         }
 
         if ($request->media_type === 'image') {
@@ -372,8 +396,6 @@ class SlideshowController extends Controller
                 return back()->withErrors(['video_file' => 'Failed to upload video clip.'])->with('active_tab', 'landing');
             }
             $mediaUrl = $path;
-        } else {
-            $mediaUrl = $request->video_url;
         }
 
         $maxSortOrder = DB::table($this->highlightsTable)->where('section', 'highlight')->max('sort_order') ?? 0;
@@ -549,7 +571,8 @@ class SlideshowController extends Controller
             'subtitle'   => 'nullable|string|max:1000',
             'media_type' => 'required|in:none,image,video',
             'image'      => 'nullable|image|mimes:jpeg,jpg,png,webp|max:20480',
-            'video_url'  => 'nullable|url|max:500',
+            // 50MB cap, paired with a 90-second-max client-side duration
+            // check — see the note on the same rule in storeHighlight().
             'video_file' => 'nullable|mimetypes:video/mp4,video/webm,video/quicktime|max:51200',
         ]);
 
@@ -595,10 +618,8 @@ class SlideshowController extends Controller
                 }
                 $update['media_url'] = $path;
                 $this->addToLibrary('hero', 'video', $path, $videoFile->getClientOriginalName());
-            } elseif ($request->filled('video_url')) {
-                $update['media_url'] = $request->video_url;
             } else {
-                return back()->withErrors(['video_url' => 'Please provide a video link or upload a short clip.'])->with('active_tab', 'landing');
+                return back()->withErrors(['video_file' => 'Please upload a short clip.'])->with('active_tab', 'landing');
             }
         } elseif ($request->media_type === 'none') {
             $update['media_url'] = null;
@@ -657,13 +678,28 @@ class SlideshowController extends Controller
         $dbSection = $this->mediaContexts[$section];
 
         $request->validate([
+            'eyebrow'    => 'nullable|string|max:255',
+            'title'      => 'nullable|string|max:255',
+            'description'=> 'nullable|string|max:2000',
             'media_type' => 'required|in:none,image,video',
             'image'      => 'nullable|image|mimes:jpeg,jpg,png,webp|max:20480',
-            'video_url'  => 'nullable|url|max:500',
+            // 50MB cap, paired with a 90-second-max client-side duration
+            // check — see the note on the same rule in storeHighlight().
             'video_file' => 'nullable|mimetypes:video/mp4,video/webm,video/quicktime|max:51200',
         ]);
 
+        // landing_highlights.title has a NOT NULL constraint at the DB
+        // level — writing an empty field as null fails outright rather
+        // than falling back to a default. So instead of always writing
+        // these 3 fields, they're only included in $update when the
+        // admin actually filled them in — a blank field is simply left
+        // out of the UPDATE entirely, leaving whatever's already stored
+        // (or the template's own default, if nothing was ever saved)
+        // untouched rather than overwriting it with an invalid null.
         $update = ['media_type' => $request->media_type];
+        if ($request->filled('eyebrow'))    $update['eyebrow']    = $request->eyebrow;
+        if ($request->filled('title'))      $update['title']      = $request->title;
+        if ($request->filled('description'))$update['description']= $request->description;
 
         if ($request->media_type === 'image' && $request->hasFile('image')) {
             $file     = $request->file('image');
@@ -700,10 +736,8 @@ class SlideshowController extends Controller
                 }
                 $update['media_url'] = $path;
                 $this->addToLibrary($dbSection, 'video', $path, $videoFile->getClientOriginalName());
-            } elseif ($request->filled('video_url')) {
-                $update['media_url'] = $request->video_url;
             } else {
-                return back()->withErrors(['video_url' => 'Please provide a video link or upload a short clip.'])->with('active_tab', 'landing');
+                return back()->withErrors(['video_file' => 'Please upload a short clip.'])->with('active_tab', 'landing');
             }
         } elseif ($request->media_type === 'none') {
             $update['media_url'] = null;
@@ -833,5 +867,20 @@ class SlideshowController extends Controller
 
         // Use request host — auto-adapts to web and mobile IPs
         return request()->getSchemeAndHttpHost() . '/storage/' . $imageUrl;
+    }
+
+    // ── Admin: App download link (drives the Get the App QR code) ──
+    // Stored via Cache::forever, same lightweight pattern as the
+    // check-in device-lock toggle — a single setting value doesn't
+    // need a dedicated migration/column.
+    public function updateAppDownloadUrl(Request $request)
+    {
+        $request->validate([
+            'url' => 'required|url|max:500',
+        ]);
+
+        \Illuminate\Support\Facades\Cache::forever('app_download_url', $request->url);
+
+        return back()->with('success', 'App download link updated.')->with('active_tab', 'landing');
     }
 }

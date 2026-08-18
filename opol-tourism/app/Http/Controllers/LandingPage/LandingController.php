@@ -5,6 +5,8 @@ namespace App\Http\Controllers\LandingPage;
 use App\Http\Controllers\Controller;
 
 use App\Models\TouristAttraction;
+use App\Models\Event;
+use SimpleSoftwareIO\QrCode\Facades\QrCode;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -16,10 +18,12 @@ class LandingController extends Controller
     // values so 'highlights_bg' (the section's own optional background)
     // never collides with 'highlight' (an individual gallery item).
     private array $sectionBgKeys = [
-        'about'      => 'about_bg',
-        'highlights' => 'highlights_bg',
-        'spots'      => 'spots_bg',
-        'get-app'    => 'appband_bg',
+        'events'       => 'events_bg',
+        'about'        => 'about_bg',
+        'highlights'   => 'highlights_bg',
+        'spots'        => 'spots_bg',
+        'get-app'      => 'appband_bg',
+        'get-app-card' => 'appband_card_bg',
     ];
 
     public function index()
@@ -159,19 +163,107 @@ class LandingController extends Controller
                 ->get()
                 ->keyBy('section');
 
+            // Original hardcoded copy, kept as the fallback for any
+            // section whose DB row has no eyebrow/title/description set
+            // yet — so turning this feature on doesn't change anything
+            // visually until an admin actually edits a section.
+            $defaults = [
+                'events'     => ['eyebrow' => 'Happening Now', 'title' => 'Events & activities you can walk into.', 'description' => null],
+                'about'      => ['eyebrow' => 'The Municipality', 'title' => 'One coastline. One set of plains. One hinterland.', 'description' => null],
+                'highlights' => ['eyebrow' => 'The Beauty of Opol', 'title' => 'What it actually looks like.', 'description' => 'Curated by the Tourism Office — real photos and video from Opol itself, no stock imagery.'],
+                'spots'      => ['eyebrow' => 'Most Visited', 'title' => 'What people are actually checking into.', 'description' => 'Ranked by real recorded visits, not curated guesswork.'],
+                'get-app'    => ['eyebrow' => 'For Tourists', 'title' => 'Take Opol with you.', 'description' => "Scan to install the Wonderful Opol app — browse packages, book a rated local guide, check in at spots with your camera, and track your own visit history as you go."],
+                'get-app-card' => ['eyebrow' => null, 'title' => null, 'description' => null],
+            ];
+
             $result = [];
             foreach ($this->sectionBgKeys as $publicKey => $dbSection) {
                 $row = $rows->get($dbSection);
                 $mediaUrl = $row->media_url ?? null;
                 $result[$publicKey] = [
-                    'media_type' => $row->media_type ?? 'none',
-                    'media_url'  => $mediaUrl && !str_starts_with($mediaUrl, 'http')
+                    'media_type'  => $row->media_type ?? 'none',
+                    'media_url'   => $mediaUrl && !str_starts_with($mediaUrl, 'http')
                         ? asset('storage/' . $mediaUrl)
                         : $mediaUrl,
+                    // !empty() rather than ?? — the DB column has a NOT NULL
+                    // constraint, so an unfilled field can be stored as an
+                    // empty string rather than true null. ?? alone only
+                    // falls back on null/unset, so it would miss that case
+                    // and silently show a blank heading instead of the
+                    // intended default text.
+                    'eyebrow'     => !empty($row->eyebrow) ? $row->eyebrow : $defaults[$publicKey]['eyebrow'],
+                    'title'       => !empty($row->title) ? $row->title : $defaults[$publicKey]['title'],
+                    'description' => !empty($row->description) ? $row->description : $defaults[$publicKey]['description'],
                 ];
             }
             return $result;
         }, []);
+
+        // Ongoing + upcoming events/activities, soonest first, capped at
+        // 7 — same scope and ordering as the mobile app's own "upcoming"
+        // list (end_date >= now, excluding cancelled), so the landing
+        // page and the app never show contradictory information about
+        // what's currently happening.
+        $events = $this->safely(function () {
+            return Event::where('is_active', true)
+                ->where('is_archived', false)
+                ->whereNull('deleted_at')
+                ->where('end_date', '>=', now())
+                ->where('status', '!=', 'cancelled')
+                ->orderBy('start_date', 'asc')
+                ->limit(7)
+                ->get()
+                ->map(function ($e) {
+                    $posterPath = $e->poster_url;
+                    $resolvePath = fn ($path) => $path
+                        ? (str_starts_with($path, 'http') ? $path : asset('storage/' . $path))
+                        : null;
+
+                    // Combined poster + gallery, same pattern as the
+                    // mobile app's own event detail slider — poster
+                    // first, then whatever's in the gallery array, with
+                    // any empty/duplicate entries filtered out.
+                    $galleryPaths = is_array($e->images) ? $e->images : (json_decode($e->images ?? '[]', true) ?: []);
+                    $allImages = collect([$posterPath, ...$galleryPaths])
+                        ->filter()
+                        ->unique()
+                        ->map($resolvePath)
+                        ->values();
+
+                    return [
+                        'id'          => $e->id,
+                        'name'        => $e->name,
+                        'type'        => $e->type,
+                        'type_label'  => $e->type_label,
+                        'status'      => $e->computed_status === 'past' ? 'Ended' : ucfirst($e->computed_status),
+                        'start_date'  => $e->start_date,
+                        'end_date'    => $e->end_date,
+                        'location'    => $e->location,
+                        'venue'       => $e->venue,
+                        'description' => $e->description,
+                        'contact_person' => $e->contact_person,
+                        'contact_phone'  => $e->contact_phone,
+                        'poster_url'  => $resolvePath($posterPath),
+                        'images'      => $allImages,
+                    ];
+                });
+        }, collect());
+
+        // Self-hosted QR (same library/pattern as the Events check-in QR)
+        // replacing an external third-party API call that used to
+        // generate this image — no dependency on an outside service
+        // staying up, and it now works offline/on a private network too.
+        // Admin-editable via Content Manager — stored the same lightweight
+        // way as the check-in device-lock toggle (Cache::forever, no
+        // migration needed for a single setting value). Falls back to
+        // /download if nothing's been explicitly set yet.
+        $appDownloadUrl = \Illuminate\Support\Facades\Cache::get('app_download_url') ?: url('/download');
+        $appQrSvg = $this->safely(
+            fn () => 'data:image/svg+xml;base64,' . base64_encode(
+                QrCode::format('svg')->size(300)->margin(1)->errorCorrection('H')->generate($appDownloadUrl)
+            ),
+            null
+        );
 
         return view('landingpage.index', [
             'featuredSpots' => $rawTopSpots,
@@ -180,6 +272,9 @@ class LandingController extends Controller
             'terrainCards'  => $terrainCards,
             'stats'         => $stats,
             'sectionMedia'  => $sectionMedia,
+            'events'        => $events,
+            'appDownloadUrl'=> $appDownloadUrl,
+            'appQrSvg'      => $appQrSvg,
         ]);
     }
 

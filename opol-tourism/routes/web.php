@@ -168,6 +168,13 @@ Route::middleware(['auth', 'role:admin'])
     // file for any of the 5 media contexts (hero + the 4 sections above).
     Route::put('/slideshow/media/{context}/{assetId}/use', [SlideshowController::class, 'useLibraryAsset'])->name('slideshow.media.use');
     Route::delete('/slideshow/media/{context}/{assetId}', [SlideshowController::class, 'deleteLibraryAsset'])->name('slideshow.media.delete');
+    // Drives the QR code shown in the "Get the App" band — grouped
+    // here with the other specific slideshow routes, same reasoning as
+    // the comment above (must come before the '/{id}' wildcard further
+    // down, even though POST/PUT method differences happen to make an
+    // actual collision unlikely here — keeping this consistent with the
+    // established convention rather than relying on that).
+    Route::post('/slideshow/app-download-url', [SlideshowController::class, 'updateAppDownloadUrl'])->name('slideshow.appDownloadUrl');
 
     Route::prefix('slideshow')->name('slideshow.')->group(function () {
         Route::get('/',             [SlideshowController::class, 'index'])->name('index');

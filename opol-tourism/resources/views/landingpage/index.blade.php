@@ -71,6 +71,7 @@ body {
     color:var(--foam);
     font-family:'Inter', sans-serif;
     -webkit-font-smoothing:antialiased;
+    overflow-x:hidden;
 }
 h1,h2,h3,h4 { font-family:'Space Grotesk', sans-serif; letter-spacing:-0.01em; }
 .mono { font-family:'JetBrains Mono', monospace; }
@@ -88,6 +89,31 @@ a { color:inherit; text-decoration:none; }
     -ms-overflow-style:none;
 }
 .stack-panel::-webkit-scrollbar { display:none; }
+/* Sits as a SIBLING of .stack-panel (not a descendant), with its own
+   independent position:sticky matching the same 100vh/top:0 behavior.
+   This is deliberate: .stack-panel gets a scroll-driven scale-down
+   transform (the "zoom out" effect between sections) — if the video
+   were a CHILD of that scaling panel, it would shrink right along with
+   it while the sticky viewport slot around it stayed full-size,
+   leaving a growing black gap at the bottom as you scroll. Living
+   outside that transform entirely means it always fills the full
+   sticky slot, regardless of how much the panel's own content is
+   currently scaled down. */
+.hero-sticky-media {
+    position:sticky; top:0; height:calc(100vh - 60px); z-index:0;
+    margin-bottom:-100vh; pointer-events:none;
+    overflow:hidden;
+    /* Deliberately 28px SHORTER than the full 100vh sticky slot it
+       occupies (margin-bottom still gives back the full 100vh for
+       layout purposes — only this element's own box is shorter). That
+       leaves a small gap at the bottom where nothing renders, through
+       which the NEXT section's own sticky-media (already positioned to
+       start at that same point, sitting at a higher z-index) shows
+       through naturally. This creates a "peek of what's next" depth
+       effect without scaling anything wider (which caused the earlier
+       horizontal-scroll bug) and without any section's media
+       overlapping ITSELF (which made static photos look duplicated). */
+}
 .stack-panel .section { padding-top:20px; padding-bottom:20px; }
 
 @media (max-width:900px) {
@@ -148,6 +174,11 @@ img { max-width:100%; display:block; }
 .dropdown-item-muted:hover { color:var(--foam); }
 .dropdown-divider { height:1px; background:var(--line); margin:6px 4px; }
 
+/* Video/photo now live at the PANEL level (#panel1), not scoped to
+   just the .hero text container — they need to visually cover the
+   stats strip below Hero too, not stop right where the heading/buttons
+   end. .hero itself is now just a flex container for the text content,
+   no longer responsible for its own background or bounding box. */
 .hero {
     position:relative; display:flex; flex-direction:column;
     align-items:center; justify-content:center; text-align:center;
@@ -160,23 +191,29 @@ img { max-width:100%; display:block; }
         radial-gradient(ellipse 40% 40% at 80% 90%, rgba(var(--glow-coral-rgb),0.10), transparent 60%);
     pointer-events:none;
 }
-/* Fades the bottom of the hero into the panel's own background color,
-   so a hero photo/video doesn't end in a visible hard-edged rectangle
-   right where the stats strip begins below it. */
-.hero::after {
-    content:''; position:absolute; left:0; right:0; bottom:0; height:140px;
-    background:linear-gradient(to bottom, transparent, var(--void));
-    pointer-events:none; z-index:0;
-}
+.hero-panel-photo-bg { position:absolute; inset:0; z-index:0; transform:scale(1.02); }
+.section-panel-photo-bg { position:absolute; inset:0; z-index:0; background-size:cover; background-position:center; transform:scale(1.02); }
 .hero-bg-video {
     position:absolute; inset:0; width:100%; height:100%;
     object-fit:cover; z-index:0;
+    transform:translateZ(0) scale(1.02);
+    will-change:transform;
+    backface-visibility:hidden;
 }
 .hero-bg-video-overlay {
     position:absolute; inset:0; z-index:0;
-    background:linear-gradient(180deg, rgba(var(--void-rgb),.6) 0%, rgba(var(--void-rgb),.82) 60%, var(--void) 100%);
+    /* More evenly-spaced stops than a simple 3-stop gradient — a sudden
+       change in the gradient's slope (even without a color jump) is
+       still perceptible as a faint band where the rate of darkening
+       visibly changes. */
+    background:linear-gradient(180deg,
+        rgba(var(--void-rgb),.5) 0%,
+        rgba(var(--void-rgb),.58) 25%,
+        rgba(var(--void-rgb),.68) 50%,
+        rgba(var(--void-rgb),.8) 75%,
+        rgba(var(--void-rgb),.92) 100%);
 }
-.hero > *:not(.hero-bg-video):not(.hero-bg-video-overlay) { position:relative; z-index:1; }
+#panel1 > *:not(.hero-bg-video):not(.hero-bg-video-overlay):not(.hero-panel-photo-bg) { position:relative; z-index:1; }
 .hero-eyebrow {
     display:inline-flex; align-items:center; gap:8px;
     font-family:'JetBrains Mono',monospace; font-size:.72rem; letter-spacing:.12em; text-transform:uppercase;
@@ -233,7 +270,7 @@ img { max-width:100%; display:block; }
    position/overflow — setting position:relative here would silently
    override and break the sticky scroll effect for that panel. */
 .panel-media-bg > *:not(.section-bg-video):not(.section-bg-video-overlay):not(.section-bg-video-overlay-flat) { position:relative; z-index:1; }
-.section-bg-video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; z-index:0; }
+.section-bg-video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; z-index:0; transform:translateZ(0) scale(1.02); will-change:transform; backface-visibility:hidden; }
 .section-bg-video-overlay {
     position:absolute; inset:0; z-index:0;
     background:linear-gradient(180deg, rgba(var(--void-rgb),.6) 0%, rgba(var(--void-rgb),.82) 60%, var(--void) 100%);
@@ -316,6 +353,41 @@ img { max-width:100%; display:block; }
 .carousel-dot.active { width:22px; border-radius:4px; background:var(--glow-teal); }
 .carousel-dot:active { transform:scale(.85); }
 
+/* Event carousel card badges + details modal */
+.event-card-badges { position:absolute; top:12px; left:12px; right:12px; z-index:2; display:flex; justify-content:space-between; align-items:flex-start; pointer-events:none; }
+.event-badge { font-family:'JetBrains Mono',monospace; font-size:.62rem; font-weight:600; letter-spacing:.03em; padding:4px 9px; border-radius:999px; text-transform:uppercase; backdrop-filter:blur(6px); }
+.event-badge-type-event { background:rgba(0,0,0,.6); color:#5eead4; border:1px solid rgba(94,234,212,.4); }
+.event-badge-type-activity { background:rgba(0,0,0,.6); color:#ffffff; border:1px solid rgba(255,255,255,.35); }
+.event-badge-status-ongoing { background:rgba(0,0,0,.6); color:#34d399; border:1px solid rgba(52,211,153,.4); }
+.event-badge-status-upcoming { background:rgba(0,0,0,.6); color:#fbbf24; border:1px solid rgba(251,191,36,.4); }
+
+.events-modal { position:fixed; inset:0; background:rgba(var(--void-rgb),0.94); backdrop-filter:blur(8px); z-index:1000; display:none; align-items:center; justify-content:center; padding:5vw; }
+.events-modal.open { display:flex; }
+.events-modal-inner { position:relative; width:100%; max-width:640px; max-height:86vh; overflow-y:auto; background:var(--depth); border-radius:20px; border:1px solid var(--line); }
+.events-modal-close { position:absolute; top:14px; right:14px; z-index:3; width:38px; height:38px; border-radius:50%; background:rgba(var(--void-rgb),.55); backdrop-filter:blur(6px); border:1px solid var(--line); color:var(--foam); font-size:1.1rem; cursor:pointer; display:flex; align-items:center; justify-content:center; transition:color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease); }
+.events-modal-close:hover { color:var(--glow-teal); }
+.events-modal-close:active { transform:scale(.85); }
+.events-modal-photo-slider { position:relative; width:100%; height:260px; overflow:hidden; background:linear-gradient(155deg,var(--depth),var(--depth-2)); }
+.events-modal-photo-track { display:flex; width:100%; height:100%; transition:transform .35s var(--ease); }
+.events-modal-photo-track img { width:100%; height:260px; object-fit:cover; flex-shrink:0; display:block; }
+.events-modal-slider-arrow { position:absolute; top:50%; transform:translateY(-50%); width:34px; height:34px; border-radius:50%; background:rgba(var(--void-rgb),.5); backdrop-filter:blur(6px); border:1px solid var(--line); color:var(--foam); display:flex; align-items:center; justify-content:center; cursor:pointer; z-index:2; transition:background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease); }
+.events-modal-slider-arrow:hover { border-color:var(--glow-teal); background:rgba(var(--glow-teal-rgb),.15); }
+.events-modal-slider-arrow-left { left:12px; }
+.events-modal-slider-arrow-right { right:12px; }
+.events-modal-slider-dots { position:absolute; bottom:12px; left:0; right:0; display:flex; justify-content:center; gap:6px; z-index:2; }
+.events-modal-slider-dot { width:6px; height:6px; border-radius:50%; border:none; background:rgba(255,255,255,.4); cursor:pointer; padding:0; transition:all var(--dur-fast) var(--ease); }
+.events-modal-slider-dot.active { width:18px; border-radius:3px; background:var(--glow-teal); }
+.events-modal-photo { width:100%; height:260px; object-fit:cover; display:block; background:linear-gradient(155deg,var(--depth),var(--depth-2)); }
+.events-modal-photo-fallback { width:100%; height:260px; display:flex; align-items:center; justify-content:center; font-size:3rem; color:var(--glow-teal); background:linear-gradient(155deg,var(--depth),var(--depth-2)); }
+.events-modal-body { padding:28px 30px 32px; }
+.events-modal-badges { display:flex; gap:8px; margin-bottom:14px; }
+.events-modal-title { font-family:'Space Grotesk',sans-serif; font-weight:700; font-size:1.5rem; color:var(--foam); margin-bottom:16px; line-height:1.25; }
+.events-modal-row { display:flex; align-items:flex-start; gap:12px; margin-bottom:14px; }
+.events-modal-row i { color:var(--glow-teal); font-size:1rem; margin-top:2px; flex-shrink:0; width:18px; text-align:center; }
+.events-modal-row-label { font-size:.68rem; color:var(--mist); text-transform:uppercase; letter-spacing:.04em; font-family:'JetBrains Mono',monospace; margin-bottom:2px; }
+.events-modal-row-value { font-size:.92rem; color:var(--foam); font-weight:500; }
+.events-modal-desc { font-size:.88rem; color:var(--mist); line-height:1.7; margin-top:18px; padding-top:18px; border-top:1px solid var(--line); }
+
 .video-lightbox { position:fixed; inset:0; background:rgba(var(--void-rgb),0.94); backdrop-filter:blur(8px); z-index:1000; display:none; align-items:center; justify-content:center; padding:5vw; }
 .video-lightbox.open { display:flex; }
 .video-lightbox-inner { position:relative; width:100%; max-width:900px; aspect-ratio:16/9; background:var(--depth); border-radius:16px; overflow:hidden; border:1px solid var(--line); }
@@ -344,6 +416,14 @@ img { max-width:100%; display:block; }
     background:linear-gradient(155deg, var(--depth), var(--depth-2));
     border:1px solid var(--line);
 }
+/* Simpler than the section backgrounds — .app-band is a plain,
+   non-scrolling card (not part of the sticky-scale panel mechanic), so
+   a normal absolutely-positioned child contained by overflow:hidden is
+   all that's needed here, no sticky-sibling trick required. */
+.app-band-card-bg { position:absolute; inset:0; z-index:0; }
+.app-band-card-bg-video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; z-index:0; }
+.app-band-card-bg-overlay { position:absolute; inset:0; z-index:0; background:linear-gradient(155deg, rgba(var(--void-rgb),.35), rgba(var(--void-rgb),.55)); }
+.app-band > *:not(.app-band-card-bg):not(.app-band-card-bg-video):not(.app-band-card-bg-overlay) { position:relative; z-index:1; }
 .app-band-inner { display:grid; grid-template-columns:1.3fr 1fr; align-items:center; gap:0; }
 .app-copy { padding:40px 44px; }
 .app-copy h2 { margin-bottom:16px; }
@@ -426,7 +506,28 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 </nav>
 
 <div class="stack-wrap" style="height:130vh;">
-<div class="stack-panel" id="panel1" style="z-index:1;">
+
+@php
+    $heroMediaType = $hero['media_type'] ?? 'none';
+    $heroHasMedia  = !empty($hero['media_url']);
+    $heroVideoIsBackground = $heroMediaType === 'video' && $heroHasMedia
+        && preg_match('/\.(mp4|webm|mov|m4v)(\?.*)?$/i', $hero['media_url']);
+    $heroHasMediaBg = $heroHasMedia && ($heroMediaType === 'image' || $heroVideoIsBackground);
+@endphp
+
+@if($heroMediaType === 'image' && $heroHasMedia)
+    <div class="hero-sticky-media">
+        <div class="hero-panel-photo-bg" style="background-image:linear-gradient(180deg, rgba(var(--void-rgb),.5) 0%, rgba(var(--void-rgb),.58) 25%, rgba(var(--void-rgb),.68) 50%, rgba(var(--void-rgb),.8) 75%, rgba(var(--void-rgb),.92) 100%),url('{{ $hero['media_url'] }}');background-size:cover;background-position:center;"></div>
+    </div>
+@endif
+@if($heroVideoIsBackground)
+    <div class="hero-sticky-media">
+        <video class="hero-bg-video" src="{{ $hero['media_url'] }}" autoplay muted loop playsinline></video>
+        <div class="hero-bg-video-overlay"></div>
+    </div>
+@endif
+
+<div class="stack-panel" id="panel1" style="z-index:1;@if($heroHasMediaBg) background:transparent; @endif">
 
 @php
     // Same text-only / photo / video pattern as Hero, generalized so it
@@ -436,6 +537,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
     // Falls back to 'none' for any section the backend hasn't wired up
     // yet, so this template doesn't break before that migration lands.
     $sectionMediaData = $sectionMedia ?? [];
+
     $resolveSectionMedia = function ($key) use ($sectionMediaData) {
         $entry = $sectionMediaData[$key] ?? [];
         $type  = $entry['media_type'] ?? 'none';
@@ -444,28 +546,21 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
         $isVideoBg = $type === 'video' && $hasMedia
             && preg_match('/\.(mp4|webm|mov|m4v)(\?.*)?$/i', $url);
         return [
-            'type'      => $type,
-            'url'       => $url,
-            'hasMedia'  => $hasMedia,
-            'isVideoBg' => $isVideoBg,
+            'type'        => $type,
+            'url'         => $url,
+            'hasMedia'    => $hasMedia,
+            'isVideoBg'   => $isVideoBg,
+            // Text fields weren't originally part of this closure's
+            // output at all (it only ever handled media) — passed
+            // through now so section headings can be admin-edited too.
+            'eyebrow'     => $entry['eyebrow'] ?? '',
+            'title'       => $entry['title'] ?? '',
+            'description' => $entry['description'] ?? '',
         ];
     };
 @endphp
 
-@php
-    $heroMediaType = $hero['media_type'] ?? 'none';
-    $heroHasMedia  = !empty($hero['media_url']);
-    $heroVideoIsBackground = $heroMediaType === 'video' && $heroHasMedia
-        && preg_match('/\.(mp4|webm|mov|m4v)(\?.*)?$/i', $hero['media_url']);
-@endphp
-<section class="hero"
-    @if($heroMediaType === 'image' && $heroHasMedia)
-        style="background-image:linear-gradient(180deg, rgba(var(--void-rgb),.6) 0%, rgba(var(--void-rgb),.82) 60%, var(--void) 100%),url('{{ $hero['media_url'] }}');background-size:cover;background-position:center;"
-    @endif>
-    @if($heroVideoIsBackground)
-        <video class="hero-bg-video" src="{{ $hero['media_url'] }}" autoplay muted loop playsinline></video>
-        <div class="hero-bg-video-overlay"></div>
-    @endif
+<section class="hero">
     <div class="hero-eyebrow"><i class="bi bi-compass"></i> {{ $hero['eyebrow'] ?? 'Misamis Oriental, Philippines' }}</div>
     <h1>{{ $hero['title'] ?? 'Coast, plains, and hinterland — all one municipality.' }}</h1>
     @if(!empty($hero['subtitle']))
@@ -504,20 +599,98 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 </div>
 
 <div class="stack-wrap" style="height:130vh;">
+@php $eventsMedia = $resolveSectionMedia('events'); @endphp
+
+@if($eventsMedia['type']==='image' && $eventsMedia['hasMedia'])
+    <div class="hero-sticky-media" style="z-index:2;">
+        <div class="section-panel-photo-bg" style="background-image:linear-gradient(rgba(var(--void-rgb),.58), rgba(var(--void-rgb),.7)),url('{{ $eventsMedia['url'] }}');background-size:cover;background-position:center;"></div>
+    </div>
+@endif
+@if($eventsMedia['isVideoBg'])
+    <div class="hero-sticky-media" style="z-index:2;">
+        <video class="section-bg-video" src="{{ $eventsMedia['url'] }}" autoplay muted loop playsinline></video>
+        <div class="section-bg-video-overlay-flat"></div>
+    </div>
+@endif
+
+<div class="stack-panel" id="panel2" style="z-index:2;@if(($eventsMedia['type']==='image' || $eventsMedia['isVideoBg']) && $eventsMedia['hasMedia']) background:transparent; @endif">
+
+<section class="section" id="events">
+    <div class="section-eyebrow">{{ $eventsMedia['eyebrow'] }}</div>
+    <h2>{{ $eventsMedia['title'] }}</h2>
+    <p class="section-lede">
+        @if($events->count() > 0)
+            {{ $events->count() }} ongoing or upcoming {{ Str::plural('event', $events->count()) }} — tap a card for details.
+        @else
+            Nothing on the calendar right now — check back soon.
+        @endif
+    </p>
+
+    @if($events->isEmpty())
+        <p style="color:var(--mist);">No events or activities right now — check back soon.</p>
+    @else
+        <div class="carousel-wrap reveal" id="eventsCarouselWrap">
+            <button class="carousel-arrow carousel-arrow-left" onclick="eventsCarouselMove(-1)" aria-label="Previous"><i class="bi bi-chevron-left"></i></button>
+            <div class="carousel-track" id="eventsCarouselTrack">
+                @foreach($events as $i => $ev)
+                <div class="carousel-card" data-index="{{ $i }}" onclick="eventsCardClick({{ $i }})">
+                    @if($ev['poster_url'])
+                        <img src="{{ $ev['poster_url'] }}" alt="{{ $ev['name'] }}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';">
+                        <div class="carousel-fallback" style="display:none;"><i class="bi bi-calendar-event"></i></div>
+                    @else
+                        <div class="carousel-fallback"><i class="bi bi-calendar-event"></i></div>
+                    @endif
+                    <div class="event-card-badges">
+                        <span class="event-badge event-badge-type event-badge-{{ $ev['type'] }}">{{ $ev['type_label'] }}</span>
+                        <span class="event-badge event-badge-status event-badge-status-{{ strtolower($ev['status']) }}">{{ $ev['status'] }}</span>
+                    </div>
+                    <div class="carousel-caption">
+                        <div class="carousel-caption-title">{{ $ev['name'] }}</div>
+                        <div class="carousel-caption-desc"><i class="bi bi-calendar3"></i> {{ \Carbon\Carbon::parse($ev['start_date'])->format('M j') }}@if($ev['location']) · {{ $ev['location'] }}@endif</div>
+                    </div>
+                </div>
+                @endforeach
+            </div>
+            <button class="carousel-arrow carousel-arrow-right" onclick="eventsCarouselMove(1)" aria-label="Next"><i class="bi bi-chevron-right"></i></button>
+        </div>
+        <div class="carousel-dots" id="eventsCarouselDots">
+            @foreach($events as $i => $ev)
+                <button class="carousel-dot {{ $i === 0 ? 'active' : '' }}" onclick="eventsCarouselGoTo({{ $i }})" aria-label="Go to slide {{ $i + 1 }}"></button>
+            @endforeach
+        </div>
+    @endif
+</section>
+
+</div>
+</div>
+
+<div class="stack-wrap" style="height:130vh;">
 @php $aboutMedia = $resolveSectionMedia('about'); @endphp
-<div class="stack-panel @if(($aboutMedia['type']==='image' || $aboutMedia['isVideoBg']) && $aboutMedia['hasMedia']) panel-media-bg @endif" id="panel2"
-    style="z-index:2;@if($aboutMedia['type']==='image' && $aboutMedia['hasMedia'])background-image:linear-gradient(rgba(var(--void-rgb),.58), rgba(var(--void-rgb),.7)),url('{{ $aboutMedia['url'] }}');background-size:cover;background-position:center;@endif">
-    @if($aboutMedia['isVideoBg'])
+
+@if($aboutMedia['type']==='image' && $aboutMedia['hasMedia'])
+    <div class="hero-sticky-media" style="z-index:3;">
+        <div class="section-panel-photo-bg" style="background-image:linear-gradient(rgba(var(--void-rgb),.58), rgba(var(--void-rgb),.7)),url('{{ $aboutMedia['url'] }}');background-size:cover;background-position:center;"></div>
+    </div>
+@endif
+@if($aboutMedia['isVideoBg'])
+    <div class="hero-sticky-media" style="z-index:3;">
         <video class="section-bg-video" src="{{ $aboutMedia['url'] }}" autoplay muted loop playsinline></video>
         <div class="section-bg-video-overlay-flat"></div>
-    @endif
+    </div>
+@endif
+
+<div class="stack-panel" id="panel3" style="z-index:3;@if(($aboutMedia['type']==='image' || $aboutMedia['isVideoBg']) && $aboutMedia['hasMedia']) background:transparent; @endif">
 
 <section class="section" id="about">
-    <div class="section-eyebrow">The Municipality</div>
-    <h2>One coastline. One set of plains. One hinterland.</h2>
+    <div class="section-eyebrow">{{ $aboutMedia['eyebrow'] }}</div>
+    <h2>{{ $aboutMedia['title'] }}</h2>
     <div class="about-copy reveal">
+        @if($aboutMedia['description'])
+            {!! nl2br(e($aboutMedia['description'])) !!}
+        @else
         <p>Opol sits along <strong>Macajalar Bay</strong> in Misamis Oriental, but the bay is only one edge of it. Moving inland, the terrain flattens into <strong>farmland and residential plains</strong>, then rises again through <strong>hinterland barangays</strong> in the highlands — three genuinely different landscapes inside one municipality.</p>
         <p>This app is how it's actually tracked: <strong>real check-ins</strong> at real attractions across all three terrains, <strong>rated tour guides</strong> you can book directly, and packages built around what's genuinely here.</p>
+        @endif
     </div>
     <div class="terrain-grid">
         @foreach($terrainCards as $i => $card)
@@ -535,17 +708,25 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 
 <div class="stack-wrap" style="height:130vh;">
 @php $highlightsMedia = $resolveSectionMedia('highlights'); @endphp
-<div class="stack-panel @if(($highlightsMedia['type']==='image' || $highlightsMedia['isVideoBg']) && $highlightsMedia['hasMedia']) panel-media-bg @endif" id="panel3"
-    style="z-index:3;@if($highlightsMedia['type']==='image' && $highlightsMedia['hasMedia'])background-image:linear-gradient(rgba(var(--void-rgb),.58), rgba(var(--void-rgb),.7)),url('{{ $highlightsMedia['url'] }}');background-size:cover;background-position:center;@endif">
-    @if($highlightsMedia['isVideoBg'])
+
+@if($highlightsMedia['type']==='image' && $highlightsMedia['hasMedia'])
+    <div class="hero-sticky-media" style="z-index:4;">
+        <div class="section-panel-photo-bg" style="background-image:linear-gradient(rgba(var(--void-rgb),.58), rgba(var(--void-rgb),.7)),url('{{ $highlightsMedia['url'] }}');background-size:cover;background-position:center;"></div>
+    </div>
+@endif
+@if($highlightsMedia['isVideoBg'])
+    <div class="hero-sticky-media" style="z-index:4;">
         <video class="section-bg-video" src="{{ $highlightsMedia['url'] }}" autoplay muted loop playsinline></video>
         <div class="section-bg-video-overlay-flat"></div>
-    @endif
+    </div>
+@endif
+
+<div class="stack-panel" id="panel4" style="z-index:4;@if(($highlightsMedia['type']==='image' || $highlightsMedia['isVideoBg']) && $highlightsMedia['hasMedia']) background:transparent; @endif">
 
 <section class="section" id="highlights">
-    <div class="section-eyebrow">The Beauty of Opol</div>
-    <h2>What it actually looks like.</h2>
-    <p class="section-lede">Curated by the Tourism Office — real photos and video from Opol itself, no stock imagery.</p>
+    <div class="section-eyebrow">{{ $highlightsMedia['eyebrow'] }}</div>
+    <h2>{{ $highlightsMedia['title'] }}</h2>
+    <p class="section-lede">{{ $highlightsMedia['description'] }}</p>
 
     @php
         $carouselItems = $highlights->take(12)->map(function ($item) {
@@ -604,17 +785,25 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 
 <div class="stack-wrap" style="height:130vh;">
 @php $spotsMedia = $resolveSectionMedia('spots'); @endphp
-<div class="stack-panel @if(($spotsMedia['type']==='image' || $spotsMedia['isVideoBg']) && $spotsMedia['hasMedia']) panel-media-bg @endif" id="panel4"
-    style="z-index:4;@if($spotsMedia['type']==='image' && $spotsMedia['hasMedia'])background-image:linear-gradient(rgba(var(--void-rgb),.58), rgba(var(--void-rgb),.7)),url('{{ $spotsMedia['url'] }}');background-size:cover;background-position:center;@endif">
-    @if($spotsMedia['isVideoBg'])
+
+@if($spotsMedia['type']==='image' && $spotsMedia['hasMedia'])
+    <div class="hero-sticky-media" style="z-index:5;">
+        <div class="section-panel-photo-bg" style="background-image:linear-gradient(rgba(var(--void-rgb),.58), rgba(var(--void-rgb),.7)),url('{{ $spotsMedia['url'] }}');background-size:cover;background-position:center;"></div>
+    </div>
+@endif
+@if($spotsMedia['isVideoBg'])
+    <div class="hero-sticky-media" style="z-index:5;">
         <video class="section-bg-video" src="{{ $spotsMedia['url'] }}" autoplay muted loop playsinline></video>
         <div class="section-bg-video-overlay-flat"></div>
-    @endif
+    </div>
+@endif
+
+<div class="stack-panel" id="panel5" style="z-index:5;@if(($spotsMedia['type']==='image' || $spotsMedia['isVideoBg']) && $spotsMedia['hasMedia']) background:transparent; @endif">
 
 <section class="section" id="spots">
-    <div class="section-eyebrow">Most Visited</div>
-    <h2>What people are actually checking into.</h2>
-    <p class="section-lede">Ranked by real recorded visits, not curated guesswork.</p>
+    <div class="section-eyebrow">{{ $spotsMedia['eyebrow'] }}</div>
+    <h2>{{ $spotsMedia['title'] }}</h2>
+    <p class="section-lede">{{ $spotsMedia['description'] }}</p>
     <div class="spots-grid">
         @forelse($featuredSpots as $i => $spot)
         <div class="spot-card reveal reveal-delay-{{ min($i, 3) }}">
@@ -642,22 +831,37 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 </div>
 
 <div class="stack-wrap" style="height:100vh;">
-<div class="stack-panel" id="panel5" style="z-index:5;">
 
 @php $appBandMedia = $resolveSectionMedia('get-app'); @endphp
-<div class="app-band reveal section-media-bg" id="get-app"
-    @if($appBandMedia['type']==='image' && $appBandMedia['hasMedia'])
-        style="background-image:linear-gradient(180deg, rgba(var(--void-rgb),.5) 0%, rgba(var(--void-rgb),.75) 100%),url('{{ $appBandMedia['url'] }}');background-size:cover;background-position:center;"
-    @endif>
-    @if($appBandMedia['isVideoBg'])
+@php $appCardMedia = $resolveSectionMedia('get-app-card'); @endphp
+
+@if($appBandMedia['type']==='image' && $appBandMedia['hasMedia'])
+    <div class="hero-sticky-media" style="z-index:6;">
+        <div class="section-panel-photo-bg" style="background-image:linear-gradient(180deg, rgba(var(--void-rgb),.5) 0%, rgba(var(--void-rgb),.75) 100%),url('{{ $appBandMedia['url'] }}');background-size:cover;background-position:center;"></div>
+    </div>
+@endif
+@if($appBandMedia['isVideoBg'])
+    <div class="hero-sticky-media" style="z-index:6;">
         <video class="section-bg-video" src="{{ $appBandMedia['url'] }}" autoplay muted loop playsinline></video>
         <div class="section-bg-video-overlay"></div>
+    </div>
+@endif
+
+<div class="stack-panel" id="panel6" style="z-index:6;@if(($appBandMedia['type']==='image' || $appBandMedia['isVideoBg']) && $appBandMedia['hasMedia']) background:transparent; @endif">
+
+<div class="app-band reveal" id="get-app">
+    @if($appCardMedia['type']==='image' && $appCardMedia['hasMedia'])
+        <div class="app-band-card-bg" style="background-image:linear-gradient(155deg, rgba(var(--void-rgb),.35), rgba(var(--void-rgb),.55)),url('{{ $appCardMedia['url'] }}');background-size:cover;background-position:center;"></div>
+    @endif
+    @if($appCardMedia['isVideoBg'])
+        <video class="app-band-card-bg-video" src="{{ $appCardMedia['url'] }}" autoplay muted loop playsinline></video>
+        <div class="app-band-card-bg-overlay"></div>
     @endif
     <div class="app-band-inner">
         <div class="app-copy">
-            <div class="section-eyebrow" style="margin-bottom:12px;">For Tourists</div>
-            <h2>Take Opol with you.</h2>
-            <p>Scan to install the Wonderful Opol app — browse packages, book a rated local guide, check in at spots with your camera, and track your own visit history as you go.</p>
+            <div class="section-eyebrow" style="margin-bottom:12px;">{{ $appBandMedia['eyebrow'] }}</div>
+            <h2>{{ $appBandMedia['title'] }}</h2>
+            <p>{{ $appBandMedia['description'] }}</p>
             <div class="app-features">
                 <div class="app-feature"><i class="bi bi-check-circle"></i> Book guides &amp; packages directly</div>
                 <div class="app-feature"><i class="bi bi-check-circle"></i> QR check-in at every listed spot</div>
@@ -665,9 +869,13 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
             </div>
         </div>
         <div class="app-qr-side">
-            <div class="app-qr-box">
-                <img src="https://api.qrserver.com/v1/create-qr-code/?size=300x300&data={{ urlencode($appDownloadUrl ?? url('/download')) }}" alt="Scan to download the Wonderful Opol app" width="150" height="150">
-            </div>
+            <a href="{{ $appDownloadUrl ?? url('/download') }}" class="app-qr-box" style="display:block;text-decoration:none;" title="Click to open the download link, or scan with your phone">
+                @if($appQrSvg)
+                    <img src="{{ $appQrSvg }}" alt="Scan or click to download the Wonderful Opol app" width="150" height="150">
+                @else
+                    <img src="https://api.qrserver.com/v1/create-qr-code/?size=300x300&data={{ urlencode($appDownloadUrl ?? url('/download')) }}" alt="Scan or click to download the Wonderful Opol app" width="150" height="150">
+                @endif
+            </a>
             <div class="app-qr-label"><strong>SCAN TO DOWNLOAD</strong>Wonderful Opol — Tourist App</div>
         </div>
     </div>
@@ -682,6 +890,17 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
         <div id="videoLightboxFrame"></div>
     </div>
 </div>
+
+<div class="events-modal" id="eventsModal" onclick="closeEventsModal(event)">
+    <div class="events-modal-inner">
+        <button class="events-modal-close" onclick="closeEventsModal(event)"><i class="bi bi-x-lg"></i></button>
+        <div id="eventsModalBody"></div>
+    </div>
+</div>
+
+<script>
+window.EVENTS_DATA = @json($events);
+</script>
 
 <footer class="footer">
     <div class="footer-row">
@@ -843,6 +1062,244 @@ document.addEventListener('keydown', e => {
     }
 });
 
+// ── Events carousel ── same 3D coverflow mechanics as the
+// Highlights carousel above, duplicated with its own scoped element IDs
+// rather than generalizing the existing IIFE into a shared multi-instance
+// component — keeps the already-working Highlights carousel completely
+// untouched while this one gets its own independent state.
+(function () {
+    const track = document.getElementById('eventsCarouselTrack');
+    if (!track) return;
+
+    const cards = Array.from(track.querySelectorAll('.carousel-card'));
+    const dots  = Array.from(document.querySelectorAll('#eventsCarouselDots .carousel-dot'));
+    let activeIndex = 0;
+
+    const wrap = document.getElementById('eventsCarouselWrap');
+
+    function updateCarousel() {
+        const n = cards.length;
+        const sidePadding = Math.max(24, window.innerWidth * 0.06);
+        const containerWidth = Math.min(window.innerWidth, 1280) - sidePadding * 2;
+        const cardHalf = (cards[0]?.offsetWidth || 250) / 2;
+        const arrowSpace = 64;
+        const spread = Math.max(130, containerWidth / 2 - cardHalf - arrowSpace);
+        cards.forEach((card, i) => {
+            let offset = i - activeIndex;
+            if (offset > n / 2) offset -= n;
+            if (offset < -n / 2) offset += n;
+
+            const abs = Math.abs(offset);
+            if (abs > 3) {
+                card.style.opacity = '0';
+                card.style.pointerEvents = 'none';
+                card.style.zIndex = 0;
+                return;
+            }
+            const translateX = offset * spread;
+            const rotateY    = offset * -32;
+            const translateZ = -abs * 90;
+            const scale      = 1 - abs * 0.14;
+            const opacity    = 1 - abs * 0.3;
+            card.style.transform = `translateX(${translateX}px) translateZ(${translateZ}px) rotateY(${rotateY}deg) scale(${scale})`;
+            card.style.opacity = String(Math.max(opacity, 0.15));
+            card.style.zIndex = String(100 - abs);
+            card.style.pointerEvents = 'auto';
+        });
+        dots.forEach((dot, i) => dot.classList.toggle('active', i === activeIndex));
+    }
+
+    window.eventsCarouselMove = function (direction) {
+        activeIndex = (activeIndex + direction + cards.length) % cards.length;
+        updateCarousel();
+    };
+    window.eventsCarouselGoTo = function (index) {
+        activeIndex = index;
+        updateCarousel();
+    };
+    window.eventsCardClick = function (index) {
+        if (index !== activeIndex) {
+            activeIndex = index;
+            updateCarousel();
+            return;
+        }
+        openEventsModal(index);
+    };
+
+    let startX = 0, isDragging = false, dragMoved = false;
+    function dragStart(x) { startX = x; isDragging = true; dragMoved = false; }
+    function dragEnd(x) {
+        if (!isDragging) return;
+        const diff = startX - x;
+        if (Math.abs(diff) > 40) {
+            dragMoved = true;
+            eventsCarouselMove(diff > 0 ? 1 : -1);
+        }
+        isDragging = false;
+    }
+
+    track.addEventListener('touchstart', e => dragStart(e.touches[0].clientX), { passive: true });
+    track.addEventListener('touchend', e => dragEnd(e.changedTouches[0].clientX));
+
+    track.addEventListener('mousedown', e => { dragStart(e.clientX); e.preventDefault(); });
+    window.addEventListener('mouseup', e => { if (isDragging) dragEnd(e.clientX); });
+
+    track.addEventListener('click', e => {
+        if (dragMoved) { e.stopPropagation(); dragMoved = false; }
+    }, true);
+
+    let autoTimer = null;
+    let resumeTimer = null;
+
+    function startAuto() {
+        clearInterval(autoTimer);
+        autoTimer = setInterval(() => eventsCarouselMove(1), 4500);
+    }
+    function pauseAuto() {
+        clearInterval(autoTimer);
+        clearTimeout(resumeTimer);
+        resumeTimer = setTimeout(startAuto, 5000);
+    }
+
+    if (wrap) {
+        wrap.addEventListener('mouseenter', pauseAuto);
+        wrap.addEventListener('touchstart', pauseAuto, { passive: true });
+    }
+    const _move = window.eventsCarouselMove, _goTo = window.eventsCarouselGoTo;
+    window.eventsCarouselMove = (d) => { _move(d); pauseAuto(); };
+    window.eventsCarouselGoTo = (i) => { _goTo(i); pauseAuto(); };
+
+    window.addEventListener('resize', updateCarousel);
+
+    startAuto();
+    updateCarousel();
+})();
+
+// ── Events details modal ──
+function openEventsModal(index) {
+    const ev = (window.EVENTS_DATA || [])[index];
+    if (!ev) return;
+
+    const start = new Date(ev.start_date);
+    const end   = new Date(ev.end_date);
+    const sameDay = start.toDateString() === end.toDateString();
+    const dateFmt = (d) => d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+    const timeFmt = (d) => d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+
+    const dateLine = sameDay
+        ? `${dateFmt(start)} · ${timeFmt(start)}–${timeFmt(end)}`
+        : `${dateFmt(start)} – ${dateFmt(end)}`;
+
+    const typeBadgeClass = ev.type === 'activity' ? 'event-badge-type-activity' : 'event-badge-type-event';
+    const statusBadgeClass = ev.status.toLowerCase() === 'ongoing' ? 'event-badge-status-ongoing' : 'event-badge-status-upcoming';
+
+    const images = Array.isArray(ev.images) && ev.images.length > 0 ? ev.images : (ev.poster_url ? [ev.poster_url] : []);
+
+    let photoHtml;
+    if (images.length === 0) {
+        photoHtml = `<div class="events-modal-photo-fallback"><i class="bi bi-calendar-event"></i></div>`;
+    } else if (images.length === 1) {
+        photoHtml = `<div class="events-modal-photo-slider"><img src="${images[0]}" alt="${ev.name}" style="height:260px;"></div>`;
+    } else {
+        const slides = images.map(url => `<img src="${url}" alt="${ev.name}">`).join('');
+        const dots = images.map((_, i) => `<button class="events-modal-slider-dot${i === 0 ? ' active' : ''}" onclick="modalSliderGoTo(${i})" aria-label="Photo ${i + 1}"></button>`).join('');
+        photoHtml = `
+        <div class="events-modal-photo-slider">
+            <button class="events-modal-slider-arrow events-modal-slider-arrow-left" onclick="modalSliderMove(-1)" aria-label="Previous photo"><i class="bi bi-chevron-left"></i></button>
+            <div class="events-modal-photo-track" id="modalPhotoTrack">${slides}</div>
+            <button class="events-modal-slider-arrow events-modal-slider-arrow-right" onclick="modalSliderMove(1)" aria-label="Next photo"><i class="bi bi-chevron-right"></i></button>
+            <div class="events-modal-slider-dots" id="modalPhotoDots">${dots}</div>
+        </div>`;
+    }
+    window._modalSlideCount = images.length;
+    window._modalSlideIndex = 0;
+
+    const locationRow = ev.location ? `
+        <div class="events-modal-row">
+            <i class="bi bi-geo-alt"></i>
+            <div>
+                <div class="events-modal-row-label">Location</div>
+                <div class="events-modal-row-value">${ev.location}${ev.venue ? ' — ' + ev.venue : ''}</div>
+            </div>
+        </div>` : '';
+
+    const contactRow = (ev.contact_person || ev.contact_phone) ? `
+        <div class="events-modal-row">
+            <i class="bi bi-telephone"></i>
+            <div>
+                <div class="events-modal-row-label">Contact</div>
+                <div class="events-modal-row-value">${ev.contact_person || ''}${ev.contact_person && ev.contact_phone ? ' · ' : ''}${ev.contact_phone || ''}</div>
+            </div>
+        </div>` : '';
+
+    const descHtml = ev.description ? `<p class="events-modal-desc">${ev.description}</p>` : '';
+
+    document.getElementById('eventsModalBody').innerHTML = `
+        ${photoHtml}
+        <div class="events-modal-body">
+            <div class="events-modal-badges">
+                <span class="event-badge ${typeBadgeClass}">${ev.type_label}</span>
+                <span class="event-badge ${statusBadgeClass}">${ev.status}</span>
+            </div>
+            <div class="events-modal-title">${ev.name}</div>
+            <div class="events-modal-row">
+                <i class="bi bi-calendar3"></i>
+                <div>
+                    <div class="events-modal-row-label">Date</div>
+                    <div class="events-modal-row-value">${dateLine}</div>
+                </div>
+            </div>
+            ${locationRow}
+            ${contactRow}
+            ${descHtml}
+        </div>
+    `;
+
+    document.getElementById('eventsModal').classList.add('open');
+    document.body.style.overflow = 'hidden';
+    startModalAutoSlide();
+}
+function closeEventsModal(e) {
+    if (e.target.id !== 'eventsModal' && !e.target.closest('.events-modal-close')) return;
+    document.getElementById('eventsModal').classList.remove('open');
+    document.body.style.overflow = '';
+    stopModalAutoSlide();
+}
+// Same 4s auto-advance as the mobile app's event detail slider. Manual
+// interaction (arrow/dot click) resets the timer rather than fighting
+// it, same as swiping does on mobile — see modalSliderGoTo below.
+function startModalAutoSlide() {
+    stopModalAutoSlide();
+    if ((window._modalSlideCount || 0) <= 1) return;
+    window._modalSlideTimer = setInterval(() => modalSliderMove(1), 4000);
+}
+function stopModalAutoSlide() {
+    clearInterval(window._modalSlideTimer);
+}
+function modalSliderGoTo(index) {
+    const track = document.getElementById('modalPhotoTrack');
+    if (!track) return;
+    const count = window._modalSlideCount || 1;
+    window._modalSlideIndex = ((index % count) + count) % count;
+    track.style.transform = `translateX(-${window._modalSlideIndex * 100}%)`;
+    document.querySelectorAll('#modalPhotoDots .events-modal-slider-dot').forEach((dot, i) => {
+        dot.classList.toggle('active', i === window._modalSlideIndex);
+    });
+    startModalAutoSlide(); // resets the 4s timer on every advance, manual or automatic
+}
+function modalSliderMove(direction) {
+    modalSliderGoTo((window._modalSlideIndex || 0) + direction);
+}
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+        const modal = document.getElementById('eventsModal');
+        if (modal) {
+            modal.classList.remove('open');
+            document.body.style.overflow = '';
+        }
+    }
+});
+
 const themeToggleBtn   = document.getElementById('themeToggleBtn');
 const themeToggleIcon  = document.getElementById('themeToggleIcon');
 const themeToggleLabel = document.getElementById('themeToggleLabel');
@@ -891,7 +1348,7 @@ navDropdown.querySelectorAll('a[href^="#"]').forEach(link => {
     });
 });
 
-const stackWraps = Array.from(document.querySelectorAll('.stack-wrap')).slice(0, -2);
+const stackWraps = Array.from(document.querySelectorAll('.stack-wrap')).slice(0, -1);
 
 function updateStackDepth() {
     const viewportH = window.innerHeight;

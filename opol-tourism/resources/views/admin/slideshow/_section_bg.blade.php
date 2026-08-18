@@ -29,6 +29,19 @@
         @csrf
         @method('PUT')
 
+        <div class="mb-3">
+            <label class="form-label small fw-semibold">Eyebrow label</label>
+            <input type="text" name="eyebrow" class="form-control form-control-sm" value="{{ $bg['eyebrow'] ?? '' }}" placeholder="Small label above the heading" maxlength="255">
+        </div>
+        <div class="mb-3">
+            <label class="form-label small fw-semibold">Heading</label>
+            <input type="text" name="title" class="form-control form-control-sm" value="{{ $bg['title'] ?? '' }}" placeholder="Leave blank to keep the current default heading" maxlength="255">
+        </div>
+        <div class="mb-3">
+            <label class="form-label small fw-semibold">Description</label>
+            <textarea name="description" class="form-control form-control-sm" rows="2" placeholder="Leave blank to keep the current default text" maxlength="2000">{{ $bg['description'] ?? '' }}</textarea>
+        </div>
+
         <div class="hero-media-row mb-2">
             <label class="hero-media-card sec-media-card {{ ($bg['media_type'] ?? 'none') === 'none' ? 'active-media-sm' : '' }}" for="secMediaNone_{{ $bgIdSafe }}">
                 <input class="d-none sec-media-radio" type="radio" name="media_type" value="none" id="secMediaNone_{{ $bgIdSafe }}" {{ ($bg['media_type'] ?? 'none') === 'none' ? 'checked' : '' }}>
@@ -65,24 +78,11 @@
         </div>
 
         <div class="sec-video-field {{ $bgIsVideo ? '' : 'd-none' }}">
-            <div class="video-source-toggle">
-                <button type="button" class="video-source-btn sec-video-link-btn {{ !$bgVideoIsUpload ? 'active' : '' }}" data-mode="link">
-                    <i class="bi bi-link-45deg"></i> Paste a Link
-                </button>
-                <button type="button" class="video-source-btn sec-video-upload-btn {{ $bgVideoIsUpload ? 'active' : '' }}" data-mode="upload">
-                    <i class="bi bi-cloud-upload"></i> Upload a Clip
-                </button>
-            </div>
-
-            <div class="sec-video-link-mode {{ $bgVideoIsUpload ? 'd-none' : '' }}">
-                <div class="hero-video-input">
-                    <i class="bi bi-link-45deg"></i>
-                    <input type="url" name="video_url" value="{{ ($bgIsVideo && !$bgVideoIsUpload) ? ($bg['media_url'] ?? '') : '' }}" placeholder="https://youtube.com/watch?v=...">
-                </div>
-                <p class="hero-upload-hint mt-1 mb-0">YouTube or Vimeo — set to "Unlisted", not "Private", or it won't play here.</p>
-            </div>
-
-            <div class="sec-video-upload-mode {{ $bgVideoIsUpload ? '' : 'd-none' }}">
+            {{-- Link option removed — YouTube/Vimeo embeds as a seamless
+                 background proved unreliable (platform-level UI flash on
+                 load that can't be fully suppressed). Direct file upload
+                 only now, matching what was already working reliably
+                 before that feature was added. --}}
                 @if($bgVideoIsUpload)
                     <div class="hero-current-photo">
                         <div style="width:70px;height:48px;border-radius:6px;background:#0a1a24;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
@@ -95,12 +95,12 @@
                     <div class="sec-video-upload-preview">
                         <i class="bi bi-camera-reels"></i>
                         <p class="mb-0">Click or drag a short clip{{ $bgVideoIsUpload ? ' to replace it' : '' }}</p>
-                        <p class="hero-upload-hint mb-0">MP4, WebM, MOV · max 50MB · keep it short</p>
+                        <p class="hero-upload-hint mb-0">MP4, WebM, MOV · max 50MB · up to 90 seconds</p>
                     </div>
                 </div>
+                <p class="small mt-1 mb-0 sec-video-duration-error" style="color:#dc3545;display:none;"></p>
                 <input type="file" id="secVid_{{ $bgIdSafe }}" name="video_file" accept="video/mp4,video/webm,video/quicktime" class="d-none sec-video-input">
             </div>
-        </div>
 
         <button type="submit" class="btn btn-sm btn-primary px-3 mt-2"><i class="bi bi-check-lg me-1"></i> Save Background</button>
         @if(!empty($bg['updated_by_name']))

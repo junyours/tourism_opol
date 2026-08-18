@@ -38,16 +38,6 @@
                 </div>
             @endif
 
-            {{-- Info banner --}}
-            <div class="d-flex align-items-center gap-2 mb-4 p-3"
-                 style="background:rgba(45,106,79,0.08);border:1px solid rgba(45,106,79,0.2);border-radius:12px;">
-                <i class="bi bi-info-circle-fill flex-shrink-0" style="color:#2d6a4f"></i>
-                <span class="small" style="color:#2d6a4f">
-                    <strong>Web</strong> and <strong>Mobile</strong> slideshows are separate, and the <strong>Landing Page</strong> tab controls what tourists see in the public "Highlights" gallery before they even log in.
-                    Drag rows to reorder. Toggle to show or hide an item.
-                </span>
-            </div>
-
             {{-- Platform tabs --}}
             <ul class="nav mb-0" id="platformTabs" role="tablist"
                 style="border-bottom: 2px solid #f0e4dc; gap: 4px;">
@@ -88,24 +78,44 @@
                 .tag-btn.btn-secondary, .edit-tag-btn.btn-secondary { background:#e85d4f !important; border-color:#e85d4f !important; color:white !important; }
                 .platform-opt.active-platform { border-color:#2d6a4f !important; background:rgba(45,106,79,0.05) !important; }
                 .media-opt.active-media { border-color:#1a8a7d !important; background:rgba(45,212,191,0.06) !important; }
-                .landing-section-head { display:flex; align-items:center; gap:12px; margin-bottom:14px; }
+                .landing-section-head { display:flex; align-items:center; gap:12px; margin-bottom:14px; scroll-margin-top:90px; }
+                html { scroll-behavior:smooth; }
+                .landing-subnav {
+                    position:sticky; top:0; z-index:10; display:flex; flex-wrap:wrap; gap:8px;
+                    background:#fefcf8; padding:12px 0 16px; margin-bottom:8px; border-bottom:1px solid #f0e4dc;
+                }
+                .landing-subnav a {
+                    font-size:.8rem; font-weight:600; color:#5c4038; text-decoration:none;
+                    padding:6px 12px; border-radius:999px; border:1px solid #f0e4dc; background:#fff;
+                    transition:background-color .15s, border-color .15s, color .15s;
+                }
+                .landing-subnav a:hover { background:rgba(13,148,136,.08); border-color:#0d9488; color:#0d9488; }
                 .landing-section-num { width:28px; height:28px; border-radius:50%; background:#0d9488; color:#fff; font-weight:800; font-size:.85rem; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
-                .landing-edit-card { background:#fefcf8; border:1px solid #f0e4dc; border-radius:12px; padding:18px; }
-                .hero-media-row { display:flex; gap:10px; }
+                .landing-edit-card { background:#fefcf8; border:1px solid #f0e4dc; border-radius:10px; padding:14px; }
+                .landing-section-card { border-radius:14px; padding:18px 18px 22px; margin-bottom:18px; border:1px solid; }
+                .landing-section-card-hero       { background:#fefcf8; border-color:#f0e4dc; }
+                .landing-section-card-events     { background:rgba(232,93,79,.05); border-color:rgba(232,93,79,.18); }
+                .landing-section-card-terrain    { background:rgba(13,148,136,.05); border-color:rgba(13,148,136,.18); }
+                .landing-section-card-highlights { background:rgba(232,161,61,.08); border-color:rgba(232,161,61,.22); }
+                .landing-section-card-spots      { background:rgba(45,106,79,.05); border-color:rgba(45,106,79,.18); }
+                .landing-section-card-getapp     { background:rgba(111,66,193,.05); border-color:rgba(111,66,193,.18); }
+                .landing-section-card .landing-edit-card { background:#fff; }
+                .landing-section-card .sec-bg-card { background:#fff; }
+                .hero-media-row { display:flex; gap:8px; }
                 .hero-media-card {
-                    flex:1; display:flex; flex-direction:column; align-items:center; gap:6px;
-                    padding:16px 10px; border:1.5px solid #f0e4dc; border-radius:12px;
+                    flex:1; display:flex; flex-direction:column; align-items:center; gap:4px;
+                    padding:10px 8px; border:1.5px solid #f0e4dc; border-radius:10px;
                     cursor:pointer; transition:all .15s; background:#fff;
                 }
-                .hero-media-card i { font-size:1.3rem; color:#9b7b6e; transition:color .15s; }
-                .hero-media-card span { font-size:.78rem; font-weight:600; color:#5c4038; }
+                .hero-media-card i { font-size:1.05rem; color:#9b7b6e; transition:color .15s; }
+                .hero-media-card span { font-size:.72rem; font-weight:600; color:#5c4038; }
                 .hero-media-card:hover { border-color:#0d9488; background:rgba(13,148,136,0.04); }
                 .hero-media-card.active-media-sm { border-color:#0d9488; background:rgba(13,148,136,0.08); box-shadow:0 0 0 3px rgba(13,148,136,0.1); }
                 .hero-media-card.active-media-sm i { color:#0d9488; }
                 .hero-current-photo { display:flex; align-items:center; gap:10px; margin-bottom:10px; padding:8px; background:#fff; border:1px solid #f0e4dc; border-radius:10px; }
                 .hero-current-photo img { width:70px; height:48px; object-fit:cover; border-radius:6px; }
                 .hero-current-photo span { font-size:.76rem; color:#2d6a4f; font-weight:600; display:flex; align-items:center; gap:5px; }
-                .hero-upload-zone { border:2px dashed #f0e4dc; border-radius:12px; padding:24px 16px; text-align:center; cursor:pointer; transition:all .15s; background:#fefcf8; }
+                .hero-upload-zone { border:2px dashed #f0e4dc; border-radius:10px; padding:16px 12px; text-align:center; cursor:pointer; transition:all .15s; background:#fefcf8; }
                 .hero-upload-zone:hover, .hero-upload-zone.dragover { border-color:#0d9488; background:rgba(13,148,136,0.04); }
                 .hero-upload-zone i { font-size:1.6rem; color:#9b7b6e; }
                 .hero-upload-zone p { font-size:.82rem; color:#5c4038; font-weight:600; margin-top:8px; }
@@ -159,21 +169,35 @@
                                 </span>
                             </div>
 
+
+                            <!-- Sub-navigation — jumps straight to a section instead of scrolling through the whole long tab -->
+                            <div class="landing-subnav">
+                                <a href="#section-hero">1. Hero</a>
+                                <a href="#section-events">2. Events</a>
+                                <a href="#section-terrain">3. About / Terrain</a>
+                                <a href="#section-highlights">4. Highlights</a>
+                                <a href="#section-spots">5. Spots</a>
+                                <a href="#section-getapp">6. Get the App</a>
+                            </div>
+
                             {{-- Reusable partial-in-place for the 4 section-background pickers
                                  (About, Highlights, Spots, Get the App). Each one posts
                                  independently to admin.slideshow.section.update with its own
                                  $bgKey, so saving one never touches the others. --}}
                             @php
                                 $sectionBgLabels = [
-                                    'about'      => 'About / Terrain',
-                                    'highlights' => 'Highlights Gallery',
-                                    'spots'      => 'Featured Spots',
-                                    'get-app'    => 'Get the App',
+                                    'events'       => 'Events & Activities',
+                                    'about'        => 'About / Terrain',
+                                    'highlights'   => 'Highlights Gallery',
+                                    'spots'        => 'Featured Spots',
+                                    'get-app'      => 'Get the App',
+                                    'get-app-card' => 'Get the App — Card Background',
                                 ];
                             @endphp
 
                             {{-- ── 1. HERO ── --}}
-                            <div class="landing-section-head">
+                            <div class="landing-section-card landing-section-card-hero">
+                            <div class="landing-section-head" id="section-hero">
                                 <span class="landing-section-num">1</span>
                                 <div>
                                     <h6 class="fw-bold mb-0" style="color:#2d1f1c;">Hero Section</h6>
@@ -243,44 +267,26 @@
                                         $heroVideoIsUpload = $heroIsVideo && !empty($hero['media_url']) && !str_starts_with($hero['media_url'], 'http');
                                     @endphp
                                     <div id="heroVideoField" class="mt-3 {{ $heroIsVideo ? '' : 'd-none' }}">
-                                        <div class="video-source-toggle">
-                                            <button type="button" class="video-source-btn {{ !$heroVideoIsUpload ? 'active' : '' }}" onclick="setHeroVideoSource('link')" id="heroVideoLinkBtn">
-                                                <i class="bi bi-link-45deg"></i> Paste a Link
-                                            </button>
-                                            <button type="button" class="video-source-btn {{ $heroVideoIsUpload ? 'active' : '' }}" onclick="setHeroVideoSource('upload')" id="heroVideoUploadBtn">
-                                                <i class="bi bi-cloud-upload"></i> Upload a Clip
-                                            </button>
-                                        </div>
-
-                                        <div id="heroVideoLinkMode" class="{{ $heroVideoIsUpload ? 'd-none' : '' }}">
-                                            <div class="hero-video-input">
-                                                <i class="bi bi-link-45deg"></i>
-                                                <input type="url" name="video_url" value="{{ ($heroIsVideo && !$heroVideoIsUpload) ? ($hero['media_url'] ?? '') : '' }}" placeholder="https://youtube.com/watch?v=...">
-                                            </div>
-                                            <p class="hero-upload-hint mt-1 mb-0">YouTube or Vimeo — set to "Unlisted", not "Private", or it won't play here.</p>
-                                        </div>
-
-                                        <div id="heroVideoUploadMode" class="{{ $heroVideoIsUpload ? '' : 'd-none' }}">
-                                            @if($heroVideoIsUpload)
-                                                <div class="hero-current-photo">
-                                                    <div style="width:70px;height:48px;border-radius:6px;background:#0a1a24;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
-                                                        <i class="bi bi-play-fill" style="color:#2dd4bf;"></i>
-                                                    </div>
-                                                    <span><i class="bi bi-check-circle-fill"></i> Current clip uploaded</span>
+                                        @if($heroIsVideo && !empty($hero['media_url']))
+                                            <div class="hero-current-photo">
+                                                <div style="width:70px;height:48px;border-radius:6px;background:#0a1a24;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+                                                    <i class="bi bi-play-fill" style="color:#2dd4bf;"></i>
                                                 </div>
-                                            @endif
-                                            <div class="hero-upload-zone" onclick="document.getElementById('heroVideoFileInput').click()"
-                                                 ondragover="event.preventDefault();this.classList.add('dragover')"
-                                                 ondragleave="this.classList.remove('dragover')"
-                                                 ondrop="handleHeroVideoDrop(event)">
-                                                <div id="heroVideoUploadPreview">
-                                                    <i class="bi bi-camera-reels"></i>
-                                                    <p class="mb-0">Click or drag a short clip{{ $heroVideoIsUpload ? ' to replace it' : '' }}</p>
-                                                    <p class="hero-upload-hint mb-0">MP4, WebM, MOV · max 50MB · keep it short (a few seconds to under a minute)</p>
-                                                </div>
+                                                <span><i class="bi bi-check-circle-fill"></i> Current clip uploaded</span>
                                             </div>
-                                            <input type="file" id="heroVideoFileInput" name="video_file" accept="video/mp4,video/webm,video/quicktime" class="d-none" onchange="previewHeroVideoFile(this)">
+                                        @endif
+                                        <div class="hero-upload-zone" onclick="document.getElementById('heroVideoFileInput').click()"
+                                             ondragover="event.preventDefault();this.classList.add('dragover')"
+                                             ondragleave="this.classList.remove('dragover')"
+                                             ondrop="handleHeroVideoDrop(event)">
+                                            <div id="heroVideoUploadPreview">
+                                                <i class="bi bi-camera-reels"></i>
+                                                <p class="mb-0">Click or drag a short clip{{ ($heroIsVideo && !empty($hero['media_url'])) ? ' to replace it' : '' }}</p>
+                                                <p class="hero-upload-hint mb-0">MP4, WebM, MOV · max 50MB · up to 90 seconds</p>
+                                            </div>
                                         </div>
+                                        <p class="small mt-1 mb-0" id="heroVideoDurationError" style="color:#dc3545;display:none;"></p>
+                                        <input type="file" id="heroVideoFileInput" name="video_file" accept="video/mp4,video/webm,video/quicktime" class="d-none" onchange="previewHeroVideoFile(this)">
                                     </div>
                                 </div>
 
@@ -292,9 +298,26 @@
 
                             @include('admin.slideshow._media_library', ['libraryItems' => $mediaLibrary['hero'] ?? [], 'libraryContext' => 'hero'])
 
-                            {{-- ── 2. TERRAIN CARDS ── --}}
-                            <div class="landing-section-head">
+                            {{-- ── 2. EVENTS & ACTIVITIES ── --}}
+                            </div>
+
+                            <div class="landing-section-card landing-section-card-events">
+                            <div class="landing-section-head" id="section-events">
                                 <span class="landing-section-num">2</span>
+                                <div>
+                                    <h6 class="fw-bold mb-0" style="color:#2d1f1c;">Events & Activities</h6>
+                                    <p class="small mb-0" style="color:#9b7b6e;">Shows the 7 soonest ongoing/upcoming events automatically — managed in the Events admin page, not here. This only controls the section's background.</p>
+                                </div>
+                            </div>
+
+                            @include('admin.slideshow._section_bg', ['bgKey' => 'events', 'bgLabel' => $sectionBgLabels['events'], 'bg' => $sectionBackgrounds['events'] ?? ['media_type' => 'none', 'media_url' => null, 'display_url' => null]])
+
+{{-- ── 3. TERRAIN CARDS ── --}}
+                            </div>
+
+                            <div class="landing-section-card landing-section-card-terrain">
+                            <div class="landing-section-head" id="section-terrain">
+                                <span class="landing-section-num">3</span>
                                 <div>
                                     <h6 class="fw-bold mb-0" style="color:#2d1f1c;">Terrain Cards</h6>
                                     <p class="small mb-0" style="color:#9b7b6e;">The 3 cards in the "About" section — Coastal, Plains, Hinterland. Icons are fixed; title and description are editable.</p>
@@ -331,9 +354,12 @@
                                 @endforeach
                             </div>
 
-                            {{-- ── 3. HIGHLIGHTS GALLERY ── --}}
-                            <div class="landing-section-head">
-                                <span class="landing-section-num">3</span>
+                            {{-- ── 4. HIGHLIGHTS GALLERY ── --}}
+                            </div>
+
+                            <div class="landing-section-card landing-section-card-highlights">
+                            <div class="landing-section-head" id="section-highlights">
+                                <span class="landing-section-num">4</span>
                                 <div>
                                     <h6 class="fw-bold mb-0" style="color:#2d1f1c;">Highlights Gallery</h6>
                                     <p class="small mb-0" style="color:#9b7b6e;">The "Beauty of Opol" photo/video gallery, further down the page.</p>
@@ -348,9 +374,12 @@
                         </div>
                         <div class="card-body p-4" style="border-top:1px solid #f0e4dc;">
 
-                            {{-- ── 4. FEATURED SPOTS ── --}}
-                            <div class="landing-section-head">
-                                <span class="landing-section-num">4</span>
+                            {{-- ── 5. FEATURED SPOTS ── --}}
+                            </div>
+
+                            <div class="landing-section-card landing-section-card-spots">
+                            <div class="landing-section-head" id="section-spots">
+                                <span class="landing-section-num">5</span>
                                 <div>
                                     <h6 class="fw-bold mb-0" style="color:#2d1f1c;">Featured Spots</h6>
                                     <p class="small mb-0" style="color:#9b7b6e;">"Most Visited" section — the spots themselves are pulled automatically from real visit data; only the section background is editable here.</p>
@@ -359,9 +388,12 @@
 
                             @include('admin.slideshow._section_bg', ['bgKey' => 'spots', 'bgLabel' => $sectionBgLabels['spots'], 'bg' => $sectionBackgrounds['spots'] ?? ['media_type' => 'none', 'media_url' => null, 'display_url' => null]])
 
-                            {{-- ── 5. GET THE APP ── --}}
-                            <div class="landing-section-head">
-                                <span class="landing-section-num">5</span>
+                            {{-- ── 6. GET THE APP ── --}}
+                            </div>
+
+                            <div class="landing-section-card landing-section-card-getapp">
+                            <div class="landing-section-head" id="section-getapp">
+                                <span class="landing-section-num">6</span>
                                 <div>
                                     <h6 class="fw-bold mb-0" style="color:#2d1f1c;">Get the App</h6>
                                     <p class="small mb-0" style="color:#9b7b6e;">The QR download band at the bottom of the page. Only the section background is editable here.</p>
@@ -369,6 +401,38 @@
                             </div>
 
                             @include('admin.slideshow._section_bg', ['bgKey' => 'get-app', 'bgLabel' => $sectionBgLabels['get-app'], 'bg' => $sectionBackgrounds['get-app'] ?? ['media_type' => 'none', 'media_url' => null, 'display_url' => null]])
+
+                            @include('admin.slideshow._section_bg', ['bgKey' => 'get-app-card', 'bgLabel' => $sectionBgLabels['get-app-card'], 'bg' => $sectionBackgrounds['get-app-card'] ?? ['media_type' => 'none', 'media_url' => null, 'display_url' => null]])
+
+                            <div class="landing-edit-card mt-3">
+                                <div class="d-flex align-items-center gap-2 mb-3">
+                                    <i class="bi bi-qr-code" style="color:#6f42c1;font-size:.9rem;"></i>
+                                    <span class="small fw-bold" style="color:#5c4038;">Download Link — drives the QR code shown on the public page</span>
+                                </div>
+                                <div class="row g-3 align-items-start">
+                                    <div class="col-md-8">
+                                        <form method="POST" action="{{ route('admin.slideshow.appDownloadUrl') }}">
+                                            @csrf
+                                            <label class="form-label small fw-semibold">Where should the QR (and clicking it) send visitors?</label>
+                                            <div class="d-flex gap-2">
+                                                <input type="url" name="url" class="form-control form-control-sm" value="{{ $appDownloadUrl }}" placeholder="https://..." required maxlength="500">
+                                                <button type="submit" class="btn btn-sm btn-primary px-3"><i class="bi bi-check-lg me-1"></i> Save</button>
+                                            </div>
+                                            <p class="small mt-2 mb-0" style="color:#9b7b6e;">e.g. your Play Store / App Store listing, or a custom download page.</p>
+                                        </form>
+                                    </div>
+                                    <div class="col-md-4 text-center">
+                                        @if($appQrPreview)
+                                            <img src="{{ $appQrPreview }}" alt="Current QR preview" style="width:110px;height:110px;background:#fff;padding:8px;border-radius:10px;border:1px solid #f0e4dc;">
+                                        @else
+                                            <div style="width:110px;height:110px;margin:0 auto;background:#fff;border:1px dashed #f0e4dc;border-radius:10px;display:flex;align-items:center;justify-content:center;color:#9b7b6e;font-size:.7rem;">Preview unavailable</div>
+                                        @endif
+                                        <p class="small mt-2 mb-0" style="color:#9b7b6e;">Live preview</p>
+                                    </div>
+                                </div>
+                            </div>
+
+                            </div>
 
                         </div>
                     </div>
@@ -570,33 +634,18 @@
                     {{-- Video — shown when media_type=video --}}
                     <div class="mb-3 d-none" id="highlightVideoField">
                         <label class="form-label">Video <span style="color:#e85d4f">*</span></label>
-                        <div class="video-source-toggle">
-                            <button type="button" class="video-source-btn active" onclick="setHighlightVideoSource('link')" id="highlightVideoLinkBtn">
-                                <i class="bi bi-link-45deg"></i> Paste a Link
-                            </button>
-                            <button type="button" class="video-source-btn" onclick="setHighlightVideoSource('upload')" id="highlightVideoUploadBtn">
-                                <i class="bi bi-cloud-upload"></i> Upload a Clip
-                            </button>
-                        </div>
-
-                        <div id="highlightVideoLinkMode">
-                            <input type="url" name="video_url" class="form-control" placeholder="https://youtube.com/watch?v=... or Vimeo link">
-                            <p class="small mt-1 mb-0" style="color:#9b7b6e">YouTube or Vimeo — set to "Unlisted", not "Private", or it won't play here.</p>
-                        </div>
-
-                        <div id="highlightVideoUploadMode" class="d-none">
-                            <div class="hero-upload-zone" onclick="document.getElementById('highlightVideoFileInput').click()"
-                                 ondragover="event.preventDefault();this.classList.add('dragover')"
-                                 ondragleave="this.classList.remove('dragover')"
-                                 ondrop="handleHighlightVideoDrop(event)">
-                                <div id="highlightVideoUploadPreview">
-                                    <i class="bi bi-camera-reels"></i>
-                                    <p class="mb-0">Click or drag a short clip</p>
-                                    <p class="hero-upload-hint mb-0">MP4, WebM, MOV · max 50MB · keep it short</p>
-                                </div>
+                        <div class="hero-upload-zone" onclick="document.getElementById('highlightVideoFileInput').click()"
+                             ondragover="event.preventDefault();this.classList.add('dragover')"
+                             ondragleave="this.classList.remove('dragover')"
+                             ondrop="handleHighlightVideoDrop(event)">
+                            <div id="highlightVideoUploadPreview">
+                                <i class="bi bi-camera-reels"></i>
+                                <p class="mb-0">Click or drag a short clip</p>
+                                <p class="hero-upload-hint mb-0">MP4, WebM, MOV · max 50MB · up to 90 seconds</p>
                             </div>
-                            <input type="file" id="highlightVideoFileInput" name="video_file" accept="video/mp4,video/webm,video/quicktime" class="d-none" onchange="previewHighlightVideoFile(this)">
                         </div>
+                        <p class="small mt-1 mb-0" id="highlightVideoDurationError" style="color:#dc3545;display:none;"></p>
+                        <input type="file" id="highlightVideoFileInput" name="video_file" accept="video/mp4,video/webm,video/quicktime" class="d-none" onchange="previewHighlightVideoFile(this)">
                     </div>
 
                     <div class="mb-3">
@@ -1034,24 +1083,63 @@ function handleHeroDrop(e) {
 }
 
 // ── Hero: video Link vs Upload sub-toggle ──
-function setHeroVideoSource(mode) {
-    document.getElementById('heroVideoLinkBtn').classList.toggle('active', mode === 'link');
-    document.getElementById('heroVideoUploadBtn').classList.toggle('active', mode === 'upload');
-    document.getElementById('heroVideoLinkMode').classList.toggle('d-none', mode !== 'link');
-    document.getElementById('heroVideoUploadMode').classList.toggle('d-none', mode !== 'upload');
+// Shared by all 3 video upload points (Hero, section backgrounds,
+// Highlight gallery items). Checks file size AND actual clip duration
+// — duration can only be verified client-side, by loading the file into
+// a hidden <video> element and reading its real .duration once metadata
+// loads. There's no reliable server-side duration check without adding
+// a new PHP video-processing dependency (ffprobe/getID3), so this is a
+// UX safeguard rather than a hard security boundary — a technically
+// inclined user could bypass it by disabling JS. Acceptable tradeoff
+// for a single-admin CMS, not a public-facing form.
+const MAX_VIDEO_MB = 50;
+const MAX_VIDEO_SECONDS = 90;
+
+function validateVideoFile(file, input, errorEl, onValid) {
+    if (errorEl) { errorEl.style.display = 'none'; errorEl.textContent = ''; }
+    const sizeMB = (file.size / 1024 / 1024).toFixed(1);
+
+    if (file.size > MAX_VIDEO_MB * 1024 * 1024) {
+        input.value = '';
+        if (errorEl) {
+            errorEl.textContent = `"${file.name}" is ${sizeMB} MB — over the ${MAX_VIDEO_MB} MB limit. Please choose a shorter or more compressed clip.`;
+            errorEl.style.display = 'block';
+        }
+        return;
+    }
+
+    const probe = document.createElement('video');
+    probe.preload = 'metadata';
+    probe.onloadedmetadata = function () {
+        window.URL.revokeObjectURL(probe.src);
+        const duration = probe.duration;
+        if (duration > MAX_VIDEO_SECONDS) {
+            input.value = '';
+            if (errorEl) {
+                errorEl.textContent = `This clip is ${Math.round(duration)}s long — must be ${MAX_VIDEO_SECONDS} seconds or shorter.`;
+                errorEl.style.display = 'block';
+            }
+            return;
+        }
+        onValid(sizeMB, Math.round(duration));
+    };
+    probe.onerror = function () {
+        // Couldn't read duration (unsupported codec, corrupt file,
+        // etc.) — let it through rather than blocking on a check that
+        // itself failed; server-side mimetype validation still catches
+        // genuinely invalid files.
+        onValid(sizeMB, null);
+    };
+    probe.src = URL.createObjectURL(file);
 }
+
 function previewHeroVideoFile(input) {
     if (!input.files[0]) return;
     const file = input.files[0];
-    const sizeMB = (file.size / 1024 / 1024).toFixed(1);
-    if (file.size > 50 * 1024 * 1024) {
-        input.value = '';
+    validateVideoFile(file, input, document.getElementById('heroVideoDurationError'), (sizeMB, duration) => {
         document.getElementById('heroVideoUploadPreview').innerHTML =
-            `<i class="bi bi-exclamation-triangle" style="color:#e85d4f;"></i><p class="mb-0" style="color:#e85d4f;">"${file.name}" is ${sizeMB} MB — over the 50 MB limit</p><p class="hero-upload-hint mb-0">Please choose a shorter or more compressed clip.</p>`;
-        return;
-    }
-    document.getElementById('heroVideoUploadPreview').innerHTML =
-        `<i class="bi bi-camera-reels-fill" style="color:#0d9488;"></i><p class="mb-0">${file.name}</p><p class="hero-upload-hint mb-0">${sizeMB} MB</p>`;
+            `<i class="bi bi-camera-reels-fill" style="color:#0d9488;"></i><p class="mb-0">${file.name}</p><p class="hero-upload-hint mb-0">${sizeMB} MB${duration ? ' · ' + duration + 's' : ''}</p>`;
+    });
 }
 function handleHeroVideoDrop(e) {
     e.preventDefault();
@@ -1064,25 +1152,13 @@ function handleHeroVideoDrop(e) {
     }
 }
 
-// ── Add Highlight modal: same video Link vs Upload sub-toggle ──
-function setHighlightVideoSource(mode) {
-    document.getElementById('highlightVideoLinkBtn').classList.toggle('active', mode === 'link');
-    document.getElementById('highlightVideoUploadBtn').classList.toggle('active', mode === 'upload');
-    document.getElementById('highlightVideoLinkMode').classList.toggle('d-none', mode !== 'link');
-    document.getElementById('highlightVideoUploadMode').classList.toggle('d-none', mode !== 'upload');
-}
 function previewHighlightVideoFile(input) {
     if (!input.files[0]) return;
     const file = input.files[0];
-    const sizeMB = (file.size / 1024 / 1024).toFixed(1);
-    if (file.size > 50 * 1024 * 1024) {
-        input.value = '';
+    validateVideoFile(file, input, document.getElementById('highlightVideoDurationError'), (sizeMB, duration) => {
         document.getElementById('highlightVideoUploadPreview').innerHTML =
-            `<i class="bi bi-exclamation-triangle" style="color:#e85d4f;"></i><p class="mb-0" style="color:#e85d4f;">"${file.name}" is ${sizeMB} MB — over the 50 MB limit</p><p class="hero-upload-hint mb-0">Please choose a shorter or more compressed clip.</p>`;
-        return;
-    }
-    document.getElementById('highlightVideoUploadPreview').innerHTML =
-        `<i class="bi bi-camera-reels-fill" style="color:#1a8a7d;"></i><p class="mb-0">${file.name}</p><p class="hero-upload-hint mb-0">${sizeMB} MB</p>`;
+            `<i class="bi bi-camera-reels-fill" style="color:#1a8a7d;"></i><p class="mb-0">${file.name}</p><p class="hero-upload-hint mb-0">${sizeMB} MB${duration ? ' · ' + duration + 's' : ''}</p>`;
+    });
 }
 function handleHighlightVideoDrop(e) {
     e.preventDefault();
@@ -1173,15 +1249,11 @@ function previewSecImage(input, zone) {
 function previewSecVideo(input, zone) {
     if (!input.files[0]) return;
     const file = input.files[0];
-    const sizeMB = (file.size / 1024 / 1024).toFixed(1);
-    if (file.size > 50 * 1024 * 1024) {
-        input.value = '';
+    const errorEl = zone.parentElement.querySelector('.sec-video-duration-error');
+    validateVideoFile(file, input, errorEl, (sizeMB, duration) => {
         zone.querySelector('.sec-video-upload-preview').innerHTML =
-            `<i class="bi bi-exclamation-triangle" style="color:#e85d4f;"></i><p class="mb-0" style="color:#e85d4f;">"${file.name}" is ${sizeMB} MB — over the 50 MB limit</p><p class="hero-upload-hint mb-0">Please choose a shorter or more compressed clip.</p>`;
-        return;
-    }
-    zone.querySelector('.sec-video-upload-preview').innerHTML =
-        `<i class="bi bi-camera-reels-fill" style="color:#0d9488;"></i><p class="mb-0">${file.name}</p><p class="hero-upload-hint mb-0">${sizeMB} MB</p>`;
+            `<i class="bi bi-camera-reels-fill" style="color:#0d9488;"></i><p class="mb-0">${file.name}</p><p class="hero-upload-hint mb-0">${sizeMB} MB${duration ? ' · ' + duration + 's' : ''}</p>`;
+    });
 }
 </script>
 @endpush
