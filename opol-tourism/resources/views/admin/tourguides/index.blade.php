@@ -23,7 +23,18 @@
     --purple:    #7c3aed;
     --card-r:    14px;
 }
-.main-content { background: var(--off-white) !important; padding: 20px 22px 48px !important; }
+/* FIX: .main-content is a flex child of .d-flex (flex-grow-1) — flex
+   items default to min-width:auto, meaning they refuse to shrink below
+   their content's natural width unless told otherwise. With a wide
+   table inside, that meant .main-content (and the whole page) grew to
+   fit the table, causing a page-level horizontal scroll — visible
+   below the sidebar itself, not contained to the table area. min-width:0
+   lets this column actually shrink to the available space, so the
+   .table-scroll wrapper (see below) is what handles the overflow
+   instead of the whole page. overflow-x:hidden is a safety net in case
+   anything else ever tries to push width the same way.
+*/
+.main-content { background: var(--off-white) !important; padding: 20px 16px 48px !important; min-width: 0; overflow-x: hidden; }
 
 .page-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:20px; flex-wrap:wrap; gap:10px; }
 .page-head h4 { font-size:1.15rem; font-weight:800; color:var(--ink); margin:0; }
@@ -67,9 +78,28 @@
 
 /* ── Table ── */
 .table-card { background:var(--white); border-radius:var(--card-r); border:1px solid var(--border); overflow:hidden; box-shadow:0 1px 5px rgba(0,0,0,.04); }
-.table-card table { width:100%; border-collapse:collapse; }
-.table-card th { font-size:.63rem; font-weight:700; color:var(--ink-3); text-transform:uppercase; letter-spacing:.5px; padding:10px 14px; background:var(--off-white); border-bottom:1px solid var(--border); text-align:left; white-space:nowrap; }
-.table-card td { font-size:.78rem; color:var(--ink); padding:11px 14px; border-bottom:1px solid var(--border); vertical-align:middle; }
+/* FIX: previously the <table> sat directly inside .table-card, which
+   itself has overflow:hidden (needed so the table header's background
+   respects the card's own rounded corners). With no scrollable
+   container anywhere, a table wider than the viewport had nowhere to
+   scroll — its overflow was silently clipped/cut off instead. This
+   wrapper carries its own overflow-x:auto so ONLY the table area
+   scrolls horizontally when needed, while .table-card's rounded-corner
+   clipping (and the pagination footer below the table) stay
+   unaffected. */
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+/* FIX: width:100% previously forced this table to always fit exactly
+   within its container, regardless of column count — meaning it never
+   actually got wide enough to overflow the .table-scroll wrapper, so
+   there was nothing to scroll to. The browser squeezed every column to
+   fit instead, and the last column (Actions, with the CRUD buttons)
+   got squeezed down to nothing. min-width forces the table to keep a
+   comfortable natural width; .table-scroll's overflow-x:auto now has
+   real overflow to actually scroll through when the viewport is
+   narrower than this. */
+.table-card table { min-width: 1050px; width: max-content; border-collapse:collapse; }
+.table-card th { font-size:.63rem; font-weight:700; color:var(--ink-3); text-transform:uppercase; letter-spacing:.5px; padding:8px 9px; background:var(--off-white); border-bottom:1px solid var(--border); text-align:left; white-space:nowrap; }
+.table-card td { font-size:.78rem; color:var(--ink); padding:8px 9px; border-bottom:1px solid var(--border); vertical-align:middle; }
 .table-card tr:last-child td { border-bottom:none; }
 .table-card tr:hover td { background:var(--red-light); }
 .table-card tr.reassign-row td { background:rgba(217,119,6,.04); }
@@ -109,15 +139,29 @@
 
 /* ── Booking / payment ref columns ── */
 .ref-hint { font-weight:600; color:var(--ink-3); cursor:default; display:inline-flex; align-items:center; gap:5px; font-size:.72rem; }
+/* Truncates long text with an ellipsis rather than letting it stretch
+   the column — paired with a title="..." attribute on the same
+   element in the HTML, which shows the full text as a native browser
+   tooltip on hover, no JS needed. */
+.truncate-cell { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── Modals ── */
 .modal-bd { position:fixed; inset:0; background:rgba(0,0,0,.5); backdrop-filter:blur(4px); z-index:9999; display:none; align-items:center; justify-content:center; padding:20px; }
 .modal-bd.open { display:flex; }
 .modal-box { background:var(--white); border-radius:18px; width:100%; max-width:500px; overflow:hidden; box-shadow:0 24px 64px rgba(0,0,0,.2); animation:mIn .2s ease; max-height:90vh; overflow-y:auto; }
 @keyframes mIn { from{transform:scale(.95) translateY(10px);opacity:0} to{transform:scale(1) translateY(0);opacity:1} }
-.modal-header { background:linear-gradient(135deg,var(--red-dark),var(--red)); padding:20px; color:#fff; }
-.modal-header h5 { font-size:1rem; font-weight:800; margin:0 0 4px; }
-.modal-header p  { font-size:.78rem; opacity:.75; margin:0; }
+/* FIX: Bootstrap's own built-in .modal-header class defaults to
+   display:flex (row direction) — since this file reuses that exact
+   class name, that flex behavior was forcing the h5 title and p
+   subtitle onto the same line side-by-side, regardless of setting
+   display:block on the children themselves (flex items don't respect
+   their own display property once inside a flex container; the
+   container's direction wins). Explicitly overriding display:block
+   here, on the container itself, is what actually stacks them. */
+.modal-header { display:block; background:var(--white); padding:20px 24px; border-bottom:1px solid var(--border); }
+.modal-header h5 { display:block; font-size:1.05rem; font-weight:800; color:var(--ink); margin:0 0 4px; line-height:1.3; }
+.modal-header h5 i { color:var(--red); }
+.modal-header p  { display:block; font-size:.8rem; color:var(--ink-3); margin:0; line-height:1.4; }
 .modal-body   { padding:20px; }
 .modal-footer { padding:14px 20px; border-top:1px solid var(--border); display:flex; gap:8px; justify-content:flex-end; }
 .guide-option { display:flex; align-items:center; gap:10px; padding:10px 12px; border-radius:10px; border:1.5px solid var(--border); margin-bottom:8px; cursor:pointer; transition:all .12s; }
@@ -312,6 +356,7 @@
 
         {{-- Table --}}
         <div class="table-card">
+            <div class="table-scroll">
             <table>
                 <thead>
                     <tr>
@@ -339,8 +384,7 @@
                     @endphp
                     <tr class="{{ $booking->status === 'rejected' ? 'reassign-row' : '' }} {{ $booking->is_archived ? 'archived-row' : '' }}">
                         <td>
-                            <div style="font-weight:700;">{{ $booking->tourist?->full_name ?? '—' }}</div>
-                            <div class="ts-sub">{{ $booking->tourist?->email ?? '' }}</div>
+                            <div class="truncate-cell" style="font-weight:700;" title="{{ $booking->tourist?->full_name ?? '—' }}">{{ $booking->tourist?->full_name ?? '—' }}</div>
                         </td>
                         <td>
                             {{-- Type badge --}}
@@ -367,12 +411,32 @@
                             <span class="type-badge {{ $typeCls }}">
                                 <i class="bi bi-{{ $typeIcon }}"></i> {{ $typeLabel }}
                             </span>
-                            <div style="font-weight:600;margin-top:4px;">
-                                {{ $booking->package?->name ?? ($booking->service?->name ?? 'Custom Tour') }}
-                            </div>
-                            @if($booking->meeting_point)
-                            <div class="ts-sub" style="margin-top:2px;">
-                                <i class="bi bi-geo-alt me-1"></i>{{ $booking->meeting_point }}
+                            @php
+                                // FIX: meeting_point was previously shown
+                                // raw — fine for an actual plain-text
+                                // meeting point (package/custom bookings),
+                                // but for service_only transportation
+                                // bookings this column now stores the
+                                // route as a JSON string instead (see
+                                // ServiceOnlyBookingController). Showing
+                                // that raw JSON string forced this
+                                // column far wider than every other row
+                                // needed, since all cells in one column
+                                // share the same width. Detect it and
+                                // show a short, clean summary instead.
+                                $meetingDisplay = null;
+                                if ($booking->meeting_point) {
+                                    $decoded = json_decode($booking->meeting_point, true);
+                                    if (is_array($decoded) && isset($decoded['distance_km'])) {
+                                        $meetingDisplay = number_format($decoded['distance_km'], 1) . ' km route';
+                                    } else {
+                                        $meetingDisplay = $booking->meeting_point;
+                                    }
+                                }
+                            @endphp
+                            @if($meetingDisplay)
+                            <div class="ts-sub truncate-cell" style="margin-top:2px;" title="{{ $meetingDisplay }}">
+                                <i class="bi bi-geo-alt me-1"></i>{{ $meetingDisplay }}
                             </div>
                             @endif
                             @if($booking->booking_type === 'custom' && !empty($booking->spot_ids))
@@ -383,8 +447,7 @@
                         </td>
                         <td>
                             @if($booking->tourGuide)
-                                <div style="font-weight:600;">{{ $booking->tourGuide->full_name }}</div>
-                                <div class="ts-sub">{{ $booking->tourGuide->email }}</div>
+                                <div class="truncate-cell" style="font-weight:600;" title="{{ $booking->tourGuide->full_name }}">{{ $booking->tourGuide->full_name }}</div>
                             @else
                                 <span style="color:var(--ink-3);">No guide assigned</span>
                             @endif
@@ -420,6 +483,8 @@
                             @php
                                 $badgeClass = match($booking->status) {
                                     'paid'                 => 'badge-paid',
+                                    // Same styling as fully 'paid' — see badgeLabel below for why.
+                                    'partially_paid'       => 'badge-paid',
                                     'accepted'             => 'badge-accepted',
                                     'rejected'             => 'badge-reassign',
                                     'completed'            => 'badge-completed',
@@ -430,6 +495,15 @@
                                 $badgeLabel = match($booking->status) {
                                     'rejected'             => 'Needs Reassignment',
                                     'paid'                 => 'Paid',
+                                    // Shown as "Paid" here specifically — not "Partially Paid" as
+                                    // the tourist correctly sees it. The 20% downpayment IS the
+                                    // entire online-payment obligation; the remaining 80% is cash,
+                                    // collected entirely outside the system by the provider. From
+                                    // the admin's own tracking concern (what went through the
+                                    // system), this booking's payment is genuinely complete, not
+                                    // partial — the tourist-side wording exists for a different
+                                    // reason (so THEY know cash is still due on-site).
+                                    'partially_paid'       => 'Paid',
                                     'pending_confirmation' => 'Confirming',
                                     default                => ucfirst($booking->status),
                                 };
@@ -452,7 +526,7 @@
                                         '{{ addslashes($booking->tourist?->email ?? '') }}',
                                         '{{ addslashes($typeLabel) }}',
                                         '{{ addslashes($booking->package?->name ?? $booking->service?->name ?? 'Custom Tour') }}',
-                                        '{{ addslashes($booking->meeting_point ?? '') }}',
+                                        '{{ addslashes($meetingDisplay ?? '') }}',
                                         '{{ $booking->booking_type === 'custom' && !empty($booking->spot_ids) ? count($booking->spot_ids) : '' }}',
                                         '{{ addslashes($booking->tourGuide?->full_name ?? '') }}',
                                         '{{ addslashes($booking->tourGuide?->email ?? '') }}',
@@ -467,20 +541,26 @@
                                         '{{ $booking->booking_date }}',
                                         '{{ $booking->tour_guide_id }}',
                                         {{ (!$booking->is_archived && in_array($booking->status, ['rejected', 'paid'])) ? 'true' : 'false' }},
-                                        {{ (!$booking->is_archived && in_array($booking->status, ['paid', 'pending', 'accepted'])) ? 'true' : 'false' }},
+                                        {{ (!$booking->is_archived && (
+                                            ($booking->booking_type === 'package' && $booking->status === 'paid')
+                                            || ($booking->booking_type === 'custom' && $booking->status === 'accepted')
+                                            || ($booking->booking_type === 'service_only' && $booking->status === 'paid')
+                                        )) ? 'true' : 'false' }},
+                                        {{ (
+                                            ($booking->booking_type === 'service_only' && $booking->status === 'pending')
+                                            || ($booking->booking_type === 'custom' && in_array($booking->status, ['paid', 'pending']))
+                                        ) ? 'true' : 'false' }},
                                         '{{ $booking->id }}',
-                                        '{{ addslashes($paymentRef ?? '') }}'
+                                        '{{ addslashes($paymentRef ?? '') }}',
+                                        '{{ $booking->booking_type }}'
                                     )"
                                 ><i class="bi bi-eye"></i></button>
 
-                                {{-- Approve: hidden for package bookings — paid already implies approved --}}
-                                @if($booking->booking_type !== 'package' && in_array($booking->status, ['paid', 'pending']))
-                                <form method="POST" action="{{ route('admin.tour-guide-bookings.status', $booking->id) }}">
-                                    @csrf
-                                    <input type="hidden" name="status" value="accepted">
-                                    <button type="submit" class="btn-icon icon-approve" title="Approve"><i class="bi bi-check-circle"></i></button>
-                                </form>
-                                @endif
+                                {{-- Approve moved into the "View Details" modal — see
+                                     viewApproveBtn below, for consistency with Mark
+                                     Completed and Reassign Guide, which already only
+                                     ever lived inside the modal, not as a separate
+                                     row-level action. --}}
 
                                 {{-- Archive / Restore: replaces the old Reject + Cancel/Delete buttons --}}
                                 @if($booking->is_archived)
@@ -508,6 +588,7 @@
                     @endforelse
                 </tbody>
             </table>
+            </div>
 
             @if($bookings->hasPages())
             <div style="padding:14px;display:flex;justify-content:center;">
@@ -651,6 +732,9 @@
         </div>
         <div class="modal-footer">
             <button type="button" class="btn-sm btn-outline" onclick="closeView()" style="border-radius:999px;padding:8px 16px;border:1.5px solid var(--border);background:none;color:var(--ink-2);font-size:.78rem;font-weight:700;">Close</button>
+            <button type="button" id="viewApproveBtn" onclick="approveFromView()" style="display:none;border-radius:999px;padding:8px 16px;border:none;background:#15803d;color:#fff;font-size:.78rem;font-weight:700;align-items:center;gap:5px;">
+                <i class="bi bi-check-circle"></i> Approve
+            </button>
             <button type="button" id="viewCompleteBtn" onclick="completeFromView()" style="display:none;border-radius:999px;padding:8px 16px;border:none;background:var(--purple);color:#fff;font-size:.78rem;font-weight:700;align-items:center;gap:5px;">
                 <i class="bi bi-trophy"></i> Mark Completed
             </button>
@@ -679,6 +763,11 @@
 <form id="completeForm" method="POST" style="display:none;">
     @csrf
     <input type="hidden" name="status" value="completed">
+</form>
+
+<form id="approveForm" method="POST" style="display:none;">
+    @csrf
+    <input type="hidden" name="status" value="accepted">
 </form>
 
 <script>
@@ -765,6 +854,31 @@ function completeFromView() {
         }
     });
 }
+function approveFromView() {
+    if (!currentViewBooking) return;
+    // FIX: previously always submitted status=accepted regardless of
+    // booking type — correct for custom, but service_only uses
+    // 'approved' as its actual status string (a deliberately different
+    // term from 'accepted', confirmed elsewhere in this app's own
+    // status vocabulary). Submitting the wrong string here wouldn't
+    // move a service_only booking into its real next state at all.
+    const approveStatus = currentViewBooking.bookingType === 'service_only' ? 'approved' : 'accepted';
+    openConfirm({
+        icon: 'bi-check-circle',
+        iconColor: '#15803d',
+        iconBg: '#dcfce7',
+        title: 'Approve this booking?',
+        message: 'The tourist will be notified that their booking has been approved.',
+        confirmLabel: 'Approve',
+        confirmColor: '#15803d',
+        onConfirm: () => {
+            const form = document.getElementById('approveForm');
+            form.querySelector('input[name=status]').value = approveStatus;
+            form.action = `/admin/tour-guide-bookings/${currentViewBooking.id}/status`;
+            form.submit();
+        }
+    });
+}
 
 // Generic copy-to-clipboard helper — works for either ref field by
 // element id, used by both Booking Ref # and Payment Ref # copy buttons.
@@ -835,7 +949,7 @@ function confirmArchive(btn) {
 </script>
 
 <script>
-function openView(bookingId, touristName, touristEmail, typeLabel, packageName, meetingPoint, spotCount, guideName, guideEmail, tourDate, submitted, pax, total, statusLabel, statusClass, rejectionReason, notes, tourDateRaw, tourGuideId, canReassign, canComplete, bookingRef, paymentRef) {
+function openView(bookingId, touristName, touristEmail, typeLabel, packageName, meetingPoint, spotCount, guideName, guideEmail, tourDate, submitted, pax, total, statusLabel, statusClass, rejectionReason, notes, tourDateRaw, tourGuideId, canReassign, canComplete, canApprove, bookingRef, paymentRef, bookingType) {
     currentViewBooking = {
         id: bookingId,
         touristName: touristName,
@@ -843,6 +957,7 @@ function openView(bookingId, touristName, touristEmail, typeLabel, packageName, 
         tourDateRaw: tourDateRaw,
         rejectionReason: rejectionReason,
         tourGuideId: tourGuideId,
+        bookingType: bookingType,
     };
 
     const reassignBtn = document.getElementById('viewReassignBtn');
@@ -855,6 +970,9 @@ function openView(bookingId, touristName, touristEmail, typeLabel, packageName, 
 
     const completeBtn = document.getElementById('viewCompleteBtn');
     completeBtn.style.display = canComplete ? 'inline-flex' : 'none';
+
+    const approveBtn = document.getElementById('viewApproveBtn');
+    approveBtn.style.display = canApprove ? 'inline-flex' : 'none';
 
     document.getElementById('viewSubtitle').textContent = `${touristName} · ${packageName} · ${tourDate}`;
     document.getElementById('viewTouristName').textContent = touristName || '—';

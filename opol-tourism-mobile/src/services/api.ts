@@ -129,6 +129,7 @@ export const notificationsApi = {
 export const servicesApi = {
   list: (params?: any) => api.get('/services', { params }),
   show: (id: string)   => api.get(`/services/${id}`),
+  reviews: (id: string) => api.get(`/services/${id}/reviews`),
 };
 
 // ── Packages (public) ─────────────────────────────────────────
@@ -169,12 +170,58 @@ export const bookingApi = {
   createCustom:      (data: any) => api.post('/bookings/custom',       data),
   createServiceOnly: (data: any) => api.post('/bookings/service-only', data),
 
+  // ServiceOnlyBookingController::checkAvailability() — advisory only,
+  // called while browsing dates before ever submitting the real booking.
+  checkServiceAvailability: (data: any) =>
+    api.post('/bookings/service-only/check-availability', data),
+
+  // checkAvailabilityRange() — checks a whole visible date range at
+  // once (e.g. the 30 dates shown in the grid), so conflicting dates
+  // can be grayed out before the tourist ever taps one, rather than
+  // finding out only after submitting.
+  checkServiceAvailabilityRange: (data: any) =>
+    api.post('/bookings/service-only/check-availability-range', data),
+
+  // checkPeriodAvailability() — checks BOTH morning and afternoon at
+  // once for a specific date, so the time picker can proactively
+  // disable whichever half is blocked before the tourist taps a
+  // specific time, rather than only warning after they've picked one.
+  checkServicePeriodAvailability: (data: any) =>
+    api.post('/bookings/service-only/check-period-availability', data),
+
   // confirmPayment — sets booking status → 'paid'
   // Custom:       called after guide + providers approve, tourist pays
   // Service Only: called after provider approves, tourist pays
   // (Package no longer uses this — see createPackagePaymentLink / confirmPackageDraft below)
   confirmPayment: (id: string, data?: any) =>
     api.post(`/bookings/${id}/confirm-payment`, data ?? {}),
+
+  // ── Service-only payment (isolated from the shared trio above) ──
+  // Fully separate routes/controller (ServiceOnlyBookingController) so
+  // the 20%-downpayment logic here can never affect Package/Custom's
+  // own payment behavior, which stays on the shared methods above.
+  createServicePaymentLink: (id: string) =>
+    api.post(`/bookings/service-only/${id}/payment-link`),
+  checkServicePaymentStatus: (id: string) =>
+    api.post(`/bookings/service-only/${id}/check-payment`),
+  confirmServicePayment: (id: string, data?: any) =>
+    api.post(`/bookings/service-only/${id}/confirm-payment`, data ?? {}),
+  // Separate from the shared `rate()` below (which rates a single
+  // guide) — a service_only booking can have multiple services, each
+  // rated independently in one submission.
+  rateService: (id: string, data: any) =>
+    api.post(`/bookings/service-only/${id}/rate`, data),
+
+  // Per-service rejection resolution — resubmits, removes, or cancels
+  // the whole booking, distinct from the generic package/custom
+  // resubmit() below, which operates on the whole booking's single
+  // status rather than one specific service within it.
+  resubmitService: (id: string, serviceId: string, details?: any) =>
+    api.post(`/bookings/service-only/${id}/resubmit-service`, { service_id: serviceId, ...(details ?? {}) }),
+  removeService: (id: string, serviceId: string) =>
+    api.post(`/bookings/service-only/${id}/remove-service`, { service_id: serviceId }),
+  cancelServiceOnly: (id: string) =>
+    api.post(`/bookings/service-only/${id}/cancel`),
 
   // Actions
   confirm:  (id: string)            => api.post(`/bookings/${id}/confirm`),

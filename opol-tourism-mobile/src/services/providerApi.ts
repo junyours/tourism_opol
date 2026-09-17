@@ -103,11 +103,32 @@ export const providerApi = {
     return axios.get(`${BASE_URL}/provider/bookings`, { headers });
   },
 
-  updateBookingStatus: async (id: string, status: string, cancelReason?: string) => {
+  updateBookingStatus: async (id: string, status: string, rejectionReason?: string, serviceId?: string) => {
     const headers = await getAuthHeader();
     return axios.put(
       `${BASE_URL}/provider/bookings/${id}/status`,
-      { status, cancel_reason: cancelReason ?? null },
+      { status, rejection_reason: rejectionReason ?? null, service_id: serviceId ?? null },
+      { headers }
+    );
+  },
+
+  // ── Availability (per-service) ──────────────────────────────
+  // Reworked from a provider-account-wide model to per-service — a
+  // provider offering both a transportation service and an
+  // accommodation service shouldn't have blocking one affect the
+  // other at all. period is optional: omitted blocks/restores the
+  // whole day; 'morning'/'afternoon' only affects that half, for
+  // transportation services specifically.
+  getServiceAvailability: async (serviceId: string) => {
+    const headers = await getAuthHeader();
+    return axios.get(`${BASE_URL}/provider/services/${serviceId}/availability`, { headers });
+  },
+
+  setServiceAvailability: async (serviceId: string, dates: string[], status: 'available' | 'blocked', period?: 'morning' | 'afternoon') => {
+    const headers = await getAuthHeader();
+    return axios.post(
+      `${BASE_URL}/provider/services/${serviceId}/availability`,
+      { dates, status, period: period ?? null },
       { headers }
     );
   },

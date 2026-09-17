@@ -1,38 +1,145 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useState, useCallback, useMemo, memo } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity,
   RefreshControl, ActivityIndicator, Alert, Modal,
-  TextInput, Linking, ScrollView,
+  Animated, Dimensions, ScrollView, StatusBar, Linking,
+  TextInput, KeyboardAvoidingView, Platform,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import ViewRouteModal from './ViewRouteModal';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { providerApi } from '../../src/services/providerApi';
-import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../src/constants/theme';
+import { COLORS, SPACING, SHADOW } from '../../src/constants/theme';
 
-type BookingTab = 'all' | 'pending' | 'confirmed' | 'cancelled';
+const { height: SH } = Dimensions.get('window');
 
-const STATUS_COLORS: Record<string, string> = {
-  pending:   COLORS.warning,
-  confirmed: COLORS.success,
-  cancelled: COLORS.danger,
-  completed: COLORS.secondary,
+const STATUS_META: Record<string, { label: string; color: string; bg: string; cardBg: string }> = {
+  pending:        { label: 'Pending',    color: '#d97706', bg: 'rgba(217,119,6,0.1)',  cardBg: '#fef3c7' },
+  approved:       { label: 'Approved',   color: '#0e9f6e', bg: 'rgba(14,159,110,0.1)', cardBg: '#d1fae5' },
+  rejected:       { label: 'Rejected',   color: '#dc2626', bg: 'rgba(220,38,38,0.1)',  cardBg: '#fee2e2' },
+  // Keyed 'paid' (not 'partially_paid') to match what's actually
+  // stored now — the 20% downpayment IS service_only's complete
+  // online-payment obligation, from the system's own tracking
+  // perspective; the remaining 80% is cash the provider collects
+  // directly, outside the system entirely. The "(20%)" in the label
+  // keeps this clear to the provider without needing a separate status
+  // value for it.
+  paid:           { label: 'Paid (20%)', color: COLORS.primary, bg: '#dbeafe', cardBg: '#dbeafe' },
+  // FIX: previously identical to 'approved' (#0e9f6e) — a provider
+  // scanning the list couldn't visually tell Approved and Completed
+  // apart at a glance, since they looked exactly the same. Purple is a
+  // distinct hue from every other status in this palette.
+  completed:      { label: 'Completed',  color: '#7c3aed', bg: 'rgba(124,58,237,0.1)', cardBg: '#ede9fe' },
 };
 
-export default function BookingsScreen() {
-  const [activeTab, setActiveTab]           = useState<BookingTab>('all');
-  const [bookings, setBookings]             = useState<any[]>([]);
-  const [loading, setLoading]               = useState(true);
-  const [refreshing, setRefreshing]         = useState(false);
-  const [detailModal, setDetailModal]       = useState(false);
-  const [selectedBooking, setSelectedBooking] = useState<any>(null);
-  const [cancelModal, setCancelModal]       = useState(false);
-  const [cancelReason, setCancelReason]     = useState('');
-  const [cancelId, setCancelId]             = useState('');
-  const [cancelling, setCancelling]         = useState(false);
+function formatPeso(n: number) {
+  return `₱${n.toLocaleString('en-PH', { minimumFractionDigits: 0 })}`;
+}
+
+// Converts a raw 'HH:MM:SS' or 'HH:MM' time string into a readable
+// 12-hour format like '6:00 AM' — same reasoning as the tourist side.
+function formatTime12h(time: string): string {
+  const [hStr, mStr] = time.split(':');
+  const h24 = parseInt(hStr, 10);
+  const period = h24 < 12 ? 'AM' : 'PM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${mStr} ${period}`;
+}
+
+// Only meaningful for a 'paid' booking — determines whether the
+// service is still upcoming, happening right now (today falls
+// anywhere within the stay/ride range), or the date has fully passed
+// and it's genuinely overdue for the provider to mark complete.
+function getTimelineStatus(item: any): 'ongoing' | 'overdue' | null {
+  if (item.status !== 'paid') return null;
+  const startStr = item.booking_date;
+  const endStr = item.end_date ?? item.booking_date;
+  if (!startStr) return null;
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const start = new Date(startStr); start.setHours(0, 0, 0, 0);
+  const end = new Date(endStr); end.setHours(0, 0, 0, 0);
+  if (today > end) return 'overdue';
+  if (today >= start && today <= end) return 'ongoing';
+  return null;
+}
+
+// ── Booking Card ─────────────────────────────────────────────
+const BookingCard = memo(function BookingCard({ item, onPress }: { item: any; onPress: (item: any) => void }) {
+  const meta = STATUS_META[item.status] ?? { label: item.status, color: COLORS.textMuted, bg: COLORS.background };
+  const timelineStatus = getTimelineStatus(item);
+
+  return (
+    <TouchableOpacity style={[s.card, { backgroundColor: meta.cardBg ?? '#fff' }]} onPress={() => onPress(item)} activeOpacity={0.93}>
+      <View style={s.cardTop}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <View style={[s.statusPill, { backgroundColor: meta.bg }]}>
+            <View style={[s.statusDot, { backgroundColor: meta.color }]} />
+            <Text style={[s.statusPillTxt, { color: meta.color }]}>{meta.label}</Text>
+          </View>
+          {timelineStatus === 'ongoing' && (
+            <View style={[s.statusPill, { backgroundColor: '#dbeafe' }]}>
+              <Ionicons name="radio-outline" size={11} color="#2563eb" />
+              <Text style={[s.statusPillTxt, { color: '#2563eb', marginLeft: 3 }]}>Ongoing</Text>
+            </View>
+          )}
+          {timelineStatus === 'overdue' && (
+            <View style={[s.statusPill, { backgroundColor: '#fef3c7' }]}>
+              <Ionicons name="alert-circle-outline" size={11} color="#b45309" />
+              <Text style={[s.statusPillTxt, { color: '#b45309', marginLeft: 3 }]}>Needs Completion</Text>
+            </View>
+          )}
+        </View>
+        <Text style={s.priceTag}>{formatPeso(item.total_price)}</Text>
+      </View>
+
+      <Text style={s.serviceNames} numberOfLines={2}>
+        {item.service_names?.length ? item.service_names.join(', ') : 'Service booking'}
+      </Text>
+
+      <View style={s.metaRow}>
+        <Ionicons name="person-outline" size={13} color={COLORS.textMuted} />
+        <Text style={s.metaTxt}>{item.tourist_name ?? 'Tourist'}</Text>
+      </View>
+      <View style={s.metaRow}>
+        <Ionicons name="calendar-outline" size={13} color={COLORS.textMuted} />
+        <Text style={s.metaTxt}>
+          {item.booking_date ? new Date(item.booking_date).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}
+          {item.end_date ? ` → ${new Date(item.end_date).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })}` : ''}
+          {item.start_time ? ` · ${formatTime12h(item.start_time)}` : ''}
+        </Text>
+      </View>
+    </TouchableOpacity>
+  );
+});
+
+// ── Main Screen ───────────────────────────────────────────────
+export default function ProviderBookingsScreen() {
+  const insets = useSafeAreaInsets();
+
+  const [bookings,   setBookings]   = useState<any[]>([]);
+  const [loading,    setLoading]    = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<string | null>(null); // null = All
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [typeFilter, setTypeFilter] = useState<'transportation' | 'accommodation' | null>(null); // null = All Types
+  const [typeFilterOpen, setTypeFilterOpen] = useState(false);
+
+  const [detailItem,    setDetailItem]    = useState<any>(null);
+  const [detailVisible, setDetailVisible] = useState(false);
+  const [routeModalVisible, setRouteModalVisible] = useState(false);
+  const sheetAnim = useState(new Animated.Value(SH))[0];
+  const [actingOn, setActingOn] = useState(false);
+  const [rejectModalVisible, setRejectModalVisible] = useState(false);
+  const [rejectReasonText, setRejectReasonText] = useState('');
+  const [rejectingServiceId, setRejectingServiceId] = useState<string | null>(null);
+  const [expandedReasonId, setExpandedReasonId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
       const res = await providerApi.getMyBookings();
-      setBookings(res.data ?? []);
+      setBookings(res.data?.data ?? res.data ?? []);
     } catch {
       Alert.alert('Error', 'Failed to load bookings.');
     } finally {
@@ -41,366 +148,781 @@ export default function BookingsScreen() {
     }
   }, []);
 
-  useEffect(() => { load(); }, []);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  const filtered = activeTab === 'all'
-    ? bookings
-    : bookings.filter(b => b.status === activeTab);
-
-  const handleConfirm = (id: string, name: string) => {
-    Alert.alert('Confirm Booking', `Confirm booking from ${name}?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Confirm',
-        onPress: async () => {
-          try {
-            await providerApi.updateBookingStatus(id, 'confirmed');
-            load();
-            setDetailModal(false);
-          } catch {
-            Alert.alert('Error', 'Could not confirm booking.');
-          }
-        },
-      },
-    ]);
-  };
-
-  const openCancelModal = (id: string) => {
-    setCancelId(id);
-    setCancelReason('');
-    setDetailModal(false);
-    setTimeout(() => setCancelModal(true), 300);
-  };
-
-  const handleCancel = async () => {
-    if (!cancelReason.trim()) {
-      Alert.alert('Required', 'Please provide a reason for cancellation.');
-      return;
+  // Same "ready to complete" rule used in the detail sheet
+  // (canComplete) — replicated here so the list-level filter matches
+  // exactly, not an approximation of it.
+  const needsAction = useCallback((b: any) => {
+    if (b.status === 'pending') return true;
+    if (b.status === 'paid') {
+      const serviceDateStr = b.end_date ?? b.booking_date;
+      const started = serviceDateStr ? new Date(serviceDateStr) <= new Date() : true;
+      if (started) return true;
     }
-    setCancelling(true);
-    try {
-      await providerApi.updateBookingStatus(cancelId, 'cancelled', cancelReason);
-      setCancelModal(false);
-      load();
-    } catch {
-      Alert.alert('Error', 'Could not cancel booking.');
-    } finally {
-      setCancelling(false);
-    }
-  };
+    return (b.my_service_statuses ?? []).some((s: any) => s.was_resubmitted);
+  }, []);
 
-  const tabs: BookingTab[] = ['all', 'pending', 'confirmed', 'cancelled'];
-
-  const renderBooking = ({ item }: { item: any }) => (
-    <TouchableOpacity
-      style={styles.card}
-      onPress={() => { setSelectedBooking(item); setDetailModal(true); }}
-    >
-      <View style={styles.cardHeader}>
-        <View style={styles.avatarCircle}>
-          <Text style={styles.avatarText}>
-            {(item.tourist_name ?? 'T').charAt(0).toUpperCase()}
-          </Text>
-        </View>
-        <View style={styles.cardInfo}>
-          <Text style={styles.touristName}>{item.tourist_name ?? 'Tourist'}</Text>
-          <Text style={styles.listingName} numberOfLines={1}>{item.listing_name ?? 'Booking'}</Text>
-          <Text style={styles.bookingDate}>{item.booking_date ?? 'No date set'}</Text>
-        </View>
-        <View style={[styles.statusBadge, { backgroundColor: (STATUS_COLORS[item.status] ?? COLORS.textMuted) + '20' }]}>
-          <Text style={[styles.statusText, { color: STATUS_COLORS[item.status] ?? COLORS.textMuted }]}>
-            {item.status?.charAt(0).toUpperCase() + item.status?.slice(1)}
-          </Text>
-        </View>
-      </View>
-
-      {item.status === 'pending' && (
-        <View style={styles.quickActions}>
-          <TouchableOpacity
-            style={[styles.quickBtn, { backgroundColor: COLORS.success + '15', borderColor: COLORS.success }]}
-            onPress={() => handleConfirm(item.id, item.tourist_name)}
-          >
-            <Ionicons name="checkmark-outline" size={14} color={COLORS.success} />
-            <Text style={[styles.quickBtnText, { color: COLORS.success }]}>Confirm</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.quickBtn, { backgroundColor: COLORS.danger + '15', borderColor: COLORS.danger }]}
-            onPress={() => openCancelModal(item.id)}
-          >
-            <Ionicons name="close-outline" size={14} color={COLORS.danger} />
-            <Text style={[styles.quickBtnText, { color: COLORS.danger }]}>Decline</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.quickBtn, { backgroundColor: COLORS.secondary + '15', borderColor: COLORS.secondary }]}
-            onPress={() => { setSelectedBooking(item); setDetailModal(true); }}
-          >
-            <Ionicons name="eye-outline" size={14} color={COLORS.secondary} />
-            <Text style={[styles.quickBtnText, { color: COLORS.secondary }]}>Details</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-    </TouchableOpacity>
+  const filteredBookings = useMemo(
+    () => bookings
+      .filter(b => {
+        if (!statusFilter) return true;
+        if (statusFilter === 'needs_action') return needsAction(b);
+        return b.status === statusFilter;
+      })
+      .filter(b => {
+        if (!typeFilter) return true;
+        // Checks THIS provider's own services in the booking
+        // (my_service_statuses), not every service in a combined
+        // booking — a provider filtering "Transportation" should only
+        // see bookings where their OWN part is transportation, not
+        // bookings where some other provider's accommodation happens
+        // to be bundled alongside a transport service that isn't theirs.
+        const myServices = b.my_service_statuses ?? [];
+        return typeFilter === 'transportation'
+          ? myServices.some((s: any) => s.is_transport)
+          : myServices.some((s: any) => !s.is_transport);
+      }),
+    [bookings, statusFilter, typeFilter, needsAction]
   );
+  const pendingCount = bookings.filter(b => b.status === 'pending').length;
+
+  const openDetail = useCallback((item: any) => {
+    setDetailItem(item);
+    setDetailVisible(true);
+    Animated.spring(sheetAnim, { toValue: 0, useNativeDriver: true, tension: 65, friction: 11 }).start();
+  }, [sheetAnim]);
+
+  const closeDetail = () => {
+    Animated.timing(sheetAnim, { toValue: SH, duration: 260, useNativeDriver: true }).start(() => {
+      setDetailVisible(false);
+      setDetailItem(null);
+    });
+  };
+
+  // Shared by Accept/Reject/Complete — all three just call the same
+  // endpoint with a different status value.
+  const updateStatus = async (status: 'approved' | 'rejected' | 'completed', serviceId?: string, rejectionReason?: string) => {
+    if (!detailItem) return;
+    setActingOn(true);
+    try {
+      const res = await providerApi.updateBookingStatus(detailItem.id, status, rejectionReason, serviceId);
+      if (status === 'completed') {
+        // Whole-booking action — nothing else to decide on, safe to
+        // close and return to the list.
+        closeDetail();
+      } else {
+        // FIX: previously always closed the whole sheet here — but a
+        // provider can own MULTIPLE services within one combined
+        // booking, and closing after acting on just one meant they'd
+        // have to reopen the booking to decide on the next one. Update
+        // in place with the response's fresh data instead, so the
+        // sheet stays open and immediately reflects this service's new
+        // status alongside any of their other services still pending.
+        setDetailItem(res.data?.data ?? detailItem);
+      }
+      load();
+    } catch (e: any) {
+      Alert.alert('Error', e?.response?.data?.message ?? 'Could not update booking.');
+    } finally {
+      setActingOn(false);
+    }
+  };
+
+  const confirmReject = (serviceId: string) => {
+    setRejectingServiceId(serviceId);
+    setRejectReasonText('');
+    setRejectModalVisible(true);
+  };
+
+  const submitReject = () => {
+    if (!rejectReasonText.trim() || !rejectingServiceId) return;
+    setRejectModalVisible(false);
+    updateStatus('rejected', rejectingServiceId, rejectReasonText.trim());
+  };
+
+  const confirmComplete = () => {
+    Alert.alert(
+      'Mark as Completed?',
+      'Confirm this service has been fully provided.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Mark Complete', onPress: () => updateStatus('completed') },
+      ]
+    );
+  };
+
+  // ── Detail sheet ──────────────────────────────────────────
+  const renderDetailSheet = () => {
+    if (!detailItem) return null;
+    const meta = STATUS_META[detailItem.status] ?? { label: detailItem.status, color: COLORS.textMuted, bg: COLORS.background };
+    // FIX: previously gated on the booking's own overall status
+    // (detailItem.status) — but a combined booking can include another
+    // provider's service too, and that overall status stays 'pending'
+    // until EVERY service has a decision. Approve/Reject now live
+    // inline per-service instead (see "Your Services" section below),
+    // since a provider can own multiple services in one booking, each
+    // needing its own independent decision.
+    // Matches the backend's own rule exactly (ProviderApiController's
+    // updateBookingStatus) — uses end_date when present (accommodation's
+    // checkout day) so a multi-night stay isn't completable on check-in
+    // day, falling back to booking_date otherwise.
+    const serviceDateStr = detailItem.end_date ?? detailItem.booking_date;
+    const serviceDateStarted = serviceDateStr ? new Date(serviceDateStr) <= new Date() : true;
+    const canComplete = detailItem.status === 'paid' && serviceDateStarted;
+
+    return (
+      <Modal visible={detailVisible} transparent animationType="none" onRequestClose={closeDetail}>
+        <TouchableOpacity style={d.backdrop} activeOpacity={1} onPress={closeDetail} />
+        <Animated.View style={[d.sheet, { transform: [{ translateY: sheetAnim }] }]}>
+          <View style={d.handle} />
+          <TouchableOpacity style={d.closeBtn} onPress={closeDetail} activeOpacity={0.7}>
+            <Ionicons name="close" size={20} color={COLORS.textMuted} />
+          </TouchableOpacity>
+
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: insets.bottom + 120 }}>
+            <View style={d.body}>
+              <View style={[d.statusBadge, { backgroundColor: meta.bg }]}>
+                <View style={[d.statusDot, { backgroundColor: meta.color }]} />
+                <Text style={[d.statusBadgeTxt, { color: meta.color }]}>{meta.label}</Text>
+              </View>
+              {/* Only shown when this booking involves another
+                  provider's service too, and this provider's own
+                  decision differs from the still-pending overall
+                  status — e.g. "You approved yours, still waiting on
+                  the other provider's service." Without this, a
+                  provider who already acted could be confused seeing
+                  "Pending" still shown as the main status. */}
+              {detailItem.my_status && detailItem.my_status !== detailItem.status && (
+                <Text style={d.myStatusNote}>
+                  Your decision: {detailItem.my_status === 'approved' ? 'Approved' : detailItem.my_status === 'rejected' ? 'Rejected' : 'Pending'}
+                  {detailItem.status === 'pending' ? ' — waiting on another provider\'s service' : ''}
+                </Text>
+              )}
+
+              <Text style={d.serviceNames}>
+                {detailItem.service_names?.length ? detailItem.service_names.join(', ') : 'Service booking'}
+              </Text>
+
+              <View style={d.divider} />
+
+              <Text style={d.sectionTitle}>Tourist</Text>
+              <View style={d.detailsGrid}>
+                <View style={d.detailRow}>
+                  <View style={d.detailIcon}><Ionicons name="person-outline" size={15} color={COLORS.primary} /></View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={d.detailLabel}>Name</Text>
+                    <Text style={d.detailValue}>{detailItem.tourist_name ?? '—'}</Text>
+                  </View>
+                </View>
+                {detailItem.tourist_phone && (
+                  <View style={d.detailRow}>
+                    <View style={d.detailIcon}><Ionicons name="call-outline" size={15} color={COLORS.primary} /></View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={d.detailLabel}>Phone</Text>
+                      <Text style={d.detailValue}>{detailItem.tourist_phone}</Text>
+                    </View>
+                  </View>
+                )}
+                {detailItem.tourist_email && (
+                  <View style={d.detailRow}>
+                    <View style={d.detailIcon}><Ionicons name="mail-outline" size={15} color={COLORS.primary} /></View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={d.detailLabel}>Email</Text>
+                      <Text style={d.detailValue}>{detailItem.tourist_email}</Text>
+                    </View>
+                  </View>
+                )}
+              </View>
+
+              {/* Direct contact — matches the same tel:/mailto: pattern
+                  as the previous bookings screen this replaces. */}
+              {(detailItem.tourist_phone || detailItem.tourist_email) && (
+                <View style={d.contactRow}>
+                  {detailItem.tourist_phone && (
+                    <TouchableOpacity
+                      style={d.contactBtn}
+                      onPress={() => Linking.openURL(`tel:${detailItem.tourist_phone}`)}
+                    >
+                      <Ionicons name="call" size={16} color="#fff" />
+                      <Text style={d.contactBtnTxt}>Call Tourist</Text>
+                    </TouchableOpacity>
+                  )}
+                  {detailItem.tourist_email && (
+                    <TouchableOpacity
+                      style={[d.contactBtn, { backgroundColor: '#0e9f6e' }]}
+                      onPress={() => Linking.openURL(`mailto:${detailItem.tourist_email}`)}
+                    >
+                      <Ionicons name="mail" size={16} color="#fff" />
+                      <Text style={d.contactBtnTxt}>Email</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              )}
+
+              <View style={d.divider} />
+
+              <Text style={d.sectionTitle}>Booking Details</Text>
+
+              {/* Only ever set for transportation bookings (see
+                  ServiceBookingScreen.tsx's submit payload) — its
+                  presence alone is a reliable signal this booking has
+                  a route worth showing, without needing a separate
+                  "is this transport" check here. */}
+              {detailItem.meeting_point && (
+                <TouchableOpacity
+                  style={d.viewRouteBtn}
+                  onPress={() => setRouteModalVisible(true)}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="map-outline" size={16} color={COLORS.primary} />
+                  <Text style={d.viewRouteBtnTxt}>View Selected Route</Text>
+                  <Ionicons name="chevron-forward" size={16} color={COLORS.primary} />
+                </TouchableOpacity>
+              )}
+
+              {/* Each of THIS provider's own services in the booking,
+                  shown as its own section with its own Approve/Reject —
+                  needed because a single provider can own MULTIPLE
+                  services within one combined booking (e.g. they offer
+                  both the transport and the accommodation together),
+                  and each deserves an independent decision rather than
+                  one shared action for the whole booking. A combined
+                  booking can also include a DIFFERENT provider's
+                  service too — my_service_statuses is already filtered
+                  server-side to only this provider's own rows, so
+                  nothing from another provider ever shows here. */}
+              {(detailItem.my_service_statuses ?? []).length > 0 && (
+                <View style={d.servicesSection}>
+                  <View style={d.servicesSectionHeader}>
+                    <Text style={d.sectionTitle}>
+                      {(detailItem.my_service_statuses ?? []).length > 1 ? 'Your Services' : 'Your Service'}
+                    </Text>
+                    {(detailItem.my_service_statuses ?? []).length > 1 && (
+                      <Text style={d.servicesSectionHint}>Each service is decided on separately</Text>
+                    )}
+                  </View>
+                  <View style={d.servicesGrid}>
+                    {(detailItem.my_service_statuses ?? []).map((svc: any) => {
+                    const svcMeta = STATUS_META[svc.status] ?? { label: svc.status, color: COLORS.textMuted, bg: COLORS.background };
+                    return (
+                      <View key={svc.service_id} style={[d.serviceStatusCard, { borderLeftColor: svcMeta.color }]}>
+                        <View style={d.serviceStatusHeader}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                            <Ionicons name={svc.is_transport ? 'car-outline' : 'bed-outline'} size={14} color={COLORS.textMuted} />
+                            <Text style={d.serviceStatusName} numberOfLines={1}>{svc.service_name}</Text>
+                          </View>
+                          <View style={[d.serviceStatusBadge, { backgroundColor: svcMeta.bg }]}>
+                            <Text style={[d.serviceStatusBadgeTxt, { color: svcMeta.color }]}>{svcMeta.label}</Text>
+                          </View>
+                        </View>
+
+                        {/* This service's own details — date, pax, and
+                            price breakdown specific to its own type,
+                            rather than a shared grid mixing every
+                            service in the booking together. */}
+                        <View style={d.svcDetailsBlock}>
+                          {svc.is_transport ? (
+                            <>
+                              <View style={d.svcDetailRow}>
+                                <Text style={d.svcDetailLabel}>Ride Date</Text>
+                                <Text style={d.svcDetailValue}>
+                                  {svc.transport_date ? new Date(svc.transport_date).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}
+                                  {svc.start_time ? ` · ${formatTime12h(svc.start_time)}` : ''}
+                                </Text>
+                              </View>
+                              <View style={d.svcDetailRow}>
+                                <Text style={d.svcDetailLabel}>Riding</Text>
+                                <Text style={d.svcDetailValue}>{detailItem.ride_group_size ?? detailItem.group_size} pax</Text>
+                              </View>
+                              <View style={d.svcDetailRow}>
+                                <Text style={d.svcDetailLabel}>Rate</Text>
+                                <Text style={d.svcDetailValue}>{formatPeso(svc.base_fare ?? 0)} base + {formatPeso(svc.price_per_km ?? 0)}/km</Text>
+                              </View>
+                            </>
+                          ) : (
+                            <>
+                              <View style={d.svcDetailRow}>
+                                <Text style={d.svcDetailLabel}>Check-in</Text>
+                                <Text style={d.svcDetailValue}>{svc.check_in ? new Date(svc.check_in).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}</Text>
+                              </View>
+                              {svc.check_out && (
+                                <View style={d.svcDetailRow}>
+                                  <Text style={d.svcDetailLabel}>Check-out</Text>
+                                  <Text style={d.svcDetailValue}>
+                                    {new Date(svc.check_out).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' })}
+                                    {svc.nights ? ` · ${svc.nights} night${svc.nights !== 1 ? 's' : ''}` : ''}
+                                  </Text>
+                                </View>
+                              )}
+                              <View style={d.svcDetailRow}>
+                                <Text style={d.svcDetailLabel}>Staying</Text>
+                                <Text style={d.svcDetailValue}>{detailItem.group_size} pax</Text>
+                              </View>
+                              <View style={d.svcDetailRow}>
+                                <Text style={d.svcDetailLabel}>Rate</Text>
+                                <Text style={d.svcDetailValue}>{formatPeso(svc.price ?? 0)}/night</Text>
+                              </View>
+                            </>
+                          )}
+                          <View style={[d.svcDetailRow, { marginTop: 2 }]}>
+                            <Text style={[d.svcDetailLabel, { fontWeight: '800', color: COLORS.text }]}>Your Amount</Text>
+                            <Text style={[d.svcDetailValue, { fontWeight: '800', color: COLORS.primary, fontSize: 14 }]}>{formatPeso(svc.amount ?? 0)}</Text>
+                          </View>
+                        </View>
+                        {detailItem.status === 'completed' && (
+                          <View style={d.serviceRatingWaitBlock}>
+                            {svc.my_rating ? (
+                              <>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                                  {[1,2,3,4,5].map(i => (
+                                    <Ionicons key={i} name="star" size={14} color={i <= svc.my_rating.rating ? '#fbbf24' : '#e5e7eb'} />
+                                  ))}
+                                  <Text style={d.serviceRatingVal}>{svc.my_rating.rating}/5</Text>
+                                </View>
+                                {svc.my_rating.comment && (
+                                  <Text style={d.serviceRatingComment}>"{svc.my_rating.comment}"</Text>
+                                )}
+                              </>
+                            ) : (
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                                <Ionicons name="hourglass-outline" size={13} color={COLORS.textMuted} />
+                                <Text style={d.serviceWaitingTxt}>Waiting for tourist's review</Text>
+                              </View>
+                            )}
+                          </View>
+                        )}
+                        {svc.status === 'rejected' && (
+                          <TouchableOpacity
+                            onPress={() => setExpandedReasonId(id => id === svc.service_id ? null : svc.service_id)}
+                            activeOpacity={0.7}
+                            style={{ marginTop: 6 }}
+                          >
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                              <Ionicons name={expandedReasonId === svc.service_id ? 'chevron-up' : 'chevron-down'} size={13} color="#dc2626" />
+                              <Text style={d.viewReasonLink}>
+                                {expandedReasonId === svc.service_id ? 'Hide Reason' : 'View Reason'}
+                              </Text>
+                            </View>
+                            {expandedReasonId === svc.service_id && (
+                              <Text style={d.serviceRejectionReason}>
+                                {svc.rejection_reason || 'No reason was provided.'}
+                              </Text>
+                            )}
+                          </TouchableOpacity>
+                        )}
+                        {svc.status === 'pending' && (
+                          <View style={d.serviceBtnRow}>
+                            <TouchableOpacity
+                              style={[d.serviceBtn, d.serviceRejectBtn]}
+                              onPress={() => confirmReject(svc.service_id)}
+                              disabled={actingOn}
+                            >
+                              <Ionicons name="close-circle-outline" size={15} color="#dc2626" />
+                              <Text style={[d.serviceBtnTxt, { color: '#dc2626' }]}>Reject</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={[d.serviceBtn, d.serviceApproveBtn]}
+                              onPress={() => {
+                                Alert.alert(
+                                  'Approve This Service?',
+                                  `${svc.service_name} will be approved for the tourist.`,
+                                  [
+                                    { text: 'Cancel', style: 'cancel' },
+                                    { text: 'Approve', onPress: () => updateStatus('approved', svc.service_id) },
+                                  ]
+                                );
+                              }}
+                              disabled={actingOn}
+                            >
+                              <Ionicons name="checkmark-circle-outline" size={15} color={COLORS.primary} />
+                              <Text style={[d.serviceBtnTxt, { color: COLORS.primary }]}>Approve</Text>
+                            </TouchableOpacity>
+                          </View>
+                        )}
+                      </View>
+                    );
+                    })}
+                  </View>
+                </View>
+              )}
+
+              {/* Shows how the total is actually composed — each
+                  service's own amount (already shown inside its own
+                  card above) summing to the total, rather than a bare
+                  number with no visible calculation behind it. */}
+              <View style={d.totalCard}>
+                {(detailItem.my_service_statuses ?? []).map((svc: any) => (
+                  <View key={svc.service_id} style={d.totalRow}>
+                    <Text style={d.totalRowLabel} numberOfLines={1}>{svc.service_name}</Text>
+                    <Text style={d.totalRowValue}>{formatPeso(svc.amount ?? 0)}</Text>
+                  </View>
+                ))}
+                <View style={d.totalDivider} />
+                <View style={d.totalRow}>
+                  <Text style={d.totalCardLabel}>Total</Text>
+                  <Text style={d.totalCardValue}>{formatPeso(detailItem.total_price)}</Text>
+                </View>
+                <View style={d.totalDivider} />
+                {/* What the tourist pays upfront through the app vs
+                    what the provider collects directly in cash — the
+                    remaining 80% never goes through the app at all. */}
+                <View style={d.totalRow}>
+                  <Text style={d.totalRowLabel}>Downpayment (20%, via app)</Text>
+                  <Text style={d.totalRowValue}>{formatPeso(detailItem.total_price * 0.2)}</Text>
+                </View>
+                <View style={d.totalRow}>
+                  <Text style={[d.totalRowLabel, { fontWeight: '700', color: COLORS.text }]}>Collect in Cash</Text>
+                  <Text style={[d.totalRowValue, { color: '#0e9f6e' }]}>{formatPeso(detailItem.total_price * 0.8)}</Text>
+                </View>
+              </View>
+
+              {detailItem.notes && (
+                <View style={d.detailsGrid}>
+                  <View style={d.detailRow}>
+                    <View style={d.detailIcon}><Ionicons name="document-text-outline" size={15} color={COLORS.primary} /></View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={d.detailLabel}>Notes</Text>
+                      <Text style={d.detailValue}>{detailItem.notes}</Text>
+                    </View>
+                  </View>
+                </View>
+              )}
+            </View>
+          </ScrollView>
+
+          {/* Sticky action bar — Approve/Reject moved inline per-service
+              above (see "Your Services" section), since a provider can
+              own multiple services within one combined booking and
+              each needs an independent decision. Mark Complete stays
+              here since completion is still a whole-booking action. */}
+          {canComplete && (
+            <View style={[d.actionBar, { paddingBottom: insets.bottom + 12 }]}>
+              <TouchableOpacity
+                style={[d.actionBtn, { backgroundColor: '#0e9f6e' }]}
+                onPress={confirmComplete}
+                disabled={actingOn}
+              >
+                {actingOn ? <ActivityIndicator color="#fff" size="small" /> : (
+                  <>
+                    <Ionicons name="checkmark-done-outline" size={18} color="#fff" />
+                    <Text style={d.actionBtnTxtWhite}>Mark as Completed</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </View>
+          )}
+        </Animated.View>
+      </Modal>
+    );
+  };
+
+  const filterOptions = [
+    { key: null,             label: 'All' },
+    // Special, computed filter — not a single status match. Catches:
+    // brand-new never-reviewed bookings, ones ready to mark complete,
+    // and ones with a resubmitted service needing a fresh look. See
+    // filteredBookings below for the actual logic.
+    { key: 'needs_action',   label: 'Needs Action' },
+    { key: 'pending',        label: 'Pending' },
+    { key: 'approved',       label: 'Approved' },
+    { key: 'paid',           label: 'Paid' },
+    { key: 'completed',      label: 'Completed' },
+    { key: 'rejected',       label: 'Rejected' },
+  ];
+
+  const typeFilterOptions: { key: 'transportation' | 'accommodation' | null; label: string }[] = [
+    { key: null,              label: 'All Types' },
+    { key: 'transportation',  label: 'Transportation' },
+    { key: 'accommodation',   label: 'Accommodation' },
+  ];
 
   return (
-    <View style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Bookings</Text>
-      </View>
+    <View style={s.root}>
+      <StatusBar barStyle="dark-content" />
 
-      {/* Tab Row */}
-      <View style={styles.tabRow}>
-        {tabs.map(tab => (
-          <TouchableOpacity
-            key={tab}
-            style={[styles.tab, activeTab === tab && styles.tabActive]}
-            onPress={() => setActiveTab(tab)}
-          >
-            <Text style={[styles.tabText, activeTab === tab && styles.tabTextActive]}>
-              {tab.charAt(0).toUpperCase() + tab.slice(1)}
-            </Text>
-            <View style={[styles.tabBadge, activeTab === tab && styles.tabBadgeActive]}>
-              <Text style={[styles.tabBadgeText, activeTab === tab && styles.tabBadgeTextActive]}>
-                {tab === 'all' ? bookings.length : bookings.filter(b => b.status === tab).length}
-              </Text>
-            </View>
+      <LinearGradient colors={[COLORS.primary, COLORS.primary + 'cc']} style={[s.header, { paddingTop: insets.top + 12 }]}>
+        <Text style={s.headerTitle}>My Bookings</Text>
+        <Text style={s.headerSub}>
+          {bookings.length} booking{bookings.length !== 1 ? 's' : ''}
+          {pendingCount > 0 ? ` · ${pendingCount} awaiting your response` : ''}
+        </Text>
+      </LinearGradient>
+
+      <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: SPACING.md, paddingVertical: 10 }}>
+        <View style={{ flex: 1, zIndex: 10 }}>
+          <TouchableOpacity style={s.filterBtn} onPress={() => setFilterOpen(v => !v)} activeOpacity={0.85}>
+            <Ionicons name="filter-outline" size={16} color={COLORS.primary} />
+            <Text style={s.filterBtnTxt} numberOfLines={1}>{filterOptions.find(o => o.key === statusFilter)?.label ?? 'All'}</Text>
+            <Ionicons name={filterOpen ? 'chevron-up' : 'chevron-down'} size={14} color={COLORS.textMuted} />
           </TouchableOpacity>
-        ))}
+
+          {filterOpen && (
+            <>
+              {/* Transparent full-screen catcher so tapping anywhere
+                  outside the dropdown closes it — same "tap outside to
+                  dismiss" behavior the working modal had, just without a
+                  visible dark backdrop since this is meant to feel like
+                  an inline dropdown, not a separate sheet. */}
+              <TouchableOpacity
+                style={s.dropdownCatcher}
+                activeOpacity={1}
+                onPress={() => setFilterOpen(false)}
+              />
+              <View style={s.dropdownPanel}>
+                {filterOptions.map(opt => {
+                  const isActive = statusFilter === opt.key;
+                  return (
+                    <TouchableOpacity
+                      key={opt.label}
+                      style={[s.dropdownOption, isActive && s.dropdownOptionActive]}
+                      onPress={() => { setStatusFilter(opt.key); setFilterOpen(false); }}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={[s.dropdownOptionTxt, isActive && s.dropdownOptionTxtActive]}>{opt.label}</Text>
+                      {isActive && <Ionicons name="checkmark" size={16} color={COLORS.primary} />}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </>
+          )}
+        </View>
+
+        <View style={{ flex: 1, zIndex: 9 }}>
+          <TouchableOpacity style={s.filterBtn} onPress={() => setTypeFilterOpen(v => !v)} activeOpacity={0.85}>
+            <Ionicons name="options-outline" size={16} color={COLORS.primary} />
+            <Text style={s.filterBtnTxt} numberOfLines={1}>{typeFilterOptions.find(o => o.key === typeFilter)?.label ?? 'All Types'}</Text>
+            <Ionicons name={typeFilterOpen ? 'chevron-up' : 'chevron-down'} size={14} color={COLORS.textMuted} />
+          </TouchableOpacity>
+
+          {typeFilterOpen && (
+            <>
+              <TouchableOpacity
+                style={s.dropdownCatcher}
+                activeOpacity={1}
+                onPress={() => setTypeFilterOpen(false)}
+              />
+              <View style={[s.dropdownPanel, { left: undefined, right: 0 }]}>
+                {typeFilterOptions.map(opt => {
+                  const isActive = typeFilter === opt.key;
+                  return (
+                    <TouchableOpacity
+                      key={opt.label}
+                      style={[s.dropdownOption, isActive && s.dropdownOptionActive]}
+                      onPress={() => { setTypeFilter(opt.key); setTypeFilterOpen(false); }}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={[s.dropdownOptionTxt, isActive && s.dropdownOptionTxtActive]}>{opt.label}</Text>
+                      {isActive && <Ionicons name="checkmark" size={16} color={COLORS.primary} />}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </>
+        )}
+        </View>
       </View>
 
       {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color={COLORS.primary} />
-        </View>
+        <View style={s.center}><ActivityIndicator size="large" color={COLORS.primary} /></View>
       ) : (
         <FlatList
-          data={filtered}
-          keyExtractor={item => item.id}
-          renderItem={renderBooking}
-          contentContainerStyle={{ padding: SPACING.md, paddingBottom: 32 }}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={COLORS.primary} />}
+          data={filteredBookings}
+          keyExtractor={item => String(item.id)}
+          renderItem={({ item }) => <BookingCard item={item} onPress={openDetail} />}
+          contentContainerStyle={s.list}
+          showsVerticalScrollIndicator={false}
+          // Reduces how much work happens in a single render pass when
+          // there are more items to draw — was previously left at
+          // FlatList's defaults, uninvestigated as a possible cause of
+          // a visible glitch elsewhere on screen (the filter row above
+          // it) specifically correlating with filters that match more
+          // bookings (10 for "All", several for "Pending") vs. filters
+          // with just 1 match (which never showed the issue).
+          initialNumToRender={6}
+          maxToRenderPerBatch={6}
+          windowSize={7}
+          removeClippedSubviews
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={COLORS.primary} />
+          }
           ListEmptyComponent={
-            <View style={styles.empty}>
-              <Ionicons name="receipt-outline" size={48} color={COLORS.textMuted} />
-              <Text style={styles.emptyText}>No {activeTab === 'all' ? '' : activeTab} bookings yet</Text>
+            <View style={s.empty}>
+              <Ionicons name="calendar-outline" size={52} color={COLORS.textMuted} />
+              <Text style={s.emptyTitle}>No bookings yet</Text>
+              <Text style={s.emptySub}>Bookings for your services will show up here once tourists start booking.</Text>
             </View>
           }
         />
       )}
 
-      {/* Detail Modal */}
-      <Modal visible={detailModal} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Booking Details</Text>
-              <TouchableOpacity onPress={() => setDetailModal(false)}>
-                <Ionicons name="close" size={22} color={COLORS.text} />
-              </TouchableOpacity>
-            </View>
+      {renderDetailSheet()}
 
-            {selectedBooking && (
-              <ScrollView showsVerticalScrollIndicator={false}>
-                {/* Tourist Info */}
-                <View style={styles.touristCard}>
-                  <View style={styles.touristAvatar}>
-                    <Text style={styles.touristAvatarText}>
-                      {(selectedBooking.tourist_name ?? 'T').charAt(0).toUpperCase()}
-                    </Text>
-                  </View>
-                  <View style={styles.touristInfo}>
-                    <Text style={styles.touristCardName}>{selectedBooking.tourist_name ?? '—'}</Text>
-                    <Text style={styles.touristCardEmail}>{selectedBooking.tourist_email ?? '—'}</Text>
-                    {selectedBooking.tourist_phone && (
-                      <Text style={styles.touristCardPhone}>{selectedBooking.tourist_phone}</Text>
-                    )}
-                  </View>
-                </View>
+      <ViewRouteModal
+        visible={routeModalVisible}
+        routeData={detailItem?.meeting_point}
+        onClose={() => setRouteModalVisible(false)}
+      />
 
-                {/* Contact Buttons */}
-                <View style={styles.contactRow}>
-                  {selectedBooking.tourist_phone && (
-                    <TouchableOpacity
-                      style={styles.contactBtn}
-                      onPress={() => Linking.openURL(`tel:${selectedBooking.tourist_phone}`)}
-                    >
-                      <Ionicons name="call" size={18} color={COLORS.white} />
-                      <Text style={styles.contactBtnText}>Call Tourist</Text>
-                    </TouchableOpacity>
-                  )}
-                  {selectedBooking.tourist_email && (
-                    <TouchableOpacity
-                      style={[styles.contactBtn, { backgroundColor: COLORS.secondary }]}
-                      onPress={() => Linking.openURL(`mailto:${selectedBooking.tourist_email}`)}
-                    >
-                      <Ionicons name="mail" size={18} color={COLORS.white} />
-                      <Text style={styles.contactBtnText}>Email</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-
-                {/* Booking Info */}
-                <View style={styles.detailSection}>
-                  {[
-                    { icon: 'cube-outline',     label: 'Listing', value: selectedBooking.listing_name ?? '—' },
-                    { icon: 'layers-outline',   label: 'Type',    value: selectedBooking?.listing_type ? selectedBooking.listing_type.charAt(0).toUpperCase() + selectedBooking.listing_type.slice(1) : '—' },
-                    { icon: 'calendar-outline', label: 'Date',    value: selectedBooking.booking_date ?? '—' },
-                    { icon: 'people-outline',   label: 'Guests',  value: selectedBooking.number_of_guests ?? 1 },
-                  ].map(row => (
-                    <View key={row.label} style={styles.detailRow}>
-                      <Ionicons name={row.icon as any} size={16} color={COLORS.textMuted} />
-                      <Text style={styles.detailLabel}>{row.label}</Text>
-                      <Text style={styles.detailValue}>{row.value}</Text>
-                    </View>
-                  ))}
-                  {selectedBooking.notes && (
-                    <View style={styles.notesBox}>
-                      <Text style={styles.notesLabel}>Notes from Tourist</Text>
-                      <Text style={styles.notesText}>{selectedBooking.notes}</Text>
-                    </View>
-                  )}
-                  {selectedBooking.cancel_reason && (
-                    <View style={[styles.notesBox, { backgroundColor: COLORS.danger + '10' }]}>
-                      <Text style={[styles.notesLabel, { color: COLORS.danger }]}>Cancel Reason</Text>
-                      <Text style={styles.notesText}>{selectedBooking.cancel_reason}</Text>
-                    </View>
-                  )}
-                </View>
-
-                {/* Actions */}
-                {selectedBooking.status === 'pending' && (
-                  <View style={styles.modalActions}>
-                    <TouchableOpacity
-                      style={[styles.modalActionBtn, { backgroundColor: COLORS.success }]}
-                      onPress={() => handleConfirm(selectedBooking.id, selectedBooking.tourist_name)}
-                    >
-                      <Ionicons name="checkmark-circle" size={18} color={COLORS.white} />
-                      <Text style={styles.modalActionBtnText}>Confirm</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[styles.modalActionBtn, { backgroundColor: COLORS.danger }]}
-                      onPress={() => openCancelModal(selectedBooking.id)}
-                    >
-                      <Ionicons name="close-circle" size={18} color={COLORS.white} />
-                      <Text style={styles.modalActionBtnText}>Decline</Text>
-                    </TouchableOpacity>
-                  </View>
-                )}
-              </ScrollView>
-            )}
-          </View>
-        </View>
-      </Modal>
-
-      {/* Cancel Reason Modal */}
-      <Modal visible={cancelModal} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Reason for Declining</Text>
-              <TouchableOpacity onPress={() => setCancelModal(false)}>
-                <Ionicons name="close" size={22} color={COLORS.text} />
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.cancelHint}>
-              Please provide a reason so the tourist knows why their booking was declined.
+      <Modal visible={rejectModalVisible} transparent animationType="slide" onRequestClose={() => setRejectModalVisible(false)}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={rm.overlay}>
+          <TouchableOpacity style={rm.backdrop} activeOpacity={1} onPress={() => setRejectModalVisible(false)} />
+          <View style={rm.sheet}>
+            <View style={rm.handle} />
+            <Text style={rm.title}>Reject this booking?</Text>
+            <Text style={rm.subtitle}>
+              Let {detailItem?.tourist_name ?? 'the tourist'} know what's wrong, so they can fix it and resubmit, or decide to remove this service instead.
             </Text>
             <TextInput
-              style={styles.reasonInput}
-              placeholder="e.g. Fully booked on that date, item out of stock..."
+              style={rm.input}
+              placeholder="e.g. Not available on this date, fully booked, price no longer valid..."
               placeholderTextColor={COLORS.textMuted}
-              value={cancelReason}
-              onChangeText={setCancelReason}
+              value={rejectReasonText}
+              onChangeText={setRejectReasonText}
               multiline
               numberOfLines={4}
               textAlignVertical="top"
+              autoFocus
             />
-            <TouchableOpacity
-              style={[styles.modalActionBtn, { backgroundColor: COLORS.danger, marginTop: SPACING.md }, cancelling && { opacity: 0.7 }]}
-              onPress={handleCancel}
-              disabled={cancelling}
-            >
-              <Ionicons name="close-circle" size={18} color={COLORS.white} />
-              <Text style={styles.modalActionBtnText}>
-                {cancelling ? 'Declining...' : 'Decline Booking'}
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.modalCancelBtn} onPress={() => setCancelModal(false)}>
-              <Text style={styles.modalCancelText}>Go Back</Text>
-            </TouchableOpacity>
+            <View style={rm.btnRow}>
+              <TouchableOpacity style={rm.cancelBtn} onPress={() => setRejectModalVisible(false)}>
+                <Text style={rm.cancelBtnTxt}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[rm.rejectBtn, !rejectReasonText.trim() && { opacity: 0.5 }]}
+                onPress={submitReject}
+                disabled={!rejectReasonText.trim() || actingOn}
+              >
+                {actingOn ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Text style={rm.rejectBtnTxt}>Reject Booking</Text>
+                )}
+              </TouchableOpacity>
+            </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  container:          { flex: 1, backgroundColor: COLORS.background },
-  center:             { flex: 1, justifyContent: 'center', alignItems: 'center' },
+const s = StyleSheet.create({
+  root:   { flex: 1, backgroundColor: '#f0f2f5' },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
 
-  // Header
-  header:             { paddingTop: 60, paddingHorizontal: SPACING.md, paddingBottom: SPACING.md, backgroundColor: COLORS.warmWhite, borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  headerTitle:        { fontSize: FONTS.sizes.xl, fontWeight: '700', color: COLORS.text },
+  header:      { paddingHorizontal: SPACING.md, paddingBottom: SPACING.md },
+  headerTitle: { color: '#fff', fontSize: 22, fontWeight: '800' },
+  headerSub:   { color: 'rgba(255,255,255,0.7)', fontSize: 12, marginTop: 2 },
 
-  // Tabs
-  tabRow:             { flexDirection: 'row', backgroundColor: COLORS.warmWhite, borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  tab:                { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: 12, borderBottomWidth: 2, borderBottomColor: 'transparent' },
-  tabActive:          { borderBottomColor: COLORS.primary },
-  tabText:            { fontSize: FONTS.sizes.xs, fontWeight: '600', color: COLORS.textMuted },
-  tabTextActive:      { color: COLORS.primary },
-  tabBadge:           { backgroundColor: COLORS.border, borderRadius: RADIUS.full, paddingHorizontal: 5, paddingVertical: 1 },
-  tabBadgeActive:     { backgroundColor: COLORS.primary + '20' },
-  tabBadgeText:       { fontSize: 10, color: COLORS.textMuted, fontWeight: '600' },
-  tabBadgeTextActive: { color: COLORS.primary },
+  filterBtn:    { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start', backgroundColor: '#fff', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, borderWidth: 1.5, borderColor: COLORS.border },
+  filterBtnTxt: { fontSize: 13, fontWeight: '700', color: COLORS.text },
+  // Covers the whole rest of the screen below the button, invisible,
+  // just to catch a tap anywhere outside the dropdown and close it.
+  dropdownCatcher: { position: 'absolute', top: -1000, left: -1000, right: -1000, bottom: -1000, zIndex: 1 },
+  dropdownPanel: { position: 'absolute', top: '100%', left: 0, marginTop: 4, minWidth: 180, backgroundColor: '#fff', borderRadius: 14, paddingVertical: 6, zIndex: 2, ...SHADOW },
+  dropdownOption: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12 },
+  dropdownOptionActive: { backgroundColor: COLORS.primary + '12' },
+  dropdownOptionTxt: { fontSize: 14, fontWeight: '600', color: COLORS.text },
+  dropdownOptionTxtActive: { color: COLORS.primary, fontWeight: '800' },
 
-  // Cards
-  card:               { backgroundColor: COLORS.white, borderRadius: RADIUS.lg, marginBottom: 12, padding: SPACING.md, ...SHADOW },
-  cardHeader:         { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  avatarCircle:       { width: 44, height: 44, borderRadius: 22, backgroundColor: COLORS.primary + '18', justifyContent: 'center', alignItems: 'center' },
-  avatarText:         { fontSize: FONTS.sizes.lg, fontWeight: '700', color: COLORS.primary },
-  cardInfo:           { flex: 1 },
-  touristName:        { fontSize: FONTS.sizes.md, fontWeight: '700', color: COLORS.text },
-  listingName:        { fontSize: FONTS.sizes.sm, color: COLORS.textMuted },
-  bookingDate:        { fontSize: FONTS.sizes.xs, color: COLORS.textMuted, marginTop: 2 },
-  statusBadge:        { borderRadius: RADIUS.full, paddingHorizontal: 8, paddingVertical: 4 },
-  statusText:         { fontSize: FONTS.sizes.xs, fontWeight: '700' },
-  quickActions:       { flexDirection: 'row', gap: 8, marginTop: SPACING.sm },
-  quickBtn:           { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, borderWidth: 1, borderRadius: RADIUS.md, paddingVertical: 7 },
-  quickBtnText:       { fontSize: FONTS.sizes.xs, fontWeight: '600' },
+  list: { paddingHorizontal: 10, paddingBottom: 40, gap: 10 },
 
-  // Empty
-  empty:              { alignItems: 'center', paddingTop: 60 },
-  emptyText:          { fontSize: FONTS.sizes.lg, color: COLORS.textMuted, marginTop: 12 },
+  card:      { backgroundColor: '#fff', borderRadius: 16, padding: 14, ...SHADOW },
+  cardTop:   { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
+  statusPill:{ flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 99, paddingHorizontal: 9, paddingVertical: 4 },
+  statusDot: { width: 5, height: 5, borderRadius: 3 },
+  statusPillTxt: { fontSize: 11, fontWeight: '700' },
+  priceTag:  { fontSize: 14, fontWeight: '800', color: COLORS.primary },
 
-  // Modals
-  modalOverlay:       { flex: 1, backgroundColor: 'rgba(45,31,28,0.5)', justifyContent: 'flex-end' },
-  modalCard:          { backgroundColor: COLORS.warmWhite, borderTopLeftRadius: RADIUS.xl, borderTopRightRadius: RADIUS.xl, padding: SPACING.lg, paddingBottom: 40, maxHeight: '90%' },
-  modalHeader:        { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: SPACING.md },
-  modalTitle:         { fontSize: FONTS.sizes.lg, fontWeight: '700', color: COLORS.text },
-  touristCard:        { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: COLORS.background, borderRadius: RADIUS.lg, padding: SPACING.md, marginBottom: SPACING.sm },
-  touristAvatar:      { width: 52, height: 52, borderRadius: 26, backgroundColor: COLORS.primary, justifyContent: 'center', alignItems: 'center' },
-  touristAvatarText:  { fontSize: FONTS.sizes.xl, fontWeight: '700', color: COLORS.white },
-  touristInfo:        { flex: 1 },
-  touristCardName:    { fontSize: FONTS.sizes.md, fontWeight: '700', color: COLORS.text },
-  touristCardEmail:   { fontSize: FONTS.sizes.sm, color: COLORS.textMuted },
-  touristCardPhone:   { fontSize: FONTS.sizes.sm, color: COLORS.primary, fontWeight: '600' },
-  contactRow:         { flexDirection: 'row', gap: 10, marginBottom: SPACING.md },
-  contactBtn:         { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: COLORS.primary, borderRadius: RADIUS.lg, paddingVertical: 12 },
-  contactBtnText:     { color: COLORS.white, fontWeight: '700', fontSize: FONTS.sizes.sm },
-  detailSection:      { backgroundColor: COLORS.background, borderRadius: RADIUS.lg, padding: SPACING.md, marginBottom: SPACING.md },
-  detailRow:          { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  detailLabel:        { flex: 1, fontSize: FONTS.sizes.sm, color: COLORS.textMuted },
-  detailValue:        { fontSize: FONTS.sizes.sm, fontWeight: '600', color: COLORS.text },
-  notesBox:           { backgroundColor: COLORS.primary + '10', borderRadius: RADIUS.md, padding: SPACING.sm, marginTop: SPACING.sm },
-  notesLabel:         { fontSize: FONTS.sizes.xs, fontWeight: '700', color: COLORS.primary, marginBottom: 4 },
-  notesText:          { fontSize: FONTS.sizes.sm, color: COLORS.text, lineHeight: 20 },
-  modalActions:       { flexDirection: 'row', gap: 10, marginBottom: SPACING.md },
-  modalActionBtn:     { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: RADIUS.lg, paddingVertical: 14 },
-  modalActionBtnText: { color: COLORS.white, fontWeight: '700', fontSize: FONTS.sizes.sm },
-  cancelHint:         { fontSize: FONTS.sizes.sm, color: COLORS.textMuted, marginBottom: SPACING.md, lineHeight: 20 },
-  reasonInput:        { backgroundColor: COLORS.background, borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.border, padding: SPACING.sm, fontSize: FONTS.sizes.sm, color: COLORS.text, height: 120 },
-  modalCancelBtn:     { alignItems: 'center', padding: SPACING.md },
-  modalCancelText:    { fontSize: FONTS.sizes.md, color: COLORS.textMuted, fontWeight: '600' },
+  serviceNames: { fontSize: 15, fontWeight: '700', color: COLORS.text, marginBottom: 8 },
+  metaRow:      { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 3 },
+  metaTxt:      { fontSize: 12, color: COLORS.textMuted, fontWeight: '500' },
+
+  empty:      { alignItems: 'center', paddingTop: 70, paddingHorizontal: 24, gap: 8 },
+  emptyTitle: { fontSize: 18, fontWeight: '700', color: COLORS.text, marginTop: 8 },
+  emptySub:   { fontSize: 13, color: COLORS.textMuted, textAlign: 'center', lineHeight: 20 },
+});
+
+const d = StyleSheet.create({
+  backdrop: { position: 'absolute', inset: 0, backgroundColor: 'rgba(0,0,0,0.45)' } as any,
+  sheet:    { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: '#fefcf8', borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: SH * 0.82, ...SHADOW },
+  closeBtn: { position: 'absolute', top: 12, right: 14, width: 32, height: 32, borderRadius: 16, backgroundColor: COLORS.background, justifyContent: 'center', alignItems: 'center', zIndex: 10 },
+  handle:   { width: 36, height: 4, borderRadius: 2, backgroundColor: COLORS.border, alignSelf: 'center', marginTop: 12, marginBottom: 4 },
+
+  body: { padding: SPACING.md },
+
+  statusBadge:    { flexDirection: 'row', alignSelf: 'flex-start', alignItems: 'center', gap: 6, borderRadius: 99, paddingHorizontal: 12, paddingVertical: 6, marginBottom: 12 },
+  statusDot:      { width: 6, height: 6, borderRadius: 3 },
+  statusBadgeTxt: { fontSize: 12, fontWeight: '700' },
+  myStatusNote: { fontSize: 11.5, color: COLORS.textMuted, marginTop: 6, fontStyle: 'italic' },
+
+  serviceNames: { fontSize: 20, fontWeight: '800', color: COLORS.text, lineHeight: 26 },
+
+  contactRow: { flexDirection: 'row', gap: 10, marginTop: 14 },
+  contactBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: COLORS.primary, borderRadius: 14, paddingVertical: 12 },
+  contactBtnTxt: { color: '#fff', fontWeight: '700', fontSize: 13 },
+
+  divider:      { height: 1, backgroundColor: COLORS.border, marginVertical: 16 },
+  sectionTitle: { fontSize: 15, fontWeight: '800', color: COLORS.text, marginBottom: 10 },
+  viewRouteBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: COLORS.primary + '10', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, marginBottom: 14 },
+  viewRouteBtnTxt: { flex: 1, fontSize: 13, fontWeight: '700', color: COLORS.primary },
+  servicesSection: { marginBottom: 14 },
+  servicesGrid: { gap: 10, marginTop: 8 },
+  servicesSectionHeader: { marginBottom: 4 },
+  servicesSectionHint: { fontSize: 11, color: COLORS.textMuted, marginTop: 2, fontStyle: 'italic' },
+  serviceStatusCard: { backgroundColor: '#fff', borderRadius: 12, padding: 12, borderWidth: 1, borderColor: COLORS.border, borderLeftWidth: 4 },
+  serviceStatusHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  serviceStatusName: { flex: 1, fontSize: 13.5, fontWeight: '700', color: COLORS.text },
+  serviceStatusBadge: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999 },
+  serviceStatusBadgeTxt: { fontSize: 11, fontWeight: '700' },
+  serviceRejectionReason: { fontSize: 12, color: '#dc2626', marginTop: 6, lineHeight: 17 },
+  viewReasonLink: { fontSize: 12, fontWeight: '700', color: '#dc2626' },
+  serviceRatingWaitBlock: { marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: COLORS.border },
+  serviceRatingVal:       { fontSize: 12.5, fontWeight: '700', color: COLORS.text, marginLeft: 4 },
+  serviceRatingComment:   { fontSize: 12.5, color: COLORS.textMuted, fontStyle: 'italic', lineHeight: 18, marginTop: 4 },
+  serviceWaitingTxt:      { fontSize: 12.5, color: COLORS.textMuted, fontStyle: 'italic' },
+  svcDetailsBlock: { marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: COLORS.border, gap: 4 },
+  svcDetailRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  svcDetailLabel: { fontSize: 11.5, color: COLORS.textMuted },
+  svcDetailValue: { fontSize: 12, fontWeight: '600', color: COLORS.text },
+  serviceBtnRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  serviceBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingVertical: 9, borderRadius: 10, borderWidth: 1.5 },
+  serviceRejectBtn: { borderColor: '#dc262650', backgroundColor: '#dc262608' },
+  serviceApproveBtn: { borderColor: COLORS.primary + '50', backgroundColor: COLORS.primary + '08' },
+  serviceBtnTxt: { fontSize: 12.5, fontWeight: '700' },
+  detailsGrid:  { gap: 14 },
+  totalCard: { backgroundColor: COLORS.primary + '08', borderRadius: 14, padding: 14, marginBottom: 16, gap: 6 },
+  totalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  totalRowLabel: { flex: 1, fontSize: 12.5, color: COLORS.textMuted, marginRight: 8 },
+  totalRowValue: { fontSize: 12.5, fontWeight: '600', color: COLORS.text },
+  totalDivider: { height: 1, backgroundColor: COLORS.primary + '20', marginVertical: 4 },
+  totalCardLabel: { fontSize: 14, fontWeight: '800', color: COLORS.text },
+  totalCardValue: { fontSize: 17, fontWeight: '800', color: COLORS.primary },
+  detailRow:    { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  detailIcon:   { width: 36, height: 36, borderRadius: 10, backgroundColor: COLORS.primary + '10', justifyContent: 'center', alignItems: 'center', flexShrink: 0 },
+  detailLabel:  { fontSize: 10, color: COLORS.textMuted, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.4 },
+  detailValue:  { fontSize: 13, color: COLORS.text, fontWeight: '600', marginTop: 1 },
+
+  actionBar: { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: '#fefcf8', borderTopWidth: 1, borderTopColor: COLORS.border, paddingHorizontal: SPACING.md, paddingTop: 12, flexDirection: 'row', gap: 8, ...SHADOW },
+  actionBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 13, borderRadius: 14 },
+  actionBtnOutline: { borderWidth: 1.5 },
+  actionBtnTxt: { fontWeight: '700', fontSize: 13 },
+  actionBtnTxtWhite: { fontWeight: '700', fontSize: 13, color: '#fff' },
+});
+
+const rm = StyleSheet.create({
+  overlay: { flex: 1, justifyContent: 'flex-end' },
+  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)' },
+  sheet: { backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 32 },
+  handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: COLORS.border, alignSelf: 'center', marginBottom: 16 },
+  title: { fontSize: 17, fontWeight: '800', color: COLORS.text, marginBottom: 6 },
+  subtitle: { fontSize: 13, color: COLORS.textMuted, lineHeight: 19, marginBottom: 14 },
+  input: { borderWidth: 1.5, borderColor: COLORS.border, borderRadius: 12, padding: 12, fontSize: 14, color: COLORS.text, minHeight: 100, backgroundColor: COLORS.background },
+  btnRow: { flexDirection: 'row', gap: 10, marginTop: 16 },
+  cancelBtn: { flex: 1, paddingVertical: 13, borderRadius: 12, borderWidth: 1.5, borderColor: COLORS.border, alignItems: 'center' },
+  cancelBtnTxt: { fontSize: 14, fontWeight: '700', color: COLORS.textMuted },
+  rejectBtn: { flex: 1, paddingVertical: 13, borderRadius: 12, backgroundColor: '#dc2626', alignItems: 'center' },
+  rejectBtnTxt: { fontSize: 14, fontWeight: '700', color: '#fff' },
 });

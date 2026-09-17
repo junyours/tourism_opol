@@ -3,7 +3,7 @@ import { Slot, useRouter, useSegments } from 'expo-router';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { View, ActivityIndicator, Platform, Text } from 'react-native';
+import { View, ActivityIndicator } from 'react-native';
 import Toast from 'react-native-toast-message';
 import { useAuthStore } from '../src/stores/authStore';
 import { COLORS } from '../src/constants/theme';
@@ -70,19 +70,11 @@ function AuthGuard() {
 }
 
 export default function RootLayout() {
-  if (Platform.OS === 'web') {
-    return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
-        <Text style={{ fontSize: 20, fontWeight: '500' }}>
-          This experience is restricted on web.
-        </Text>
-        <Text style={{ color: 'gray', marginTop: 8, textAlign: 'center' }}>
-          Please open this app on a mobile device to explore the features of Opol Tourism!
-        </Text>
-      </View>
-    );
-  }
-
+  // FIX: previously short-circuited here with `if (Platform.OS ===
+  // 'web') return <restriction message>` — deliberately blocking the
+  // entire app (AuthGuard, all screens, everything) from ever
+  // rendering at all on web, no matter what route was requested.
+  // Removed so the app renders normally on every platform again.
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>

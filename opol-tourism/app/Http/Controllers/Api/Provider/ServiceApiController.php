@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Provider;
 
 use App\Http\Controllers\Controller;
 use App\Models\Service;
+use App\Models\ServiceRating;
 use Illuminate\Http\Request;
 
 class ServiceApiController extends Controller
@@ -66,6 +67,14 @@ class ServiceApiController extends Controller
             $availableUntil = (string) $availableUntil;
         }
 
+        // Lightweight aggregate — just two numbers, safe to include on
+        // every item in the main browse list. The full reviews list
+        // itself is fetched separately (see reviews() below), only once
+        // a tourist actually opens this specific service's details.
+        $ratingAgg = ServiceRating::where('service_id', $service->id)
+            ->selectRaw('AVG(rating) as avg_rating, COUNT(*) as review_count')
+            ->first();
+
         return [
             'id'              => $service->id,
             'name'            => $service->name,
@@ -74,8 +83,15 @@ class ServiceApiController extends Controller
             'barangay'        => $service->barangay?->name,
             'category'        => $service->category?->name,
             'category_id'     => $service->category_id,
-            'price_min'       => $service->price_min,
-            'price_max'       => $service->price_max,
+            'price'           => $service->price,
+            // Only ever set for transportation-category services — null
+            // for everything else, meaning "not priced by distance."
+            // Tourist-facing booking flow uses these (once the route
+            // picker is built) to compute base_fare + (price_per_km ×
+            // distance), same calculation as Service::computeTransportFare().
+            'base_fare'       => $service->base_fare,
+            'price_per_km'    => $service->price_per_km,
+            'max_passengers'  => $service->max_passengers,
             'unit'            => $service->unit,
             'latitude'        => $service->latitude,
             'longitude'       => $service->longitude,
@@ -86,6 +102,40 @@ class ServiceApiController extends Controller
             'contact_email'   => $service->contact_email,
             'is_active'       => $service->is_active,
             'available_until' => $availableUntil,
+            'average_rating'  => $ratingAgg->avg_rating !== null ? round((float) $ratingAgg->avg_rating, 1) : null,
+            'review_count'    => (int) ($ratingAgg->review_count ?? 0),
         ];
+    }
+
+    // ── GET /api/services/{id}/reviews ─────────────────────────
+    // Separate from the lightweight average_rating/review_count already
+    // included in format() above — this returns the actual review list,
+    // fetched only once a tourist opens this specific service's details,
+    // rather than bundling every service's full reviews into the main
+    // browse list response.
+    public function reviews($id)
+    {
+        $reviews = ServiceRating::where('service_id', $id)
+            ->with('tourist:id,full_name')
+            ->latest()
+            ->get()
+            ->map(fn($r) => [
+                'id'             => $r->id,
+                'rating'         => $r->rating,
+                'comment'        => $r->comment,
+                'is_anonymous'   => $r->is_anonymous,
+                'anonymous_name' => $r->anonymous_name,
+                // Real name only ever shown when the tourist chose NOT
+                // to post anonymously — matches the same rule the spot
+                // review system already uses.
+                'tourist_name'   => $r->is_anonymous ? null : ($r->tourist?->full_name ?? 'Tourist'),
+                'created_at'     => $r->created_at,
+            ]);
+
+        return response()->json([
+            'data'           => $reviews,
+            'average_rating' => $reviews->isNotEmpty() ? round($reviews->avg('rating'), 1) : null,
+            'review_count'   => $reviews->count(),
+        ]);
     }
 }

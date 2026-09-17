@@ -19,6 +19,20 @@ const normalizeImageUrl = (url: string | null | undefined): string | null => {
   return url;
 };
 
+// Transportation services are priced by base_fare + price_per_km, not a
+// flat exact price like every other service type — price_min/price_max
+// no longer exist on the backend at all (removed in favor of a single
+// exact `price` field, since a booking needs one real chargeable
+// number, not an ambiguous range).
+function formatServicePrice(svc: any): string {
+  if (svc.base_fare != null || svc.price_per_km != null) {
+    const base = svc.base_fare != null ? `₱${svc.base_fare}` : '—';
+    const perKm = svc.price_per_km != null ? ` + ₱${svc.price_per_km}/km` : '';
+    return `${base}${perKm}`;
+  }
+  return `₱${svc.price ?? '0'}`;
+}
+
 export default function ArchivedScreen() {
   const router  = useRouter();
   const insets  = useSafeAreaInsets();
@@ -160,12 +174,16 @@ export default function ArchivedScreen() {
     const svc = fullDetail ?? selected;
     const imageUri  = normalizeImageUrl(svc.image_url);
     const isLoading = restoring === String(svc.id);
+    const isTransportSvc = svc.base_fare != null || svc.price_per_km != null;
 
     const details = [
       { icon: 'business-outline', label: 'Category', value: svc.category },
       { icon: 'location-outline', label: 'Barangay', value: svc.barangay },
-      { icon: 'pricetag-outline', label: 'Price',    value: `₱${svc.price_min ?? 0} – ₱${svc.price_max ?? 0}` },
-      { icon: 'resize-outline',   label: 'Unit',     value: svc.unit },
+      { icon: 'pricetag-outline', label: 'Price',    value: formatServicePrice(svc) },
+      ...(isTransportSvc && svc.max_passengers
+        ? [{ icon: 'people-outline', label: 'Max Passengers', value: String(svc.max_passengers) }]
+        : []),
+      { icon: 'resize-outline',   label: 'Unit',     value: !isTransportSvc ? svc.unit : null },
       { icon: 'call-outline',     label: 'Contact',  value: svc.contact_number },
       { icon: 'globe-outline',    label: 'Website',  value: svc.website },
     ].filter(d => d.value);
@@ -224,15 +242,13 @@ export default function ArchivedScreen() {
 
                 {/* Price + barangay chips */}
                 <View style={styles.modalMetaRow}>
-                  {(svc.price_min != null || svc.price_max != null) ? (
-                    <View style={styles.metaChip}>
-                      <Ionicons name="pricetag-outline" size={12} color={COLORS.primary} />
-                      <Text style={styles.metaChipText}>
-                        ₱{svc.price_min ?? 0} – ₱{svc.price_max ?? 0}
-                        {svc.unit ? ` / ${svc.unit}` : ''}
-                      </Text>
-                    </View>
-                  ) : null}
+                  <View style={styles.metaChip}>
+                    <Ionicons name="pricetag-outline" size={12} color={COLORS.primary} />
+                    <Text style={styles.metaChipText}>
+                      {formatServicePrice(svc)}
+                      {!isTransportSvc && svc.unit ? ` / ${svc.unit}` : ''}
+                    </Text>
+                  </View>
                   {svc.barangay ? (
                     <View style={[styles.metaChip, styles.metaChipMuted]}>
                       <Ionicons name="location-outline" size={12} color={COLORS.textMuted} />

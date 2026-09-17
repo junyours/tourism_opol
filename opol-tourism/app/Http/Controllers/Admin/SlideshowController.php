@@ -64,9 +64,16 @@ class SlideshowController extends Controller
             ->orderBy('sort_order', 'asc')
             ->get()
             ->map(function ($item) {
-                $item->display_url = $item->media_type === 'image'
-                    ? $this->buildUrl($item->media_url)
-                    : $item->media_url; // video: already a full external URL
+                // buildUrl() already returns genuinely external links
+                // (YouTube/Vimeo, starting with 'http') completely
+                // unchanged, so it's safe to run on every media_type —
+                // it's only uploaded local files (image OR video) that
+                // actually need the host + /storage/ prefix added.
+                // Previously this only ran for images, silently leaving
+                // uploaded video files as a bare, unusable relative
+                // storage path (e.g. 'landing-highlights/video-x.mp4')
+                // instead of a real playable URL.
+                $item->display_url = $this->buildUrl($item->media_url);
                 return (array) $item;
             })
             ->toArray();
@@ -128,7 +135,12 @@ class SlideshowController extends Controller
                 ->orderByDesc('created_at')
                 ->get()
                 ->map(function ($item) {
-                    $item->display_url = $item->media_type === 'image' ? $this->buildUrl($item->media_url) : $item->media_url;
+                    // Same fix as the highlights mapping above — the
+                    // library only ever contains local uploads (external
+                    // links are skipped entirely in addToLibrary()), so
+                    // video entries need buildUrl() just as much as
+                    // images do.
+                    $item->display_url = $this->buildUrl($item->media_url);
                     return (array) $item;
                 })
                 ->toArray();
@@ -335,17 +347,28 @@ class SlideshowController extends Controller
             // rather than with required_if, so the error messaging can
             // stay specific to which one is actually missing.
             'image'       => 'nullable|image|mimes:jpeg,jpg,png,webp|max:20480',
-            // 50MB cap, paired with a 90-second-max client-side duration
-            // check (see validateVideoFile() in the view) — tight enough
-            // to keep this a genuinely short background-style clip, not
-            // a full-length video. No server-side transcoding happens
-            // here — the admin is responsible for uploading an
-            // already-compressed, web-friendly file (MP4/H.264
-            // recommended). Duration itself isn't re-verified server-
-            // side (would need a new ffprobe/getID3 dependency this
-            // project doesn't have) — this is a UX safeguard, not a
-            // hard security boundary.
-            'video_file'  => 'nullable|mimetypes:video/mp4,video/webm,video/quicktime|max:51200',
+            // Highlights-only limit: 250MB, paired with a 5-minute-max
+            // client-side duration check (see validateVideoFile() /
+            // HIGHLIGHT_MAX_VIDEO_MB & HIGHLIGHT_MAX_VIDEO_SECONDS in the
+            // view) — deliberately more generous than Hero and the
+            // section backgrounds (which stay at 50MB/90s, see
+            // updateHero() and updateSectionMedia() below), since
+            // Highlights entries are meant to support longer showcase
+            // clips, not just short background loops.
+            //
+            // IMPORTANT — this Laravel-level rule is necessary but not
+            // sufficient. PHP itself will reject anything bigger than
+            // upload_max_filesize / post_max_size in php.ini *before*
+            // this validation ever runs, and most web servers (nginx's
+            // client_max_body_size, in particular) impose their own cap
+            // in front of PHP too. Both need to be raised to 250M+ (e.g.
+            // php.ini: upload_max_filesize=260M, post_max_size=260M,
+            // max_execution_time/max_input_time raised as well for
+            // slower connections; nginx: client_max_body_size 260M;)
+            // or uploads at this size will fail with a generic
+            // "file too large" error before reaching this controller
+            // at all.
+            'video_file'  => 'nullable|mimetypes:video/mp4,video/webm,video/quicktime|max:256000',
         ]);
 
         if ($request->media_type === 'image' && !$request->hasFile('image')) {
@@ -386,7 +409,7 @@ class SlideshowController extends Controller
                 // storeAs() streams the file to disk rather than
                 // loading it fully into PHP memory first (which
                 // file_get_contents() would do) — meaningful for a
-                // file that can be up to 50MB.
+                // file that can now be up to 250MB.
                 $path = $videoFile->storeAs('landing-highlights', 'video-' . $fileName, 'public');
             } catch (\Throwable $e) {
                 return back()->withErrors(['video_file' => 'This video could not be uploaded. Please try a different file.'])->with('active_tab', 'landing');
@@ -519,9 +542,21 @@ class SlideshowController extends Controller
             ->orderBy('sort_order', 'asc')
             ->get()
             ->map(function ($item) {
-                $item->display_url = $item->media_type === 'image'
-                    ? $this->buildUrl($item->media_url)
-                    : $item->media_url;
+                // buildUrl() safely handles both cases: a genuine
+                // external link (YouTube/Vimeo, starts with 'http') is
+                // returned completely unchanged, while a local upload's
+                // bare relative path gets the host + /storage/ prefix
+                // it needs to actually be playable. This used to only
+                // run for images — an uploaded (not linked) highlight
+                // video was left as a raw relative path like
+                // 'landing-highlights/video-x.mp4', which the browser
+                // can't resolve into anything playable. That broken/
+                // unloadable video is what breaks the native player's
+                // controls on the public page: with no real duration or
+                // media info ever loading, the browser can't offer a
+                // working seek bar, and in some browsers the whole
+                // control bar (including mute) ends up unresponsive too.
+                $item->display_url = $this->buildUrl($item->media_url);
                 return $item;
             });
 
@@ -572,7 +607,8 @@ class SlideshowController extends Controller
             'media_type' => 'required|in:none,image,video',
             'image'      => 'nullable|image|mimes:jpeg,jpg,png,webp|max:20480',
             // 50MB cap, paired with a 90-second-max client-side duration
-            // check — see the note on the same rule in storeHighlight().
+            // check — unchanged; the raised 250MB/5-minute limit applies
+            // only to the Highlights Gallery (see storeHighlight()).
             'video_file' => 'nullable|mimetypes:video/mp4,video/webm,video/quicktime|max:51200',
         ]);
 
@@ -619,7 +655,17 @@ class SlideshowController extends Controller
                 $update['media_url'] = $path;
                 $this->addToLibrary('hero', 'video', $path, $videoFile->getClientOriginalName());
             } else {
-                return back()->withErrors(['video_file' => 'Please upload a short clip.'])->with('active_tab', 'landing');
+                // No new clip attached — this used to always block the
+                // save (even for plain title/text edits) unless a fresh
+                // video was re-uploaded every time. Now it only blocks
+                // when there's genuinely no existing video to fall back
+                // on; otherwise $update simply omits 'media_url', so the
+                // save proceeds and the current clip is left untouched —
+                // the same behavior the image branch already had.
+                $hasExistingVideo = DB::table($this->highlightsTable)->where('section', 'hero')->value('media_url');
+                if (!$hasExistingVideo) {
+                    return back()->withErrors(['video_file' => 'Please upload a short clip.'])->with('active_tab', 'landing');
+                }
             }
         } elseif ($request->media_type === 'none') {
             $update['media_url'] = null;
@@ -670,6 +716,13 @@ class SlideshowController extends Controller
     // these sections don't have, so one method replaces four
     // near-duplicate copies. $section is validated against the known
     // whitelist before touching the DB.
+    //
+    // NOTE: this handles the Highlights *section background* picker
+    // (the optional photo/video shown behind the gallery), which is
+    // separate from the individual Highlight gallery *items* uploaded
+    // via storeHighlight() above. Only the latter got the 250MB/5-minute
+    // limit increase — this background picker intentionally stays at
+    // the same 50MB/90s cap as Hero and the other section backgrounds.
     public function updateSectionMedia(Request $request, string $section)
     {
         if (!array_key_exists($section, $this->mediaContexts) || $section === 'hero') {
@@ -684,7 +737,9 @@ class SlideshowController extends Controller
             'media_type' => 'required|in:none,image,video',
             'image'      => 'nullable|image|mimes:jpeg,jpg,png,webp|max:20480',
             // 50MB cap, paired with a 90-second-max client-side duration
-            // check — see the note on the same rule in storeHighlight().
+            // check — applies to all 4 section backgrounds, including
+            // 'highlights' (the gallery's own background picker, not
+            // its individual items — see the note above).
             'video_file' => 'nullable|mimetypes:video/mp4,video/webm,video/quicktime|max:51200',
         ]);
 
@@ -737,7 +792,14 @@ class SlideshowController extends Controller
                 $update['media_url'] = $path;
                 $this->addToLibrary($dbSection, 'video', $path, $videoFile->getClientOriginalName());
             } else {
-                return back()->withErrors(['video_file' => 'Please upload a short clip.'])->with('active_tab', 'landing');
+                // Same fix as updateHero() above — only block the save
+                // when there's no existing video already stored for this
+                // section; otherwise let title/eyebrow/description edits
+                // through without forcing a re-upload.
+                $hasExistingVideo = DB::table($this->highlightsTable)->where('section', $dbSection)->value('media_url');
+                if (!$hasExistingVideo) {
+                    return back()->withErrors(['video_file' => 'Please upload a short clip.'])->with('active_tab', 'landing');
+                }
             }
         } elseif ($request->media_type === 'none') {
             $update['media_url'] = null;

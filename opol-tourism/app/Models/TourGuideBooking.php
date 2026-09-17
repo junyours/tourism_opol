@@ -47,6 +47,11 @@ class TourGuideBooking extends Model
         'paymongo_reference',
         'payment_reference',
         'paid_at',
+
+        // Combined service_only booking support (transport + accommodation
+        // together) — see their own migrations for full context.
+        'transport_date',
+        'ride_group_size',
     ];
 
     protected $casts = [
@@ -112,6 +117,23 @@ class TourGuideBooking extends Model
     public function rating()
     {
         return $this->hasOne(TourGuideRating::class, 'booking_id');
+    }
+
+    // Separate from rating() above (hasOne, single guide rating) — a
+    // service_only booking can have multiple services, each rated
+    // independently. See ServiceRating's own doc comments.
+    public function serviceRatings()
+    {
+        return $this->hasMany(ServiceRating::class, 'booking_id');
+    }
+
+    // Each service within a combined service_only booking has its own
+    // independent approve/reject status — see BookingServiceStatus's
+    // own doc comments for why this exists separately from this
+    // booking's own single status column.
+    public function serviceStatuses()
+    {
+        return $this->hasMany(BookingServiceStatus::class, 'booking_id');
     }
 
     // Package booking

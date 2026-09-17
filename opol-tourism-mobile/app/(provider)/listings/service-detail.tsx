@@ -31,6 +31,19 @@ const normalizeImageUrl = (url: string | null | undefined): string | null => {
   return url;
 };
 
+// Transportation services are priced by base_fare + price_per_km, not a
+// flat exact price like every other service type — price_min/price_max
+// no longer exist on the backend at all (removed in favor of a single
+// exact `price` field).
+function formatServicePrice(svc: any): string {
+  if (svc.base_fare != null || svc.price_per_km != null) {
+    const base = svc.base_fare != null ? `₱${svc.base_fare}` : '—';
+    const perKm = svc.price_per_km != null ? ` + ₱${svc.price_per_km}/km` : '';
+    return `${base}${perKm}`;
+  }
+  return `₱${svc.price ?? '0'}`;
+}
+
 export default function ProviderServiceDetailScreen() {
   const router  = useRouter();
   const insets  = useSafeAreaInsets();
@@ -149,6 +162,7 @@ export default function ProviderServiceDetailScreen() {
   const imageUri  = normalizeImageUrl(service.image_url);
   const isActive  = service.is_active;
   const isArchived = service.is_archived ?? false;
+  const isTransportSvc = service.base_fare != null || service.price_per_km != null;
 
   return (
     <View style={s.root}>
@@ -240,8 +254,8 @@ export default function ProviderServiceDetailScreen() {
             <View style={s.pill}>
               <Ionicons name="pricetag-outline" size={12} color={COLORS.primary} />
               <Text style={s.pillTxt}>
-                ₱{service.price_min ?? '0'} – ₱{service.price_max ?? '0'}
-                {service.unit ? ` / ${service.unit}` : ''}
+                {formatServicePrice(service)}
+                {!isTransportSvc && service.unit ? ` / ${service.unit}` : ''}
               </Text>
             </View>
             {service.category ? (
@@ -284,8 +298,11 @@ export default function ProviderServiceDetailScreen() {
             {[
               { icon: 'business-outline', label: 'Category',     value: service.category },
               { icon: 'location-outline', label: 'Barangay',     value: service.barangay },
-              { icon: 'pricetag-outline', label: 'Price Range',  value: `₱${service.price_min ?? 0} – ₱${service.price_max ?? 0}` },
-              { icon: 'resize-outline',   label: 'Unit',         value: service.unit },
+              { icon: 'pricetag-outline', label: 'Price',        value: formatServicePrice(service) },
+              ...(isTransportSvc && service.max_passengers
+                ? [{ icon: 'people-outline', label: 'Max Passengers', value: String(service.max_passengers) }]
+                : []),
+              { icon: 'resize-outline',   label: 'Unit',         value: !isTransportSvc ? service.unit : null },
               { icon: 'call-outline',     label: 'Contact',      value: service.contact_number },
               { icon: 'globe-outline',    label: 'Website',      value: service.website },
             ].filter(row => row.value).map(row => (

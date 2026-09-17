@@ -1,4 +1,4 @@
-  // ── Shared design tokens ──────────────────────────────────────
+// ── Shared design tokens ──────────────────────────────────────
   export const T = {
     coral:     '#e85d4f',   // primary red
     coralDark: '#c73e2f',   // deep red
@@ -103,8 +103,22 @@
     }
     return days;
   }
+  // FIX: previously used d.toISOString().split('T')[0], which always
+  // converts to UTC first. Any local time between midnight and (UTC
+  // offset) hours — e.g. 12:00am–8:00am in the Philippines, UTC+8 —
+  // would convert to the PREVIOUS day in UTC, silently returning the
+  // wrong date string while the visible day number (d.getDate(), which
+  // correctly uses local time) still showed the real day. That
+  // mismatch between a correct visible label and a wrong underlying
+  // string was the actual cause of dates appearing to not match what
+  // was tapped. Now builds the string directly from local date
+  // components — never touches UTC at all, so it can't drift by a day
+  // regardless of time-of-day or timezone offset.
   export function fmtDate(d: Date): string {
-    return d.toISOString().split('T')[0];
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
   }
   export function displayDate(dateStr: string): string {
     return new Date(dateStr).toLocaleDateString('en-PH', {

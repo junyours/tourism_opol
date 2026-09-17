@@ -3,16 +3,17 @@
 namespace App\Http\Controllers\Api\Provider;
 
 use App\Http\Controllers\Controller;
-use App\Models\Product;
 use App\Models\Service;
+use App\Models\ServiceRating;
+use App\Models\BookingServiceStatus;
 use App\Models\Category;
 use App\Models\Barangay;
+use App\Models\ServiceAvailability;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
-use App\Models\PendingApproval;
 
 class ProviderApiController extends Controller
 {
@@ -127,6 +128,12 @@ class ProviderApiController extends Controller
             ->values()
             ->toArray();
 
+        // Lets the provider see feedback on their own service — same
+        // aggregate query as the tourist-facing ServiceApiController.
+        $ratingAgg = ServiceRating::where('service_id', $service->id)
+            ->selectRaw('AVG(rating) as avg_rating, COUNT(*) as review_count')
+            ->first();
+
         return [
             'id'              => $service->id,
             'name'            => $service->name,
@@ -135,8 +142,10 @@ class ProviderApiController extends Controller
             'barangay'        => $service->barangay?->name,
             'category_id'     => $service->category_id,
             'category'        => $service->category?->name,
-            'price_min'       => $service->price_min,
-            'price_max'       => $service->price_max,
+            'price'           => $service->price,
+            'base_fare'       => $service->base_fare,
+            'price_per_km'    => $service->price_per_km,
+            'max_passengers'  => $service->max_passengers,
             'unit'            => $service->unit,
             'provider_name'   => $service->provider_name,
             'address'         => $service->address,
@@ -156,6 +165,8 @@ class ProviderApiController extends Controller
             'archived_at'     => $service->is_archived
                                     ? $service->updated_at?->toDateTimeString()
                                     : null,
+            'average_rating'  => $ratingAgg->avg_rating !== null ? round((float) $ratingAgg->avg_rating, 1) : null,
+            'review_count'    => (int) ($ratingAgg->review_count ?? 0),
         ];
     }
 
@@ -233,8 +244,20 @@ class ProviderApiController extends Controller
         $pending  = Service::where('created_by', $user->id)->where('status', 'pending')->where('is_archived', false)->count();
         $approved = Service::where('created_by', $user->id)->where('status', 'approved')->where('is_archived', false)->count();
 
-        $totalBookings = DB::table('provider_bookings')->where('provider_id', $user->id)->count();
-        $newBookings   = DB::table('provider_bookings')->where('provider_id', $user->id)->whereDate('created_at', today())->count();
+        // Same fix as myBookings()/updateBookingStatus() below — this
+        // used to count rows in a table that doesn't exist anywhere in
+        // the actual database, which would have crashed on every call.
+        $myServiceIds  = Service::where('provider_id', $user->id)->pluck('id')->all();
+        $bookingsQuery = empty($myServiceIds)
+            ? null
+            : \App\Models\TourGuideBooking::where('booking_type', 'service_only')
+                ->where(function ($q) use ($myServiceIds) {
+                    foreach ($myServiceIds as $sid) {
+                        $q->orWhereJsonContains('services', $sid);
+                    }
+                });
+        $totalBookings = $bookingsQuery ? (clone $bookingsQuery)->count() : 0;
+        $newBookings   = $bookingsQuery ? (clone $bookingsQuery)->whereDate('created_at', today())->count() : 0;
 
         return response()->json([
             'services'     => $services,
@@ -301,8 +324,20 @@ class ProviderApiController extends Controller
             'latitude'      => 'required|numeric',
             'longitude'     => 'required|numeric',
             'category_id'   => 'nullable|integer|exists:categories,id',
-            'price_min'     => 'nullable|numeric|min:0',
-            'price_max'     => 'nullable|numeric|min:0',
+            'price'         => 'nullable|numeric|min:0',
+            // Only meaningful for transportation-category services —
+            // left optional here rather than conditionally required on
+            // category_id, since the mobile form itself controls when
+            // these fields are actually shown/collected.
+            'base_fare'     => 'nullable|numeric|min:0',
+            'price_per_km'  => 'nullable|numeric|min:0',
+            // Capped at 10 — no real passenger vehicle in this context
+            // carries more, and without an upper bound a stray typo
+            // (e.g. a phone number accidentally entered here) can
+            // produce a value too large for the column's integer type,
+            // causing a raw SQL error instead of a clean validation
+            // message.
+            'max_passengers'=> 'nullable|integer|min:1|max:10',
             'contact_email' => 'nullable|email',
         ]);
 
@@ -339,10 +374,19 @@ class ProviderApiController extends Controller
             'slug'            => Str::slug($request->name) . '-' . Str::random(6),
             'description'     => $request->description,
             'category_id'     => $request->category_id,
-            'price_min'       => $request->price_min   ?? 0,
-            'price_max'       => $request->price_max   ?? 0,
+            'price'           => $request->price      ?? 0,
+            'base_fare'       => $request->base_fare,
+            'price_per_km'    => $request->price_per_km,
+            'max_passengers'  => $request->max_passengers,
             'unit'            => $request->unit,
             'provider_name'   => $request->provider_name,
+            // The authenticated provider creating this service IS its
+            // real provider — no reason to leave this unset and rely on
+            // a separate admin linking step for services created from
+            // here on. This was previously omitted entirely, which is
+            // why every service (not just old ones) has been coming out
+            // with provider_id still null.
+            'provider_id'     => $user->id,
             'barangay_id'     => $barangayId,
             'address'         => $request->address,
             'latitude'        => $request->latitude,
@@ -389,8 +433,10 @@ class ProviderApiController extends Controller
             'latitude'      => 'sometimes|required|numeric',
             'longitude'     => 'sometimes|required|numeric',
             'category_id'   => 'nullable|integer|exists:categories,id',
-            'price_min'     => 'nullable|numeric|min:0',
-            'price_max'     => 'nullable|numeric|min:0',
+            'price'         => 'nullable|numeric|min:0',
+            'base_fare'     => 'nullable|numeric|min:0',
+            'price_per_km'  => 'nullable|numeric|min:0',
+            'max_passengers'=> 'nullable|integer|min:1|max:10',
             'contact_email' => 'nullable|email',
         ]);
 
@@ -473,8 +519,10 @@ class ProviderApiController extends Controller
             'description'     => $request->description    ?? $service->description,
             'category_id'     => $request->category_id    ?? $service->category_id,
             'barangay_id'     => $barangayId,
-            'price_min'       => $request->price_min      ?? $service->price_min,
-            'price_max'       => $request->price_max      ?? $service->price_max,
+            'price'           => $request->price          ?? $service->price,
+            'base_fare'       => $request->base_fare      ?? $service->base_fare,
+            'price_per_km'    => $request->price_per_km   ?? $service->price_per_km,
+            'max_passengers'  => $request->max_passengers ?? $service->max_passengers,
             'unit'            => $request->unit            ?? $service->unit,
             'provider_name'   => $request->provider_name  ?? $service->provider_name,
             'address'         => $request->address         ?? $service->address,
@@ -568,48 +616,409 @@ class ProviderApiController extends Controller
     }
 
     // ── Bookings ──────────────────────────────────────────────────────────────
+    // Previously read/wrote a 'provider_bookings' table that doesn't exist
+    // anywhere in the actual database — every call to either of these two
+    // methods would have crashed outright. Rebuilt to work against the real
+    // table (tour_guide_bookings), matching where service_only bookings are
+    // actually created (see ServiceOnlyBookingController). A provider has no
+    // direct foreign key on that table — ownership is derived by checking
+    // whether the booking's services JSON array contains any service this
+    // provider owns (services.provider_id).
+    private function myServiceIds($user): array
+    {
+        return Service::where('provider_id', $user->id)->pluck('id')->all();
+    }
+
+    private function bookingsForProviderQuery(array $myServiceIds)
+    {
+        return \App\Models\TourGuideBooking::where('booking_type', 'service_only')
+            ->where(function ($q) use ($myServiceIds) {
+                foreach ($myServiceIds as $sid) {
+                    $q->orWhereJsonContains('services', $sid);
+                }
+            });
+    }
+
+    // Same exact calculation TouristBookingApiController's own
+    // computeServiceOnlyAmounts uses — copied rather than shared across
+    // controllers, but kept byte-for-byte identical so a service's
+    // amount never differs between what the tourist and the provider
+    // each see for the same booking.
+    private function computeServiceOnlyAmounts(\App\Models\TourGuideBooking $b)
+    {
+        $services = Service::whereIn('id', $b->services ?? [])
+            ->get(['id', 'name', 'price', 'base_fare', 'price_per_km', 'category_id']);
+
+        $nights = 1;
+        if ($b->end_date) {
+            $nights = max(1, \Carbon\Carbon::parse($b->booking_date)->diffInDays(\Carbon\Carbon::parse($b->end_date)));
+        }
+
+        $nonTransportTotal = $services
+            ->filter(fn($s) => $s->base_fare === null && $s->price_per_km === null)
+            ->sum(function ($s) use ($nights) {
+                $isAccommodation = (int) $s->category_id === 23;
+                return $isAccommodation ? (float) ($s->price ?? 0) * $nights : (float) ($s->price ?? 0);
+            });
+
+        return $services->map(function ($s) use ($nonTransportTotal, $nights, $b) {
+            $isTransport = $s->base_fare !== null || $s->price_per_km !== null;
+            $isAccommodation = (int) $s->category_id === 23;
+
+            if ($isTransport) {
+                $amount = (float) $b->total_price - $nonTransportTotal;
+            } elseif ($isAccommodation) {
+                $amount = (float) ($s->price ?? 0) * $nights;
+            } else {
+                $amount = (float) ($s->price ?? 0);
+            }
+
+            return [
+                'id'           => $s->id,
+                'name'         => $s->name,
+                'price'        => $s->price,
+                'base_fare'    => $s->base_fare,
+                'price_per_km' => $s->price_per_km,
+                'category_id'  => $s->category_id,
+                'amount'       => round($amount, 2),
+                'nights'       => $isAccommodation ? $nights : null,
+            ];
+        })->keyBy('id');
+    }
+
+    private function formatProviderBooking(\App\Models\TourGuideBooking $booking, array $myServiceIds = []): array
+    {
+        // The booking only stores service IDs (in the services JSON
+        // array) — resolving them to actual names here, since a
+        // provider looking at their booking list needs to know WHICH
+        // of their services this is actually for, not just a raw ID.
+        $serviceIds   = $booking->services ?? [];
+        $serviceNames = Service::whereIn('id', $serviceIds)->pluck('name')->all();
+
+        // Per-service approve/reject status — a combined booking can
+        // include services from OTHER providers too, so this shows
+        // every service's own status, not just this provider's.
+        $serviceStatusRows = BookingServiceStatus::where('booking_id', $booking->id)->get();
+        $amountsById = $this->computeServiceOnlyAmounts($booking);
+        // Keyed by service_id — the SPECIFIC rating the tourist left for
+        // THIS booking, not the service's overall average_rating (a
+        // separate, broader aggregate across every booking of that
+        // service). A provider looking at one booking wants to know
+        // what THIS tourist said about THIS transaction.
+        $myRatings = ServiceRating::where('booking_id', $booking->id)->get()->keyBy('service_id');
+
+        $serviceStatuses = $serviceStatusRows->map(function ($row) use ($amountsById, $booking, $myRatings) {
+            $service = Service::find($row->service_id);
+            $amountInfo = $amountsById->get($row->service_id);
+            $isTransport = $service && ($service->base_fare !== null || $service->price_per_km !== null);
+            $rating = $myRatings->get($row->service_id);
+            return [
+                'service_id'       => $row->service_id,
+                'service_name'     => $service?->name ?? 'Service',
+                'status'           => $row->status,
+                'rejection_reason' => $row->rejection_reason,
+                // Same detection rule used throughout the mobile app
+                // (base_fare/price_per_km set = transportation) — lets
+                // the provider's bookings list filter by service type.
+                'is_transport'     => $isTransport,
+                'was_resubmitted'  => (bool) $row->was_resubmitted,
+                // The specific rating for THIS booking — null while the
+                // tourist hasn't rated it yet (shows "Waiting for
+                // Review" on the provider's side once the booking is
+                // completed), populated once they have.
+                'my_rating'        => $rating ? [
+                    'rating'       => $rating->rating,
+                    'comment'      => $rating->comment,
+                    'is_anonymous' => $rating->is_anonymous,
+                ] : null,
+                // Pricing breakdown for THIS service specifically —
+                // lets the mobile UI show each service's own full
+                // details (its exact charged amount, its own rate
+                // structure) inside its own card, rather than only a
+                // shared, generic breakdown that mixes every service
+                // in the booking together.
+                'amount'           => $amountInfo['amount'] ?? null,
+                'base_fare'        => $amountInfo['base_fare'] ?? null,
+                'price_per_km'     => $amountInfo['price_per_km'] ?? null,
+                'price'            => $amountInfo['price'] ?? null,
+                'nights'           => $amountInfo['nights'] ?? null,
+                // Only the date info relevant to THIS service's own
+                // type — transport uses its own scheduled ride date/
+                // time, accommodation uses the stay's check-in/out —
+                // rather than the mobile UI needing to guess which of
+                // the booking's several date fields applies to which
+                // service.
+                'transport_date'   => $isTransport ? ($booking->transport_date ?? $booking->booking_date) : null,
+                'start_time'       => $isTransport ? $booking->start_time : null,
+                'check_in'         => !$isTransport ? $booking->booking_date : null,
+                'check_out'        => !$isTransport ? $booking->end_date : null,
+            ];
+        });
+
+        // Convenience field: THIS provider's own status/reason for
+        // their own service(s) in this booking — what the Approve/
+        // Reject buttons should actually gate on, since the booking's
+        // overall status can still be 'pending' while this provider
+        // has already made their own decision (waiting on a different
+        // provider's service instead).
+        $myRows = $serviceStatusRows->whereIn('service_id', $myServiceIds);
+        $myStatus = $myRows->isNotEmpty()
+            ? ($myRows->contains('status', 'rejected') ? 'rejected' : ($myRows->every(fn($r) => $r->status === 'approved') ? 'approved' : 'pending'))
+            : null;
+        $myRejectionReason = $myRows->firstWhere('status', 'rejected')?->rejection_reason;
+
+        // Filtered view of service_statuses above, restricted to just
+        // THIS provider's own service(s) in the booking — lets the
+        // mobile UI render each of the provider's own services as its
+        // own actionable section (its own Approve/Reject buttons),
+        // rather than one shared action for the whole booking. Needed
+        // specifically for the case where a single provider owns
+        // MULTIPLE services within one combined booking (e.g. they
+        // offer both the transport and the accommodation together) —
+        // without this, there'd be no way to tell which service_statuses
+        // entries are even this provider's to act on.
+        $myServiceStatuses = $serviceStatuses->whereIn('service_id', $myServiceIds)->values();
+
+        return [
+            'id'             => $booking->id,
+            'tourist_name'   => $booking->tourist?->full_name,
+            'tourist_email'  => $booking->tourist?->email,
+            'tourist_phone'  => $booking->tourist?->phone,
+            'service_names'  => $serviceNames,
+            'service_statuses' => $serviceStatuses,
+            'my_status'      => $myStatus,
+            'my_rejection_reason' => $myRejectionReason,
+            'my_service_statuses' => $myServiceStatuses,
+            'booking_date'   => $booking->booking_date,
+            // Only meaningful for accommodation — null for everything
+            // else, exactly matching how this column is used
+            // elsewhere. Without this, a provider reviewing an
+            // accommodation booking would have no way to see the
+            // check-out date at all, only check-in.
+            'end_date'       => $booking->end_date,
+            // Only meaningful for a combined booking with
+            // transportation — when the ride happens on a different
+            // day than check-in.
+            'transport_date' => $booking->transport_date,
+            'start_time'     => $booking->start_time,
+            'group_size'     => $booking->group_size,
+            // Only meaningful for a combined booking with
+            // transportation — how many are actually riding, separate
+            // from group_size (how many are staying).
+            'ride_group_size' => $booking->ride_group_size,
+            'notes'          => $booking->notes,
+            // Reuses this existing column (confirmed unused for
+            // service_only bookings) to carry the route's pickup/
+            // destination coordinates as a JSON string — see the
+            // "View Route" button in ProviderBookingsScreen.tsx that
+            // parses this.
+            'meeting_point'  => $booking->meeting_point,
+            'total_price'    => (float) $booking->total_price,
+            'status'         => $booking->status,
+            'created_at'     => $booking->created_at?->toDateTimeString(),
+        ];
+    }
 
     public function myBookings()
     {
         $user = Auth::user();
+        $myServiceIds = $this->myServiceIds($user);
 
-        $bookings = DB::table('provider_bookings')
-            ->join('profiles', 'provider_bookings.tourist_id', '=', 'profiles.id')
-            ->where('provider_bookings.provider_id', $user->id)
-            ->orderBy('provider_bookings.created_at', 'desc')
-            ->select(
-                'provider_bookings.*',
-                'profiles.full_name as tourist_name',
-                'profiles.email as tourist_email',
-                'profiles.phone as tourist_phone',
-            )
+        if (empty($myServiceIds)) {
+            return response()->json(['data' => []]);
+        }
+
+        $bookings = $this->bookingsForProviderQuery($myServiceIds)
+            ->with('tourist')
+            ->orderByDesc('created_at')
             ->get();
 
-        return response()->json($bookings);
+        return response()->json([
+            'data' => $bookings->map(fn($b) => $this->formatProviderBooking($b, $myServiceIds)),
+        ]);
     }
 
     public function updateBookingStatus(Request $request, $id)
     {
+        // 'approved'/'rejected'/'completed' — confirmed against the real
+        // tourist-facing screens (TouristBookingScreen.tsx /
+        // BookingDetailScreen.tsx), which specifically watch for
+        // 'approved' to show the payment step. An earlier pass here
+        // used 'accepted' instead, based on TourGuideBookingController's
+        // own convention — that assumption was wrong for this flow.
         $request->validate([
-            'status' => 'required|in:confirmed,cancelled',
+            'status' => 'required|in:approved,rejected,completed',
+            // Only meaningful (and only required) when rejecting — the
+            // tourist needs to know what to fix before they can
+            // resubmit or decide to remove this service instead.
+            'rejection_reason' => 'nullable|string|max:500',
+            // Required for approved/rejected — see the FIX note below
+            // for why this can no longer be inferred automatically.
+            'service_id' => 'nullable|string',
         ]);
 
-        $user    = Auth::user();
-        $booking = DB::table('provider_bookings')
-            ->where('id', $id)
-            ->where('provider_id', $user->id)
-            ->first();
+        $user = Auth::user();
+        $myServiceIds = $this->myServiceIds($user);
 
-        if (!$booking) {
-            return response()->json(['message' => 'Booking not found.'], 404);
+        $booking = $this->bookingsForProviderQuery($myServiceIds)
+            ->where('id', $id)
+            ->firstOrFail();
+
+        // Enforces the same rule the mobile UI already gates the button
+        // on (ProviderBookingsScreen.tsx's canComplete check) — but that
+        // alone is just a UI convenience, not a real safeguard, since a
+        // direct API call could otherwise mark a booking 'completed'
+        // before any payment at all. The 20% downpayment must already
+        // be paid — the remaining 80% happens in person, in cash, and
+        // is trusted to have occurred at the moment the provider marks
+        // the booking complete, so 'completed' genuinely shouldn't be
+        // reachable from 'pending' or 'approved' directly.
+        if ($request->status === 'completed' && $booking->status !== 'paid') {
+            return response()->json([
+                'message' => 'This booking cannot be marked complete until the tourist has paid the downpayment.',
+            ], 422);
         }
 
-        DB::table('provider_bookings')->where('id', $id)->update([
-            'status'        => $request->status,
-            'cancel_reason' => $request->cancel_reason,
-            'updated_at'    => now(),
+        // Matches Package's own rule — completion only becomes possible
+        // once the tour/service date has actually started, not before.
+        // Uses end_date when present (accommodation's checkout day) so
+        // a multi-night stay isn't markable complete on check-in day —
+        // falls back to booking_date for anything single-day (a plain
+        // transport ride, or a service with no end_date at all).
+        if ($request->status === 'completed') {
+            $serviceDate = $booking->end_date ?? $booking->booking_date;
+            if ($serviceDate && \Carbon\Carbon::parse($serviceDate)->isFuture()) {
+                return response()->json([
+                    'message' => 'This booking cannot be marked complete until its scheduled date has started.',
+                ], 422);
+            }
+        }
+
+        if ($request->status === 'completed') {
+            // Completion is a whole-booking concept (payment and the
+            // service date both apply to the booking as a whole), so
+            // this alone still writes directly to the booking's own
+            // status — nothing per-service to reconcile here.
+            $booking->update(['status' => 'completed']);
+        } else {
+            // FIX: previously updated ALL of this provider's own
+            // service rows in the booking at once — correct for the
+            // different-providers case (each only ever has one service
+            // here anyway), but wrong when the SAME provider owns
+            // multiple services within one combined booking (e.g. they
+            // offer both the transport and the accommodation booked
+            // together). That provider had no way to approve one and
+            // reject the other — both moved together as a unit. Now
+            // requires a specific service_id and acts on only that one
+            // row, so each of a provider's own services in a booking
+            // can genuinely be decided on independently.
+            if (!$request->service_id) {
+                return response()->json([
+                    'message' => 'A specific service_id is required to approve or reject.',
+                ], 422);
+            }
+
+            $bookingServiceIds = collect($booking->services ?? []);
+            if (!$bookingServiceIds->contains($request->service_id) || !in_array($request->service_id, $myServiceIds)) {
+                return response()->json([
+                    'message' => 'This service is not part of this booking, or is not yours.',
+                ], 422);
+            }
+
+            BookingServiceStatus::where('booking_id', $booking->id)
+                ->where('service_id', $request->service_id)
+                ->update([
+                    'status'           => $request->status,
+                    'rejection_reason' => $request->status === 'rejected' ? ($request->rejection_reason ?? null) : null,
+                    // The provider has now seen and acted on whatever
+                    // triggered this resubmission — clear the flag so
+                    // it stops surfacing under "Needs Action".
+                    'was_resubmitted'  => false,
+                ]);
+
+            $this->recomputeOverallStatus($booking->id);
+        }
+
+        return response()->json([
+            'message' => 'Booking status updated.',
+            'data'    => $this->formatProviderBooking($booking->fresh(), $myServiceIds),
+        ]);
+    }
+
+    // Same derivation logic as ServiceOnlyBookingController's own
+    // recomputeOverallStatus() — kept in sync intentionally, since both
+    // controllers write to the same booking's status from different
+    // sides (provider approving/rejecting here, tourist resubmitting/
+    // removing/cancelling there).
+    private function recomputeOverallStatus(string $bookingId): void
+    {
+        $statuses = BookingServiceStatus::where('booking_id', $bookingId)->pluck('status');
+        if ($statuses->isEmpty()) return;
+
+        $overall = $statuses->contains('rejected')
+            ? 'rejected'
+            : ($statuses->every(fn($s) => $s === 'approved') ? 'approved' : 'pending');
+
+        \App\Models\TourGuideBooking::where('id', $bookingId)->update(['status' => $overall]);
+    }
+
+    // ── Availability (per-service) ────────────────────────────
+    // Reworked from a provider-account-wide model to per-service: a
+    // provider offering both a transportation service and an
+    // accommodation service shouldn't have blocking one affect the
+    // other at all, and each service's own availability model differs
+    // by type (see ServiceAvailability's own doc comments). Both
+    // endpoints verify the authenticated provider actually owns the
+    // service before allowing anything.
+    public function getServiceAvailability(Request $request, string $serviceId)
+    {
+        $service = Service::where('id', $serviceId)
+            ->where('provider_id', Auth::id())
+            ->first();
+
+        if (!$service) {
+            return response()->json(['message' => 'Service not found.'], 404);
+        }
+
+        $rows = ServiceAvailability::where('service_id', $serviceId)
+            ->where('status', 'blocked')
+            ->get(['date', 'period']);
+
+        return response()->json(
+            $rows->map(fn($r) => [
+                'date'   => $r->date->toDateString(),
+                'period' => $r->period,
+            ])->values()
+        );
+    }
+
+    public function setServiceAvailability(Request $request, string $serviceId)
+    {
+        $service = Service::where('id', $serviceId)
+            ->where('provider_id', Auth::id())
+            ->first();
+
+        if (!$service) {
+            return response()->json(['message' => 'Service not found.'], 404);
+        }
+
+        $validated = $request->validate([
+            'dates'    => 'required|array|min:1',
+            'dates.*'  => 'required|date',
+            'status'   => 'required|in:available,blocked',
+            'period'   => 'nullable|in:morning,afternoon',
         ]);
 
-        return response()->json(['message' => 'Booking status updated.']);
+        $period = $validated['period'] ?? null;
+
+        foreach ($validated['dates'] as $date) {
+            if ($validated['status'] === 'blocked') {
+                ServiceAvailability::block($serviceId, $date, $period);
+            } else {
+                ServiceAvailability::unblock($serviceId, $date, $period);
+            }
+        }
+
+        return response()->json(['message' => 'Availability updated.']);
     }
 }

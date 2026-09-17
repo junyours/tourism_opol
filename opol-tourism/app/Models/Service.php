@@ -12,7 +12,7 @@ class Service extends Model
 
     protected $fillable = [
         'id', 'name', 'slug', 'description', 'category_id',
-        'price_min', 'price_max', 'unit', 'provider_name',
+        'price', 'base_fare', 'price_per_km', 'max_passengers', 'unit', 'provider_name', 'provider_id',
         'barangay_id', 'address', 'image_url', 'images',
         'contact_person', 'contact_phone', 'contact_email',
         'operating_hours', 'status', 'is_active', 'is_archived',
@@ -30,8 +30,10 @@ class Service extends Model
         'created_at'      => 'datetime',
         'updated_at'      => 'datetime',
         'deleted_at'      => 'datetime',
-        'price_min'       => 'decimal:2',
-        'price_max'       => 'decimal:2',
+        'price'           => 'decimal:2',
+        'base_fare'       => 'decimal:2',
+        'price_per_km'    => 'decimal:2',
+        'max_passengers'  => 'integer',
         'latitude'        => 'decimal:7',
         'longitude'       => 'decimal:7',
     ];
@@ -70,6 +72,18 @@ class Service extends Model
         return $this->belongsTo(User::class, 'approved_by');
     }
 
+    // The real account link — a User with role 'local_provider'. Nullable:
+    // older services may not have this set yet (see the migration
+    // adding this column for why no automatic backfill was attempted).
+    // provider_name is kept as-is for backward compatibility and as a
+    // display fallback when provider_id isn't set; anything that needs
+    // a REAL account (availability, admin reassignment, notifying the
+    // provider) should go through this relationship instead.
+    public function provider()
+    {
+        return $this->belongsTo(User::class, 'provider_id');
+    }
+
     // ── Scopes ────────────────────────────────────────────────
     public function scopeActive($query)
     {
@@ -85,5 +99,29 @@ class Service extends Model
     public function getBarangayNameAttribute(): string
     {
         return $this->barangay?->name ?? '';
+    }
+
+    // Prefers the real linked account's name when available (always
+    // current, since it reads live from the User record), falling back
+    // to the legacy free-text provider_name for services that haven't
+    // been linked to a real account yet.
+    public function getProviderDisplayNameAttribute(): string
+    {
+        return $this->provider?->full_name ?? $this->provider_name ?? '';
+    }
+
+    // Computes the total fare for a transportation service given a
+    // route distance in kilometers — base_fare + (price_per_km ×
+    // distance). Returns null (not 0) if either pricing field isn't
+    // set, since a missing rate is a genuinely different situation
+    // than a real, calculated free trip — callers should treat null as
+    // "this service isn't priced for distance-based booking yet"
+    // rather than displaying a misleading ₱0.
+    public function computeTransportFare(float $distanceKm): ?float
+    {
+        if ($this->base_fare === null || $this->price_per_km === null) {
+            return null;
+        }
+        return round((float) $this->base_fare + ((float) $this->price_per_km * $distanceKm), 2);
     }
 }

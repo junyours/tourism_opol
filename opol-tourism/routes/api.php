@@ -14,6 +14,7 @@ use App\Http\Controllers\Api\Provider\ServiceApiController;
 use App\Http\Controllers\Admin\SlideshowController;
 use App\Http\Controllers\Api\GuideApiController;
 use App\Http\Controllers\Api\TouristBookingApiController;
+use App\Http\Controllers\Api\ServiceOnlyBookingController;
 use App\Http\Controllers\Api\Provider\ProviderApiController;
 
 // ── Slideshow (public) ────────────────────────────────────────────────────────
@@ -45,6 +46,7 @@ Route::get('/events',        [EventApiController::class, 'index']);
 Route::get('/events/{id}',   [EventApiController::class, 'show']);
 Route::get('/services',      [ServiceApiController::class, 'index']);
 Route::get('/services/{id}', [ServiceApiController::class, 'show']);
+Route::get('/services/{id}/reviews', [ServiceApiController::class, 'reviews']);
 Route::get('/config',        fn() => response()->json(['mapbox_token' => env('MAPBOX_TOKEN')]));
 
 // ── Public Guides & Packages ──────────────────────────────────────────────────
@@ -120,7 +122,23 @@ Route::middleware(['auth:sanctum', 'api.role:tourist'])->group(function () {
     Route::post('/bookings/package/payment-link',  [TouristBookingApiController::class, 'createPackagePaymentLink']);
     Route::post('/bookings/package/confirm-draft', [TouristBookingApiController::class, 'confirmPackageDraft']);
     Route::post('/bookings/custom',               [TouristBookingApiController::class, 'createCustom']);
-    Route::post('/bookings/service-only',         [TouristBookingApiController::class, 'createServiceOnly']);
+    // ── service_only bookings — fully separate controller (see
+    // ServiceOnlyBookingController) so its 20%-downpayment payment
+    // methods below can never affect package/custom's own payment
+    // routes, which stay pointed at TouristBookingApiController exactly
+    // as before. ──
+    Route::post('/bookings/service-only',                       [ServiceOnlyBookingController::class, 'store']);
+    Route::post('/bookings/service-only/check-availability',    [ServiceOnlyBookingController::class, 'checkAvailability']);
+    Route::post('/bookings/service-only/check-availability-range', [ServiceOnlyBookingController::class, 'checkAvailabilityRange']);
+    Route::post('/bookings/service-only/check-period-availability', [ServiceOnlyBookingController::class, 'checkPeriodAvailability']);
+    Route::post('/bookings/service-only/{id}/payment-link',     [ServiceOnlyBookingController::class, 'createPaymentLink']);
+    Route::post('/bookings/service-only/{id}/check-payment',    [ServiceOnlyBookingController::class, 'checkPaymentStatus']);
+    Route::post('/bookings/service-only/{id}/confirm-payment',  [ServiceOnlyBookingController::class, 'confirmPayment']);
+    Route::post('/bookings/service-only/{id}/rate',              [ServiceOnlyBookingController::class, 'rate']);
+    Route::post('/bookings/service-only/{id}/resubmit-service',  [ServiceOnlyBookingController::class, 'resubmitService']);
+    Route::post('/bookings/service-only/{id}/remove-service',    [ServiceOnlyBookingController::class, 'removeService']);
+    Route::post('/bookings/service-only/{id}/cancel',             [ServiceOnlyBookingController::class, 'cancel']);
+
     Route::post('/bookings/{id}/confirm',         [TouristBookingApiController::class, 'confirm']);
     Route::post('/bookings/{id}/confirm-payment', [TouristBookingApiController::class, 'confirmPayment']);
     Route::post('/bookings/{id}/rate',            [TouristBookingApiController::class, 'rate']);
@@ -161,4 +179,7 @@ Route::middleware(['auth:sanctum', 'api.role:local_provider'])->prefix('provider
 
     Route::get('/bookings',             [ProviderApiController::class, 'myBookings']);
     Route::put('/bookings/{id}/status', [ProviderApiController::class, 'updateBookingStatus']);
+
+    Route::get ('/services/{serviceId}/availability',  [ProviderApiController::class, 'getServiceAvailability']);
+    Route::post('/services/{serviceId}/availability',  [ProviderApiController::class, 'setServiceAvailability']);
 });

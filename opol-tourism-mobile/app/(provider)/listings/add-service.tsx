@@ -29,8 +29,23 @@ const QUICK_SCHEDULES = [
   { label: 'Every day',  days: ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'] },
 ];
 
-const TRANSPORT_KW = ['transport','tricycle','habal','jeep','van','ride','ferry','boat'];
-const isTransport  = (name: string) => TRANSPORT_KW.some(k => name.toLowerCase().includes(k));
+// NOTE: kept as-is — this keyword heuristic on category NAME predates
+// this pricing rework and wasn't part of the requested fix. The real
+// backend identifies transportation reliably via category_id === 24
+// (confirmed against the actual categories table) — this heuristic
+// could theoretically mismatch. Flagging as a known, separate gap
+// rather than silently changing matching behavior here.
+// Transportation is reliably identified by its stable category_id (24)
+// — confirmed directly against the real categories table, and now
+// that only 2 service categories exist at all (Accommodation,
+// Transportation), this is an even cleaner check than the keyword
+// heuristic this replaced, which matched on category NAME text and
+// could have missed a future category whose name didn't happen to
+// contain a recognized word.
+const TRANSPORTATION_CATEGORY_ID = '24';
+const ACCOMMODATION_CATEGORY_ID = '23';
+const isTransport = (categoryId: string) => categoryId === TRANSPORTATION_CATEGORY_ID;
+const isAccommodation = (categoryId: string) => categoryId === ACCOMMODATION_CATEGORY_ID;
 
 // ── Build a file object from a local URI ──────────────────────────────────────
 const uriToFile = (uri: string, index: number) => {
@@ -349,15 +364,23 @@ export default function AddServiceScreen() {
 
   const [form, setForm] = useState({
     name: '', description: '', category_id: '', category_name: '',
-    price: '', price_min: '', price_max: '',
+    // price: single exact price for regular services.
+    // base_fare/price_per_km/max_passengers: transportation-only —
+    // price_min/price_max no longer exist on the backend at all.
+    price: '', base_fare: '', price_per_km: '', max_passengers: '',
     unit: '', provider_name: '', address: '',
     contact_person: '', contact_phone: '', contact_email: '',
     open_time: '', close_time: '', latitude: '', longitude: '',
   });
   const set = (k: string) => (v: string) => setForm(f => ({ ...f, [k]: v }));
 
-  const showPriceRange = isTransport(form.category_name);
-  const isTokenSet     = mapboxToken.length > 0;
+  const showTransportFields = isTransport(form.category_id);
+  // Capacity limit applies to accommodation too (a room's real max
+  // occupancy), not just transportation — this was previously entirely
+  // absent from the form for accommodation, meaning the field could
+  // never actually be set to anything but null for that category.
+  const showCapacityField = showTransportFields || isAccommodation(form.category_id);
+  const isTokenSet          = mapboxToken.length > 0;
 
   const goBack = () => router.replace('/(provider)/listings' as any);
 
@@ -490,16 +513,25 @@ export default function AddServiceScreen() {
       const operating_hours = usePerDay
         ? { per_day: Object.fromEntries(openDays.map(d => [d, perDayHours[d] ?? { open: '', close: '' }])) }
         : { days: openDays, open_time: form.open_time, close_time: form.close_time };
-      const pricingFields = showPriceRange
-        ? { price_min: parseFloat(form.price_min) || 0, price_max: parseFloat(form.price_max) || 0 }
-        : { price_min: parseFloat(form.price) || 0,     price_max: parseFloat(form.price) || 0 };
 
       const formData = new FormData();
       formData.append('name',            form.name);
       formData.append('description',     form.description);
       formData.append('category_id',     form.category_id || '');
-      formData.append('price_min',       String(pricingFields.price_min));
-      formData.append('price_max',       String(pricingFields.price_max));
+
+      // Pricing — exactly one of these two shapes, never price_min/price_max.
+      if (showTransportFields) {
+        formData.append('base_fare',      String(parseFloat(form.base_fare) || 0));
+        formData.append('price_per_km',   String(parseFloat(form.price_per_km) || 0));
+      } else {
+        formData.append('price', String(parseFloat(form.price) || 0));
+      }
+      // Capacity limit — independent of pricing shape, applies to
+      // accommodation just as much as transportation.
+      if (showCapacityField && form.max_passengers) {
+        formData.append('max_passengers', String(parseInt(form.max_passengers, 10) || 0));
+      }
+
       formData.append('unit',            form.unit);
       formData.append('provider_name',   form.provider_name);
       formData.append('address',         form.address);
@@ -523,7 +555,23 @@ export default function AddServiceScreen() {
   onPress: () => router.replace('/(provider)/listings' as any),
 }]);
     } catch (e: any) {
-      Alert.alert('Error', e?.response?.data?.message ?? 'Failed to submit service.');
+      // Laravel validation errors (422) already come back with a clean,
+      // user-facing message. Anything else — especially a raw database
+      // exception like the SQLSTATE error that surfaced when
+      // max_passengers once accepted an out-of-range value — should
+      // never be shown to a user directly. Falls back to a generic
+      // message whenever the response doesn't look like a genuine
+      // validation error.
+      const isValidationError = e?.response?.status === 422;
+      const rawMessage = e?.response?.data?.message ?? '';
+      const looksLikeRawError = /SQLSTATE|Illuminate\\|Symfony\\/.test(rawMessage);
+
+      Alert.alert(
+        'Error',
+        isValidationError && !looksLikeRawError
+          ? rawMessage || 'Please check the form and try again.'
+          : 'Something went wrong while submitting. Please check your entries and try again.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -574,17 +622,17 @@ export default function AddServiceScreen() {
         </View>
 
         <Text style={styles.sectionTitle}>Pricing</Text>
-        {showPriceRange ? (
+        {showTransportFields ? (
           <>
-            <Text style={styles.hint}>Transportation uses a price range (min – max).</Text>
+            <Text style={styles.hint}>Transportation is priced by a starting fare plus a per-kilometer rate, calculated against the actual route when a tourist books.</Text>
             <View style={styles.row}>
               <View style={styles.flex1}>
-                <Text style={styles.label}>Min Price (₱)</Text>
-                <TextInput style={styles.input} placeholder="0.00" value={form.price_min} onChangeText={set('price_min')} keyboardType="decimal-pad" />
+                <Text style={styles.label}>Base Fare (₱)</Text>
+                <TextInput style={styles.input} placeholder="0.00" value={form.base_fare} onChangeText={set('base_fare')} keyboardType="decimal-pad" />
               </View>
               <View style={styles.flex1}>
-                <Text style={styles.label}>Max Price (₱)</Text>
-                <TextInput style={styles.input} placeholder="0.00" value={form.price_max} onChangeText={set('price_max')} keyboardType="decimal-pad" />
+                <Text style={styles.label}>Price per KM (₱)</Text>
+                <TextInput style={styles.input} placeholder="0.00" value={form.price_per_km} onChangeText={set('price_per_km')} keyboardType="decimal-pad" />
               </View>
             </View>
           </>
@@ -594,8 +642,38 @@ export default function AddServiceScreen() {
             <TextInput style={styles.input} placeholder="0.00" value={form.price} onChangeText={set('price')} keyboardType="decimal-pad" />
           </>
         )}
-        <Text style={styles.label}>Unit / Per</Text>
-        <TextInput style={styles.input} placeholder="hour, session, person, trip..." value={form.unit} onChangeText={set('unit')} />
+        {showCapacityField && (
+          <>
+            <Text style={styles.label}>{showTransportFields ? 'Max Passengers' : 'Max Guests'}</Text>
+            <Text style={styles.hint}>
+              {showTransportFields
+                ? "Bookings above this many people won't be allowed — this is a hard limit, not an extra charge."
+                : "The real maximum this room/space can hold — bookings above this many guests won't be allowed."}
+            </Text>
+            <View style={styles.counterRow}>
+              <TouchableOpacity
+                style={styles.counterBtn}
+                onPress={() => setForm(f => ({ ...f, max_passengers: String(Math.max(1, (parseInt(f.max_passengers, 10) || 1) - 1)) }))}
+              >
+                <Ionicons name="remove" size={18} color={COLORS.primary} />
+              </TouchableOpacity>
+              <Text style={styles.counterVal}>{form.max_passengers || '4'}</Text>
+              <TouchableOpacity
+                style={styles.counterBtn}
+                onPress={() => setForm(f => ({ ...f, max_passengers: String(Math.min(10, (parseInt(f.max_passengers, 10) || 4) + 1)) }))}
+              >
+                <Ionicons name="add" size={18} color={COLORS.primary} />
+              </TouchableOpacity>
+              <Text style={styles.counterUnit}>{showTransportFields ? 'passengers' : 'guests'} (max 10)</Text>
+            </View>
+          </>
+        )}
+        {!showTransportFields && (
+          <>
+            <Text style={styles.label}>Unit / Per</Text>
+            <TextInput style={styles.input} placeholder="hour, session, person, trip..." value={form.unit} onChangeText={set('unit')} />
+          </>
+        )}
 
         <Text style={styles.sectionTitle}>Operating Hours</Text>
         <Text style={styles.label}>Quick Schedule</Text>
@@ -741,6 +819,10 @@ const styles = StyleSheet.create({
   textarea:     { height: 100 },
   row:          { flexDirection: 'row', gap: 12 },
   flex1:        { flex: 1 },
+  counterRow:   { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 4 },
+  counterBtn:   { width: 38, height: 38, borderRadius: 19, backgroundColor: COLORS.primary + '12', justifyContent: 'center', alignItems: 'center' },
+  counterVal:   { fontSize: 20, fontWeight: '800', color: COLORS.text, minWidth: 28, textAlign: 'center' },
+  counterUnit:  { fontSize: FONTS.sizes.xs, color: COLORS.textMuted },
   chipRow:           { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
   chip:              { borderRadius: RADIUS.full, borderWidth: 1, borderColor: COLORS.border, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: COLORS.white },
   chipActive:        { backgroundColor: COLORS.primary, borderColor: COLORS.primary },

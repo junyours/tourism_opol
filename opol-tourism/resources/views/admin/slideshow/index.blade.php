@@ -360,7 +360,7 @@
                             <div class="landing-section-card landing-section-card-highlights">
                             <div class="landing-section-head" id="section-highlights">
                                 <span class="landing-section-num">4</span>
-                                <div>
+                                <div class="flex-grow-1">
                                     <h6 class="fw-bold mb-0" style="color:#2d1f1c;">Highlights Gallery</h6>
                                     <p class="small mb-0" style="color:#9b7b6e;">The "Beauty of Opol" photo/video gallery, further down the page.</p>
                                 </div>
@@ -368,6 +368,14 @@
 
                             @include('admin.slideshow._section_bg', ['bgKey' => 'highlights', 'bgLabel' => $sectionBgLabels['highlights'], 'bg' => $sectionBackgrounds['highlights'] ?? ['media_type' => 'none', 'media_url' => null, 'display_url' => null]])
 
+                        </div>
+                        <div class="card-body pt-3 pb-0 px-4 d-flex align-items-center justify-content-between" style="border-top:1px solid #f0e4dc;">
+                            <span class="small fw-bold" style="color:#5c4038;"><i class="bi bi-images me-1"></i> Highlight items</span>
+                            <button type="button" class="btn btn-sm"
+                                    data-bs-toggle="modal" data-bs-target="#addHighlightModal"
+                                    style="background:#1a8a7d;border-color:#1a8a7d;color:#fff;white-space:nowrap;">
+                                <i class="bi bi-plus-lg me-1"></i> Add Highlight
+                            </button>
                         </div>
                         <div class="card-body p-0" style="border-top:1px solid #f0e4dc;">
                             @include('admin.slideshow._highlights_table', ['highlights' => $highlights])
@@ -640,8 +648,8 @@
                              ondrop="handleHighlightVideoDrop(event)">
                             <div id="highlightVideoUploadPreview">
                                 <i class="bi bi-camera-reels"></i>
-                                <p class="mb-0">Click or drag a short clip</p>
-                                <p class="hero-upload-hint mb-0">MP4, WebM, MOV · max 50MB · up to 90 seconds</p>
+                                <p class="mb-0">Click or drag a clip</p>
+                                <p class="hero-upload-hint mb-0">MP4, WebM, MOV · max 250MB · up to 5 minutes</p>
                             </div>
                         </div>
                         <p class="small mt-1 mb-0" id="highlightVideoDurationError" style="color:#dc3545;display:none;"></p>
@@ -1092,17 +1100,25 @@ function handleHeroDrop(e) {
 // UX safeguard rather than a hard security boundary — a technically
 // inclined user could bypass it by disabling JS. Acceptable tradeoff
 // for a single-admin CMS, not a public-facing form.
+// Default limits — used by Hero and the 4 section backgrounds.
 const MAX_VIDEO_MB = 50;
 const MAX_VIDEO_SECONDS = 90;
 
-function validateVideoFile(file, input, errorEl, onValid) {
+// Highlights-only limits — the Highlights Gallery allows longer/larger
+// clips than everywhere else on this page, so it gets its own pair of
+// constants passed explicitly into validateVideoFile() rather than
+// touching the shared defaults above.
+const HIGHLIGHT_MAX_VIDEO_MB = 250;
+const HIGHLIGHT_MAX_VIDEO_SECONDS = 300; // 5 minutes
+
+function validateVideoFile(file, input, errorEl, onValid, maxMB = MAX_VIDEO_MB, maxSeconds = MAX_VIDEO_SECONDS) {
     if (errorEl) { errorEl.style.display = 'none'; errorEl.textContent = ''; }
     const sizeMB = (file.size / 1024 / 1024).toFixed(1);
 
-    if (file.size > MAX_VIDEO_MB * 1024 * 1024) {
+    if (file.size > maxMB * 1024 * 1024) {
         input.value = '';
         if (errorEl) {
-            errorEl.textContent = `"${file.name}" is ${sizeMB} MB — over the ${MAX_VIDEO_MB} MB limit. Please choose a shorter or more compressed clip.`;
+            errorEl.textContent = `"${file.name}" is ${sizeMB} MB — over the ${maxMB} MB limit. Please choose a shorter or more compressed clip.`;
             errorEl.style.display = 'block';
         }
         return;
@@ -1113,10 +1129,11 @@ function validateVideoFile(file, input, errorEl, onValid) {
     probe.onloadedmetadata = function () {
         window.URL.revokeObjectURL(probe.src);
         const duration = probe.duration;
-        if (duration > MAX_VIDEO_SECONDS) {
+        if (duration > maxSeconds) {
             input.value = '';
             if (errorEl) {
-                errorEl.textContent = `This clip is ${Math.round(duration)}s long — must be ${MAX_VIDEO_SECONDS} seconds or shorter.`;
+                const limitLabel = maxSeconds % 60 === 0 ? `${maxSeconds / 60} minute${maxSeconds > 60 ? 's' : ''}` : `${maxSeconds} seconds`;
+                errorEl.textContent = `This clip is ${Math.round(duration)}s long — must be ${limitLabel} or shorter.`;
                 errorEl.style.display = 'block';
             }
             return;
@@ -1158,7 +1175,7 @@ function previewHighlightVideoFile(input) {
     validateVideoFile(file, input, document.getElementById('highlightVideoDurationError'), (sizeMB, duration) => {
         document.getElementById('highlightVideoUploadPreview').innerHTML =
             `<i class="bi bi-camera-reels-fill" style="color:#1a8a7d;"></i><p class="mb-0">${file.name}</p><p class="hero-upload-hint mb-0">${sizeMB} MB${duration ? ' · ' + duration + 's' : ''}</p>`;
-    });
+    }, HIGHLIGHT_MAX_VIDEO_MB, HIGHLIGHT_MAX_VIDEO_SECONDS);
 }
 function handleHighlightVideoDrop(e) {
     e.preventDefault();

@@ -7,6 +7,8 @@ use App\Models\TourGuideBooking;
 use App\Models\TourGuideRating;
 use App\Models\Package;
 use App\Models\Service;
+use App\Models\BookingServiceStatus;
+use App\Models\ServiceRating;
 use App\Models\User;
 use App\Models\TouristAttraction;
 use App\Models\Availability;
@@ -114,10 +116,22 @@ class TouristBookingApiController extends Controller
             ->paginate(10);
 
         $mapped = collect($paginated->items())->map(function ($r) {
+            // Same fix as formatBooking() — service_only previously
+            // used $r->booking?->service?->name (only ever one
+            // service) rather than every service actually in the
+            // booking's `services` array.
+            $serviceOnlyLabelReview = 'Service';
+            if ($r->booking?->booking_type === 'service_only') {
+                $names = Service::whereIn('id', $r->booking?->services ?? [])->pluck('name');
+                if ($names->isNotEmpty()) {
+                    $serviceOnlyLabelReview = $names->implode(' + ');
+                }
+            }
+
             $label = match ($r->booking?->booking_type) {
                 'package'      => $r->booking?->package?->name ?? 'Package Tour',
                 'custom'       => 'Custom Tour',
-                'service_only' => $r->booking?->service?->name ?? 'Service',
+                'service_only' => $serviceOnlyLabelReview,
                 default        => 'Tour',
             };
 
@@ -419,10 +433,21 @@ class TouristBookingApiController extends Controller
 
         try {
             $paymongo    = new PayMongoService();
+            // Same fix as formatBooking() — service_only previously
+            // used $booking->service?->name (only ever one service)
+            // rather than every service actually in the booking's
+            // `services` array.
+            $serviceOnlyDesc = 'Service';
+            if ($booking->booking_type === 'service_only') {
+                $names = Service::whereIn('id', $booking->services ?? [])->pluck('name');
+                if ($names->isNotEmpty()) {
+                    $serviceOnlyDesc = $names->implode(' + ');
+                }
+            }
             $description = match($booking->booking_type) {
                 'package'      => 'Package Booking: ' . ($booking->package?->name ?? 'Tour Package'),
                 'custom'       => 'Custom Tour Booking',
-                'service_only' => 'Service Booking: ' . ($booking->service?->name ?? 'Service'),
+                'service_only' => 'Service Booking: ' . $serviceOnlyDesc,
                 default        => 'Booking Payment',
             };
 
@@ -608,14 +633,34 @@ class TouristBookingApiController extends Controller
         // ── Case 2: existing booking (custom / service_only / package via createPaymentLink) ──
         $booking = TourGuideBooking::where('paymongo_link_id', $sessionId)->first();
 
-        if ($booking && $booking->status !== 'paid') {
+        // FIX: previously always set status to 'paid' and always used
+        // the guide-oriented Availability::block(tour_guide_id, ...) —
+        // correct for package/custom (which charge the full amount
+        // upfront, tied to a guide), but wrong for service_only, which
+        // has no tour_guide_id at all (so the old blocking silently
+        // did nothing — availability was never actually being blocked
+        // for service_only bookings paid via the webhook path).
+        // Status itself is 'paid' for every booking type now — the
+        // 20% downpayment IS service_only's entire online-payment
+        // obligation (the remaining 80% is cash, collected entirely
+        // outside the system), so there's no longer a meaningful
+        // distinction to preserve here. 'partially_paid' kept in the
+        // check below only for backward compatibility with existing
+        // records still carrying that older value.
+        $alreadyProcessed = $booking && in_array($booking->status, ['paid', 'partially_paid'], true);
+
+        if ($booking && !$alreadyProcessed) {
+            $isServiceOnly = $booking->booking_type === 'service_only';
+
             $booking->update([
                 'status'            => 'paid',
                 'payment_reference' => $sessionId,
                 'paid_at'           => now(),
             ]);
 
-            if ($booking->tour_guide_id) {
+            if ($isServiceOnly) {
+                (new ServiceOnlyBookingController())->blockProvidersForBooking($booking);
+            } elseif ($booking->tour_guide_id) {
                 Availability::block($booking->tour_guide_id, $booking->booking_date);
             }
 
@@ -699,40 +744,11 @@ class TouristBookingApiController extends Controller
     }
 
     // ── POST /api/bookings/service-only ───────────────────────
-    public function createServiceOnly(Request $request)
-    {
-        $validated = $request->validate([
-            'service_id'   => 'required|uuid|exists:services,id',
-            'booking_date' => 'required|date|after:today',
-            'start_time'   => 'required|date_format:H:i',
-            'group_size'   => 'required|integer|min:1',
-            'notes'        => 'nullable|string|max:500',
-        ]);
-
-        $service = Service::where('is_active', true)
-                          ->where('is_archived', false)
-                          ->findOrFail($validated['service_id']);
-
-        $booking = TourGuideBooking::create([
-            'id'           => Str::uuid(),
-            'tourist_id'   => $request->user()->id,
-            'booking_type' => 'service_only',
-            'service_id'   => $service->id,
-            'booking_date' => $validated['booking_date'],
-            'start_time'   => $validated['start_time'],
-            'group_size'   => $validated['group_size'],
-            'notes'        => $validated['notes'] ?? null,
-            'total_price'  => $service->price_min,
-            'status'       => 'pending',
-        ]);
-
-        $booking->load(['service']);
-
-        return response()->json([
-            'message' => 'Service booking submitted successfully.',
-            'data'    => $this->formatBooking($booking),
-        ], 201);
-    }
+    // service_only bookings now have their own dedicated controller —
+    // see ServiceOnlyBookingController::store(). Moved out of here
+    // entirely (not just superseded) so this shared file's payment
+    // methods below can never be accidentally affected by
+    // service-only-specific changes going forward.
 
     // ── GET /api/bookings/mine ────────────────────────────────
     public function mine(Request $request)
@@ -760,10 +776,21 @@ class TouristBookingApiController extends Controller
             Availability::block($booking->tour_guide_id, $booking->booking_date);
         }
 
+        // Same fix as formatBooking() — service_only previously used
+        // $booking->service?->name (only ever one service) rather than
+        // every service actually in the booking's `services` array.
+        $serviceOnlyLabelConfirm = 'Service';
+        if ($booking->booking_type === 'service_only') {
+            $names = Service::whereIn('id', $booking->services ?? [])->pluck('name');
+            if ($names->isNotEmpty()) {
+                $serviceOnlyLabelConfirm = $names->implode(' + ');
+            }
+        }
+
         $label = match($booking->booking_type) {
             'package'      => $booking->package?->name ?? 'Package Tour',
             'custom'       => 'Custom Tour',
-            'service_only' => $booking->service?->name ?? 'Service',
+            'service_only' => $serviceOnlyLabelConfirm,
             default        => 'Tour',
         };
 
@@ -954,18 +981,43 @@ class TouristBookingApiController extends Controller
     // so every booking type gets a meaningful name in notifications/emails.
     private function notifyBookingPaid(TourGuideBooking $booking): void
     {
+        // Same fix as formatBooking() — service_only previously used
+        // $booking->service?->name (the singular relationship, only
+        // ever one service) rather than every service actually in the
+        // booking's `services` array.
+        $serviceOnlyLabel = 'Service';
+        if ($booking->booking_type === 'service_only') {
+            $names = Service::whereIn('id', $booking->services ?? [])->pluck('name');
+            if ($names->isNotEmpty()) {
+                $serviceOnlyLabel = $names->implode(' + ');
+            }
+        }
+
         $label = match($booking->booking_type) {
             'package'      => $booking->package?->name ?? 'Package Tour',
             'custom'       => 'Custom Tour',
-            'service_only' => $booking->service?->name ?? 'Service',
+            'service_only' => $serviceOnlyLabel,
             default        => 'Booking',
         };
+
+        // FIX: title/message previously always said "Paid!" — misleading
+        // for service_only, which only ever charges a 20% downpayment at
+        // this stage, not the full amount. Previously checked status ===
+        // 'partially_paid', but service_only's stored status is now
+        // 'paid' too (the 20% IS its complete online-payment obligation
+        // — see confirmPayment()), so booking_type is the correct,
+        // stable way to identify this case going forward.
+        $isPartial = $booking->booking_type === 'service_only';
+        $paidTitle = $isPartial ? '✅ Downpayment Received!' : '✅ Booking Confirmed & Paid!';
+        $paidMsg   = $isPartial
+            ? "Your 20% downpayment for {$label} on {$booking->booking_date} was received. The rest is due later."
+            : "Your booking for {$label} on {$booking->booking_date} is confirmed!";
 
         DB::table('notifications')->insert([
             'id'           => Str::uuid(),
             'user_id'      => $booking->tourist_id,
-            'title'        => '✅ Booking Confirmed & Paid!',
-            'message'      => "Your booking for {$label} on {$booking->booking_date} is confirmed!",
+            'title'        => $paidTitle,
+            'message'      => $paidMsg,
             'type'         => 'payment',
             'related_type' => 'booking',
             'related_id'   => $booking->id,
@@ -973,6 +1025,36 @@ class TouristBookingApiController extends Controller
             'created_at'   => now(),
             'updated_at'   => now(),
         ]);
+
+        // FIX: previously always notified/emailed tour_guide_id — always
+        // null for service_only (which has no guide at all, only
+        // services/providers), meaning the actual provider(s) never
+        // learned a downpayment came in. Notifies every unique provider
+        // across the booking's services instead, for service_only
+        // specifically.
+        if ($booking->booking_type === 'service_only') {
+            $providerIds = Service::whereIn('id', $booking->services ?? [])
+                ->whereNotNull('provider_id')
+                ->pluck('provider_id')
+                ->unique();
+
+            foreach ($providerIds as $providerId) {
+                DB::table('notifications')->insert([
+                    'id'           => Str::uuid(),
+                    'user_id'      => $providerId,
+                    'title'        => $isPartial ? '💰 Downpayment Received!' : '🔔 New Booking!',
+                    'message'      => "{$booking->tourist?->full_name} paid the downpayment for {$label} on {$booking->booking_date}.",
+                    'type'         => 'booking',
+                    'related_type' => 'booking',
+                    'related_id'   => $booking->id,
+                    'is_read'      => false,
+                    'created_at'   => now(),
+                    'updated_at'   => now(),
+                ]);
+            }
+
+            return;
+        }
 
         DB::table('notifications')->insert([
             'id'           => Str::uuid(),
@@ -1017,12 +1099,111 @@ class TouristBookingApiController extends Controller
     }
 
     // ── Format helpers ────────────────────────────────────────
+
+    // Recomputes each service's exact dollar contribution for a
+    // service_only booking's Services display — genuinely accurate for
+    // non-transport services (price × nights for accommodation, or
+    // plain price otherwise, both reliably derivable from already-
+    // stored booking_date/end_date), and for transportation (at most
+    // one per booking, enforced elsewhere), whatever's left of the
+    // real, already-stored total_price after subtracting everything
+    // else IS its exact contribution.
+    //
+    // Trade-off worth being explicit about: this assumes a service's
+    // `price` hasn't changed since the booking was made. If a provider
+    // edits their rate afterward, the non-transport recalculation
+    // would silently use the new price instead of what was actually
+    // charged — and since transportation's amount is derived from that
+    // same subtraction, it would be thrown off too. Storing a real
+    // snapshot at booking time would avoid this, but was deliberately
+    // not done here to avoid a schema change for something used purely
+    // for display transparency, not as a source of truth (total_price
+    // itself is never affected by this calculation either way).
+    private function computeServiceOnlyAmounts(TourGuideBooking $b)
+    {
+        $services = Service::whereIn('id', $b->services ?? [])
+            ->get(['id', 'name', 'price', 'base_fare', 'price_per_km', 'category_id']);
+
+        $nights = 1;
+        if ($b->end_date) {
+            $nights = max(1, \Carbon\Carbon::parse($b->booking_date)->diffInDays(\Carbon\Carbon::parse($b->end_date)));
+        }
+
+        $nonTransportTotal = $services
+            ->filter(fn($s) => $s->base_fare === null && $s->price_per_km === null)
+            ->sum(function ($s) use ($nights) {
+                $isAccommodation = (int) $s->category_id === 23;
+                return $isAccommodation ? (float) ($s->price ?? 0) * $nights : (float) ($s->price ?? 0);
+            });
+
+        return $services->map(function ($s) use ($nonTransportTotal, $nights, $b) {
+            $isTransport = $s->base_fare !== null || $s->price_per_km !== null;
+            $isAccommodation = (int) $s->category_id === 23;
+
+            if ($isTransport) {
+                $amount = (float) $b->total_price - $nonTransportTotal;
+            } elseif ($isAccommodation) {
+                $amount = (float) ($s->price ?? 0) * $nights;
+            } else {
+                $amount = (float) ($s->price ?? 0);
+            }
+
+            return [
+                'id'           => $s->id,
+                'name'         => $s->name,
+                'price'        => $s->price,
+                'base_fare'    => $s->base_fare,
+                'price_per_km' => $s->price_per_km,
+                'category_id'  => $s->category_id,
+                'amount'       => round($amount, 2),
+            ];
+        })->values();
+    }
+
+    // Same gross-up formula TourGuideBooking's own feeAmount/
+    // chargedAmount accessors use, and the same fee-rate config — but
+    // applied to the actual 20% downpayment amount instead of the full
+    // total_price. Package/Custom charge the full total upfront, so
+    // the accessor's assumption is correct for them; service_only only
+    // ever charges 20% at this stage, so using the accessor directly
+    // would show a fee/total roughly 5x too large.
+    private function computeServiceOnlyFee(TourGuideBooking $b): array
+    {
+        $downpayment = round((float) $b->total_price * 0.20, 2);
+        $rate = (float) config('services.paymongo.qrph_fee_rate', 0.015);
+
+        return [
+            'fee_amount'     => round($downpayment / (1 - $rate) - $downpayment, 2),
+            'charged_amount' => round($downpayment / (1 - $rate), 2),
+        ];
+    }
+
     private function formatBooking(TourGuideBooking $b): array
     {
+        // Computed once here, reused twice below — avoids calling
+        // computeServiceOnlyFee() redundantly for both fee_amount and
+        // charged_amount separately.
+        $serviceOnlyFee = $b->booking_type === 'service_only'
+            ? $this->computeServiceOnlyFee($b)
+            : null;
+
+        // FIX: was $b->service?->name — the singular relationship,
+        // which only ever pointed at ONE service (whichever is linked
+        // via service_id) even when the booking actually has multiple
+        // services in its `services` array (a combined booking). Now
+        // builds the label from every service actually selected.
+        $serviceOnlyLabel = '—';
+        if ($b->booking_type === 'service_only') {
+            $names = Service::whereIn('id', $b->services ?? [])->pluck('name');
+            if ($names->isNotEmpty()) {
+                $serviceOnlyLabel = $names->implode(' + ');
+            }
+        }
+
         $label = match($b->booking_type) {
             'package'      => $b->package?->name ?? '—',
             'custom'       => 'Custom Tour',
-            'service_only' => $b->service?->name ?? '—',
+            'service_only' => $serviceOnlyLabel,
             default        => '—',
         };
 
@@ -1038,16 +1219,74 @@ class TouristBookingApiController extends Controller
             'guide_rate'         => (float) $b->guide_rate,
             'booking_date'       => $b->booking_date,
             'end_date'           => $b->end_date ?? null,
+            'transport_date'     => $b->transport_date ?? null,
             'start_time'         => $b->start_time,
             'end_time'           => $b->end_time ?? null,
             'group_size'         => $b->group_size,
+            'ride_group_size'    => $b->ride_group_size ?? null,
             'meeting_point'      => $b->meeting_point,
+            // Only meaningful for service_only — lets the mobile app
+            // decide whether to show the "Rate These Services" prompt
+            // without a separate lookup call. rating() (singular,
+            // hasOne) already covers this same purpose for package/
+            // custom, so this is only checked for service_only.
+            'already_rated'      => $b->booking_type === 'service_only'
+                ? ServiceRating::where('booking_id', $b->id)->exists()
+                : null,
+            // The actual submitted rating(s) themselves — 'already_rated'
+            // above only ever said whether a rating exists at all, never
+            // what the tourist actually wrote, leaving the booking
+            // detail screen with no data to display even if it wanted
+            // to. Keyed by service_id so it's clear which rating belongs
+            // to which service in a combined booking.
+            'my_service_ratings' => $b->booking_type === 'service_only'
+                ? ServiceRating::where('booking_id', $b->id)
+                    ->get()
+                    ->map(fn($r) => [
+                        'service_id'     => $r->service_id,
+                        'rating'         => $r->rating,
+                        'comment'        => $r->comment,
+                        'is_anonymous'   => $r->is_anonymous,
+                    ])
+                : [],
             'notes'              => $b->notes,
-            'services'           => $b->services ?? [],
+            'services'           => $b->booking_type === 'service_only'
+                ? $this->computeServiceOnlyAmounts($b)
+                : ($b->services ?? []),
+            // Per-service approve/reject status — only meaningful for
+            // service_only, where a combined booking can include
+            // services from different providers, each with their own
+            // independent decision (see BookingServiceStatus). Powers
+            // the per-service rejection resolution UI (Resubmit/
+            // Remove/Cancel) and the "View Reason" display.
+            'service_statuses'   => $b->booking_type === 'service_only'
+                ? BookingServiceStatus::where('booking_id', $b->id)
+                    ->get()
+                    ->map(function ($row) {
+                        $service = Service::find($row->service_id);
+                        return [
+                            'service_id'       => $row->service_id,
+                            'service_name'     => $service?->name ?? 'Service',
+                            'status'           => $row->status,
+                            'rejection_reason' => $row->rejection_reason,
+                            'is_transport'     => $service && ($service->base_fare !== null || $service->price_per_km !== null),
+                        ];
+                    })
+                : [],
             'total_price'        => (float) $b->total_price,
-            // ── Fee breakdown (calculated via model accessors) ─────────
-            'fee_amount'         => (float) $b->fee_amount,
-            'charged_amount'     => (float) $b->charged_amount,
+            // ── Fee breakdown ────────────────────────────────────────
+            // FIX: TourGuideBooking's fee_amount/charged_amount
+            // accessors gross up the FULL total_price — correct for
+            // Package/Custom, which charge that full amount upfront.
+            // service_only only ever charges a 20% downpayment at this
+            // stage, so using the accessor directly here would show a
+            // fee/total roughly 5x too large (grossed up from 100% of
+            // the price when only 20% was actually charged). Recomputed
+            // here specifically for service_only, same fee-rate config
+            // the accessor itself uses, applied to the real downpayment
+            // amount instead.
+            'fee_amount'         => $serviceOnlyFee['fee_amount'] ?? (float) $b->fee_amount,
+            'charged_amount'     => $serviceOnlyFee['charged_amount'] ?? (float) $b->charged_amount,
             'status'             => $b->status,
             'rejection_reason'   => $b->rejection_reason ?? null,
             'payment_reference'  => $b->payment_reference ?? null,

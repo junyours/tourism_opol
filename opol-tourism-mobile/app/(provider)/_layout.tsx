@@ -1,8 +1,21 @@
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, FONTS } from '../../src/constants/theme';
 
 export default function ProviderLayout() {
+  // FIX: this tab bar previously used a fixed height:60/paddingBottom:8
+  // with no awareness of the device's own safe-area inset at all —
+  // unlike the tourist side's own tab layout, which already correctly
+  // adds insets.bottom to both. On any modern phone with gesture
+  // navigation (no physical home button), that meant the tab bar sat
+  // too low, crowded against or partially obscured by the system's own
+  // bottom gesture area — and looked especially wrong next to modals
+  // elsewhere in this app (like the booking detail sheet's sticky
+  // action bar) that DO correctly pad for insets.bottom, making the
+  // tab bar underneath look comparatively cramped/blocked.
+  const insets = useSafeAreaInsets();
+
   return (
     <Tabs
       screenOptions={({ route }: { route: { name: string } }) => {
@@ -24,9 +37,9 @@ export default function ProviderLayout() {
             backgroundColor: '#ffffff',
             borderTopColor: COLORS.border,
             borderTopWidth: 1,
-            paddingBottom: 8,
+            paddingBottom: insets.bottom + 4,
             paddingTop: 4,
-            height: 60,
+            height: 60 + insets.bottom,
           },
           tabBarActiveTintColor: COLORS.primary,
           tabBarInactiveTintColor: COLORS.textMuted,
@@ -61,6 +74,17 @@ export default function ProviderLayout() {
           Stack layout (spots/_layout.tsx) giving the list → detail push
           real back-history. */}
       <Tabs.Screen name="spots" options={{ href: null }} />
+      {/* Now has its own nested Stack layout (availability/_layout.tsx),
+          same fix as spots/ above — collapses to one hidden tab entry
+          instead of two separate ones, since the Stack absorbs
+          index/[serviceId] as its own internal children with real
+          back-history between them. */}
+      <Tabs.Screen name="availability" options={{ href: null }} />
+      {/* Not a tab — a modal component imported directly by
+          bookings.tsx (import ViewRouteModal from './ViewRouteModal').
+          Registered here with href:null so it's excluded from the tab
+          bar, same as every other non-tab file in this folder above. */}
+      <Tabs.Screen name="ViewRouteModal" options={{ href: null }} />
     </Tabs>
   );
 }

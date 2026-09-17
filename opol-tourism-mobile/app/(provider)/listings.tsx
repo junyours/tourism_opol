@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity,
   RefreshControl, ActivityIndicator, Alert, Modal,
@@ -11,6 +11,7 @@ import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { providerApi, BASE_URL } from '../../src/services/providerApi';
+import { servicesApi } from '../../src/services/api';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../src/constants/theme';
 
 const { width: SW, height: SH } = Dimensions.get('window');
@@ -30,6 +31,19 @@ const normalizeImageUrl = (url: string | null | undefined): string | null => {
   }
   return url;
 };
+
+// Transportation services are priced by a base_fare + price_per_km
+// formula, not a flat exact price like every other service type — for
+// those, the display shows the calculated formula instead of a single
+// number, since there isn't one until a real distance is picked.
+function formatServicePrice(item: any): string {
+  if (item.base_fare != null || item.price_per_km != null) {
+    const base = item.base_fare != null ? `₱${item.base_fare}` : '—';
+    const perKm = item.price_per_km != null ? ` + ₱${item.price_per_km}/km` : '';
+    return `${base}${perKm}`;
+  }
+  return `₱${item.price ?? '0'}`;
+}
 
 // ── Facebook-style Service Card ───────────────────────────────
 function ServiceCard({ item, onPress, onToggle, onEdit, onArchive }: {
@@ -73,9 +87,7 @@ function ServiceCard({ item, onPress, onToggle, onEdit, onArchive }: {
 
         {/* Price badge top-right */}
         <View style={s.priceBadge}>
-          <Text style={s.priceBadgeTxt}>
-            ₱{item.price_min ?? '0'}–₱{item.price_max ?? '0'}
-          </Text>
+          <Text style={s.priceBadgeTxt}>{formatServicePrice(item)}</Text>
         </View>
 
         {/* Name + location overlaid on image */}
@@ -96,6 +108,12 @@ function ServiceCard({ item, onPress, onToggle, onEdit, onArchive }: {
           {item.category ? (
             <View style={s.catPill}>
               <Text style={s.catPillTxt}>{item.category}</Text>
+            </View>
+          ) : null}
+          {item.average_rating != null ? (
+            <View style={s.ratingPill}>
+              <Ionicons name="star" size={11} color="#fbbf24" />
+              <Text style={s.ratingPillTxt}>{item.average_rating.toFixed(1)} ({item.review_count})</Text>
             </View>
           ) : null}
           <View style={{ flex: 1 }} />
@@ -156,11 +174,29 @@ export default function ListingsScreen() {
   const [archivedCount, setArchivedCount] = useState(0);
   const [loading,       setLoading]       = useState(true);
   const [refreshing,    setRefreshing]    = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState<'transportation' | 'accommodation' | null>(null); // null = All
+  const [filterOpen, setFilterOpen] = useState(false);
 
   // Detail sheet
   const [detailItem,    setDetailItem]    = useState<any>(null);
   const [detailVisible, setDetailVisible] = useState(false);
   const sheetAnim = useState(new Animated.Value(SH))[0];
+  // Lazy-loaded only when the detail sheet actually opens for a
+  // specific service — same pattern as the tourist-facing preview
+  // modal, not bundled into the main list response.
+  const [serviceReviews, setServiceReviews] = useState<any[]>([]);
+  const [reviewsLoading, setReviewsLoading] = useState(false);
+
+  useEffect(() => {
+    if (!detailVisible || !detailItem) { setServiceReviews([]); return; }
+    let cancelled = false;
+    setReviewsLoading(true);
+    servicesApi.reviews(detailItem.id)
+      .then(res => { if (!cancelled) setServiceReviews(res.data?.data ?? []); })
+      .catch(() => { if (!cancelled) setServiceReviews([]); })
+      .finally(() => { if (!cancelled) setReviewsLoading(false); });
+    return () => { cancelled = true; };
+  }, [detailVisible, detailItem]);
 
   // Availability modal
   const [availModal,   setAvailModal]   = useState(false);
@@ -185,6 +221,18 @@ export default function ListingsScreen() {
   }, []);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  // Same isTransport detection already used elsewhere in this file
+  // (renderDetailSheet) — based on actual pricing fields present on
+  // transport services specifically, rather than the category string,
+  // which could vary in casing/wording.
+  const filteredServices = useMemo(() => {
+    if (!categoryFilter) return services;
+    return services.filter(item => {
+      const isTransport = item.base_fare != null || item.price_per_km != null;
+      return categoryFilter === 'transportation' ? isTransport : !isTransport;
+    });
+  }, [services, categoryFilter]);
 
   // ── Detail sheet ────────────────────────────────────────────
   const openDetail = (item: any) => {
@@ -257,6 +305,7 @@ export default function ListingsScreen() {
     const isActive  = detailItem.is_active;
     const isArchived = detailItem.is_archived ?? false;
     const imageUri  = normalizeImageUrl(detailItem.image_url);
+    const isTransport = detailItem.base_fare != null || detailItem.price_per_km != null;
 
     return (
       <Modal visible={detailVisible} transparent animationType="none" onRequestClose={() => closeDetail()}>
@@ -321,14 +370,22 @@ export default function ListingsScreen() {
                 <View style={d.chip}>
                   <Ionicons name="pricetag-outline" size={12} color={COLORS.primary} />
                   <Text style={d.chipTxt}>
-                    ₱{detailItem.price_min ?? '0'} – ₱{detailItem.price_max ?? '0'}
-                    {detailItem.unit ? ` / ${detailItem.unit}` : ''}
+                    {formatServicePrice(detailItem)}
+                    {!isTransport && detailItem.unit ? ` / ${detailItem.unit}` : ''}
                   </Text>
                 </View>
                 {detailItem.barangay ? (
                   <View style={[d.chip, d.chipGray]}>
                     <Ionicons name="location-outline" size={12} color={COLORS.textMuted} />
                     <Text style={[d.chipTxt, { color: COLORS.textMuted }]}>{detailItem.barangay}</Text>
+                  </View>
+                ) : null}
+                {detailItem.average_rating != null ? (
+                  <View style={[d.chip, { backgroundColor: '#fef9c3' }]}>
+                    <Ionicons name="star" size={12} color="#fbbf24" />
+                    <Text style={[d.chipTxt, { color: '#92400e' }]}>
+                      {detailItem.average_rating.toFixed(1)} ({detailItem.review_count})
+                    </Text>
                   </View>
                 ) : null}
               </View>
@@ -360,8 +417,11 @@ export default function ListingsScreen() {
                 {[
                   { icon: 'business-outline', label: 'Category',  value: detailItem.category },
                   { icon: 'location-outline', label: 'Barangay',  value: detailItem.barangay },
-                  { icon: 'pricetag-outline', label: 'Price',     value: `₱${detailItem.price_min ?? 0} – ₱${detailItem.price_max ?? 0}` },
-                  { icon: 'resize-outline',   label: 'Unit',      value: detailItem.unit },
+                  { icon: 'pricetag-outline', label: 'Price',     value: formatServicePrice(detailItem) },
+                  ...(isTransport && detailItem.max_passengers
+                    ? [{ icon: 'people-outline', label: 'Max Passengers', value: String(detailItem.max_passengers) }]
+                    : []),
+                  { icon: 'resize-outline',   label: 'Unit',      value: !isTransport ? detailItem.unit : null },
                   { icon: 'call-outline',     label: 'Contact',   value: detailItem.contact_number },
                   { icon: 'globe-outline',    label: 'Website',   value: detailItem.website },
                 ].filter(row => row.value).map(row => (
@@ -376,6 +436,42 @@ export default function ListingsScreen() {
                   </View>
                 ))}
               </View>
+
+              {/* Reviews — same style/pattern as the tourist-facing
+                  preview modal in ServiceBookingScreen.tsx, kept minimal
+                  here too (no pagination/edit, since services don't
+                  have the same visit-tracking concept spots do). Lets
+                  the provider see feedback on their own service. */}
+              <View style={d.divider} />
+              <Text style={d.sectionTitle}>
+                💬 Reviews {serviceReviews.length > 0 ? `(${serviceReviews.length})` : ''}
+              </Text>
+              {reviewsLoading ? (
+                <ActivityIndicator size="small" color={COLORS.primary} />
+              ) : serviceReviews.length === 0 ? (
+                <Text style={{ fontSize: 12, color: COLORS.textMuted }}>No reviews yet.</Text>
+              ) : (
+                serviceReviews.map((r: any) => (
+                  <View key={r.id} style={{ backgroundColor: COLORS.background, borderRadius: 12, padding: 12, marginBottom: 8 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                      <View style={{ flexDirection: 'row' }}>
+                        {[1, 2, 3, 4, 5].map(i => (
+                          <Ionicons key={i} name={i <= r.rating ? 'star' : 'star-outline'} size={12} color="#fbbf24" />
+                        ))}
+                      </View>
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.text, flex: 1 }} numberOfLines={1}>
+                        {r.is_anonymous ? (r.anonymous_name || 'Anonymous Traveler') : (r.tourist_name || 'Tourist')}
+                      </Text>
+                      {r.created_at && (
+                        <Text style={{ fontSize: 10, color: COLORS.textMuted }}>
+                          {new Date(r.created_at).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })}
+                        </Text>
+                      )}
+                    </View>
+                    {r.comment && <Text style={{ fontSize: 12.5, color: COLORS.textMuted, lineHeight: 18 }}>{r.comment}</Text>}
+                  </View>
+                ))
+              )}
             </View>
           </ScrollView>
 
@@ -449,7 +545,7 @@ export default function ListingsScreen() {
         <View style={s.headerInner}>
           <View>
             <Text style={s.headerTitle}>My Services</Text>
-            <Text style={s.headerSub}>{services.length} listing{services.length !== 1 ? 's' : ''}</Text>
+            <Text style={s.headerSub}>{filteredServices.length} listing{filteredServices.length !== 1 ? 's' : ''}</Text>
           </View>
           <View style={s.headerActions}>
             <TouchableOpacity
@@ -474,6 +570,52 @@ export default function ListingsScreen() {
         </View>
       </LinearGradient>
 
+      {/* Filter — same proven dropdown pattern used on the Bookings
+          screen (a horizontal scrollable pill row here caused a
+          persistent, never-fully-explained text rendering bug there;
+          this structurally different button+panel approach avoided it
+          entirely, so it's used here from the start rather than
+          risking the same issue with a different UI). */}
+      <View style={{ paddingHorizontal: SPACING.md, paddingVertical: 10, zIndex: 10 }}>
+        <TouchableOpacity style={s.filterBtn} onPress={() => setFilterOpen(v => !v)} activeOpacity={0.85}>
+          <Ionicons name="filter-outline" size={16} color={COLORS.primary} />
+          <Text style={s.filterBtnTxt}>
+            {categoryFilter === 'transportation' ? 'Transportation' : categoryFilter === 'accommodation' ? 'Accommodation' : 'All'}
+          </Text>
+          <Ionicons name={filterOpen ? 'chevron-up' : 'chevron-down'} size={14} color={COLORS.textMuted} />
+        </TouchableOpacity>
+
+        {filterOpen && (
+          <>
+            <TouchableOpacity
+              style={s.dropdownCatcher}
+              activeOpacity={1}
+              onPress={() => setFilterOpen(false)}
+            />
+            <View style={s.dropdownPanel}>
+              {([
+                { key: null, label: 'All' },
+                { key: 'transportation' as const, label: 'Transportation' },
+                { key: 'accommodation' as const, label: 'Accommodation' },
+              ]).map(opt => {
+                const isActive = categoryFilter === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.label}
+                    style={[s.dropdownOption, isActive && s.dropdownOptionActive]}
+                    onPress={() => { setCategoryFilter(opt.key); setFilterOpen(false); }}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[s.dropdownOptionTxt, isActive && s.dropdownOptionTxtActive]}>{opt.label}</Text>
+                    {isActive && <Ionicons name="checkmark" size={16} color={COLORS.primary} />}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </>
+        )}
+      </View>
+
       {/* Feed */}
       {loading ? (
         <View style={s.center}>
@@ -481,7 +623,7 @@ export default function ListingsScreen() {
         </View>
       ) : (
         <FlatList
-          data={services}
+          data={filteredServices}
           keyExtractor={item => String(item.id)}
           renderItem={({ item }) => (
             <ServiceCard
@@ -575,10 +717,19 @@ const s = StyleSheet.create({
   addBtn:       { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#fff', borderRadius: 99, paddingHorizontal: 14, paddingVertical: 8 },
   addBtnTxt:    { color: COLORS.primary, fontSize: 13, fontWeight: '700' },
 
-  list:         { paddingVertical: 10, paddingBottom: 80, gap: 10 },
+  filterBtn:    { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start', backgroundColor: '#fff', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, borderWidth: 1.5, borderColor: COLORS.border },
+  filterBtnTxt: { fontSize: 13, fontWeight: '700', color: COLORS.text },
+  dropdownCatcher: { position: 'absolute', top: -1000, left: -1000, right: -1000, bottom: -1000, zIndex: 1 },
+  dropdownPanel: { position: 'absolute', top: '100%', left: 0, marginTop: 4, minWidth: 180, backgroundColor: '#fff', borderRadius: 14, paddingVertical: 6, zIndex: 2, ...SHADOW },
+  dropdownOption: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12 },
+  dropdownOptionActive: { backgroundColor: COLORS.primary + '12' },
+  dropdownOptionTxt: { fontSize: 14, fontWeight: '600', color: COLORS.text },
+  dropdownOptionTxtActive: { color: COLORS.primary, fontWeight: '800' },
+
+  list:         { paddingVertical: 8, paddingBottom: 80, gap: 8 },
 
   card:         { backgroundColor: '#fff', borderRadius: 16, overflow: 'hidden', marginHorizontal: 10, ...SHADOW },
-  heroWrap:     { width: '100%', height: SW * 0.52, backgroundColor: COLORS.primary + '20', overflow: 'hidden' },
+  heroWrap:     { width: '100%', height: SW * 0.32, backgroundColor: COLORS.primary + '20', overflow: 'hidden' },
   statusBadge:  { position: 'absolute', top: 12, left: 12, flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 99, paddingHorizontal: 9, paddingVertical: 4 },
   statusDot:    { width: 5, height: 5, borderRadius: 3, backgroundColor: '#fff' },
   statusBadgeTxt: { color: '#fff', fontSize: 11, fontWeight: '700' },
@@ -589,16 +740,18 @@ const s = StyleSheet.create({
   heroLocRow:   { flexDirection: 'row', alignItems: 'center', gap: 3 },
   heroLoc:      { color: 'rgba(255,255,255,0.85)', fontSize: 12, fontWeight: '500' },
 
-  cardBody:     { padding: 14 },
-  bodyRow:      { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
+  cardBody:     { padding: 11 },
+  bodyRow:      { flexDirection: 'row', alignItems: 'center', marginBottom: 5 },
   catPill:      { backgroundColor: COLORS.primary + '15', borderRadius: 99, paddingHorizontal: 10, paddingVertical: 4 },
   catPillTxt:   { color: COLORS.primary, fontSize: 11, fontWeight: '700' },
+  ratingPill:    { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#fef9c3', borderRadius: 99, paddingHorizontal: 10, paddingVertical: 4, marginLeft: 6 },
+  ratingPillTxt: { color: '#92400e', fontSize: 11, fontWeight: '700' },
   unitTxt:      { fontSize: 11, color: COLORS.textMuted, fontWeight: '500' },
-  desc:         { fontSize: 13, color: COLORS.textMuted, lineHeight: 19, marginBottom: 10 },
-  unavailNotice:{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#fef3c7', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 5, marginBottom: 10 },
+  desc:         { fontSize: 13, color: COLORS.textMuted, lineHeight: 18, marginBottom: 8 },
+  unavailNotice:{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#fef3c7', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 5, marginBottom: 8 },
   unavailTxt:   { fontSize: 11, color: '#92400e', fontWeight: '600' },
 
-  actionRow:    { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: COLORS.border, paddingTop: 10, marginTop: 4 },
+  actionRow:    { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: COLORS.border, paddingTop: 8, marginTop: 2 },
   toggleBtn:    { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 99, paddingHorizontal: 10, paddingVertical: 5 },
   toggleTxt:    { fontSize: 12, fontWeight: '700' },
   iconBtns:     { flexDirection: 'row', gap: 8 },

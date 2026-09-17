@@ -36,7 +36,35 @@ const T = {
   warmWhite: '#fefcf8',
   danger:    '#ef4444',
   gold:      '#f59e0b',
+  purple:    '#6366f1',
 };
+
+// Real, current status vocabulary — matches ProviderApiController /
+// ProviderBookingsScreen.tsx / ServiceOnlyBookingController exactly.
+// This screen previously used an even older 'confirmed'/'cancelled'
+// vocabulary that predates even the 'accepted'/'approved' mismatch
+// fixed elsewhere this session — every real booking would have shown
+// the wrong color here.
+const STATUS_COLORS: Record<string, string> = {
+  pending:        T.gold,
+  approved:       T.teal,
+  rejected:       T.danger,
+  completed:      T.purple,
+  paid:           T.success,
+  partially_paid: T.success,
+};
+
+// Transportation services are priced by base_fare + price_per_km, not
+// a flat exact price — price_min/price_max no longer exist on the
+// backend at all (removed in favor of a single exact `price` field).
+function formatServicePrice(item: any): string {
+  if (item.base_fare != null || item.price_per_km != null) {
+    const base = item.base_fare != null ? `₱${item.base_fare}` : '—';
+    const perKm = item.price_per_km != null ? ` + ₱${item.price_per_km}/km` : '';
+    return `${base}${perKm}`;
+  }
+  return `₱${item.price ?? '0'}`;
+}
 
 function resolveAvatar(url?: string | null): string | null {
   if (!url) return null;
@@ -592,7 +620,13 @@ export default function ProviderProfileScreen() {
       ]);
       if (statsRes.status === 'fulfilled')    setStats(statsRes.value.data);
       if (servicesRes.status === 'fulfilled') setServices(servicesRes.value.data?.data ?? servicesRes.value.data ?? []);
-      if (bookingsRes.status === 'fulfilled') setBookings(bookingsRes.value.data ?? []);
+      // FIX: ProviderApiController::myBookings() returns { data: [...] },
+      // not a bare array — this previously read bookingsRes.value.data
+      // directly, which set `bookings` state to an object instead of an
+      // array, causing bookings.slice() to crash. Same defensive
+      // ?? fallback pattern as the services line just above, in case
+      // the shape is ever a bare array instead.
+      if (bookingsRes.status === 'fulfilled') setBookings(bookingsRes.value.data?.data ?? bookingsRes.value.data ?? []);
     } catch {}
     finally { setLoading(false); setRefreshing(false); }
   }, []);
@@ -723,8 +757,8 @@ export default function ProviderProfileScreen() {
                       <View style={p.metaRow}>
                         <Ionicons name="pricetag-outline" size={11} color={T.ink3} />
                         <Text style={p.metaTxt}>
-                          ₱{item.price_min ?? 0}{item.price_max && item.price_max !== item.price_min ? ` – ₱${item.price_max}` : ''}
-                          {item.unit ? ` / ${item.unit}` : ''}
+                          {formatServicePrice(item)}
+                          {item.base_fare == null && item.price_per_km == null && item.unit ? ` / ${item.unit}` : ''}
                         </Text>
                       </View>
                       {item.category ? (
@@ -757,9 +791,7 @@ export default function ProviderProfileScreen() {
                 </TouchableOpacity>
               </View>
               {recentBookings.map((item, i) => {
-                const statusColor =
-                  item.status === 'confirmed' ? T.success :
-                  item.status === 'cancelled' ? T.danger  : T.gold;
+                const statusColor = STATUS_COLORS[item.status] ?? T.gold;
                 const initials = (item.tourist_name ?? 'T').charAt(0).toUpperCase();
                 return (
                   <View key={item.id} style={[p.itemRow, i < recentBookings.length - 1 && p.itemBorder]}>
@@ -772,7 +804,7 @@ export default function ProviderProfileScreen() {
                     </View>
                     <View style={[p.statusBadge, { backgroundColor: statusColor + '20' }]}>
                       <Text style={[p.statusTxt, { color: statusColor }]}>
-                        {(item.status ?? 'pending').toUpperCase()}
+                        {(item.status ?? 'pending').replace('_', ' ').toUpperCase()}
                       </Text>
                     </View>
                   </View>
@@ -785,8 +817,9 @@ export default function ProviderProfileScreen() {
           <View style={p.card}>
             <Text style={[p.sectionTitle, { marginBottom: 4 }]}>⚙️ Account Settings</Text>
             {[
-              { icon: 'person-outline', label: 'Edit Profile',    action: () => setEditModal(true) },
-              { icon: 'key-outline',    label: 'Change Password', action: () => setCpModal(true) },
+              { icon: 'person-outline',   label: 'Edit Profile',    action: () => setEditModal(true) },
+              { icon: 'key-outline',      label: 'Change Password', action: () => setCpModal(true) },
+              { icon: 'calendar-outline', label: 'Availability',    action: () => router.push('/(provider)/availability' as any) },
             ].map((item, i, arr) => (
               <TouchableOpacity
                 key={item.label}

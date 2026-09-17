@@ -185,7 +185,7 @@ class EventApiController extends Controller
                 'total_check_ins'        => EventCheckIn::where('event_id', $e->id)->count(),
             ];
         }
-
+    
         return $base;
     }
 }

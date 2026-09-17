@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet,
   ActivityIndicator, RefreshControl, Animated,
@@ -22,6 +22,7 @@ const T = {
   sand:      '#fff0ee',
   border:    '#fce4e1',
   success:   '#0e9f6e',
+  successBg: '#d1fae5',
   white:     '#ffffff',
   bg:        '#fff8f7',
   amber:     '#f59e0b',
@@ -35,16 +36,35 @@ const T = {
 };
 
 const STATUS_CONFIG = {
-  pending:   { color: T.amber,     bg: T.amberBg,  label: 'Pending',   icon: 'time-outline' },
-  approved:  { color: T.coral,     bg: '#fee2d5',  label: 'Approved',  icon: 'checkmark-circle-outline' },
-  rejected:  { color: T.red,       bg: T.redBg,    label: 'Rejected',  icon: 'close-circle-outline' },
-  completed: { color: T.purple,    bg: T.purpleBg, label: 'Completed', icon: 'ribbon-outline' },
-  paid:      { color: T.blue,      bg: T.blueBg,   label: 'Paid',      icon: 'card-outline' },
+  pending:        { color: T.amber,   bg: T.amberBg,   label: 'Pending',      icon: 'time-outline' },
+  // FIX: previously used T.coral (#e85d4f) — nearly indistinguishable
+  // from rejected's red (#ef4444), both being red-ish hues. A positive
+  // status looking almost identical to a negative one was genuinely
+  // confusing. Green matches what "approved" conventionally means.
+  approved:       { color: T.success, bg: T.successBg, label: 'Approved',     icon: 'checkmark-circle-outline' },
+  rejected:       { color: T.red,     bg: T.redBg,     label: 'Rejected',     icon: 'close-circle-outline' },
+  completed:      { color: T.purple,  bg: T.purpleBg,  label: 'Completed',    icon: 'ribbon-outline' },
+  paid:           { color: T.blue,    bg: T.blueBg,    label: 'Paid',         icon: 'card-outline' },
+  // FIX: previously missing entirely — service_only bookings use this
+  // exact status (not 'paid'), so without an entry here every
+  // partially-paid booking silently fell back to STATUS_CONFIG.pending
+  // via the ?? fallback below, mislabeling an already-paid booking as
+  // still awaiting a decision.
+  partially_paid: { color: T.blue,    bg: T.blueBg,    label: 'Paid (20%)',   icon: 'card-outline' },
 };
 
 function getDisplayStatus(item: any) {
   if (item.status === 'rejected' && item.booking_type === 'package') {
     return { color: T.amber, bg: T.amberBg, label: 'Reassigning Guide', icon: 'sync-outline' };
+  }
+  // service_only's stored status is 'paid' too now (the 20% downpayment
+  // IS its complete online-payment obligation, from the system's own
+  // tracking perspective) — but the tourist still needs the "(20%)"
+  // distinction, since 80% remains due in cash. Without this branch,
+  // it would match the generic 'paid' entry and silently drop that
+  // important context from what the tourist actually reads.
+  if (item.status === 'paid' && item.booking_type === 'service_only') {
+    return STATUS_CONFIG.partially_paid;
   }
   return STATUS_CONFIG[item.status as keyof typeof STATUS_CONFIG] ?? STATUS_CONFIG.pending;
 }
@@ -56,10 +76,6 @@ function isPlainRejected(item: any) {
   return item.status === 'rejected' && item.booking_type !== 'package';
 }
 
-// ── Rating check ───────────────────────────────────
-// NOTE: adjust this to match whatever field your API actually returns
-// when a completed booking has been rated (e.g. bookingApi.mine() response).
-// Currently checks a few common shapes defensively.
 function isRated(item: any): boolean {
   return Boolean(
     item.rating ??
@@ -69,7 +85,6 @@ function isRated(item: any): boolean {
   );
 }
 
-// ── Type config — Ionicons instead of emojis ──────
 const TYPE_CONFIG = {
   package:      { label: 'Package',      icon: 'map-outline',       color: T.coral     },
   custom:       { label: 'Custom',       icon: 'create-outline',    color: T.coralDark },
@@ -84,8 +99,6 @@ const TYPE_ROUTES: Record<string, string> = {
 
 const NEW_WINDOW_MS = 24 * 60 * 60 * 1000;
 function isRecentlyUpdated(item: any): boolean {
-  // Already rated — don't let a rating-triggered updated_at bump resurface
-  // this completed booking under the "New" filter.
   if (item.status === 'completed' && isRated(item)) return false;
 
   const created = item.created_at ? new Date(item.created_at).getTime() : 0;
@@ -95,8 +108,10 @@ function isRecentlyUpdated(item: any): boolean {
   return Date.now() - mostRecent < NEW_WINDOW_MS;
 }
 
-// ── Booking Type Sheet — Ionicons instead of emojis ──
-function BookingTypeSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+// ── Booking Type Sheet ──
+function BookingTypeSheet({ visible, onClose, onSelectType }: {
+  visible: boolean; onClose: () => void; onSelectType: () => void;
+}) {
   const slideAnim = useRef(new Animated.Value(400)).current;
   const fadeAnim  = useRef(new Animated.Value(0)).current;
 
@@ -163,7 +178,7 @@ function BookingTypeSheet({ visible, onClose }: { visible: boolean; onClose: () 
             <TouchableOpacity
               key={t.key}
               style={sh.typeCard}
-              onPress={() => { onClose(); router.push(t.route as any); }}
+              onPress={() => { onSelectType(); router.push(t.route as any); }}
               activeOpacity={0.8}
             >
               <View style={[sh.typeIconBox, { backgroundColor: t.bg }]}>
@@ -186,7 +201,7 @@ function BookingTypeSheet({ visible, onClose }: { visible: boolean; onClose: () 
   );
 }
 
-// ── Booking Card ──────────────────────────────────
+// ── Booking Card ──
 function BookingCard({ item, onPress }: { item: any; onPress: (item: any) => void }) {
   const st = getDisplayStatus(item);
   const tp = TYPE_CONFIG[item.booking_type as keyof typeof TYPE_CONFIG] || TYPE_CONFIG.custom;
@@ -195,7 +210,7 @@ function BookingCard({ item, onPress }: { item: any; onPress: (item: any) => voi
 
   return (
     <TouchableOpacity
-      style={[c.card, { borderLeftColor: st.color }, isNew && c.cardNew]}
+      style={[c.card, { borderLeftColor: st.color, backgroundColor: st.bg }, isNew && c.cardNew]}
       onPress={() => onPress(item)}
       activeOpacity={0.9}
     >
@@ -259,7 +274,33 @@ function BookingCard({ item, onPress }: { item: any; onPress: (item: any) => voi
         {item.status === 'rejected' && !isReassigningPackage && (
           <TouchableOpacity
             style={[c.actionBtn, { backgroundColor: T.amberBg, borderColor: T.amber }]}
-            onPress={() => router.push(`${TYPE_ROUTES[item.booking_type]}?resubmit=${item.id}` as any)}
+            onPress={() => {
+              // FIX: previously always used the old, generic
+              // ?resubmit={id} pattern for every booking type — but
+              // service_only now has a real per-service resubmit flow
+              // (see BookingDetailScreen.tsx's handleResubmitService).
+              // With exactly one rejected service, there's no
+              // ambiguity at all — go straight there, same as tapping
+              // that service's own Resubmit button inside details.
+              // Only falls back to opening the detail screen when a
+              // combined booking has MORE than one rejected service,
+              // since picking which one needs that full context.
+              // Package/custom have no such per-service concept at
+              // all, so they keep the original whole-booking behavior.
+              if (item.booking_type === 'service_only') {
+                const rejectedServices = (item.service_statuses ?? []).filter((ss: any) => ss.status === 'rejected');
+                if (rejectedServices.length === 1) {
+                  router.push({
+                    pathname: '/(tourist)/bookings/ServiceBookingScreen',
+                    params: { resubmitBookingId: item.id, resubmitServiceId: rejectedServices[0].service_id },
+                  } as any);
+                } else {
+                  router.push({ pathname: '/(tourist)/bookings/BookingDetailScreen', params: { id: item.id } } as any);
+                }
+              } else {
+                router.push(`${TYPE_ROUTES[item.booking_type]}?resubmit=${item.id}` as any);
+              }
+            }}
             activeOpacity={0.8}
           >
             <Ionicons name="refresh-outline" size={14} color={T.amber} />
@@ -269,7 +310,7 @@ function BookingCard({ item, onPress }: { item: any; onPress: (item: any) => voi
         {item.status === 'approved' && (
           <TouchableOpacity
             style={[c.actionBtn, { backgroundColor: T.coral, borderColor: T.coral, flex: 1 }]}
-            onPress={() => router.push(`/(tourist)/bookings/PaymentScreen?booking_id=${item.id}` as any)}
+            onPress={() => onPress(item)}
             activeOpacity={0.8}
           >
             <Ionicons name="card-outline" size={14} color={T.white} />
@@ -289,7 +330,6 @@ function BookingCard({ item, onPress }: { item: any; onPress: (item: any) => voi
   );
 }
 
-// ── Filter Chip with count badge ──────────────────
 function FilterChip({ label, count, active, onPress, color, icon }: {
   label: string;
   count?: number;
@@ -319,7 +359,7 @@ function FilterChip({ label, count, active, onPress, color, icon }: {
   );
 }
 
-// ── Main Screen ───────────────────────────────────
+// ── Main Screen ──
 export default function TouristBookingScreen() {
   const insets = useSafeAreaInsets();
 
@@ -329,6 +369,15 @@ export default function TouristBookingScreen() {
   const [sheetVisible, setSheetVisible] = useState(false);
   const [typeFilter,   setTypeFilter]   = useState('all');
   const [statusFilter, setStatusFilter] = useState('new');
+
+  // Tracks specifically "the tourist just tapped a booking type and
+  // navigated away" — checked on focus to decide whether Back should
+  // reopen the type sheet. Deliberately NOT the same as "sheet is
+  // open" state, and reset immediately after use: other ways of
+  // landing on this screen (completing a booking, a fresh app launch)
+  // must never trigger this, or the sheet would confusingly pop up
+  // at moments unrelated to picking a type.
+  const cameFromTypeSelection = useRef(false);
 
   const navigatingRef = useRef(false);
   const openDetail = useCallback((item: any) => {
@@ -352,11 +401,13 @@ export default function TouristBookingScreen() {
     }
   }, []);
 
-  // Refetch every time this screen regains focus (e.g. coming back from
-  // BookingDetailScreen after submitting a rating), not just on first mount.
   useFocusEffect(
     useCallback(() => {
       load();
+      if (cameFromTypeSelection.current) {
+        cameFromTypeSelection.current = false;
+        setSheetVisible(true);
+      }
     }, [load])
   );
 
@@ -375,7 +426,6 @@ export default function TouristBookingScreen() {
   const approvedCount = bookings.filter(b => b.status === 'approved').length;
   const totalCount    = bookings.length;
 
-  // ── Counts per type ───────────────────────────
   const packageCount     = bookings.filter(b => b.booking_type === 'package').length;
   const customCount      = bookings.filter(b => b.booking_type === 'custom').length;
   const serviceCount     = bookings.filter(b => b.booking_type === 'service_only').length;
@@ -513,12 +563,6 @@ export default function TouristBookingScreen() {
                       : 'Tap Book Now to get started'}
               </Text>
 
-              {/* Prominent Book Now CTA, shown directly in the empty state
-                  — for a fresh account with no bookings at all, and for the
-                  "New" filter with nothing recent — instead of only having
-                  the small button up in the header. Not shown for the
-                  generic "no matches for these filters" case, since
-                  "View All Bookings" below is the more relevant action there. */}
               {(totalCount === 0 || statusFilter === 'new') && (
                 <TouchableOpacity
                   style={s.emptyBookNowBtn}
@@ -547,7 +591,14 @@ export default function TouristBookingScreen() {
         />
       )}
 
-      <BookingTypeSheet visible={sheetVisible} onClose={() => setSheetVisible(false)} />
+      <BookingTypeSheet
+        visible={sheetVisible}
+        onClose={() => setSheetVisible(false)}
+        onSelectType={() => {
+          cameFromTypeSelection.current = true;
+          setSheetVisible(false);
+        }}
+      />
     </View>
   );
 }
