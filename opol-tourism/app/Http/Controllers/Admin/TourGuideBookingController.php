@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\TourGuideBooking;
+use App\Models\BookingServiceStatus;
 use App\Models\User;
 use App\Models\Availability;
 use App\Events\BookingPaid;
@@ -100,6 +101,9 @@ class TourGuideBookingController extends Controller
             'pending'   => $this->scopedCount($type, 'pending'),
             'paid'      => $this->scopedCount($type, 'paid'),
             'accepted'  => $this->scopedCount($type, 'accepted'),
+            // service_only's own equivalent of 'accepted' — powers the
+            // dedicated "Approved" tab shown when filtering to that type.
+            'approved'  => $this->scopedCount($type, 'approved'),
             'completed' => $this->scopedCount($type, 'completed'),
             // 'rejected' drives the dedicated Reassign tab — separate from "All"
             'rejected'  => $this->scopedCount($type, 'rejected'),
@@ -127,15 +131,46 @@ class TourGuideBookingController extends Controller
     // works directly from paid — package bookings are considered pre-approved once paid).
     public function updateStatus(Request $request, $id)
     {
+        // FIX: previously only accepted 'accepted'/'completed' — 'approved'
+        // (service_only's own real status string, submitted by the admin
+        // panel's own JS for that booking type) was rejected outright by
+        // this validation rule before anything could update at all. This
+        // is exactly why clicking Approve on a service_only booking looked
+        // like it did nothing: the request never got past validation.
         $validated = $request->validate([
-            'status' => 'required|in:accepted,completed',
+            'status' => 'required|in:accepted,completed,approved',
         ]);
 
         $booking = TourGuideBooking::with(['tourist', 'package', 'service'])->findOrFail($id);
 
-        $booking->update([
-            'status' => $validated['status'],
-        ]);
+        if ($booking->booking_type === 'service_only' && $validated['status'] === 'approved') {
+            // FIX: service_only doesn't trust its own booking.status column
+            // as the source of truth at all — every other part of this app
+            // (the provider's own approval flow, the tourist's own booking
+            // detail screen) reads from booking_service_statuses instead,
+            // one row per service. Writing 'approved' directly to the
+            // booking here, the way this method already did for
+            // package/custom, would create a real inconsistency: the
+            // booking says approved while every individual service
+            // underneath still says pending. An admin approving the whole
+            // booking approves every service in it, then the booking's own
+            // status is derived from those rows — same rule
+            // ServiceOnlyBookingController::recomputeOverallStatus() uses
+            // everywhere else, so this stays consistent with it rather than
+            // introducing a second, divergent way to reach the same state.
+            BookingServiceStatus::where('booking_id', $booking->id)
+                ->update(['status' => 'approved', 'rejection_reason' => null]);
+
+            $statuses = BookingServiceStatus::where('booking_id', $booking->id)->pluck('status');
+            $overall = $statuses->isNotEmpty() && $statuses->every(fn($s) => $s === 'approved')
+                ? 'approved'
+                : $booking->status;
+            $booking->update(['status' => $overall]);
+        } else {
+            $booking->update([
+                'status' => $validated['status'],
+            ]);
+        }
 
         // FIX: previously hardcoded $booking->package?->name, which is null
         // for 'custom' and 'service_only' bookings — those notifications
@@ -163,6 +198,7 @@ class TourGuideBookingController extends Controller
         // rate yet at that stage.
         $messages = [
             'accepted'  => ['✅ Booking Approved!', "Your booking for {$label} on {$booking->booking_date} has been approved!", 'booking'],
+            'approved'  => ['✅ Booking Approved!', "Your booking for {$label} on {$booking->booking_date} has been approved!", 'booking'],
             'completed' => ['🎉 Tour Completed!',   "Your {$label} tour is complete. Tap here to rate your guide!", 'rating'],
         ];
 

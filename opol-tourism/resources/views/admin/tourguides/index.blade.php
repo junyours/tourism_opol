@@ -40,11 +40,9 @@
 .page-head h4 { font-size:1.15rem; font-weight:800; color:var(--ink); margin:0; }
 .page-head p  { font-size:.74rem; color:var(--ink-3); margin:2px 0 0; }
 
-/* ── Status stat cards ── */
+/* ── Status stat cards (display only — filtering is handled by the Type / Status tabs below) ── */
 .stat-row { display:grid; grid-template-columns:repeat(5,1fr); gap:10px; margin-bottom:16px; }
-.stat-card { background:var(--white); border-radius:var(--card-r); border:1px solid var(--border); padding:12px 14px; display:flex; align-items:center; gap:10px; cursor:pointer; transition:all .15s; text-decoration:none; }
-.stat-card:hover { transform:translateY(-2px); box-shadow:0 4px 14px rgba(0,0,0,.08); text-decoration:none; }
-.stat-card.active { border-color:var(--red); background:var(--red-light); }
+.stat-card { background:var(--white); border-radius:var(--card-r); border:1px solid var(--border); padding:12px 14px; display:flex; align-items:center; gap:10px; }
 .stat-icon { width:34px; height:34px; border-radius:9px; display:flex; align-items:center; justify-content:center; font-size:14px; flex-shrink:0; }
 .stat-icon.all  { background:var(--off-white); color:var(--ink-3); }
 .stat-icon.new  { background:#dcfce7; color:var(--success); }
@@ -149,6 +147,16 @@
 .modal-bd { position:fixed; inset:0; background:rgba(0,0,0,.5); backdrop-filter:blur(4px); z-index:9999; display:none; align-items:center; justify-content:center; padding:20px; }
 .modal-bd.open { display:flex; }
 .modal-box { background:var(--white); border-radius:18px; width:100%; max-width:500px; overflow:hidden; box-shadow:0 24px 64px rgba(0,0,0,.2); animation:mIn .2s ease; max-height:90vh; overflow-y:auto; }
+/* Wider than the default modal, but deliberately capped — just enough
+   to comfortably fit this modal's content (which is denser than the
+   others, especially with the per-service breakdown) without becoming
+   an oversized, mostly-empty box on larger screens. Taller max-height
+   too, paired with the more compact .view-* spacing below, so the
+   typical booking fits without needing to scroll at all — the
+   overflow-y stays only as a safety net for unusually long content
+   (many services, a long rejection reason, etc.), not the expected case. */
+#viewModal .modal-box { max-width:640px; max-height:95vh; }
+#viewModal .modal-body { padding:16px 20px; }
 @keyframes mIn { from{transform:scale(.95) translateY(10px);opacity:0} to{transform:scale(1) translateY(0);opacity:1} }
 /* FIX: Bootstrap's own built-in .modal-header class defaults to
    display:flex (row direction) — since this file reuses that exact
@@ -202,11 +210,11 @@
 }
 
 /* ── View modal ── */
-.view-row { display:flex; gap:14px; }
-.view-section { margin-bottom:16px; }
-.view-label { font-size:.63rem; font-weight:700; color:var(--ink-3); text-transform:uppercase; letter-spacing:.5px; margin-bottom:3px; }
-.view-value { font-size:.85rem; font-weight:700; color:var(--ink); }
-.view-sub { font-size:.72rem; color:var(--ink-3); margin-top:2px; }
+.view-row { display:flex; gap:12px; }
+.view-section { margin-bottom:11px; }
+.view-label { font-size:.6rem; font-weight:700; color:var(--ink-3); text-transform:uppercase; letter-spacing:.5px; margin-bottom:2px; }
+.view-value { font-size:.82rem; font-weight:700; color:var(--ink); }
+.view-sub { font-size:.7rem; color:var(--ink-3); margin-top:1px; }
 
 /* ── Confirm modal (replaces native confirm() dialogs) ── */
 .modal-sm { background:var(--white); border-radius:18px; width:100%; max-width:400px; overflow:hidden; box-shadow:0 24px 64px rgba(0,0,0,.2); animation:mIn .2s ease; padding:30px 26px 24px; text-align:center; }
@@ -249,28 +257,35 @@
         </div>
         @endif
 
-        {{-- Status stat cards --}}
+        {{-- Status stat cards — display only, no filtering (use the Type / Status tabs below to filter) --}}
         <div class="stat-row">
-            <a href="{{ request()->fullUrlWithQuery(['status'=>'all','type'=>request('type','all')]) }}" class="stat-card {{ $status==='all'?'active':'' }}">
+            <div class="stat-card">
                 <div class="stat-icon all"><i class="bi bi-grid-fill"></i></div>
                 <div><div class="stat-val">{{ $counts['all'] }}</div><div class="stat-lbl">All</div></div>
-            </a>
-            <a href="{{ request()->fullUrlWithQuery(['status'=>'paid','type'=>request('type','all')]) }}" class="stat-card {{ $status==='paid'?'active':'' }}">
+            </div>
+            <div class="stat-card">
                 <div class="stat-icon new"><i class="bi bi-cash-coin"></i></div>
                 <div><div class="stat-val">{{ $counts['paid'] }}</div><div class="stat-lbl">Paid</div></div>
-            </a>
-            <a href="{{ request()->fullUrlWithQuery(['status'=>'accepted','type'=>request('type','all')]) }}" class="stat-card {{ $status==='accepted'?'active':'' }}">
+            </div>
+            @if($type === 'service_only')
+            <div class="stat-card">
+                <div class="stat-icon acc"><i class="bi bi-check-circle-fill"></i></div>
+                <div><div class="stat-val">{{ $counts['approved'] }}</div><div class="stat-lbl">Approved</div></div>
+            </div>
+            @else
+            <div class="stat-card">
                 <div class="stat-icon acc"><i class="bi bi-check-circle-fill"></i></div>
                 <div><div class="stat-val">{{ $counts['accepted'] }}</div><div class="stat-lbl">Accepted</div></div>
-            </a>
-            <a href="{{ request()->fullUrlWithQuery(['status'=>'completed','type'=>request('type','all')]) }}" class="stat-card {{ $status==='completed'?'active':'' }}">
+            </div>
+            @endif
+            <div class="stat-card">
                 <div class="stat-icon done"><i class="bi bi-trophy-fill"></i></div>
                 <div><div class="stat-val">{{ $counts['completed'] }}</div><div class="stat-lbl">Completed</div></div>
-            </a>
-            <a href="{{ request()->fullUrlWithQuery(['status'=>'archived','type'=>request('type','all')]) }}" class="stat-card {{ $status==='archived'?'active':'' }}">
+            </div>
+            <div class="stat-card">
                 <div class="stat-icon arch"><i class="bi bi-archive-fill"></i></div>
                 <div><div class="stat-val">{{ $counts['archived'] }}</div><div class="stat-lbl">Archived</div></div>
-            </a>
+            </div>
         </div>
 
         {{-- Booking type tabs — filters by booking_type only, status is preserved --}}
@@ -312,14 +327,26 @@
                 <i class="bi bi-cash-coin"></i> Paid
                 <span class="tab-count">{{ $counts['paid'] }}</span>
             </a>
+            @if($type === 'service_only')
+            <a href="{{ request()->fullUrlWithQuery(['status'=>'approved','type'=>$type]) }}"
+               class="type-tab {{ $status==='approved' ?'active':'' }}">
+                <i class="bi bi-check-circle"></i> Approved
+                <span class="tab-count">{{ $counts['approved'] }}</span>
+            </a>
+            @else
             <a href="{{ request()->fullUrlWithQuery(['status'=>'accepted','type'=>$type]) }}"
                class="type-tab {{ $status==='accepted' ?'active':'' }}">
                 <i class="bi bi-check-circle"></i> Accepted
                 <span class="tab-count">{{ $counts['accepted'] }}</span>
             </a>
+            @endif
             <a href="{{ request()->fullUrlWithQuery(['status'=>'rejected','type'=>$type]) }}"
-               class="type-tab reassign-tab {{ $status==='rejected' ?'active':'' }}">
+               class="type-tab {{ $type !== 'service_only' ? 'reassign-tab' : '' }} {{ $status==='rejected' ?'active':'' }}">
+                @if($type === 'service_only')
+                <i class="bi bi-x-circle"></i> Rejected
+                @else
                 <i class="bi bi-arrow-repeat"></i> Reassigning
+                @endif
                 <span class="tab-count">{{ $counts['rejected'] }}</span>
             </a>
             <a href="{{ request()->fullUrlWithQuery(['status'=>'completed','type'=>$type]) }}"
@@ -362,7 +389,9 @@
                     <tr>
                         <th>Tourist</th>
                         <th>Booking</th>
+                        @if($type !== 'service_only')
                         <th>Guide</th>
+                        @endif
                         <th>Tour Date</th>
                         <th>Submitted</th>
                         <th>Pax</th>
@@ -382,7 +411,7 @@
                         // have. Can be null/empty for unpaid bookings.
                         $paymentRef = $booking->payment_reference ?? $booking->paymongo_link_id;
                     @endphp
-                    <tr class="{{ $booking->status === 'rejected' ? 'reassign-row' : '' }} {{ $booking->is_archived ? 'archived-row' : '' }}">
+                    <tr class="{{ ($booking->status === 'rejected' && $booking->booking_type !== 'service_only') ? 'reassign-row' : '' }} {{ $booking->is_archived ? 'archived-row' : '' }}">
                         <td>
                             <div class="truncate-cell" style="font-weight:700;" title="{{ $booking->tourist?->full_name ?? '—' }}">{{ $booking->tourist?->full_name ?? '—' }}</div>
                         </td>
@@ -433,10 +462,33 @@
                                         $meetingDisplay = $booking->meeting_point;
                                     }
                                 }
+                                // Same reasoning as the km route summary above,
+                                // just for accommodation's own equivalent detail
+                                // — how many nights, rather than nothing at all.
+                                // Only computed when there's an actual
+                                // accommodation service in this booking (checked
+                                // via $serviceDetails above), since booking_date/
+                                // end_date alone can't distinguish "no accommodation
+                                // at all" from "a transport-only booking that
+                                // happens to have an end_date for other reasons".
+                                $nightsDisplay = null;
+                                if ($booking->booking_type === 'service_only' && $booking->end_date) {
+                                    $hasAccommodation = \App\Models\Service::whereIn('id', $booking->services ?? [])
+                                        ->whereNull('base_fare')->whereNull('price_per_km')->exists();
+                                    if ($hasAccommodation) {
+                                        $nights = max(1, \Carbon\Carbon::parse($booking->booking_date)->diffInDays(\Carbon\Carbon::parse($booking->end_date)));
+                                        $nightsDisplay = $nights . ' night' . ($nights !== 1 ? 's' : '');
+                                    }
+                                }
                             @endphp
                             @if($meetingDisplay)
                             <div class="ts-sub truncate-cell" style="margin-top:2px;" title="{{ $meetingDisplay }}">
                                 <i class="bi bi-geo-alt me-1"></i>{{ $meetingDisplay }}
+                            </div>
+                            @endif
+                            @if($nightsDisplay)
+                            <div class="ts-sub truncate-cell" style="margin-top:2px;" title="{{ $nightsDisplay }}">
+                                <i class="bi bi-moon-stars me-1"></i>{{ $nightsDisplay }}
                             </div>
                             @endif
                             @if($booking->booking_type === 'custom' && !empty($booking->spot_ids))
@@ -445,13 +497,17 @@
                             </div>
                             @endif
                         </td>
+                        @if($type !== 'service_only')
                         <td>
                             @if($booking->tourGuide)
                                 <div class="truncate-cell" style="font-weight:600;" title="{{ $booking->tourGuide->full_name }}">{{ $booking->tourGuide->full_name }}</div>
+                            @elseif($booking->booking_type === 'service_only')
+                                <span style="color:var(--ink-3);">—</span>
                             @else
                                 <span style="color:var(--ink-3);">No guide assigned</span>
                             @endif
                         </td>
+                        @endif
                         <td>
                             <div class="ts-tour">
                                 {{ \Carbon\Carbon::parse($booking->booking_date)->format('M d, Y') }}
@@ -481,19 +537,105 @@
                         </td>
                         <td>
                             @php
+                                // FIX: $booking->service (singular) can only
+                                // ever resolve to ONE service — for a
+                                // combined service_only booking (e.g.
+                                // transport + accommodation together), the
+                                // second service was completely invisible
+                                // here, silently dropped from the admin
+                                // view entirely. Built from the actual
+                                // services array (every service_id in this
+                                // booking), not the legacy single relation.
+                                $serviceNamesLabel = $booking->booking_type === 'service_only'
+                                    ? \App\Models\Service::whereIn('id', $booking->services ?? [])->pluck('name')->implode(' + ')
+                                    : null;
+                                // Richer per-service breakdown — same
+                                // Accommodation/Transportation split already
+                                // built for the tourist's own booking detail
+                                // screen, so the admin sees each service's
+                                // own status and dates individually, not
+                                // just a joined name string with no detail.
+                                $serviceDetailsJson = null;
+                                if ($booking->booking_type === 'service_only') {
+                                    $svcModels = \App\Models\Service::whereIn('id', $booking->services ?? [])->get()->keyBy('id');
+                                    $statusRows = \App\Models\BookingServiceStatus::where('booking_id', $booking->id)->get()->keyBy('service_id');
+                                    // Same amount formula the mobile provider
+                                    // app already uses — base_fare +
+                                    // price_per_km * distance for transport,
+                                    // price * nights for accommodation — so
+                                    // the admin sees a consistent breakdown,
+                                    // not a second, potentially-diverging
+                                    // calculation.
+                                    $routeDistanceKm = 0;
+                                    if ($booking->meeting_point) {
+                                        $decodedRoute = json_decode($booking->meeting_point, true);
+                                        if (is_array($decodedRoute) && isset($decodedRoute['distance_km'])) {
+                                            $routeDistanceKm = (float) $decodedRoute['distance_km'];
+                                        }
+                                    }
+                                    $stayNights = $booking->end_date
+                                        ? max(1, \Carbon\Carbon::parse($booking->booking_date)->diffInDays(\Carbon\Carbon::parse($booking->end_date)))
+                                        : 1;
+                                    $serviceDetails = $svcModels->map(function ($svc) use ($statusRows, $booking, $routeDistanceKm, $stayNights) {
+                                        $row = $statusRows->get($svc->id);
+                                        $isTransport = $svc->base_fare !== null || $svc->price_per_km !== null;
+                                        $amount = $isTransport
+                                            ? (float) ($svc->base_fare ?? 0) + (float) ($svc->price_per_km ?? 0) * $routeDistanceKm
+                                            : (float) ($svc->price ?? 0) * $stayNights;
+                                        return [
+                                            'name'        => $svc->name,
+                                            'is_transport'=> $isTransport,
+                                            'status'      => $row->status ?? 'pending',
+                                            'reason'      => $row->rejection_reason ?? null,
+                                            'amount'      => $amount,
+                                            'date'        => $isTransport
+                                                ? \Carbon\Carbon::parse($booking->transport_date ?? $booking->booking_date)->format('M d, Y')
+                                                : \Carbon\Carbon::parse($booking->booking_date)->format('M d, Y'),
+                                            'end_date'    => (!$isTransport && $booking->end_date) ? \Carbon\Carbon::parse($booking->end_date)->format('M d, Y') : null,
+                                            'time'        => $isTransport && $booking->start_time ? \Carbon\Carbon::parse($booking->start_time)->format('g:i A') : null,
+                                        ];
+                                    })->values();
+                                    // FIX: the per-service 'amount' fields
+                                    // above are recomputed from CURRENT
+                                    // service pricing (base_fare/
+                                    // price_per_km/price) — if a provider
+                                    // changes their rates after a booking
+                                    // was made, this drifts from what was
+                                    // actually charged. The real Total/
+                                    // Downpayment/Cash split must come from
+                                    // $booking->total_price (the actual,
+                                    // stored, historical value) — not a sum
+                                    // of these per-service estimates, which
+                                    // would otherwise show two different,
+                                    // disagreeing totals on the same screen.
+                                    $serviceDetailsJson = json_encode([
+                                        'services'    => $serviceDetails,
+                                        'total_price' => (float) $booking->total_price,
+                                    ]);
+                                }
                                 $badgeClass = match($booking->status) {
                                     'paid'                 => 'badge-paid',
                                     // Same styling as fully 'paid' — see badgeLabel below for why.
                                     'partially_paid'       => 'badge-paid',
                                     'accepted'             => 'badge-accepted',
-                                    'rejected'             => 'badge-reassign',
+                                    // service_only's own equivalent of 'accepted' — same styling.
+                                    // Previously fell through to the 'default' case below
+                                    // (badge-cancelled), which visually looked like a rejected
+                                    // booking even though the text correctly read "Approved".
+                                    'approved'             => 'badge-accepted',
+                                    // "Needs Reassignment" styling only makes sense for
+                                    // package/custom, which actually use tour guides —
+                                    // service_only has no guide concept at all, so a rejected
+                                    // service_only booking gets plain rejected styling instead,
+                                    // not one implying a guide needs reassigning.
+                                    'rejected'             => $booking->booking_type === 'service_only' ? 'badge-cancelled' : 'badge-reassign',
                                     'completed'            => 'badge-completed',
                                     'pending'              => 'badge-pending',
                                     'pending_confirmation' => 'badge-confirming',
                                     default                => 'badge-cancelled',
                                 };
                                 $badgeLabel = match($booking->status) {
-                                    'rejected'             => 'Needs Reassignment',
+                                    'rejected'             => $booking->booking_type === 'service_only' ? 'Rejected' : 'Needs Reassignment',
                                     'paid'                 => 'Paid',
                                     // Shown as "Paid" here specifically — not "Partially Paid" as
                                     // the tourist correctly sees it. The 20% downpayment IS the
@@ -504,6 +646,7 @@
                                     // partial — the tourist-side wording exists for a different
                                     // reason (so THEY know cash is still due on-site).
                                     'partially_paid'       => 'Paid',
+                                    'approved'              => 'Approved',
                                     'pending_confirmation' => 'Confirming',
                                     default                => ucfirst($booking->status),
                                 };
@@ -525,7 +668,7 @@
                                         '{{ addslashes($booking->tourist?->full_name ?? '—') }}',
                                         '{{ addslashes($booking->tourist?->email ?? '') }}',
                                         '{{ addslashes($typeLabel) }}',
-                                        '{{ addslashes($booking->package?->name ?? $booking->service?->name ?? 'Custom Tour') }}',
+                                        '{{ addslashes($serviceNamesLabel ?? ($booking->package?->name ?? $booking->service?->name ?? 'Custom Tour')) }}',
                                         '{{ addslashes($meetingDisplay ?? '') }}',
                                         '{{ $booking->booking_type === 'custom' && !empty($booking->spot_ids) ? count($booking->spot_ids) : '' }}',
                                         '{{ addslashes($booking->tourGuide?->full_name ?? '') }}',
@@ -540,7 +683,7 @@
                                         '{{ addslashes($booking->notes ?? '') }}',
                                         '{{ $booking->booking_date }}',
                                         '{{ $booking->tour_guide_id }}',
-                                        {{ (!$booking->is_archived && in_array($booking->status, ['rejected', 'paid'])) ? 'true' : 'false' }},
+                                        {{ (!$booking->is_archived && $booking->booking_type !== 'service_only' && in_array($booking->status, ['rejected', 'paid'])) ? 'true' : 'false' }},
                                         {{ (!$booking->is_archived && (
                                             ($booking->booking_type === 'package' && $booking->status === 'paid')
                                             || ($booking->booking_type === 'custom' && $booking->status === 'accepted')
@@ -552,7 +695,8 @@
                                         ) ? 'true' : 'false' }},
                                         '{{ $booking->id }}',
                                         '{{ addslashes($paymentRef ?? '') }}',
-                                        '{{ $booking->booking_type }}'
+                                        '{{ $booking->booking_type }}',
+                                        '{{ $serviceDetailsJson ? base64_encode($serviceDetailsJson) : '' }}'
                                     )"
                                 ><i class="bi bi-eye"></i></button>
 
@@ -646,26 +790,35 @@
 {{-- ── View Details Modal ── --}}
 <div class="modal-bd" id="viewModal" onclick="if(event.target===this)closeView()">
     <div class="modal-box">
-        <div class="modal-header">
-            <h5><i class="bi bi-eye me-2"></i>Booking Details</h5>
-            <p id="viewSubtitle">Full booking information</p>
+        <div class="modal-header" style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;">
+            <div>
+                <h5><i class="bi bi-eye me-2"></i>Booking Details</h5>
+                <p id="viewSubtitle">Full booking information</p>
+            </div>
+            <span class="badge" id="viewStatusBadge" style="flex-shrink:0;margin-top:2px;">—</span>
         </div>
         <div class="modal-body">
-            <div class="view-section">
-                <div class="view-label">Tourist</div>
-                <div class="view-value" id="viewTouristName">—</div>
-                <div class="view-sub" id="viewTouristEmail"></div>
+            <div class="view-row">
+                <div class="view-section" style="flex:1;">
+                    <div class="view-label">Tourist</div>
+                    <div class="view-value" id="viewTouristName">—</div>
+                    <div class="view-sub" id="viewTouristEmail"></div>
+                </div>
+                <div class="view-section" style="flex:1;">
+                    <div class="view-label">Booking</div>
+                    <div class="view-value"><span id="viewTypeLabel"></span> · <span id="viewPackageName"></span></div>
+                    <div class="view-sub" id="viewMeetingPoint" style="display:none;"><i class="bi bi-geo-alt me-1"></i><span></span></div>
+                    <div class="view-sub" id="viewSpotCount" style="display:none;"><i class="bi bi-pin-map me-1"></i><span></span> spot(s)</div>
+                </div>
             </div>
 
-            <div class="view-section">
-                <div class="view-label">Booking</div>
-                <div class="view-value"><span id="viewTypeLabel"></span> · <span id="viewPackageName"></span></div>
-                <div class="view-sub" id="viewMeetingPoint" style="display:none;"><i class="bi bi-geo-alt me-1"></i><span></span></div>
-                <div class="view-sub" id="viewSpotCount" style="display:none;"><i class="bi bi-pin-map me-1"></i><span></span> spot(s)</div>
+            <div class="view-section" id="viewServicesSection" style="display:none;">
+                <div class="view-label">Services</div>
+                <div id="viewServicesList"></div>
             </div>
 
             <div class="view-row">
-                <div class="view-section" style="flex:1;">
+                <div class="view-section" id="viewGuideSection" style="flex:1;">
                     <div class="view-label">Tour Guide</div>
                     <div class="view-value" id="viewGuideName">No guide assigned</div>
                     <div class="view-sub" id="viewGuideEmail"></div>
@@ -685,7 +838,7 @@
                     <div class="view-label">Pax</div>
                     <div class="view-value" id="viewPax">—</div>
                 </div>
-                <div class="view-section" style="flex:1;">
+                <div class="view-section" id="viewTotalSection" style="flex:1;">
                     <div class="view-label">Total</div>
                     <div class="view-value" style="color:var(--red);" id="viewTotal">—</div>
                 </div>
@@ -713,11 +866,6 @@
                         </button>
                     </div>
                 </div>
-            </div>
-
-            <div class="view-section">
-                <div class="view-label">Status</div>
-                <span class="badge" id="viewStatusBadge">—</span>
             </div>
 
             <div id="viewRejectionBox" class="reason-box" style="display:none;">
@@ -801,7 +949,7 @@ function spinButton(btn) {
     btn.style.pointerEvents = 'none';
 }
 
-// Any real navigation link (stat cards, type tabs, status tabs, pagination,
+// Any real navigation link (type tabs, status tabs, pagination,
 // "Clear" search link) — skip anchors that are just in-page hooks (#) or
 // that already have their own onclick handler opening a modal.
 document.addEventListener('click', (e) => {
@@ -949,7 +1097,7 @@ function confirmArchive(btn) {
 </script>
 
 <script>
-function openView(bookingId, touristName, touristEmail, typeLabel, packageName, meetingPoint, spotCount, guideName, guideEmail, tourDate, submitted, pax, total, statusLabel, statusClass, rejectionReason, notes, tourDateRaw, tourGuideId, canReassign, canComplete, canApprove, bookingRef, paymentRef, bookingType) {
+function openView(bookingId, touristName, touristEmail, typeLabel, packageName, meetingPoint, spotCount, guideName, guideEmail, tourDate, submitted, pax, total, statusLabel, statusClass, rejectionReason, notes, tourDateRaw, tourGuideId, canReassign, canComplete, canApprove, bookingRef, paymentRef, bookingType, serviceDetailsB64) {
     currentViewBooking = {
         id: bookingId,
         touristName: touristName,
@@ -996,11 +1144,113 @@ function openView(bookingId, touristName, touristEmail, typeLabel, packageName, 
         spotBox.style.display = 'none';
     }
 
-    document.getElementById('viewGuideName').textContent = guideName || 'No guide assigned';
-    document.getElementById('viewGuideEmail').textContent = guideEmail || '';
+    // service_only has no guide concept at all — hide this section
+    // entirely rather than show misleading "No guide assigned" text,
+    // which implies a guide could be assigned when that's never true
+    // for this booking type.
+    const guideSection = document.getElementById('viewGuideSection');
+    if (bookingType === 'service_only') {
+        guideSection.style.display = 'none';
+    } else {
+        guideSection.style.display = '';
+        document.getElementById('viewGuideName').textContent = guideName || 'No guide assigned';
+        document.getElementById('viewGuideEmail').textContent = guideEmail || '';
+    }
     document.getElementById('viewTourDate').textContent = tourDate || '—';
+
+    // Per-service breakdown — same Accommodation/Transportation split
+    // already built for the tourist's own booking detail screen. Only
+    // meaningful for service_only, which is the only booking type that
+    // can have more than one independently-tracked service at all.
+    const servicesSection = document.getElementById('viewServicesSection');
+    const servicesList = document.getElementById('viewServicesList');
+    servicesList.innerHTML = '';
+    if (serviceDetailsB64) {
+        try {
+            const parsed = JSON.parse(atob(serviceDetailsB64));
+            const services = parsed.services ?? [];
+            const totalPrice = parsed.total_price ?? 0;
+            const statusColors = { approved: '#15803d', rejected: '#b91c1c', pending: '#b45309' };
+            const esc = (s) => { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; };
+            const formatPeso = (n) => {
+                // Same fix as the mobile app's own formatPeso — this
+                // previously used maximumFractionDigits: 0, meaning
+                // decimals were NEVER shown at all, always rounding to
+                // the nearest whole peso and losing centavos entirely.
+                const num = Number(n);
+                const hasCents = Math.round(num * 100) % 100 !== 0;
+                return '₱' + num.toLocaleString('en-PH', hasCents ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { minimumFractionDigits: 0 });
+            };
+            // Faded dotted line between a row's label and its value —
+            // makes it easy to trace across the gap to the right value,
+            // same leader-line pattern a printed receipt/invoice uses.
+            const leader = () => '<span style="flex:1;border-bottom:1px dotted #c7cdd6;margin:0 6px 3px;"></span>';
+            services.forEach(svc => {
+                const row = document.createElement('div');
+                row.style.cssText = 'padding:6px 0;border-bottom:1px solid var(--border);';
+                const dateLine = svc.is_transport
+                    ? `Ride date: ${svc.date}${svc.time ? ' · ' + svc.time : ''}`
+                    : `Check-in: ${svc.date}${svc.end_date ? ' · Check-out: ' + svc.end_date : ''}`;
+                row.innerHTML = `
+                    <div style="display:flex;align-items:baseline;">
+                        <span style="font-weight:700;font-size:.8rem;">${svc.is_transport ? '🚗' : '🏨'} ${esc(svc.name)}</span>
+                        ${leader()}
+                        <span style="font-size:.72rem;font-weight:700;color:${statusColors[svc.status] || '#6b7280'};text-transform:capitalize;">${svc.status}</span>
+                    </div>
+                    <div style="display:flex;align-items:baseline;margin-top:2px;">
+                        <span style="font-size:.75rem;color:var(--ink-3);">${dateLine}</span>
+                        ${leader()}
+                        <span style="font-size:.78rem;font-weight:700;">${formatPeso(svc.amount ?? 0)}</span>
+                    </div>
+                    ${svc.reason ? `<div style="font-size:.72rem;color:#b91c1c;font-style:italic;margin-top:2px;">"${esc(svc.reason)}"</div>` : ''}
+                `;
+                servicesList.appendChild(row);
+            });
+            // Payment breakdown — only meaningful with at least one
+            // service, and shown once below the whole list rather than
+            // per-service, since the 20%/80% split applies to the total,
+            // not to each service individually. Uses the real, stored
+            // total_price (see FIX above) rather than summing the
+            // per-service amounts shown above, which are independently
+            // recomputed from current pricing and can drift from what
+            // was actually charged.
+            if (services.length > 0) {
+                const breakdown = document.createElement('div');
+                breakdown.style.cssText = 'padding-top:8px;margin-top:4px;border-top:2px solid var(--border);';
+                breakdown.innerHTML = `
+                    <div style="display:flex;align-items:baseline;background:#fef3c7;border-radius:8px;padding:8px 10px;margin-bottom:4px;">
+                        <span style="font-size:.85rem;font-weight:800;color:#78350f;">Total</span>
+                        ${leader()}
+                        <span style="font-size:1rem;font-weight:800;color:#78350f;">${formatPeso(totalPrice)}</span>
+                    </div>
+                    <div style="display:flex;align-items:baseline;padding:3px 10px;">
+                        <span style="font-size:.75rem;color:var(--ink-3);">Downpayment (20%, via app)</span>
+                        ${leader()}
+                        <span style="font-size:.78rem;font-weight:700;">${formatPeso(totalPrice * 0.2)}</span>
+                    </div>
+                    <div style="display:flex;align-items:baseline;padding:3px 10px;">
+                        <span style="font-size:.75rem;font-weight:700;">Collect in Cash</span>
+                        ${leader()}
+                        <span style="font-size:.78rem;font-weight:700;color:#0e9f6e;">${formatPeso(totalPrice * 0.8)}</span>
+                    </div>
+                `;
+                servicesList.appendChild(breakdown);
+            }
+            servicesSection.style.display = services.length > 0 ? '' : 'none';
+        } catch {
+            servicesSection.style.display = 'none';
+        }
+    } else {
+        servicesSection.style.display = 'none';
+    }
     document.getElementById('viewSubmitted').textContent = submitted || '—';
     document.getElementById('viewPax').textContent = pax ? `${pax} pax` : '—';
+    // Redundant for service_only — the payment breakdown in the
+    // Services section already shows this exact total (plus
+    // downpayment/cash context), so showing a plainer duplicate here
+    // too just adds clutter. package/custom have no such breakdown at
+    // all, so this stays the only place they show their total.
+    document.getElementById('viewTotalSection').style.display = bookingType === 'service_only' ? 'none' : '';
     document.getElementById('viewTotal').textContent = total ? `₱${total}` : '—';
 
     const badge = document.getElementById('viewStatusBadge');

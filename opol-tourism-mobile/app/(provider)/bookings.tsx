@@ -35,7 +35,13 @@ const STATUS_META: Record<string, { label: string; color: string; bg: string; ca
 };
 
 function formatPeso(n: number) {
-  return `₱${n.toLocaleString('en-PH', { minimumFractionDigits: 0 })}`;
+  // FIX: same issue as bookingShared.ts's own formatPeso — without an
+  // explicit maximumFractionDigits, a value like 1234.50 (just 1234.5
+  // in floating point) displayed as "₱1,234.5" instead of the correct
+  // two-digit centavos "₱1,234.50". Forces exactly 2 decimals whenever
+  // there's a fractional part; whole-peso amounts stay clean.
+  const hasCents = Math.round(n * 100) % 100 !== 0;
+  return `₱${n.toLocaleString('en-PH', hasCents ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { minimumFractionDigits: 0 })}`;
 }
 
 // Converts a raw 'HH:MM:SS' or 'HH:MM' time string into a readable
@@ -91,7 +97,13 @@ const BookingCard = memo(function BookingCard({ item, onPress }: { item: any; on
             </View>
           )}
         </View>
-        <Text style={s.priceTag}>{formatPeso(item.total_price)}</Text>
+        {/* FIX: same multi-provider issue already fixed in the detail
+            sheet below — item.total_price is the WHOLE booking's total
+            across every service, regardless of owner. In a combined
+            booking split across two providers, this showed each
+            provider an amount that included the other's own service.
+            Summed here from only this provider's own services instead. */}
+        <Text style={s.priceTag}>{formatPeso((item.my_service_statuses ?? []).reduce((sum: number, svc: any) => sum + (svc.amount ?? 0), 0))}</Text>
       </View>
 
       <Text style={s.serviceNames} numberOfLines={2}>
@@ -535,8 +547,8 @@ export default function ProviderBookingsScreen() {
                               }}
                               disabled={actingOn}
                             >
-                              <Ionicons name="checkmark-circle-outline" size={15} color={COLORS.primary} />
-                              <Text style={[d.serviceBtnTxt, { color: COLORS.primary }]}>Approve</Text>
+                              <Ionicons name="checkmark-circle-outline" size={15} color="#16a34a" />
+                              <Text style={[d.serviceBtnTxt, { color: '#16a34a' }]}>Approve</Text>
                             </TouchableOpacity>
                           </View>
                         )}
@@ -547,34 +559,46 @@ export default function ProviderBookingsScreen() {
                 </View>
               )}
 
-              {/* Shows how the total is actually composed — each
-                  service's own amount (already shown inside its own
-                  card above) summing to the total, rather than a bare
-                  number with no visible calculation behind it. */}
+              {/* FIX: previously repeated each service's own amount here
+                  too, even though it's already clearly shown inside its
+                  own card above — every number in this booking was
+                  effectively shown twice. This card now only adds
+                  genuinely new information: the total and the 20%/80%
+                  split, not a second copy of what's already visible. */}
               <View style={d.totalCard}>
-                {(detailItem.my_service_statuses ?? []).map((svc: any) => (
-                  <View key={svc.service_id} style={d.totalRow}>
-                    <Text style={d.totalRowLabel} numberOfLines={1}>{svc.service_name}</Text>
-                    <Text style={d.totalRowValue}>{formatPeso(svc.amount ?? 0)}</Text>
-                  </View>
-                ))}
-                <View style={d.totalDivider} />
-                <View style={d.totalRow}>
-                  <Text style={d.totalCardLabel}>Total</Text>
-                  <Text style={d.totalCardValue}>{formatPeso(detailItem.total_price)}</Text>
-                </View>
-                <View style={d.totalDivider} />
-                {/* What the tourist pays upfront through the app vs
-                    what the provider collects directly in cash — the
-                    remaining 80% never goes through the app at all. */}
-                <View style={d.totalRow}>
-                  <Text style={d.totalRowLabel}>Downpayment (20%, via app)</Text>
-                  <Text style={d.totalRowValue}>{formatPeso(detailItem.total_price * 0.2)}</Text>
-                </View>
-                <View style={d.totalRow}>
-                  <Text style={[d.totalRowLabel, { fontWeight: '700', color: COLORS.text }]}>Collect in Cash</Text>
-                  <Text style={[d.totalRowValue, { color: '#0e9f6e' }]}>{formatPeso(detailItem.total_price * 0.8)}</Text>
-                </View>
+                {/* FIX: previously used detailItem.total_price — the
+                    WHOLE booking's total across every service,
+                    regardless of which provider owns them. In a
+                    combined booking split across two different
+                    providers (e.g. one owns transport, another owns
+                    accommodation), this silently showed each provider
+                    an amount that included the OTHER provider's own
+                    service — money that was never actually theirs to
+                    collect. Now summed only from this provider's own
+                    services (the same list already rendered above). */}
+                {(() => {
+                  const myTotal = (detailItem.my_service_statuses ?? []).reduce((sum: number, svc: any) => sum + (svc.amount ?? 0), 0);
+                  return (
+                    <>
+                      <View style={d.totalRow}>
+                        <Text style={d.totalCardLabel}>Total</Text>
+                        <Text style={d.totalCardValue}>{formatPeso(myTotal)}</Text>
+                      </View>
+                      <View style={d.totalDivider} />
+                      {/* What the tourist pays upfront through the app vs
+                          what the provider collects directly in cash — the
+                          remaining 80% never goes through the app at all. */}
+                      <View style={d.totalRow}>
+                        <Text style={d.totalRowLabel}>Downpayment (20%, via app)</Text>
+                        <Text style={d.totalRowValue}>{formatPeso(myTotal * 0.2)}</Text>
+                      </View>
+                      <View style={d.totalRow}>
+                        <Text style={[d.totalRowLabel, { fontWeight: '700', color: COLORS.text }]}>Collect in Cash</Text>
+                        <Text style={[d.totalRowValue, { color: '#0e9f6e' }]}>{formatPeso(myTotal * 0.8)}</Text>
+                      </View>
+                    </>
+                  );
+                })()}
               </View>
 
               {detailItem.notes && (
@@ -890,7 +914,7 @@ const d = StyleSheet.create({
   serviceBtnRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
   serviceBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingVertical: 9, borderRadius: 10, borderWidth: 1.5 },
   serviceRejectBtn: { borderColor: '#dc262650', backgroundColor: '#dc262608' },
-  serviceApproveBtn: { borderColor: COLORS.primary + '50', backgroundColor: COLORS.primary + '08' },
+  serviceApproveBtn: { borderColor: '#16a34a80', backgroundColor: '#16a34a10' },
   serviceBtnTxt: { fontSize: 12.5, fontWeight: '700' },
   detailsGrid:  { gap: 14 },
   totalCard: { backgroundColor: COLORS.primary + '08', borderRadius: 14, padding: 14, marginBottom: 16, gap: 6 },
