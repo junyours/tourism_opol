@@ -19,6 +19,36 @@ use App\Http\Controllers\Admin\SlideshowController;
 // ── Root ──────────────────────────────────────────────────────
 Route::get('/', [LandingController::class, 'index']);
 
+// ── Range-capable video streaming for landing page uploads ────
+// Serves uploaded videos (highlights, hero, section backgrounds) with
+// HTTP Range support so the browser can read the duration and seek.
+// buildUrl() in SlideshowController and $videoUrl in the landing page
+// both point uploaded videos at /media/<path>, so this route MUST
+// exist or every uploaded video 404s (and shows 0:00).
+// Public on purpose: the landing page is public. Restricted to the
+// landing upload folders and video extensions only.
+Route::get('/media/{path}', function (string $path) {
+    if (!preg_match('#^(landing-highlights|landing-hero|landing-sections)/#', $path)) {
+        abort(404, 'media route: folder not allowed -> ' . $path);
+    }
+    if (str_contains($path, '..')) {
+        abort(404, 'media route: invalid path');
+    }
+    if (!preg_match('/\.(mp4|webm|mov|m4v)$/i', $path)) {
+        abort(404, 'media route: not a video extension -> ' . $path);
+    }
+
+    $disk = \Illuminate\Support\Facades\Storage::disk('public');
+    if (!$disk->exists($path)) {
+        abort(404, 'media route: file missing on disk -> ' . $disk->path($path));
+    }
+
+    return response()->file($disk->path($path), [
+        'Accept-Ranges' => 'bytes',
+        'Cache-Control' => 'public, max-age=3600',
+    ]);
+})->where('path', '.*')->name('media.stream');
+
 // ── Public event check-in (reached by scanning a QR with the phone's
 //    plain camera — no login, no app involved) ──────────────────
 Route::get('/events/checkin/{id}',  [\App\Http\Controllers\EventCheckinController::class, 'show'])->name('events.checkin.show');
@@ -103,6 +133,13 @@ Route::middleware(['auth', 'role:admin'])
     Route::delete('/spots/{id}/force-delete', [AdminSpotsController::class, 'forceDelete'])->name('spots.forceDelete');
     Route::get('/spots/{id}/download-qr',     [AdminSpotsController::class, 'downloadQR'])->name('spots.downloadQR');
     Route::post('/spots/{id}/regenerate-qr',  [AdminSpotsController::class, 'regenerateQR'])->name('spots.regenerateQR');
+    // ── Blocked Dates (per-attraction date/weekday blocking) ──
+    // Grouped here with the other spots.* routes since these operate on
+    // one spot's own sub-resource, same convention as regenerate-qr above.
+    // Powers the calendar section on spots_edit.blade.php and, via
+    // Package::isAvailableOnDate(), any package that includes this spot.
+    Route::post('/spots/{id}/blocked-dates',                    [AdminSpotsController::class, 'storeBlockedDate'])->name('spots.blocked-dates.store');
+    Route::delete('/spots/{id}/blocked-dates/{blockedDateId}',  [AdminSpotsController::class, 'destroyBlockedDate'])->name('spots.blocked-dates.destroy');
     Route::post('/amenities',                 [AdminSpotsController::class, 'storeAmenity'])->name('amenities.store');
     Route::post('/activities',                [AdminSpotsController::class, 'storeActivity'])->name('activities.store');
 
@@ -191,6 +228,19 @@ Route::middleware(['auth', 'role:admin'])
         Route::post('/{id}/toggle', [SlideshowController::class, 'toggleHighlight'])->name('toggle');
         Route::post('/reorder',     [SlideshowController::class, 'reorderHighlights'])->name('reorder');
         Route::delete('/{id}',      [SlideshowController::class, 'destroyHighlight'])->name('destroy');
+    });
+
+    // ── Background Music — shares landing_highlights (section='music')
+    // with Highlights above, but the "activate" action is deliberately
+    // its own endpoint (setActiveMusic), not a reused toggle — a track
+    // going active must also deactivate every OTHER music row in the
+    // same request, which a plain is_active toggle has no way to do.
+    Route::prefix('slideshow/music')->name('slideshow.music.')->group(function () {
+        Route::post('/',              [SlideshowController::class, 'storeMusic'])->name('store');
+        Route::put('/{id}',           [SlideshowController::class, 'updateMusic'])->name('update');
+        Route::post('/{id}/activate', [SlideshowController::class, 'setActiveMusic'])->name('activate');
+        Route::post('/deactivate',    [SlideshowController::class, 'deactivateMusic'])->name('deactivate');
+        Route::delete('/{id}',        [SlideshowController::class, 'destroyMusic'])->name('destroy');
     });
 
     // ── Events & Activities ────────────────────────────────────

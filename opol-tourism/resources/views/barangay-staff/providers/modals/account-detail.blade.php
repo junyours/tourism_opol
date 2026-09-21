@@ -85,9 +85,15 @@
                         <div class="row g-3">
                             @foreach($docs as $i => $doc)
                             @php
-                                $docUrl   = Storage::url($doc->file_url);
-                                $docLabel = $i === 0 ? 'Barangay Clearance' : 'Valid ID';
-                                $isImage  = in_array($doc->file_type ?? '', ['image/jpeg','image/jpg','image/png','image/webp']);
+                                // Host-relative path (e.g. /storage/...) so the file loads from
+                                // whichever host the admin opened (127.0.0.1 or ngrok). A full
+                                // Storage::url() bakes in APP_URL and breaks on the other host.
+                                $rawDocUrl = $doc->file_url;
+                                $docUrl    = $rawDocUrl
+                                    ? (parse_url(preg_match('#^https?://#i', $rawDocUrl) ? $rawDocUrl : Storage::url($rawDocUrl), PHP_URL_PATH) ?: '')
+                                    : '';
+                                $docLabel  = $i === 0 ? 'Barangay Clearance' : 'Valid ID';
+                                $isImage   = in_array($doc->file_type ?? '', ['image/jpeg','image/jpg','image/png','image/webp']);
                             @endphp
                             <div class="col-12 col-sm-6">
                                 <div style="border:1.5px solid #e2e8f0;border-radius:12px;overflow:hidden;background:#f8fafc;">
@@ -102,7 +108,7 @@
                                             <i class="bi bi-arrows-fullscreen me-1"></i>View
                                         </button>
                                     </div>
-                                    @if($isImage)
+                                    @if($isImage && $docUrl)
                                         <div onclick="event.stopPropagation(); openLightbox_{{ $jsId }}('{{ $docUrl }}', '{{ $docLabel }}', true);"
                                              style="display:block;cursor:zoom-in;">
                                             <img src="{{ $docUrl }}"
@@ -291,7 +297,9 @@
         </div>
     </div>
 
-    <img id="lightboxImg_{{ $jsId }}" src="" alt="Document Preview"
+    {{-- No src attribute on purpose: an empty src="" makes the browser
+         request the current page URL as an image on every page load. --}}
+    <img id="lightboxImg_{{ $jsId }}" alt="Document Preview"
          onclick="event.stopPropagation();"
          style="max-width:92vw;max-height:80vh;border-radius:10px;box-shadow:0 8px 40px rgba(0,0,0,0.6);object-fit:contain;display:block;">
 
@@ -367,7 +375,9 @@
         var img = el('lightboxImg_' + ID);
         if (!lb) return;
         lb.style.display = 'none';
-        if (img) { img.src = ''; img.style.display = 'block'; }
+        // removeAttribute instead of src = '' — an empty src can make the
+        // browser re-request the current page URL as an image.
+        if (img) { img.removeAttribute('src'); img.style.display = 'block'; }
         document.body.style.overflow = '';
     };
 

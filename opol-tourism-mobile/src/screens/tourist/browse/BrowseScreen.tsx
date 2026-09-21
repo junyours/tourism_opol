@@ -14,6 +14,18 @@ import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../../constants/theme
 type Tab = 'products' | 'services';
 const { height: SH } = Dimensions.get('window');
 
+// ── Star row helper — same pattern as ServiceDetailScreen.tsx's StarRow,
+// used for the rating badge on cards and the summary in the detail modal.
+function StarRow({ rating, size = 12 }: { rating: number; size?: number }) {
+  return (
+    <View style={{ flexDirection: 'row', gap: 1 }}>
+      {[1, 2, 3, 4, 5].map(i => (
+        <Ionicons key={i} name={i <= Math.round(rating) ? 'star' : 'star-outline'} size={size} color="#fbbf24" />
+      ))}
+    </View>
+  );
+}
+
 // ─────────────────────────────────────────────────────────────
 // Detail Modal
 // ─────────────────────────────────────────────────────────────
@@ -22,6 +34,14 @@ function DetailModal({ item, type, visible, onClose }: {
 }) {
   const router = useRouter();
   if (!item) return null;
+
+  // FIX: ServiceApiController::format() already computes average_rating/
+  // review_count for every service in list() — this modal never showed
+  // either, same gap as the row cards below and the equivalent one
+  // already fixed on HomeScreen.tsx and ServiceDetailScreen.tsx. Only
+  // relevant for services — products carry no rating data from the
+  // backend at all.
+  const hasRating = type === 'services' && Number(item.average_rating) > 0;
 
   const openMap = () => {
     if (!item.latitude || !item.longitude) return;
@@ -33,6 +53,15 @@ function DetailModal({ item, type, visible, onClose }: {
 
   const openPhone   = () => Linking.openURL(`tel:${item.contact_phone}`);
   const openWhatsApp = () => Linking.openURL(`https://wa.me/${item.contact_phone?.replace(/\D/g, '')}`);
+
+  // Hands off to the full ServiceDetailScreen for the actual paginated
+  // reviews list — that screen already owns the complete "Show more
+  // reviews" implementation, so this quick-preview modal doesn't need
+  // (and shouldn't duplicate) a second copy of that same pagination logic.
+  const openFullDetails = () => {
+    onClose();
+    router.push(`/(tourist)/services/${item.id}` as any);
+  };
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
@@ -63,6 +92,18 @@ function DetailModal({ item, type, visible, onClose }: {
               </View>
             )}
           </View>
+
+          {/* Rating summary — services only, only once there's at least
+              one real review (Number(x) > 0 handles null/undefined too). */}
+          {hasRating && (
+            <TouchableOpacity style={dm.ratingRow} onPress={openFullDetails} activeOpacity={0.7}>
+              <StarRow rating={Number(item.average_rating)} size={14} />
+              <Text style={dm.ratingTxt}>
+                {Number(item.average_rating).toFixed(1)} · {item.review_count ?? 0} review{(item.review_count ?? 0) !== 1 ? 's' : ''}
+              </Text>
+              <Ionicons name="chevron-forward" size={14} color={COLORS.textMuted} />
+            </TouchableOpacity>
+          )}
 
           <Text style={dm.price}>
             {type === 'products'
@@ -133,6 +174,17 @@ function DetailModal({ item, type, visible, onClose }: {
             </View>
           )}
 
+          {/* Services only — the full detail screen has the complete,
+              paginated reviews list and "Show more" already built in. */}
+          {type === 'services' && (
+            <TouchableOpacity style={dm.fullDetailsBtn} onPress={openFullDetails} activeOpacity={0.85}>
+              <Text style={dm.fullDetailsBtnTxt}>
+                {hasRating ? 'See all reviews & full details' : 'View full details'}
+              </Text>
+              <Ionicons name="arrow-forward" size={14} color={COLORS.primary} />
+            </TouchableOpacity>
+          )}
+
           <View style={{ height: 40 }} />
         </ScrollView>
       </View>
@@ -149,6 +201,7 @@ function RowCard({ item, type, onView, onCall }: {
   onCall?: () => void;
 }) {
   const outOfStock = type === 'products' && item.stock_quantity === 0;
+  const hasRating  = type === 'services' && Number(item.average_rating) > 0;
 
   const priceText = type === 'products'
     ? `₱${Number(item.price).toLocaleString()}${item.unit ? ' / ' + item.unit : ''}`
@@ -173,6 +226,16 @@ function RowCard({ item, type, onView, onCall }: {
         {outOfStock && (
           <View style={b.outOfStockOverlay}>
             <Text style={b.outOfStockTxt}>Out of Stock</Text>
+          </View>
+        )}
+        {/* FIX: same rating gap already fixed on HomeScreen.tsx's Local
+            Services card and ServiceDetailScreen.tsx — the data
+            (average_rating) is already returned by servicesApi.list(),
+            this card just never displayed it. */}
+        {hasRating && (
+          <View style={b.ratingBadge}>
+            <Ionicons name="star" size={9} color="#fbbf24" />
+            <Text style={b.ratingBadgeTxt}>{Number(item.average_rating).toFixed(1)}</Text>
           </View>
         )}
       </View>
@@ -469,6 +532,8 @@ const dm = StyleSheet.create({
   catChipTxt:         { color: '#f59e0b', fontSize: FONTS.sizes.xs, fontWeight: '700' },
   outOfStockBadge:    { backgroundColor: COLORS.danger + '15', borderRadius: RADIUS.full, paddingHorizontal: 8, paddingVertical: 3 },
   outOfStockBadgeTxt: { color: COLORS.danger, fontSize: FONTS.sizes.xs, fontWeight: '700' },
+  ratingRow:          { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#fbbf2415', alignSelf: 'flex-start', borderRadius: RADIUS.full, paddingHorizontal: 10, paddingVertical: 6, marginBottom: SPACING.xs },
+  ratingTxt:          { fontSize: FONTS.sizes.xs, fontWeight: '700', color: '#92660a' },
   price:              { fontSize: FONTS.sizes.lg, fontWeight: '800', color: COLORS.primary, marginBottom: SPACING.xs },
   metaRow:            { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 4 },
   metaTxt:            { color: COLORS.textMuted, fontSize: FONTS.sizes.sm },
@@ -482,6 +547,8 @@ const dm = StyleSheet.create({
   callBtn:            { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: SPACING.md, paddingVertical: 11, borderRadius: RADIUS.lg, borderWidth: 1.5, borderColor: COLORS.primary + '50' },
   callBtnTxt:         { color: COLORS.primary, fontWeight: '700', fontSize: FONTS.sizes.sm },
   waBtn:              { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: SPACING.md, paddingVertical: 11, borderRadius: RADIUS.lg, borderWidth: 1.5, borderColor: '#25D36650' },
+  fullDetailsBtn:     { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: SPACING.md, paddingVertical: 12, borderRadius: RADIUS.lg, borderWidth: 1.5, borderColor: COLORS.primary + '40' },
+  fullDetailsBtnTxt:  { color: COLORS.primary, fontWeight: '700', fontSize: FONTS.sizes.sm },
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -512,6 +579,8 @@ const b = StyleSheet.create({
   rowImgBox:        { width: 100, height: 120, backgroundColor: COLORS.primary + '10', justifyContent: 'center', alignItems: 'center' },
   outOfStockOverlay:{ ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center' },
   outOfStockTxt:    { color: '#fff', fontWeight: '700', fontSize: FONTS.sizes.xs },
+  ratingBadge:      { position: 'absolute', top: 5, left: 5, flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: RADIUS.full, paddingHorizontal: 5, paddingVertical: 2 },
+  ratingBadgeTxt:   { color: '#fbbf24', fontSize: 9, fontWeight: '800' },
   rowBody:          { flex: 1, padding: SPACING.sm },
   itemName:         { fontWeight: '700', fontSize: FONTS.sizes.sm, color: COLORS.text, marginBottom: 3 },
   catBadge:         { alignSelf: 'flex-start', backgroundColor: '#f59e0b18', borderRadius: RADIUS.full, paddingHorizontal: 6, paddingVertical: 2, marginBottom: 3 },
@@ -529,4 +598,4 @@ const b = StyleSheet.create({
   empty:            { alignItems: 'center', paddingTop: 60, gap: SPACING.sm },
   emptyTitle:       { fontSize: FONTS.sizes.lg, fontWeight: '700', color: COLORS.text },
   emptySub:         { color: COLORS.textMuted, fontSize: FONTS.sizes.sm },
-});8
+});

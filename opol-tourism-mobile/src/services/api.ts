@@ -129,13 +129,27 @@ export const notificationsApi = {
 export const servicesApi = {
   list: (params?: any) => api.get('/services', { params }),
   show: (id: string)   => api.get(`/services/${id}`),
-  reviews: (id: string) => api.get(`/services/${id}/reviews`),
+  // Paginated 10/page (ServiceApiController::reviews()) — matches
+  // bookingApi.guideReviews()'s own signature below.
+  reviews: (id: string, page: number = 1) => api.get(`/services/${id}/reviews`, { params: { page } }),
 };
 
 // ── Packages (public) ─────────────────────────────────────────
 export const packagesApi = {
   list: (params?: any) => api.get('/packages', { params }),
   show: (id: string)   => api.get(`/packages/${id}`),
+  // Range-wide: which dates in [start, end] are blocked for THIS
+  // package specifically — because one of its included attractions has
+  // a specific_date or recurring_weekday block on that date (see
+  // Package::isAvailableOnDate() / TouristBookingApiController::
+  // packageBlockedDatesInRange()). Mirrors bookingApi.
+  // guidesBlockedInRange()'s one-request-for-the-whole-range shape, but
+  // scoped to one package's own attractions rather than guide bookings.
+  // Response shape: { blocked_dates: Record<string, string> } — date
+  // string → the reason text, so the calendar can show why, not just
+  // that a date is unavailable.
+  blockedDatesInRange: (id: string, start: string, end: string) =>
+    api.get(`/packages/${id}/blocked-dates-in-range`, { params: { start, end } }),
 };
 
 // ── Bookings ──────────────────────────────────────────────────

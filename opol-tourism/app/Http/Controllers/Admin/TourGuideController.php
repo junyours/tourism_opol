@@ -41,6 +41,11 @@ class TourGuideController extends Controller
             'inclusions'    => 'nullable|string',
             'duration_days' => 'required|integer|min:1',
             'max_pax'       => 'nullable|integer|min:1',
+            // Manual, admin-controlled availability toggle — independent
+            // of any attraction's own status (see Package::isAvailable()).
+            // Optional here since a brand-new package should default to
+            // active unless the admin explicitly unchecks it.
+            'is_active'     => 'nullable|boolean',
             'image_url'     => 'nullable|image|mimes:jpeg,png,jpg,webp|max:4096',
             'images.*'      => 'nullable|image|mimes:jpeg,png,jpg,webp|max:4096',
         ]);
@@ -72,6 +77,10 @@ class TourGuideController extends Controller
                 'duration_days' => $request->duration_days,
                 'max_pax'       => $request->max_pax,
                 'is_archived'   => false,
+                // Defaults true when the field isn't sent at all (e.g. a
+                // plain HTML checkbox that's simply absent when unchecked),
+                // same convention as the attraction's own is_active default.
+                'is_active'     => $request->has('is_active') ? $request->boolean('is_active') : true,
                 'created_by'    => auth()->id(),
             ]);
 
@@ -95,6 +104,7 @@ class TourGuideController extends Controller
             'inclusions'    => 'nullable|string',
             'duration_days' => 'required|integer|min:1',
             'max_pax'       => 'nullable|integer|min:1',
+            'is_active'     => 'nullable|boolean',
             'image_url'     => 'nullable|image|mimes:jpeg,png,jpg,webp|max:4096',
             'images.*'      => 'nullable|image|mimes:jpeg,png,jpg,webp|max:4096',
         ]);
@@ -125,6 +135,11 @@ class TourGuideController extends Controller
                 'inclusions'    => $request->inclusions,
                 'duration_days' => $request->duration_days,
                 'max_pax'       => $request->max_pax,
+                // Unlike storePackage(), an absent field here means the
+                // admin unchecked an existing toggle (an edit form always
+                // submits every field it renders) — so on update we take
+                // the absence itself as false, not as "leave unchanged".
+                'is_active'     => $request->boolean('is_active'),
             ]);
 
             return response()->json(['success' => true, 'message' => 'Package updated successfully.']);

@@ -17,6 +17,16 @@ class TouristAttraction extends Model
         'id', 'name', 'slug', 'description', 'category_id',
         'barangay_id', 'address', 'latitude', 'longitude',
         'image_url', 'images', 'status', 'is_active', 'is_archived',
+        // The reason an admin gave when marking this spot inactive (e.g.
+        // "Under maintenance") — shown to tourists and admins wherever
+        // the spot's unavailability needs explaining, and to any package
+        // that includes this spot. Cleared automatically on reactivation.
+        'inactive_reason',
+        // Array of specific-date / recurring-weekday blocks, each with
+        // its own reason — see the migration for the exact entry shape.
+        // A JSON column rather than a separate table, same convention as
+        // images/operating_hours below.
+        'blocked_dates',
         'entrance_fee', 'operating_hours', 'contact_person',
         'contact_phone', 'contact_email', 'qr_code_url', 'qr_code_data',
         'weather_lat', 'weather_lng', 'created_by', 'approved_by', 'approved_at',
@@ -26,6 +36,7 @@ class TouristAttraction extends Model
         'category_id'    => 'integer',
         'barangay_id'    => 'integer',
         'images'         => 'array',
+        'blocked_dates'  => 'array',
         'operating_hours'=> 'array',
         'entrance_fee'   => 'decimal:2',
         'latitude'       => 'decimal:8',
@@ -101,6 +112,33 @@ class TouristAttraction extends Model
     public function approver()
     {
         return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    // Returns the specific block entry covering this date, if any — a
+    // Carbon instance in, the matching entry (as a plain array, with its
+    // own 'reason') out, or null if the date is genuinely open. Callers
+    // need the actual entry, not just a boolean, since a blocked date
+    // should always be explainable, not just greyed out with no
+    // context — same reasoning as the whole-attraction is_active
+    // toggle's own required reason.
+    //
+    // No query here (unlike a relationship-backed version) — blocked_dates
+    // is a JSON column already loaded with the model itself, so this is
+    // just an in-memory scan of a small array.
+    public function isBlockedOn(\Carbon\Carbon $date): ?array
+    {
+        foreach ($this->blocked_dates ?? [] as $block) {
+            if (($block['type'] ?? null) === 'specific_date') {
+                if (($block['blocked_date'] ?? null) === $date->toDateString()) {
+                    return $block;
+                }
+            } elseif (($block['type'] ?? null) === 'recurring_weekday') {
+                if ((int) ($block['weekday'] ?? -1) === $date->dayOfWeek) {
+                    return $block;
+                }
+            }
+        }
+        return null;
     }
 
     // ── Scopes ────────────────────────────────────────────────

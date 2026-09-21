@@ -249,6 +249,32 @@ class LandingController extends Controller
                 });
         }, collect());
 
+        // Background Music — the ONE track (if any) an admin has marked
+        // active via SlideshowController::setActiveMusic(). Same
+        // safely()-wrapped, server-rendered pattern as every other
+        // section on this page rather than a separate AJAX call after
+        // load, so the <audio> element can be present in the very first
+        // HTML response instead of appearing a moment later. null is a
+        // perfectly valid, expected result here (no track configured, or
+        // the admin explicitly turned music off) — the blade template
+        // simply omits the player and speaker button entirely in that
+        // case, same as every other optional section on this page.
+        $music = $this->safely(function () {
+            $row = DB::table('landing_highlights')
+                ->where('section', 'music')
+                ->where('is_active', true)
+                ->first();
+
+            if (!$row) return null;
+
+            return [
+                'title' => $row->title,
+                'url'   => str_starts_with($row->media_url, 'http')
+                    ? $row->media_url
+                    : asset('storage/' . $row->media_url),
+            ];
+        }, null);
+
         // Self-hosted QR (same library/pattern as the Events check-in QR)
         // replacing an external third-party API call that used to
         // generate this image — no dependency on an outside service
@@ -273,6 +299,7 @@ class LandingController extends Controller
             'stats'         => $stats,
             'sectionMedia'  => $sectionMedia,
             'events'        => $events,
+            'music'         => $music,
             'appDownloadUrl'=> $appDownloadUrl,
             'appQrSvg'      => $appQrSvg,
         ]);

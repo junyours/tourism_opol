@@ -36,6 +36,19 @@
                 </div>
             </div>
 
+            {{-- Inactive reason banner — visible whenever the spot is
+                 currently inactive, so the admin can see WHY without
+                 needing to remember or re-open the toggle modal. --}}
+            @if(!$isActive && $spot->inactive_reason)
+            <div class="alert alert-warning d-flex align-items-start gap-2 mb-4" id="inactiveReasonBanner">
+                <i class="bi bi-exclamation-triangle-fill mt-1"></i>
+                <div>
+                    <strong>This spot is currently inactive.</strong>
+                    <div class="small mt-1">Reason: <span id="inactiveReasonBannerTxt">{{ $spot->inactive_reason }}</span></div>
+                </div>
+            </div>
+            @endif
+
             @if($errors->any())
                 <div class="alert alert-danger alert-dismissible fade show" role="alert">
                     <h6 class="alert-heading"><i class="bi bi-exclamation-triangle me-2"></i>Please fix the following errors:</h6>
@@ -54,6 +67,11 @@
 
                 <input type="hidden" name="status"    value="{{ $spot->status }}">
                 <input type="hidden" name="is_active" id="is_active" value="{{ $isActive ? '1' : '0' }}">
+                {{-- The reason given when marking this spot inactive — required
+                     before the toggle above is actually allowed to flip off,
+                     enforced client-side by the modal below. Pre-filled with
+                     the spot's existing reason so re-editing works too. --}}
+                <input type="hidden" name="inactive_reason" id="inactive_reason" value="{{ old('inactive_reason', $spot->inactive_reason) }}">
 
                 {{-- Hidden file inputs — JS populates via DataTransfer for new uploads --}}
                 <input type="file" id="_newFeatInput" name="featured_image"   class="d-none" accept="image/jpeg,image/jpg,image/png">
@@ -498,6 +516,43 @@
                             </div>
                         </div>
 
+                        <!-- Blocked Dates -->
+                        <div class="card mb-4" id="blockedDatesCard">
+                            <div class="card-header d-flex align-items-center justify-content-between">
+                                <h5 class="mb-0">🚫 Blocked Dates</h5>
+                                <span class="text-muted small">Blocks this spot — and any package including it — on these dates</span>
+                            </div>
+                            <div class="card-body">
+                                <div class="row g-4">
+                                    <!-- Calendar -->
+                                    <div class="col-md-7">
+                                        <div class="d-flex align-items-center justify-content-between mb-2">
+                                            <button type="button" class="btn btn-sm btn-light border" id="bdPrevMonth"><i class="bi bi-chevron-left"></i></button>
+                                            <span class="fw-semibold" id="bdMonthLabel" style="color:#2d1f1c;"></span>
+                                            <button type="button" class="btn btn-sm btn-light border" id="bdNextMonth"><i class="bi bi-chevron-right"></i></button>
+                                        </div>
+                                        <div id="bdCalendarGrid" class="d-grid" style="grid-template-columns:repeat(7,1fr);gap:4px;"></div>
+                                        <div class="d-flex gap-3 mt-2 flex-wrap">
+                                            <div class="d-flex align-items-center gap-1"><span style="width:10px;height:10px;border-radius:3px;background:#f8d7da;display:inline-block;"></span><small class="text-muted">Blocked</small></div>
+                                            <div class="d-flex align-items-center gap-1"><span style="width:10px;height:10px;border-radius:3px;background:#fff3cd;display:inline-block;"></span><small class="text-muted">Recurring weekday</small></div>
+                                        </div>
+                                        <small class="text-muted d-block mt-2">Click an open date to block it. Click a blocked date to view or remove its reason.</small>
+                                    </div>
+
+                                    <!-- Recurring weekdays + upcoming list -->
+                                    <div class="col-md-5">
+                                        <p class="fw-semibold small mb-2" style="color:#5c4038;">Recurring Weekly Closures</p>
+                                        <div id="bdRecurringList" class="mb-3"></div>
+
+                                        <p class="fw-semibold small mb-2" style="color:#5c4038;">Upcoming Blocked Dates</p>
+                                        <div id="bdUpcomingList" style="max-height:220px;overflow-y:auto;">
+                                            <p class="text-muted small mb-0" id="bdUpcomingEmpty">No upcoming blocked dates.</p>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
                     </div>
                     <!-- ═══ END LEFT COLUMN ═══ -->
 
@@ -559,6 +614,79 @@
                 </div>
 
             </form>
+        </div>
+    </div>
+</div>
+
+{{-- ══════════════════════════════════════════════════════
+     "MARK INACTIVE" MODAL — requires a reason before the
+     Active/Inactive toggle is actually allowed to flip off.
+     No plain confirm() — a proper form field, since the
+     reason is stored data (shown to tourists and admins
+     wherever this spot's unavailability needs explaining),
+     not just a one-time confirmation prompt.
+══════════════════════════════════════════════════════ --}}
+<div class="modal fade" id="markInactiveModal" tabindex="-1" aria-labelledby="markInactiveModalLabel" aria-hidden="true" data-bs-backdrop="static">
+    <div class="modal-dialog modal-dialog-centered" style="max-width:440px;">
+        <div class="modal-content border-0 shadow-sm rounded-3">
+            <div class="modal-body px-4 pt-4 pb-2">
+                <div class="d-flex align-items-center gap-2 mb-3">
+                    <div class="d-flex align-items-center justify-content-center rounded-circle flex-shrink-0"
+                         style="width:40px;height:40px;background:#fff3cd;">
+                        <i class="bi bi-toggle-off" style="font-size:18px;color:#856404;"></i>
+                    </div>
+                    <h5 class="fw-semibold mb-0" id="markInactiveModalLabel">Mark this spot inactive?</h5>
+                </div>
+                <p class="text-muted mb-3" style="font-size:13.5px;line-height:1.5;">
+                    Tourists won't be able to book this spot (or any package that includes it) while it's inactive.
+                    Please give a reason — it will be shown wherever this affects availability.
+                </p>
+                <label class="form-label fw-semibold small">Reason <span class="text-danger">*</span></label>
+                <textarea id="inactiveReasonInput" class="form-control" rows="3"
+                          placeholder="e.g. Under maintenance, temporarily closed for repairs..."></textarea>
+                <div id="inactiveReasonError" class="text-danger small mt-1" style="display:none;">Please provide a reason.</div>
+            </div>
+            <div class="modal-footer border-0 pt-3 pb-4 px-4 gap-2">
+                <button type="button" class="btn btn-light border px-4" id="cancelMarkInactiveBtn">Cancel</button>
+                <button type="button" class="btn btn-warning px-4" id="confirmMarkInactiveBtn" style="color:#5c4038;">
+                    <i class="bi bi-toggle-off me-1"></i> Mark Inactive
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+{{-- ══════════════════════════════════════════════════════
+     "BLOCK DATE" MODAL — reused for both blocking a new date
+     (reason required) and viewing/removing an existing block.
+══════════════════════════════════════════════════════ --}}
+<div class="modal fade" id="blockDateModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
+    <div class="modal-dialog modal-dialog-centered" style="max-width:420px;">
+        <div class="modal-content border-0 shadow-sm rounded-3">
+            <div class="modal-body px-4 pt-4 pb-2">
+                <h5 class="fw-semibold mb-1" id="blockDateModalTitle">Block this date?</h5>
+                <p class="text-muted small mb-3" id="blockDateModalDate"></p>
+
+                <div id="blockDateNewForm">
+                    <label class="form-label fw-semibold small">Reason <span class="text-danger">*</span></label>
+                    <textarea id="blockDateReasonInput" class="form-control" rows="3"
+                              placeholder="e.g. Fiesta closure, private event, road repair..."></textarea>
+                    <div id="blockDateReasonError" class="text-danger small mt-1" style="display:none;">Please provide a reason.</div>
+                </div>
+
+                <div id="blockDateExistingView" style="display:none;">
+                    <div class="alert alert-warning small mb-0" id="blockDateExistingReasonBox"></div>
+                </div>
+            </div>
+            <div class="modal-footer border-0 pt-3 pb-4 px-4 gap-2">
+                <button type="button" class="btn btn-light border px-4" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-danger px-4" id="blockDateRemoveBtn" style="display:none;">
+                    <i class="bi bi-trash3 me-1"></i> Remove Block
+                </button>
+                <button type="button" class="btn btn-warning px-4" id="blockDateConfirmBtn" style="color:#5c4038;">
+                    <i class="bi bi-calendar-x me-1"></i> Block Date
+                </button>
+            </div>
         </div>
     </div>
 </div>
@@ -1162,17 +1290,359 @@ function clearAllHours() {
 }
 
 // ─── Active Toggle ────────────────────────────────────────────────────────────
-const toggleBtn   = document.getElementById('toggleActiveBtn');
-const activeInput = document.getElementById('is_active');
+// FIX: previously flipped instantly on click, both directions, with no way
+// to record WHY a spot was being taken offline — an admin could silently
+// switch it to Inactive with zero explanation left behind anywhere. Turning
+// OFF now requires a reason via a proper modal before the button (and the
+// underlying hidden input) actually changes state at all; turning back ON
+// still flips instantly, since re-activating needs no justification, and
+// clears the stored reason since it no longer applies.
+const toggleBtn         = document.getElementById('toggleActiveBtn');
+const activeInput       = document.getElementById('is_active');
+const inactiveReasonInp = document.getElementById('inactive_reason');
+const markInactiveModalEl = document.getElementById('markInactiveModal');
+// FIX: was `new bootstrap.Modal(markInactiveModalEl)` evaluated immediately
+// here, at script-parse time. If Bootstrap's own <script> tag hadn't
+// finished executing yet by this point (depending on where it's placed in
+// layouts.app relative to this inline block), `bootstrap` was undefined,
+// throwing ReferenceError and halting the ENTIRE rest of this shared
+// script tag — silently skipping every script block after it, including
+// the whole Blocked Dates calendar section below, with nothing on the
+// page itself hinting at why. Every other bootstrap.Modal(...) call in
+// this file is already lazy (created inside a click handler, which only
+// ever fires well after the page has fully loaded); this makes the two
+// exceptions (this one and the Blocked Dates one further down) match
+// that same safe pattern — created on first actual use, not at parse time.
+let _markInactiveModal = null;
+function getMarkInactiveModal() {
+    if (!markInactiveModalEl) return null;
+    if (!_markInactiveModal) _markInactiveModal = new bootstrap.Modal(markInactiveModalEl);
+    return _markInactiveModal;
+}
+
+function applyToggleState(newActive) {
+    toggleBtn.className      = `btn ${newActive ? 'btn-success' : 'btn-outline-secondary'}`;
+    toggleBtn.innerHTML      = `<i class="bi bi-toggle-${newActive ? 'on' : 'off'} me-1"></i> ${newActive ? 'Active' : 'Inactive'}`;
+    toggleBtn.dataset.active = newActive ? '1' : '0';
+    activeInput.value        = newActive ? '1' : '0';
+}
+
 if (toggleBtn) {
     toggleBtn.addEventListener('click', function () {
-        const newActive     = this.dataset.active !== '1';
-        this.className      = `btn ${newActive ? 'btn-success' : 'btn-outline-secondary'}`;
-        this.innerHTML      = `<i class="bi bi-toggle-${newActive ? 'on' : 'off'} me-1"></i> ${newActive ? 'Active' : 'Inactive'}`;
-        this.dataset.active = newActive ? '1' : '0';
-        activeInput.value   = newActive ? '1' : '0';
+        const turningOn = this.dataset.active !== '1';
+        if (turningOn) {
+            // Re-activating needs no justification — flip immediately and
+            // clear whatever reason was previously stored, since it no
+            // longer applies once the spot is active again.
+            applyToggleState(true);
+            inactiveReasonInp.value = '';
+        } else {
+            // Turning OFF — don't flip yet. Pre-fill the textarea with
+            // any existing reason (re-editing case) and show the modal;
+            // the actual state change happens only on confirm below.
+            document.getElementById('inactiveReasonInput').value = inactiveReasonInp.value || '';
+            document.getElementById('inactiveReasonError').style.display = 'none';
+            const modal = getMarkInactiveModal();
+            if (modal) modal.show();
+        }
     });
 }
+
+document.getElementById('confirmMarkInactiveBtn')?.addEventListener('click', function () {
+    const reason = document.getElementById('inactiveReasonInput').value.trim();
+    if (!reason) {
+        document.getElementById('inactiveReasonError').style.display = 'block';
+        return;
+    }
+    inactiveReasonInp.value = reason;
+    applyToggleState(false);
+    getMarkInactiveModal()?.hide();
+});
+
+document.getElementById('cancelMarkInactiveBtn')?.addEventListener('click', function () {
+    // Cancelling leaves the toggle exactly as it was — still Active,
+    // since applyToggleState(false) never ran.
+    getMarkInactiveModal()?.hide();
+});
+
+// ─── Blocked Dates ────────────────────────────────────────────────────────────
+(function () {
+    'use strict';
+
+    const spotId = '{{ $spot->id }}';
+    const storeUrl   = '{{ route("admin.spots.blocked-dates.store", $spot->id) }}';
+    const destroyUrlTpl = '{{ route("admin.spots.blocked-dates.destroy", [$spot->id, "__ID__"]) }}';
+    const csrfToken  = '{{ csrf_token() }}';
+
+    // Server-rendered initial state — no separate fetch needed, since
+    // blocked_dates is a plain JSON column already loaded with the spot
+    // itself (no relationship or eager-load involved), and its stored
+    // shape already matches exactly what this JS expects.
+    let blocks = @json($spot->blocked_dates ?? []);
+
+    const WEEKDAY_NAMES = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+
+    let viewYear  = new Date().getFullYear();
+    let viewMonth = new Date().getMonth(); // 0-11
+
+    const monthLabel   = document.getElementById('bdMonthLabel');
+    const calendarGrid = document.getElementById('bdCalendarGrid');
+    const recurringList = document.getElementById('bdRecurringList');
+    const upcomingList  = document.getElementById('bdUpcomingList');
+    const upcomingEmpty = document.getElementById('bdUpcomingEmpty');
+
+    function todayStr() {
+        const d = new Date();
+        return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+    }
+
+    function specificBlockFor(dateStr) {
+        return blocks.find(b => b.type === 'specific_date' && b.blocked_date === dateStr) || null;
+    }
+    function recurringBlockFor(weekday) {
+        return blocks.find(b => b.type === 'recurring_weekday' && b.weekday === weekday) || null;
+    }
+
+    // ── Calendar rendering ──────────────────────────────────────────────────
+    function renderCalendar() {
+        monthLabel.textContent = new Date(viewYear, viewMonth, 1).toLocaleDateString('en-PH', { month: 'long', year: 'numeric' });
+        calendarGrid.innerHTML = '';
+
+        ['S','M','T','W','T','F','S'].forEach(d => {
+            const el = document.createElement('div');
+            el.className = 'text-center text-muted small fw-semibold';
+            el.textContent = d;
+            calendarGrid.appendChild(el);
+        });
+
+        const firstDay   = new Date(viewYear, viewMonth, 1).getDay();
+        const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+        const today = todayStr();
+
+        for (let i = 0; i < firstDay; i++) {
+            calendarGrid.appendChild(document.createElement('div'));
+        }
+
+        for (let day = 1; day <= daysInMonth; day++) {
+            const dateObj = new Date(viewYear, viewMonth, day);
+            const dateStr = viewYear + '-' + String(viewMonth+1).padStart(2,'0') + '-' + String(day).padStart(2,'0');
+            const weekday = dateObj.getDay();
+            const isPast  = dateStr < today;
+
+            const specific  = specificBlockFor(dateStr);
+            const recurring = recurringBlockFor(weekday);
+            const blocked   = specific || recurring;
+
+            const cell = document.createElement('div');
+            cell.textContent = day;
+            cell.className = 'text-center py-2 rounded';
+            cell.style.fontSize = '.8rem';
+            cell.style.cursor = isPast ? 'default' : 'pointer';
+
+            if (isPast) {
+                cell.style.color = '#ccc';
+            } else if (specific) {
+                cell.style.background = '#f8d7da'; cell.style.color = '#842029'; cell.style.fontWeight = '700';
+            } else if (recurring) {
+                cell.style.background = '#fff3cd'; cell.style.color = '#856404'; cell.style.fontWeight = '700';
+            } else {
+                cell.style.background = '#f8f9fa';
+            }
+
+            if (!isPast) {
+                cell.addEventListener('click', () => openBlockModal(specific || recurring, dateStr));
+            }
+            calendarGrid.appendChild(cell);
+        }
+    }
+
+    document.getElementById('bdPrevMonth').addEventListener('click', () => {
+        viewMonth--; if (viewMonth < 0) { viewMonth = 11; viewYear--; }
+        renderCalendar();
+    });
+    document.getElementById('bdNextMonth').addEventListener('click', () => {
+        viewMonth++; if (viewMonth > 11) { viewMonth = 0; viewYear++; }
+        renderCalendar();
+    });
+
+    // ── Recurring weekday checkboxes ─────────────────────────────────────────
+    function renderRecurring() {
+        recurringList.innerHTML = WEEKDAY_NAMES.map((name, idx) => {
+            const block = recurringBlockFor(idx);
+            return `
+                <div class="d-flex align-items-center justify-content-between py-1">
+                    <div class="form-check mb-0">
+                        <input class="form-check-input" type="checkbox" id="bdWeekday${idx}" ${block ? 'checked' : ''}>
+                        <label class="form-check-label small" for="bdWeekday${idx}">${name}</label>
+                    </div>
+                    ${block ? `<button type="button" class="btn btn-sm btn-link text-muted p-0" style="font-size:11px;" onclick="bdViewRecurring(${idx})"><i class="bi bi-info-circle"></i> reason</button>` : ''}
+                </div>`;
+        }).join('');
+
+        WEEKDAY_NAMES.forEach((name, idx) => {
+            document.getElementById('bdWeekday' + idx).addEventListener('change', function (e) {
+                if (this.checked) {
+                    openBlockModal(null, null, idx); // recurring mode
+                } else {
+                    const block = recurringBlockFor(idx);
+                    if (block) removeBlock(block.id);
+                    else this.checked = false;
+                }
+            });
+        });
+    }
+    window.bdViewRecurring = function (weekday) {
+        const block = recurringBlockFor(weekday);
+        if (block) openBlockModal(block, null, weekday);
+    };
+
+    // ── Upcoming list ─────────────────────────────────────────────────────
+    function renderUpcoming() {
+        const today = todayStr();
+        const upcoming = blocks
+            .filter(b => b.type === 'specific_date' && b.blocked_date >= today)
+            .sort((a, b) => a.blocked_date.localeCompare(b.blocked_date));
+
+        upcomingEmpty.style.display = upcoming.length === 0 ? '' : 'none';
+        upcomingList.querySelectorAll('.bd-upcoming-item').forEach(el => el.remove());
+
+        upcoming.forEach(b => {
+            const row = document.createElement('div');
+            row.className = 'bd-upcoming-item d-flex align-items-start justify-content-between py-2 border-bottom';
+            row.innerHTML = `
+                <div>
+                    <div class="fw-semibold small" style="color:#2d1f1c;">${new Date(b.blocked_date + 'T00:00:00').toLocaleDateString('en-PH',{month:'short',day:'numeric',year:'numeric'})}</div>
+                    <div class="text-muted" style="font-size:11.5px;">${b.reason}</div>
+                </div>
+                <button type="button" class="btn btn-sm btn-link text-danger p-0" style="font-size:11px;" onclick="bdRemove('${b.id}')"><i class="bi bi-trash3"></i></button>`;
+            upcomingList.appendChild(row);
+        });
+    }
+    window.bdRemove = function (id) { removeBlock(id); };
+
+    // ── Block-date modal ─────────────────────────────────────────────────
+    const modalEl = document.getElementById('blockDateModal');
+    // FIX: same issue as markInactiveModal above - was evaluated
+    // immediately here at script-parse time, which throws if Bootstrap's
+    // own script hasn't finished loading yet. Lazy + memoized instead.
+    let _blockDateModal = null;
+    function getBlockDateModal() {
+        if (!_blockDateModal) _blockDateModal = new bootstrap.Modal(modalEl);
+        return _blockDateModal;
+    }
+    let pendingContext = null; // { mode: 'new'|'view', dateStr, weekday }
+
+    function openBlockModal(existingBlock, dateStr, weekday) {
+        document.getElementById('blockDateReasonInput').value = '';
+        document.getElementById('blockDateReasonError').style.display = 'none';
+
+        const displayDate = dateStr
+            ? new Date(dateStr + 'T00:00:00').toLocaleDateString('en-PH', { month: 'long', day: 'numeric', year: 'numeric' })
+            : ('Every ' + WEEKDAY_NAMES[weekday]);
+
+        if (existingBlock) {
+            // Viewing/removing an existing block
+            document.getElementById('blockDateModalTitle').textContent = 'Blocked Date';
+            // Clicked via the calendar on a date covered by a RECURRING
+            // pattern (not a one-off block for that exact date) — make
+            // this explicit, since removing it removes the whole weekly
+            // pattern, not just the one date that was clicked.
+            document.getElementById('blockDateModalDate').textContent = (dateStr && existingBlock.type === 'recurring_weekday')
+                ? `${displayDate} — blocked because every ${WEEKDAY_NAMES[existingBlock.weekday]} is closed`
+                : displayDate;
+            document.getElementById('blockDateExistingReasonBox').textContent = existingBlock.reason;
+            document.getElementById('blockDateNewForm').style.display = 'none';
+            document.getElementById('blockDateExistingView').style.display = '';
+            document.getElementById('blockDateConfirmBtn').style.display = 'none';
+            document.getElementById('blockDateRemoveBtn').style.display = '';
+            pendingContext = { mode: 'view', id: existingBlock.id };
+        } else {
+            // Blocking a new date/weekday — reason required
+            document.getElementById('blockDateModalTitle').textContent = 'Block this date?';
+            document.getElementById('blockDateModalDate').textContent = dateStr ? displayDate : (displayDate + ' (recurring)');
+            document.getElementById('blockDateNewForm').style.display = '';
+            document.getElementById('blockDateExistingView').style.display = 'none';
+            document.getElementById('blockDateConfirmBtn').style.display = '';
+            document.getElementById('blockDateRemoveBtn').style.display = 'none';
+            pendingContext = { mode: 'new', dateStr, weekday };
+        }
+        getBlockDateModal().show();
+    }
+
+    document.getElementById('blockDateConfirmBtn').addEventListener('click', function () {
+        const reason = document.getElementById('blockDateReasonInput').value.trim();
+        if (!reason) {
+            document.getElementById('blockDateReasonError').style.display = 'block';
+            return;
+        }
+        const payload = pendingContext.dateStr
+            ? { type: 'specific_date', blocked_date: pendingContext.dateStr, reason }
+            : { type: 'recurring_weekday', weekday: pendingContext.weekday, reason };
+        addBlock(payload);
+    });
+
+    document.getElementById('blockDateRemoveBtn').addEventListener('click', function () {
+        removeBlock(pendingContext.id);
+        getBlockDateModal().hide();
+    });
+
+    // Reverts a recurring checkbox that was optimistically checked but the
+    // modal was cancelled without confirming — otherwise it'd stay checked
+    // with no actual block behind it until the next full page reload.
+    modalEl.addEventListener('hidden.bs.modal', function () {
+        if (pendingContext && pendingContext.mode === 'new' && pendingContext.weekday !== undefined) {
+            const cb = document.getElementById('bdWeekday' + pendingContext.weekday);
+            if (cb && !recurringBlockFor(pendingContext.weekday)) cb.checked = false;
+        }
+        pendingContext = null;
+    });
+
+    function addBlock(payload) {
+        fetch(storeUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrfToken, 'Accept': 'application/json' },
+            body: JSON.stringify(payload),
+        })
+        .then(async r => ({ ok: r.ok, json: await r.json().catch(() => null) }))
+        .then(({ ok, json }) => {
+            if (ok && json?.success) {
+                blocks.push(json.block);
+                getBlockDateModal().hide();
+                renderAll();
+            } else {
+                document.getElementById('blockDateReasonError').textContent = json?.message || 'Something went wrong.';
+                document.getElementById('blockDateReasonError').style.display = 'block';
+            }
+        })
+        .catch(() => {
+            document.getElementById('blockDateReasonError').textContent = 'Network error. Please try again.';
+            document.getElementById('blockDateReasonError').style.display = 'block';
+        });
+    }
+
+    function removeBlock(id) {
+        fetch(destroyUrlTpl.replace('__ID__', id), {
+            method: 'DELETE',
+            headers: { 'X-CSRF-TOKEN': csrfToken, 'Accept': 'application/json' },
+        })
+        .then(r => r.json())
+        .then(json => {
+            if (json?.success) {
+                blocks = blocks.filter(b => b.id !== id);
+                renderAll();
+            }
+        })
+        .catch(() => {});
+    }
+
+    function renderAll() {
+        renderCalendar();
+        renderRecurring();
+        renderUpcoming();
+    }
+
+    renderAll();
+})();
 
 // ─── Amenity modal ────────────────────────────────────────────────────────────
 function openAddAmenityModal() {

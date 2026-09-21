@@ -349,6 +349,16 @@ class AdminSpotsController extends Controller
             'operating_hours'             => 'nullable|array',
             'status'                      => 'required|in:pending,approved,rejected',
             'is_active'                   => 'boolean',
+            // FIX: required specifically when the spot is being switched to
+            // inactive — previously there was no server-side enforcement at
+            // all, so a request bypassing the JS modal (or the modal simply
+            // failing to load) could silently deactivate a spot with zero
+            // explanation left behind anywhere. The client-side modal in
+            // spots_edit.blade.php already requires this before ever
+            // submitting, but the backend is the actual source of truth —
+            // it shouldn't trust the frontend alone for something tourists
+            // and other admins will read as an explanation.
+            'inactive_reason'             => 'nullable|string|max:1000|required_if:is_active,0',
             'featured_image'              => 'nullable|image|mimes:jpeg,jpg,png|max:51200',
             'gallery_images.*'            => 'nullable|image|mimes:jpeg,jpg,png|max:20480',
             'remove_gallery'              => 'nullable|array',
@@ -356,7 +366,10 @@ class AdminSpotsController extends Controller
             'featured_from_gallery_index' => 'nullable|string',
             'demote_featured_to_gallery'  => 'nullable|string',
             'demoted_featured_path'       => 'nullable|string',
-        ], ['name.unique' => 'A tourist spot with this name already exists. Please choose a different name.']);
+        ], [
+            'name.unique' => 'A tourist spot with this name already exists. Please choose a different name.',
+            'inactive_reason.required_if' => 'Please provide a reason for marking this spot inactive.',
+        ]);
 
         // ── Re-read raw storage paths from DB ─────────────────────────────────
         // edit() converts paths to full URLs for the view; we need raw paths here.
@@ -646,6 +659,16 @@ class AdminSpotsController extends Controller
 
         if (!isset($validated['is_active'])) $validated['is_active'] = false;
 
+        // FIX: previously nothing cleared inactive_reason on reactivation at
+        // all — a spot could go Active again while still carrying a stale
+        // "Under maintenance" reason from months ago, which would then
+        // incorrectly resurface if it were ever deactivated again without
+        // the admin realizing the old text was still sitting there. The
+        // reason only makes sense while the spot is actually inactive.
+        if ($validated['is_active']) {
+            $validated['inactive_reason'] = null;
+        }
+
         // Strip UI-only control fields before saving to DB
         unset(
             $validated['keep_featured_image'],
@@ -679,5 +702,91 @@ class AdminSpotsController extends Controller
         $spot = TouristAttraction::findOrFail($id);
         $this->generateQRCode($spot);
         return redirect()->route('admin.spots.show', $spot->id)->with('success', 'QR code regenerated successfully!');
+    }
+
+    // ── POST /admin/spots/{id}/blocked-dates ──────────────────
+    // Adds either a one-off specific date or a recurring weekday block —
+    // this is what actually makes a date unbookable system-wide for this
+    // attraction, and (via Package::isAvailableOnDate()) for any package
+    // that includes it. A reason is always required, same enforcement
+    // pattern as the whole-attraction is_active toggle.
+    //
+    // blocked_dates is a JSON column, not a relationship, so this reads
+    // the whole array, appends the new entry, and saves it back — rather
+    // than a DB-level unique constraint (no longer available without a
+    // real table), duplicate checking happens here in PHP.
+    public function storeBlockedDate(Request $request, $id)
+    {
+        $spot = TouristAttraction::findOrFail($id);
+
+        $validated = $request->validate([
+            'type'         => 'required|in:specific_date,recurring_weekday',
+            'blocked_date' => 'required_if:type,specific_date|nullable|date|after_or_equal:today',
+            'weekday'      => 'required_if:type,recurring_weekday|nullable|integer|min:0|max:6',
+            'reason'       => 'required|string|max:1000',
+        ], [
+            'reason.required' => 'Please provide a reason for blocking this date.',
+        ]);
+
+        $blocks = $spot->blocked_dates ?? [];
+
+        $exists = collect($blocks)->contains(function ($b) use ($validated) {
+            if (($b['type'] ?? null) !== $validated['type']) return false;
+            return $validated['type'] === 'specific_date'
+                ? ($b['blocked_date'] ?? null) === $validated['blocked_date']
+                : (int) ($b['weekday'] ?? -1) === (int) $validated['weekday'];
+        });
+
+        if ($exists) {
+            return response()->json(['success' => false, 'message' => 'This date is already blocked.'], 422);
+        }
+
+        $newBlock = [
+            'id'           => (string) Str::uuid(),
+            'type'         => $validated['type'],
+            'blocked_date' => $validated['type'] === 'specific_date' ? $validated['blocked_date'] : null,
+            'weekday'      => $validated['type'] === 'recurring_weekday' ? (int) $validated['weekday'] : null,
+            'reason'       => $validated['reason'],
+            'created_by'   => Auth::id(),
+            'created_at'   => now()->toIso8601String(),
+        ];
+
+        $blocks[] = $newBlock;
+        $spot->update(['blocked_dates' => $blocks]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Date blocked successfully.',
+            'block'   => [
+                'id'           => $newBlock['id'],
+                'type'         => $newBlock['type'],
+                // Raw 'YYYY-MM-DD' string, same shape as the initial
+                // page-load data (straight from the blocked_dates JSON
+                // column) — the JS matches this directly against
+                // calendar cell date strings and parses it as a real
+                // date; a human-readable format here breaks both without
+                // a page refresh to mask it.
+                'blocked_date' => $newBlock['blocked_date'],
+                'weekday'      => $newBlock['weekday'],
+                'reason'       => $newBlock['reason'],
+            ],
+        ]);
+    }
+
+    // ── DELETE /admin/spots/{id}/blocked-dates/{blockedDateId} ────────
+    public function destroyBlockedDate($id, $blockedDateId)
+    {
+        $spot = TouristAttraction::findOrFail($id);
+        $blocks = $spot->blocked_dates ?? [];
+
+        $filtered = array_values(array_filter($blocks, fn ($b) => ($b['id'] ?? null) !== $blockedDateId));
+
+        if (count($filtered) === count($blocks)) {
+            return response()->json(['success' => false, 'message' => 'Block not found.'], 404);
+        }
+
+        $spot->update(['blocked_dates' => $filtered]);
+
+        return response()->json(['success' => true, 'message' => 'Block removed successfully.']);
     }
 }

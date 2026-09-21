@@ -154,6 +154,12 @@
                     <i class="bi bi-person-x"></i><p>No accounts found.</p>
                 </div>
             </div>
+
+            {{-- Pagination (10 per page, driven by the client-side filter/search) --}}
+            <div id="accountsPagination" class="pagination-bar" style="display:none;">
+                <div id="accountsPageInfo" class="pagination-info"></div>
+                <div id="accountsPageBtns" class="pagination-btns"></div>
+            </div>
             @endif
         </div>
 
@@ -239,16 +245,29 @@
 .empty-state { text-align: center; padding: 3rem 1rem; color: #94a3b8; }
 .empty-state i { font-size: 3rem; display: block; margin-bottom: 0.75rem; }
 .empty-state p { margin: 0; font-size: 0.9rem; }
+
+/* ── Pagination ── */
+.pagination-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 16px; border-top: 1px solid #f1f5f9; background: #fff; }
+.pagination-info { font-size: 0.8rem; color: #94a3b8; }
+.pagination-btns { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.page-btn { min-width: 34px; height: 34px; padding: 0 10px; border-radius: 8px; border: 1.5px solid #e2e8f0; background: #fff; font-size: 0.82rem; font-weight: 600; color: #475569; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; transition: all 0.15s; }
+.page-btn:hover:not(:disabled):not(.page-active) { border-color: #94a3b8; background: #f8fafc; }
+.page-btn.page-active { background: #0f172a; border-color: #0f172a; color: #fff; cursor: default; }
+.page-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.page-ellipsis { padding: 0 4px; color: #94a3b8; font-size: 0.82rem; }
 </style>
 
 <script>
 (function () {
 
-    // ── Filter ─────────────────────────────────────────────────
+    var PER_PAGE = 10;
+
+    // ── Filter + pagination state ──────────────────────────────
     window._acctFilter = 'pending';
     var _acctSearch = '';
+    var _acctPage   = 1;
 
-    window.filterAccounts = function (status) {
+    window.filterAccounts = function (status, keepPage) {
         window._acctFilter = status;
         var labels = ['all', 'pending', 'approved', 'rejected'];
         document.querySelectorAll('#accountPills .pill-btn').forEach(function (btn, i) {
@@ -260,23 +279,100 @@
         document.querySelectorAll('.col-submitted').forEach(function (el) {
             el.style.display = showSubmitted ? '' : 'none';
         });
-        var url = new URL(window.location);
-        url.searchParams.set('filter', status);
-        window.history.replaceState({}, '', url);
+        if (!keepPage) _acctPage = 1;
         applyFilter();
     };
 
+    function syncUrl() {
+        var url = new URL(window.location);
+        url.searchParams.set('filter', window._acctFilter);
+        if (_acctPage > 1) url.searchParams.set('page', _acctPage);
+        else url.searchParams.delete('page');
+        window.history.replaceState({}, '', url);
+    }
+
     function applyFilter() {
-        var visible = 0;
+        var matched = [];
         document.querySelectorAll('.acct-row').forEach(function (row) {
             var show = (window._acctFilter === 'all' || row.dataset.status === window._acctFilter)
                     && (!_acctSearch || row.dataset.name.includes(_acctSearch));
-            row.style.display = show ? '' : 'none';
-            if (show) visible++;
+            row.style.display = 'none';
+            if (show) matched.push(row);
         });
+
+        var total = matched.length;
+        var pages = Math.max(1, Math.ceil(total / PER_PAGE));
+        if (_acctPage > pages) _acctPage = pages;
+        if (_acctPage < 1)     _acctPage = 1;
+
+        var start = (_acctPage - 1) * PER_PAGE;
+        matched.slice(start, start + PER_PAGE).forEach(function (row) {
+            row.style.display = '';
+        });
+
         var empty = document.getElementById('accountsEmpty');
-        if (empty) empty.style.display = visible === 0 ? '' : 'none';
+        if (empty) empty.style.display = total === 0 ? '' : 'none';
+
+        renderPagination(total, pages);
+        syncUrl();
     }
+
+    // ── Pagination UI ──────────────────────────────────────────
+    function pageBtn(label, page, opts) {
+        opts = opts || {};
+        var cls = 'page-btn' + (opts.active ? ' page-active' : '');
+        var dis = opts.disabled ? ' disabled' : '';
+        return '<button type="button" class="' + cls + '"' + dis +
+               ' onclick="goToAccountPage(' + page + ')">' + label + '</button>';
+    }
+
+    function pageList(current, pages) {
+        // Show everything when short; otherwise first, last, and current ±1 with ellipses.
+        if (pages <= 7) {
+            var all = [];
+            for (var i = 1; i <= pages; i++) all.push(i);
+            return all;
+        }
+        var set = {};
+        [1, pages, current - 1, current, current + 1].forEach(function (p) {
+            if (p >= 1 && p <= pages) set[p] = true;
+        });
+        var nums = Object.keys(set).map(Number).sort(function (a, b) { return a - b; });
+        var out = [];
+        nums.forEach(function (n, idx) {
+            if (idx > 0 && n - nums[idx - 1] > 1) out.push('…');
+            out.push(n);
+        });
+        return out;
+    }
+
+    function renderPagination(total, pages) {
+        var bar = document.getElementById('accountsPagination');
+        if (!bar) return;
+        if (total <= PER_PAGE) { bar.style.display = 'none'; return; }
+        bar.style.display = '';
+
+        var from = (_acctPage - 1) * PER_PAGE + 1;
+        var to   = Math.min(_acctPage * PER_PAGE, total);
+        document.getElementById('accountsPageInfo').textContent =
+            'Showing ' + from + '–' + to + ' of ' + total;
+
+        var html = pageBtn('<i class="bi bi-chevron-left"></i>', _acctPage - 1, { disabled: _acctPage === 1 });
+        pageList(_acctPage, pages).forEach(function (p) {
+            html += (p === '…')
+                ? '<span class="page-ellipsis">…</span>'
+                : pageBtn(p, p, { active: p === _acctPage });
+        });
+        html += pageBtn('<i class="bi bi-chevron-right"></i>', _acctPage + 1, { disabled: _acctPage === pages });
+        document.getElementById('accountsPageBtns').innerHTML = html;
+    }
+
+    window.goToAccountPage = function (page) {
+        _acctPage = page;
+        applyFilter();
+        var card = document.querySelector('.approval-card');
+        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
 
     // ── Search ─────────────────────────────────────────────────
     var searchEl = document.getElementById('accountSearch');
@@ -284,6 +380,7 @@
         searchEl.addEventListener('input', function () {
             _acctSearch = this.value.toLowerCase().trim();
             document.getElementById('accountSearchClear').style.display = _acctSearch ? '' : 'none';
+            _acctPage = 1;
             applyFilter();
         });
     }
@@ -294,14 +391,16 @@
     };
 
     // ── Init from URL ──────────────────────────────────────────
-    var initFilter = new URLSearchParams(window.location.search).get('filter') || 'pending';
+    var params     = new URLSearchParams(window.location.search);
+    var initFilter = params.get('filter') || 'pending';
+    _acctPage      = parseInt(params.get('page'), 10) || 1;
     // Hide Submitted column immediately before paint if not pending
     if (initFilter !== 'pending') {
         document.querySelectorAll('.col-submitted').forEach(function (el) {
             el.style.display = 'none';
         });
     }
-    filterAccounts(initFilter);
+    filterAccounts(initFilter, true);
 
     // ── Modal ──────────────────────────────────────────────────
     window.openModal = function (id) {

@@ -99,6 +99,46 @@
                 .landing-section-card-highlights { background:rgba(232,161,61,.08); border-color:rgba(232,161,61,.22); }
                 .landing-section-card-spots      { background:rgba(45,106,79,.05); border-color:rgba(45,106,79,.18); }
                 .landing-section-card-getapp     { background:rgba(111,66,193,.05); border-color:rgba(111,66,193,.18); }
+                .landing-section-card-music      { background:rgba(37,99,235,.05); border-color:rgba(37,99,235,.18); }
+                /* ── Admin music preview mini-bar — fixed to the bottom of
+                   the viewport, shown only while a track row's own native
+                   player is playing. Mirrors that element rather than
+                   playing its own separate audio (see the JS below). ── */
+                .admin-music-bar {
+                    position:fixed; left:50%; bottom:20px; transform:translateX(-50%);
+                    z-index:1050; display:none; align-items:center; gap:12px;
+                    background:#2d1f1c; color:#fff; border-radius:999px;
+                    padding:8px 16px 8px 8px; box-shadow:0 12px 30px -8px rgba(0,0,0,.35);
+                    max-width:min(420px, calc(100vw - 40px));
+                }
+                .admin-music-bar.visible { display:flex; }
+                .admin-music-bar-btn {
+                    flex-shrink:0; width:34px; height:34px; border-radius:50%; border:none;
+                    background:rgba(37,99,235,.25); color:#7ba8ff; font-size:.95rem; cursor:pointer;
+                    display:flex; align-items:center; justify-content:center;
+                }
+                .admin-music-bar-btn:hover { background:rgba(37,99,235,.4); }
+                .admin-music-bar-info { display:flex; flex-direction:column; gap:4px; min-width:0; flex:1; }
+                .admin-music-bar-title { font-size:.74rem; font-weight:600; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+                .admin-music-bar-progress-row { display:flex; align-items:center; gap:7px; }
+                .admin-music-bar-time { font-size:.62rem; color:rgba(255,255,255,.6); flex-shrink:0; width:30px; }
+                .admin-music-bar-time.time-end { text-align:right; }
+                .admin-music-bar-scrubber {
+                    -webkit-appearance:none; appearance:none; flex:1; height:4px; border-radius:2px;
+                    background:rgba(255,255,255,.2); cursor:pointer; outline:none;
+                }
+                .admin-music-bar-scrubber::-webkit-slider-thumb {
+                    -webkit-appearance:none; width:11px; height:11px; border-radius:50%;
+                    background:#2563eb; cursor:pointer; box-shadow:0 0 6px 1px rgba(37,99,235,.7);
+                }
+                .admin-music-bar-scrubber::-moz-range-thumb { width:11px; height:11px; border-radius:50%; border:none; background:#2563eb; cursor:pointer; }
+                .admin-music-bar-scrubber::-moz-range-progress { background:#2563eb; height:4px; border-radius:2px; }
+                .admin-music-bar-close {
+                    flex-shrink:0; width:26px; height:26px; border-radius:50%; border:none;
+                    background:rgba(255,255,255,.08); color:rgba(255,255,255,.7); font-size:.85rem; cursor:pointer;
+                    display:flex; align-items:center; justify-content:center;
+                }
+                .admin-music-bar-close:hover { background:rgba(255,255,255,.18); color:#fff; }
                 .landing-section-card .landing-edit-card { background:#fff; }
                 .landing-section-card .sec-bg-card { background:#fff; }
                 .hero-media-row { display:flex; gap:8px; }
@@ -178,6 +218,7 @@
                                 <a href="#section-highlights">4. Highlights</a>
                                 <a href="#section-spots">5. Spots</a>
                                 <a href="#section-getapp">6. Get the App</a>
+                                <a href="#section-music">7. Background Music</a>
                             </div>
 
                             {{-- Reusable partial-in-place for the 4 section-background pickers
@@ -443,10 +484,92 @@
                             </div>
 
                         </div>
+                        <div class="card-body pt-3 pb-0 px-4 d-flex align-items-center justify-content-between" style="border-top:1px solid #f0e4dc;">
+                            <div class="landing-section-head mb-0" id="section-music">
+                                <span class="landing-section-num" style="background:#2563eb;">7</span>
+                                <div class="flex-grow-1">
+                                    <h6 class="fw-bold mb-0" style="color:#2d1f1c;">Background Music</h6>
+                                    <p class="small mb-0" style="color:#9b7b6e;">Up to 10 MP3 tracks. Only one plays on the live site at a time — pick which below.</p>
+                                </div>
+                            </div>
+                            <button type="button" class="btn btn-sm"
+                                    data-bs-toggle="modal" data-bs-target="#addMusicModal"
+                                    {{ count($musicTracks) >= 10 ? 'disabled' : '' }}
+                                    style="background:#2563eb;border-color:#2563eb;color:#fff;white-space:nowrap;">
+                                <i class="bi bi-upload me-1"></i> Add Track
+                            </button>
+                        </div>
+                        <div class="card-body p-0" style="border-top:1px solid #f0e4dc;">
+                            @if(count($musicTracks) === 0)
+                                <div class="p-4 text-center">
+                                    <p class="small mb-0" style="color:#9b7b6e;">No tracks uploaded yet.</p>
+                                </div>
+                            @else
+                                <div class="table-responsive">
+                                    <table class="table align-middle mb-0">
+                                        <thead style="background:#fefcf8;">
+                                            <tr>
+                                                <th class="ps-4" style="width:36px;"></th>
+                                                <th>Title</th>
+                                                <th style="width:240px;">Preview</th>
+                                                <th style="width:110px;">Status</th>
+                                                <th class="text-end pe-4" style="width:150px;">Actions</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            @foreach($musicTracks as $track)
+                                            <tr data-track-id="{{ $track['id'] }}">
+                                                <td class="ps-4"><i class="bi bi-music-note-beamed" style="color:#2563eb;"></i></td>
+                                                <td>
+                                                    <span class="music-title-display fw-semibold" style="color:#2d1f1c;">{{ $track['title'] }}</span>
+                                                    <input type="text" class="form-control form-control-sm music-title-input d-none" value="{{ $track['title'] }}" style="max-width:220px;">
+                                                </td>
+                                                <td>
+                                                    <audio controls preload="none" src="{{ $track['display_url'] }}"
+                                                           class="track-audio-player" data-title="{{ $track['title'] }}"
+                                                           style="height:32px;width:100%;max-width:230px;"></audio>
+                                                </td>
+                                                <td>
+                                                    @if($track['is_active'])
+                                                        <span class="badge rounded-pill" style="background:rgba(13,148,136,.12);color:#0d9488;"><i class="bi bi-play-fill me-1"></i>Playing</span>
+                                                    @else
+                                                        <span class="badge rounded-pill" style="background:rgba(155,123,110,.12);color:#9b7b6e;">Idle</span>
+                                                    @endif
+                                                </td>
+                                                <td class="text-end pe-4">
+                                                    <div class="d-flex justify-content-end gap-1">
+                                                        @if(!$track['is_active'])
+                                                            <button type="button" class="btn btn-sm btn-light music-activate-btn" title="Set as the site's playing track" style="border:1px solid #f0e4dc;color:#0d9488;">
+                                                                <i class="bi bi-play-fill"></i>
+                                                            </button>
+                                                        @else
+                                                            <button type="button" class="btn btn-sm btn-light music-deactivate-btn" title="Turn off background music" style="border:1px solid #f0e4dc;color:#9b7b6e;">
+                                                                <i class="bi bi-stop-fill"></i>
+                                                            </button>
+                                                        @endif
+                                                        <button type="button" class="btn btn-sm btn-light music-rename-btn" title="Rename" style="border:1px solid #f0e4dc;color:#5c4038;">
+                                                            <i class="bi bi-pencil"></i>
+                                                        </button>
+                                                        <button type="button" class="btn btn-sm btn-light music-delete-btn" title="Delete"
+                                                                data-title="{{ $track['title'] }}"
+                                                                data-action="{{ route('admin.slideshow.music.destroy', $track['id']) }}"
+                                                                style="border:1px solid #f0e4dc;color:#e85d4f;">
+                                                            <i class="bi bi-trash3"></i>
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                            @endforeach
+                                        </tbody>
+                                    </table>
+                                </div>
+                            @endif
+                        </div>
+
                     </div>
                 </div>
-
             </div>
+
         </div>
     </div>
 </div>
@@ -676,6 +799,74 @@
     </div>
 </div>
 
+{{-- ── Add Track Modal (Background Music) ── --}}
+<div class="modal fade" id="addMusicModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header" style="border-bottom:1px solid #f0e4dc;">
+                <h5 class="modal-title fw-bold" style="color:#2d1f1c;"><i class="bi bi-music-note-beamed me-2" style="color:#2563eb"></i>Add a track</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <form method="POST" action="{{ route('admin.slideshow.music.store') }}" enctype="multipart/form-data">
+                @csrf
+                <div class="modal-body pt-3">
+
+                    <div class="mb-3">
+                        <label class="form-label">MP3 file <span style="color:#e85d4f">*</span></label>
+                        <div class="upload-zone text-center p-4"
+                             style="border:2px dashed #f0e4dc;border-radius:12px;cursor:pointer;transition:background .2s"
+                             onclick="document.getElementById('musicFileInput').click()"
+                             ondragover="event.preventDefault();this.style.borderColor='#2563eb';this.style.background='rgba(37,99,235,0.04)'"
+                             ondragleave="this.style.borderColor='#f0e4dc';this.style.background=''"
+                             ondrop="handleMusicDrop(event)">
+                            <div id="musicUploadPreview">
+                                <i class="bi bi-cloud-upload" style="font-size:2rem;color:#9b7b6e"></i>
+                                <p class="mb-1 mt-2 fw-semibold" style="color:#5c4038">Click or drag to upload</p>
+                                <p class="small mb-0" style="color:#9b7b6e">.mp3 only · max 10MB</p>
+                            </div>
+                        </div>
+                        <p class="small mt-1 mb-0" id="musicFileError" style="color:#dc3545;display:none;"></p>
+                        <input type="file" id="musicFileInput" name="audio" accept="audio/mpeg,.mp3" class="d-none" required onchange="previewMusicFile(this)">
+                    </div>
+
+                    <div class="mb-1">
+                        <label class="form-label">Track title <span class="text-muted fw-normal">(optional)</span></label>
+                        <input type="text" name="title" class="form-control" placeholder="Defaults to the file name" maxlength="255">
+                    </div>
+
+                </div>
+                <div class="modal-footer" style="border-top:1px solid #f0e4dc;">
+                    <button type="button" class="btn btn-light" data-bs-dismiss="modal" style="border-color:#f0e4dc;color:#5c4038;border-radius:10px;">Cancel</button>
+                    <button type="submit" class="btn btn-primary px-4" style="background:#2563eb;border-color:#2563eb;"><i class="bi bi-upload me-1"></i> Upload Track</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+{{-- ── Admin Music Preview Mini-Bar ── mirrors whichever track row's
+     own native player is currently playing (a "remote control", not a
+     separate audio source) — clicking Play on any row's native
+     <audio controls> both plays it AND shows this bar in sync, so the
+     admin can still see/scrub progress after scrolling away from the
+     table, without ever having two audio streams playing at once. --}}
+<div class="admin-music-bar" id="adminMusicBar">
+    <button type="button" class="admin-music-bar-btn" id="adminMusicBarBtn" aria-label="Play/Pause">
+        <i class="bi bi-play-fill" id="adminMusicBarIcon"></i>
+    </button>
+    <div class="admin-music-bar-info">
+        <div class="admin-music-bar-title" id="adminMusicBarTitle"></div>
+        <div class="admin-music-bar-progress-row">
+            <span class="admin-music-bar-time" id="adminMusicBarCurrent">0:00</span>
+            <input type="range" class="admin-music-bar-scrubber" id="adminMusicBarScrubber" min="0" max="100" value="0" step="0.1" aria-label="Seek">
+            <span class="admin-music-bar-time time-end" id="adminMusicBarDuration">0:00</span>
+        </div>
+    </div>
+    <button type="button" class="admin-music-bar-close" id="adminMusicBarClose" aria-label="Stop preview">
+        <i class="bi bi-x-lg"></i>
+    </button>
+</div>
+
 {{-- ── Edit Highlight Modal ── --}}
 <div class="modal fade" id="editHighlightModal" tabindex="-1">
     <div class="modal-dialog modal-dialog-centered">
@@ -749,6 +940,29 @@
                     <div class="d-flex gap-2 justify-content-center">
                         <button type="button" class="btn btn-light" data-bs-dismiss="modal" style="border-color:#f0e4dc;color:#5c4038;border-radius:10px;">Cancel</button>
                         <button type="submit" class="btn btn-danger">Yes, delete permanently</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+{{-- ── Delete Track Modal (Background Music) ── --}}
+<div class="modal fade" id="deleteMusicModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content">
+            <div class="modal-body text-center py-4">
+                <div style="width:64px;height:64px;border-radius:50%;background:rgba(232,93,79,0.1);display:flex;align-items:center;justify-content:center;margin:0 auto 16px;">
+                    <i class="bi bi-trash3" style="font-size:1.75rem;color:#e85d4f"></i>
+                </div>
+                <h5 class="fw-bold mb-1" style="color:#2d1f1c;">Delete track?</h5>
+                <p class="small mb-3" style="color:#9b7b6e">"<span id="deleteMusicTitle"></span>" will be permanently removed. If it's the playing track, background music will stop.</p>
+                <form method="POST" id="deleteMusicForm">
+                    @csrf
+                    @method('DELETE')
+                    <div class="d-flex gap-2 justify-content-center">
+                        <button type="button" class="btn btn-light" data-bs-dismiss="modal" style="border-color:#f0e4dc;color:#5c4038;border-radius:10px;">Cancel</button>
+                        <button type="submit" class="btn btn-danger">Yes, delete</button>
                     </div>
                 </form>
             </div>
@@ -910,6 +1124,19 @@ document.querySelectorAll('.delete-highlight-btn').forEach(btn => {
     });
 });
 
+// ── Background Music: delete confirmation (modal, not confirm()/alert()) ──
+// The trash button carries the track's title and its destroy URL as
+// data attributes; this just loads them into the shared modal + form.
+// If the deleted track was the playing one, background music simply
+// stops (the row is gone, so nothing is active any more).
+document.querySelectorAll('.music-delete-btn').forEach(btn => {
+    btn.addEventListener('click', function () {
+        document.getElementById('deleteMusicTitle').textContent = this.dataset.title;
+        document.getElementById('deleteMusicForm').action = this.dataset.action;
+        new bootstrap.Modal(document.getElementById('deleteMusicModal')).show();
+    });
+});
+
 // ── Media library: delete confirmation (Hero + all 4 section backgrounds) ──
 // One shared modal/form for every "reuse or delete" list on the page —
 // the reuse buttons submit their own small forms directly (no
@@ -962,6 +1189,49 @@ function handleHighlightDrop(e) {
         const dt = new DataTransfer(); dt.items.add(file);
         const inp = document.getElementById('highlightImageInput');
         inp.files = dt.files; previewHighlightImage(inp);
+    }
+}
+
+// ── Background Music upload preview + drag/drop ──
+// Client-side check here is UX polish only (catches an obviously wrong
+// file before even submitting) — the real security validation is
+// server-side in storeMusic(), which inspects the file's actual content
+// via finfo rather than trusting the extension the browser reports.
+const MUSIC_MAX_MB = 10;
+function validateMusicFile(file) {
+    const errorEl = document.getElementById('musicFileError');
+    errorEl.style.display = 'none';
+    const isMp3 = file.type === 'audio/mpeg' || file.type === 'audio/mp3' || /\.mp3$/i.test(file.name);
+    if (!isMp3) {
+        errorEl.textContent = 'Only .mp3 files are accepted.';
+        errorEl.style.display = 'block';
+        return false;
+    }
+    const sizeMB = file.size / (1024 * 1024);
+    if (sizeMB > MUSIC_MAX_MB) {
+        errorEl.textContent = `That file is ${sizeMB.toFixed(1)}MB — the limit is ${MUSIC_MAX_MB}MB.`;
+        errorEl.style.display = 'block';
+        return false;
+    }
+    return true;
+}
+function previewMusicFile(input) {
+    if (!input.files[0]) return;
+    const file = input.files[0];
+    if (!validateMusicFile(file)) { input.value = ''; return; }
+    const sizeMB = (file.size / (1024 * 1024)).toFixed(1);
+    document.getElementById('musicUploadPreview').innerHTML =
+        `<i class="bi bi-file-earmark-music-fill" style="font-size:2rem;color:#2563eb"></i><p class="small mt-2 mb-0 fw-semibold" style="color:#5c4038">${file.name}</p><p class="small mb-0" style="color:#9b7b6e">${sizeMB} MB</p>`;
+}
+function handleMusicDrop(e) {
+    e.preventDefault();
+    e.currentTarget.style.borderColor = '#f0e4dc';
+    e.currentTarget.style.background  = '';
+    const file = e.dataTransfer.files[0];
+    if (file) {
+        const dt = new DataTransfer(); dt.items.add(file);
+        const inp = document.getElementById('musicFileInput');
+        inp.files = dt.files; previewMusicFile(inp);
     }
 }
 
@@ -1272,6 +1542,268 @@ function previewSecVideo(input, zone) {
             `<i class="bi bi-camera-reels-fill" style="color:#0d9488;"></i><p class="mb-0">${file.name}</p><p class="hero-upload-hint mb-0">${sizeMB} MB${duration ? ' · ' + duration + 's' : ''}</p>`;
     });
 }
+
+// ── Background Music: activate / deactivate / rename ──
+// Activate and deactivate both reload the page on success rather than
+// patching the DOM — setActiveMusic() on the server deactivates every
+// OTHER music row in the same atomic transaction, so this table's
+// "Playing"/"Idle" badges all need to reflect that new reality at once,
+// not just the one row that was clicked. The server also flashes
+// active_tab=landing on these two endpoints, so the reload reopens the
+// Landing Page tab instead of falling back to Web.
+document.querySelectorAll('.music-activate-btn').forEach(btn => {
+    btn.addEventListener('click', function () {
+        const row = this.closest('tr');
+        const id  = row.dataset.trackId;
+        this.disabled = true;
+        const originalHtml = this.innerHTML;
+        this.innerHTML = '<span class="spinner-border spinner-border-sm" role="status"></span>';
+        // Same mechanism every other form on this page already relies on
+        // (see the scroll-preservation listener above) — but that one
+        // only fires on a real form 'submit' event, which this button's
+        // direct fetch() call never triggers, so it has to be saved here
+        // explicitly. Without this, the reload below would always land
+        // back at the very top of the page instead of Section 7.
+        sessionStorage.setItem('slideshowScrollY', String(window.scrollY));
+        fetch(`{{ url('admin/slideshow/music') }}/${id}/activate`, {
+            method: 'POST',
+            headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}', 'Accept': 'application/json' },
+        })
+        .then(r => r.json())
+        .then(json => {
+            if (json.success) window.location.reload();
+            else { this.disabled = false; this.innerHTML = originalHtml; alert(json.message || 'Could not activate this track.'); }
+        })
+        .catch(() => { this.disabled = false; this.innerHTML = originalHtml; alert('Network error. Please try again.'); });
+    });
+});
+document.querySelectorAll('.music-deactivate-btn').forEach(btn => {
+    btn.addEventListener('click', function () {
+        this.disabled = true;
+        const originalHtml = this.innerHTML;
+        this.innerHTML = '<span class="spinner-border spinner-border-sm" role="status"></span>';
+        sessionStorage.setItem('slideshowScrollY', String(window.scrollY));
+        fetch('{{ route("admin.slideshow.music.deactivate") }}', {
+            method: 'POST',
+            headers: { 'X-CSRF-TOKEN': '{{ csrf_token() }}', 'Accept': 'application/json' },
+        })
+        .then(r => r.json())
+        .then(json => {
+            if (json.success) window.location.reload();
+            else { this.disabled = false; this.innerHTML = originalHtml; alert(json.message || 'Could not turn off background music.'); }
+        })
+        .catch(() => { this.disabled = false; this.innerHTML = originalHtml; alert('Network error. Please try again.'); });
+    });
+});
+// Rename: swaps the display span for an inline input, submitting a real
+// form on blur/Enter through the normal updateMusic() controller action
+// (title-only, same validation as every other rename flow on this page)
+// rather than a separate ad-hoc AJAX endpoint.
+document.querySelectorAll('.music-rename-btn').forEach(btn => {
+    btn.addEventListener('click', function () {
+        const row     = this.closest('tr');
+        const display = row.querySelector('.music-title-display');
+        const input   = row.querySelector('.music-title-input');
+        display.classList.add('d-none');
+        input.classList.remove('d-none');
+        input.focus();
+        input.select();
+
+        const commit = () => {
+            const newTitle = input.value.trim();
+            if (!newTitle || newTitle === display.textContent.trim()) {
+                input.classList.add('d-none');
+                display.classList.remove('d-none');
+                return;
+            }
+            const id = row.dataset.trackId;
+            const form = document.createElement('form');
+            form.method = 'POST';
+            form.action = `{{ url('admin/slideshow/music') }}/${id}`;
+            const csrfInput = document.createElement('input');
+            csrfInput.type = 'hidden'; csrfInput.name = '_token'; csrfInput.value = '{{ csrf_token() }}';
+            const methodInput = document.createElement('input');
+            methodInput.type = 'hidden'; methodInput.name = '_method'; methodInput.value = 'PUT';
+            const titleInput = document.createElement('input');
+            titleInput.type = 'hidden'; titleInput.name = 'title'; titleInput.value = newTitle;
+            form.append(csrfInput, methodInput, titleInput);
+            document.body.appendChild(form);
+            form.submit();
+        };
+
+        input.addEventListener('blur', commit, { once: true });
+        input.addEventListener('keydown', e => {
+            if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+            if (e.key === 'Escape') {
+                input.value = display.textContent.trim();
+                input.classList.add('d-none');
+                display.classList.remove('d-none');
+            }
+        });
+    });
+});
+
+// ── Admin music preview mini-bar ──
+// Mirrors whichever track row's own native <audio controls> is
+// currently playing — a "remote control" for that element, not a
+// separate duplicate audio source. This avoids ever having two audio
+// streams playing simultaneously if the admin clicks a different row's
+// native play button while another is already going.
+(function () {
+    const bar       = document.getElementById('adminMusicBar');
+    const btn       = document.getElementById('adminMusicBarBtn');
+    const icon      = document.getElementById('adminMusicBarIcon');
+    const titleEl   = document.getElementById('adminMusicBarTitle');
+    const scrubber  = document.getElementById('adminMusicBarScrubber');
+    const curTimeEl = document.getElementById('adminMusicBarCurrent');
+    const durEl     = document.getElementById('adminMusicBarDuration');
+    const closeBtn  = document.getElementById('adminMusicBarClose');
+    if (!bar) return;
+
+    function formatTime(seconds) {
+        if (!isFinite(seconds) || seconds < 0) return '0:00';
+        const m = Math.floor(seconds / 60);
+        const s = Math.floor(seconds % 60);
+        return m + ':' + String(s).padStart(2, '0');
+    }
+
+    let current    = null;  // the native <audio> element currently mirrored
+    let isDragging = false;
+
+    function syncFromCurrent() {
+        if (!current) return;
+        scrubber.max = current.duration || 0;
+        durEl.textContent = formatTime(current.duration);
+        if (!isDragging) {
+            scrubber.value = current.currentTime;
+            curTimeEl.textContent = formatTime(current.currentTime);
+        }
+        icon.className = current.paused ? 'bi bi-play-fill' : 'bi bi-pause-fill';
+    }
+
+    // Under php artisan serve, plain /storage/ files are served with no
+    // HTTP Range support, so the browser can't seek inside them —
+    // setting currentTime just snaps back to the start, which is what
+    // made the scrubber above look broken. Fix that here instead of on
+    // the server: the first time a track is played, cancel the native
+    // stream (so the single-threaded dev server only ever handles ONE
+    // request for the file, not a stream plus a fetch fighting each
+    // other), download the mp3 once (capped at 10MB), and play it from
+    // an in-memory blob: URL, which is always fully seekable. If
+    // anything goes wrong the player falls back to the plain direct URL,
+    // so playback itself can never end up worse than before.
+    function makeSeekable(player) {
+        if (player.dataset.seekable) return; // already done, in progress, or failed
+        player.dataset.seekable = 'loading';
+        const originalSrc = player.getAttribute('src');
+
+        player.pause();
+        player.removeAttribute('src');
+        player.load();                       // aborts the native request
+        icon.className = 'bi bi-hourglass-split';
+
+        fetch(originalSrc)
+            .then(res => { if (!res.ok) throw new Error('HTTP ' + res.status); return res.blob(); })
+            .then(blob => {
+                player.src = URL.createObjectURL(new Blob([blob], { type: 'audio/mpeg' }));
+                player.dataset.seekable = 'done';
+                player.play().catch(() => {});
+            })
+            .catch(err => {
+                console.warn('Could not load track as a blob, using the direct URL instead:', err);
+                player.dataset.seekable = 'failed';
+                player.src = originalSrc;
+                player.play().catch(() => {});
+            });
+    }
+
+    // Every native player gets its own listeners — 'play'/'timeupdate'/
+    // etc. don't bubble, so delegation from a parent wouldn't catch
+    // these at all; each element needs to be wired individually.
+    document.querySelectorAll('.track-audio-player').forEach(player => {
+        player.addEventListener('play', () => {
+            // A different row started playing while this one (or
+            // another) was already going — stop it, since only one
+            // track should ever actually be audible at a time.
+            if (current && current !== player && !current.paused) {
+                current.pause();
+            }
+            current = player;
+            titleEl.textContent = player.dataset.title || '';
+            bar.classList.add('visible');
+            syncFromCurrent();
+            makeSeekable(player);
+        });
+        player.addEventListener('timeupdate',     () => { if (current === player) syncFromCurrent(); });
+        player.addEventListener('loadedmetadata', () => { if (current === player) syncFromCurrent(); });
+        player.addEventListener('pause', () => { if (current === player) icon.className = 'bi bi-play-fill'; });
+        player.addEventListener('ended', () => {
+            if (current === player) {
+                icon.className = 'bi bi-play-fill';
+                scrubber.value = 0;
+                curTimeEl.textContent = '0:00';
+            }
+        });
+        player.addEventListener('error', () => {
+            // Surfaces load failures instead of leaving a silent 0:00 —
+            // the code (4 = source not found/unsupported, 2 = network,
+            // 3 = decode) plus the URL in the console pinpoints why.
+            const code = player.error ? player.error.code : '?';
+            console.error('Track failed to load', { src: player.currentSrc || player.src, code });
+            current = player;
+            titleEl.textContent = "Couldn't load this track (error " + code + ")";
+            bar.classList.add('visible');
+            icon.className = 'bi bi-play-fill';
+        });
+    });
+
+    let dragClearTimer = null;
+    function clearDragSoon() {
+        if (dragClearTimer) clearTimeout(dragClearTimer);
+        // Wait for the seek to actually settle before letting timeupdate
+        // sync the scrubber again — clearing isDragging the instant the
+        // pointer lifts risks a stale, pre-seek timeupdate event landing
+        // right after and snapping the thumb back to where it was.
+        dragClearTimer = setTimeout(() => { isDragging = false; dragClearTimer = null; }, 250);
+    }
+    // Tracks the user's actual physical grip on the slider (pointerdown/
+    // pointerup) rather than the range input's own 'change'/'blur'
+    // events — those fire based on the input's internal semantics and
+    // can land in timing orders that don't reliably protect a quick
+    // single click-to-seek (as opposed to an actual drag motion) from
+    // the race above. Listening on window for pointerup (not just the
+    // scrubber) also correctly catches a release that happens outside
+    // the scrubber's own bounds, which is a completely normal way to
+    // finish a drag.
+    scrubber.addEventListener('pointerdown', () => {
+        isDragging = true;
+        if (dragClearTimer) { clearTimeout(dragClearTimer); dragClearTimer = null; }
+    });
+    window.addEventListener('pointerup', () => {
+        if (isDragging) clearDragSoon();
+    });
+    scrubber.addEventListener('input', () => {
+        if (!current) return;
+        isDragging = true;
+        if (dragClearTimer) { clearTimeout(dragClearTimer); dragClearTimer = null; }
+        current.currentTime = parseFloat(scrubber.value);
+        curTimeEl.textContent = formatTime(current.currentTime);
+    });
+    scrubber.addEventListener('change', clearDragSoon);
+    scrubber.addEventListener('blur', clearDragSoon);
+
+    btn.addEventListener('click', () => {
+        if (!current) return;
+        if (current.paused) current.play();
+        else current.pause();
+    });
+
+    closeBtn.addEventListener('click', () => {
+        if (current) current.pause();
+        bar.classList.remove('visible');
+        current = null;
+    });
+})();
 </script>
 @endpush
 

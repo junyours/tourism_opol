@@ -20,6 +20,11 @@ use App\Http\Controllers\Api\Provider\ProviderApiController;
 // ── Slideshow (public) ────────────────────────────────────────────────────────
 Route::get('/auth/login-slides/web',    [SlideshowController::class, 'publicWebSlides']);
 Route::get('/auth/login-slides/mobile', [SlideshowController::class, 'publicMobileSlides']);
+// The landing page itself fetches the active track server-side (via
+// LandingController::index(), same pattern as hero/highlights/terrain),
+// so this isn't needed for that — kept here for any future mobile
+// consumer, matching the two routes above.
+Route::get('/landing/music', [SlideshowController::class, 'publicMusic']);
 
 // ── Public Auth ───────────────────────────────────────────────────────────────
 Route::prefix('auth')->group(function () {
@@ -57,6 +62,11 @@ Route::get('/guides/{guideId}/blocked-dates',     [TouristBookingApiController::
 Route::get('/guides/{guideId}/reviews',           [TouristBookingApiController::class, 'guideReviews']);
 Route::get('/packages',                           [TouristBookingApiController::class, 'packages']);
 Route::get('/packages/{id}',                      [TouristBookingApiController::class, 'showPackage']);
+// Range-wide date blocking for ONE package's own attractions — must come
+// AFTER '/packages/{id}' is defined (no conflict here since this path has
+// an extra literal segment, but kept in this position for readability:
+// grouped with its sibling package routes rather than off on its own).
+Route::get('/packages/{id}/blocked-dates-in-range', [TouristBookingApiController::class, 'packageBlockedDatesInRange']);
 
 // ── PayMongo Webhook (public, no auth — PayMongo's servers call this) ────────
 Route::post('/webhooks/paymongo', [TouristBookingApiController::class, 'handlePaymongoWebhook']);

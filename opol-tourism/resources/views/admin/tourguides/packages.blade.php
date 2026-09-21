@@ -3,6 +3,18 @@
 @section('title', 'Tour Packages - Opol Tourism')
 
 @section('content')
+@php
+    // Turn any stored image value into a host-relative path (e.g. /storage/...).
+    // Storage::url() and full URLs both embed APP_URL / the ngrok host, which
+    // breaks when the admin is opened from a different host (127.0.0.1 vs
+    // ngrok). A relative path always resolves against whatever host the
+    // page itself was loaded from.
+    $localImg = function ($path) {
+        if (!$path) return '';
+        $url = preg_match('#^https?://#i', $path) ? $path : Storage::url($path);
+        return parse_url($url, PHP_URL_PATH) ?: '';
+    };
+@endphp
 <div class="d-flex">
     @include('components.sidebar')
 
@@ -52,12 +64,23 @@
                 }
             </style>
             <div class="row g-2 mb-4">
+                @php
+                    // "Active" now means visible AND bookable — not archived
+                    // AND not manually toggled off. A package the admin has
+                    // switched off (is_active = false) is neither archived
+                    // nor fully active, so it gets its own stat rather than
+                    // silently folding into one bucket or the other.
+                    $notArchived        = $packages->where('is_archived', false);
+                    $fullyActiveCount   = $notArchived->where('is_active', true)->count();
+                    $unavailableCount   = $notArchived->where('is_active', false)->count();
+                @endphp
                 @foreach([
-                    ['label' => 'Total Packages',    'value' => $packages->count(),                              'icon' => 'box-seam',   'color' => '#5c4038', 'bg' => 'rgba(92,64,56,.06)',    'border' => 'rgba(92,64,56,.2)'],
-                    ['label' => 'Active Packages',   'value' => $packages->where('is_archived', false)->count(), 'icon' => 'check-circle-fill', 'color' => '#0d9488', 'bg' => 'rgba(13,148,136,.07)',  'border' => 'rgba(13,148,136,.25)'],
-                    ['label' => 'Archived Packages', 'value' => $packages->where('is_archived', true)->count(),  'icon' => 'archive-fill', 'color' => '#9b7b6e', 'bg' => 'rgba(155,123,110,.08)', 'border' => 'rgba(155,123,110,.28)'],
+                    ['label' => 'Total Packages',    'value' => $packages->count(),        'icon' => 'box-seam',           'color' => '#5c4038', 'bg' => 'rgba(92,64,56,.06)',    'border' => 'rgba(92,64,56,.2)'],
+                    ['label' => 'Active Packages',   'value' => $fullyActiveCount,          'icon' => 'check-circle-fill',  'color' => '#0d9488', 'bg' => 'rgba(13,148,136,.07)',  'border' => 'rgba(13,148,136,.25)'],
+                    ['label' => 'Unavailable',       'value' => $unavailableCount,          'icon' => 'pause-circle-fill',  'color' => '#b8860b', 'bg' => 'rgba(184,134,11,.08)',  'border' => 'rgba(184,134,11,.28)'],
+                    ['label' => 'Archived Packages', 'value' => $packages->where('is_archived', true)->count(), 'icon' => 'archive-fill', 'color' => '#9b7b6e', 'bg' => 'rgba(155,123,110,.08)', 'border' => 'rgba(155,123,110,.28)'],
                 ] as $card)
-                <div class="col-md-4 col-12">
+                <div class="col-md-3 col-6">
                     <div class="stat-pill d-flex align-items-center gap-2 px-3 py-2 justify-content-center" style="background:{{ $card['bg'] }};border:1px solid {{ $card['border'] }};border-radius:999px;">
                         <i class="bi bi-{{ $card['icon'] }}" style="color:{{ $card['color'] }};font-size:.9rem;"></i>
                         <span class="small" style="color:#9b7b6e;">{{ $card['label'] }}</span>
@@ -95,6 +118,7 @@
                                 <th>Price</th>
                                 <th>Duration</th>
                                 <th>Max Pax</th>
+                                <th>Availability</th>
                                 <th class="text-end pe-4">Actions</th>
                             </tr>
                         </thead>
@@ -102,7 +126,7 @@
                             @foreach($activePackages as $pkg)
                             @php
                                 $spotIds  = is_array($pkg->spot_ids) ? $pkg->spot_ids : (json_decode($pkg->spot_ids, true) ?? []);
-                                $imageUrl = $pkg->image_url ? Storage::url($pkg->image_url) : '';
+                                $imageUrl = $localImg($pkg->image_url);
                             @endphp
                             <tr style="cursor:pointer"
                                 onclick="openViewModal({
@@ -115,14 +139,15 @@
                                     inclusions:   {{ json_encode($pkg->inclusions) }},
                                     spotCount:    {{ count($spotIds) }},
                                     status:       'active',
+                                    isActive:     {{ $pkg->is_active ? 'true' : 'false' }},
                                     imageUrl:     {{ json_encode($imageUrl) }}
                                 })">
                                 <td class="ps-4">
                                     <div class="d-flex align-items-center gap-3">
                                         <div class="rounded flex-shrink-0 overflow-hidden d-flex align-items-center justify-content-center"
                                              style="width:38px;height:38px;min-width:38px;border:1px solid #f0e4dc;background:rgba(232,93,79,.07);">
-                                            @if($pkg->image_url)
-                                                <img src="{{ Storage::url($pkg->image_url) }}" alt="{{ $pkg->name }}"
+                                            @if($imageUrl)
+                                                <img src="{{ $imageUrl }}" alt="{{ $pkg->name }}"
                                                      style="width:100%;height:100%;object-fit:cover;display:block;">
                                             @else
                                                 <i class="bi bi-box-seam" style="color:#e85d4f;"></i>
@@ -154,6 +179,15 @@
                                         <span class="fst-italic" style="color:#b8860b;">Not set</span>
                                     @endif
                                 </td>
+                                <td onclick="event.stopPropagation()">
+                                    <button type="button" class="btn btn-sm pkg-avail-toggle"
+                                            data-pkg-id="{{ $pkg->id }}"
+                                            data-active="{{ $pkg->is_active ? '1' : '0' }}"
+                                            style="border:1px solid {{ $pkg->is_active ? 'rgba(13,148,136,.3)' : '#f0e4dc' }};color:{{ $pkg->is_active ? '#0d9488' : '#9b7b6e' }};background:{{ $pkg->is_active ? 'rgba(13,148,136,.08)' : 'rgba(155,123,110,.08)' }};">
+                                        <i class="bi bi-toggle-{{ $pkg->is_active ? 'on' : 'off' }} me-1"></i>
+                                        {{ $pkg->is_active ? 'Active' : 'Unavailable' }}
+                                    </button>
+                                </td>
                                 <td class="text-end pe-4" onclick="event.stopPropagation()">
                                     <div class="d-flex justify-content-end gap-1">
                                         <button type="button" class="btn btn-sm btn-light" title="Edit" style="border:1px solid #f0e4dc;color:#0d9488;"
@@ -166,7 +200,8 @@
                                             data-maxpax="{{ $pkg->max_pax }}"
                                             data-inclusions="{{ $pkg->inclusions }}"
                                             data-spots="{{ json_encode($spotIds) }}"
-                                            data-image="{{ $imageUrl }}">
+                                            data-image="{{ $imageUrl }}"
+                                            data-is-active="{{ $pkg->is_active ? '1' : '0' }}">
                                             <i class="bi bi-pencil"></i>
                                         </button>
                                         <form action="{{ route('admin.tourguides.packages.archive', $pkg->id) }}" method="POST" class="d-inline archive-form">
@@ -201,11 +236,16 @@
             <div class="modal-body">
                 <div class="row g-4">
                     <div class="col-12" id="viewImageWrap" style="display:none">
-                        <img id="viewImage" src="" alt="" class="w-100" style="max-height:220px;object-fit:cover;border-radius:12px;border:1px solid #f0e4dc;">
+                        {{-- No src attribute on purpose: an empty src="" makes the browser
+                             re-request the current page URL as an image on every load. --}}
+                        <img id="viewImage" alt="" class="w-100" style="max-height:220px;object-fit:cover;border-radius:12px;border:1px solid #f0e4dc;">
                     </div>
                     <div class="col-12 d-flex align-items-center justify-content-between">
                         <h4 class="fw-bold mb-0" id="viewName" style="color:#2d1f1c;font-family:'Playfair Display',serif;"></h4>
-                        <span id="viewStatusBadge"></span>
+                        <div class="d-flex gap-2">
+                            <span id="viewAvailBadge"></span>
+                            <span id="viewStatusBadge"></span>
+                        </div>
                     </div>
                     <div class="col-12" id="viewDescWrap">
                         <p class="mb-0" id="viewDescription" style="color:#9b7b6e;"></p>
@@ -245,6 +285,13 @@
         <div class="modal-content" style="border-radius:14px;border:1px solid #f0e4dc;">
             <form id="createForm" enctype="multipart/form-data">
                 @csrf
+                {{-- Hidden fallback, always present regardless of the visible
+                     checkbox's checked state — ajaxSubmit() sends
+                     new FormData(form) directly, and an unchecked plain
+                     checkbox is simply absent from FormData with no
+                     fallback, which the backend would then read as "field
+                     not sent" rather than "explicitly turned off". --}}
+                <input type="hidden" name="is_active" id="create_is_active" value="1">
                 <div class="modal-header" style="border-bottom:1px solid #f0e4dc;">
                     <h5 class="modal-title fw-bold" style="color:#2d1f1c;font-family:'Playfair Display',serif;">
                         <i class="bi bi-plus-circle-fill me-2" style="color:#e85d4f"></i>New Tour Package
@@ -289,6 +336,18 @@
                             <small style="color:#9b7b6e;">Max 4MB each.</small>
                         </div>
                         <div class="col-12">
+                            <div class="d-flex align-items-center justify-content-between p-3" style="background:#fefcf8;border:1px solid #f0e4dc;border-radius:12px;">
+                                <div>
+                                    <label class="form-label fw-semibold small mb-0" style="color:#5c4038;">Available for Booking</label>
+                                    <div class="small" style="color:#9b7b6e;">Tourists can see and book this package once created.</div>
+                                </div>
+                                <button type="button" class="btn btn-sm pkg-toggle-btn" id="create_toggle_btn" data-target="create_is_active"
+                                        style="border:1px solid rgba(13,148,136,.3);color:#0d9488;background:rgba(13,148,136,.08);">
+                                    <i class="bi bi-toggle-on me-1"></i> Active
+                                </button>
+                            </div>
+                        </div>
+                        <div class="col-12">
                             <label class="form-label fw-semibold small" style="color:#5c4038;">Spots Included</label>
                             <div style="max-height:200px;overflow-y:auto;border:1px solid #f0e4dc;border-radius:12px;padding:14px;background:#fefcf8;">
                                 @forelse($spots as $spot)
@@ -321,6 +380,8 @@
             <form id="editForm" enctype="multipart/form-data">
                 @csrf
                 <input type="hidden" name="_method" value="PUT">
+                {{-- Same hidden-fallback reasoning as the create form above. --}}
+                <input type="hidden" name="is_active" id="edit_is_active" value="1">
                 <div class="modal-header" style="border-bottom:1px solid #f0e4dc;">
                     <h5 class="modal-title fw-bold" style="color:#2d1f1c;font-family:'Playfair Display',serif;">
                         <i class="bi bi-pencil-square me-2" style="color:#0d9488"></i>Edit Package
@@ -364,6 +425,18 @@
                             <label class="form-label fw-semibold small" style="color:#5c4038;">Add Gallery Images</label>
                             <input type="file" name="images[]" class="form-control" accept="image/*" multiple>
                             <small style="color:#9b7b6e;">Max 4MB each.</small>
+                        </div>
+                        <div class="col-12">
+                            <div class="d-flex align-items-center justify-content-between p-3" style="background:#fefcf8;border:1px solid #f0e4dc;border-radius:12px;">
+                                <div>
+                                    <label class="form-label fw-semibold small mb-0" style="color:#5c4038;">Available for Booking</label>
+                                    <div class="small" style="color:#9b7b6e;">Turn off to hide this package from tourists without archiving it.</div>
+                                </div>
+                                <button type="button" class="btn btn-sm pkg-toggle-btn" id="edit_toggle_btn" data-target="edit_is_active"
+                                        style="border:1px solid rgba(13,148,136,.3);color:#0d9488;background:rgba(13,148,136,.08);">
+                                    <i class="bi bi-toggle-on me-1"></i> Active
+                                </button>
+                            </div>
                         </div>
                         <div class="col-12">
                             <label class="form-label fw-semibold small" style="color:#5c4038;">Spots Included</label>
@@ -425,15 +498,15 @@
                                 @foreach($archivedPackages as $pkg)
                                 @php
                                     $spotIds  = is_array($pkg->spot_ids) ? $pkg->spot_ids : (json_decode($pkg->spot_ids, true) ?? []);
-                                    $imageUrl = $pkg->image_url ? Storage::url($pkg->image_url) : '';
+                                    $imageUrl = $localImg($pkg->image_url);
                                 @endphp
                                 <tr>
                                     <td class="ps-4">
                                         <div class="d-flex align-items-center gap-3">
                                             <div class="rounded flex-shrink-0 overflow-hidden d-flex align-items-center justify-content-center"
                                                  style="width:38px;height:38px;min-width:38px;border:1px solid #f0e4dc;background:rgba(155,123,110,.08);">
-                                                @if($pkg->image_url)
-                                                    <img src="{{ Storage::url($pkg->image_url) }}" alt="{{ $pkg->name }}"
+                                                @if($imageUrl)
+                                                    <img src="{{ $imageUrl }}" alt="{{ $pkg->name }}"
                                                          style="width:100%;height:100%;object-fit:cover;display:block;opacity:.6;">
                                                 @else
                                                     <i class="bi bi-box-seam" style="color:#9b7b6e;"></i>
@@ -682,12 +755,21 @@ function openViewModal(pkg) {
         img.src = pkg.imageUrl;
         imgWrap.style.display = '';
     } else {
+        // Remove the attribute entirely rather than setting src="" —
+        // an empty src makes the browser request the current page URL.
+        img.removeAttribute('src');
         imgWrap.style.display = 'none';
     }
     document.getElementById('viewName').textContent = pkg.name;
     document.getElementById('viewStatusBadge').innerHTML = pkg.status === 'active'
-        ? '<span class="badge rounded-pill" style="background:rgba(13,148,136,.1);color:#0d9488;"><i class="bi bi-circle-fill me-1" style="font-size:8px;"></i>Active</span>'
+        ? '<span class="badge rounded-pill" style="background:rgba(13,148,136,.1);color:#0d9488;"><i class="bi bi-circle-fill me-1" style="font-size:8px;"></i>Not Archived</span>'
         : '<span class="badge rounded-pill" style="background:rgba(155,123,110,.12);color:#9b7b6e;"><i class="bi bi-circle-fill me-1" style="font-size:8px;"></i>Archived</span>';
+    // Separate badge for the manual is_active toggle — distinct from the
+    // archive state above, since a package can be not-archived yet still
+    // switched off from booking.
+    document.getElementById('viewAvailBadge').innerHTML = pkg.isActive
+        ? '<span class="badge rounded-pill" style="background:rgba(13,148,136,.1);color:#0d9488;"><i class="bi bi-toggle-on me-1"></i>Active</span>'
+        : '<span class="badge rounded-pill" style="background:rgba(184,134,11,.12);color:#b8860b;"><i class="bi bi-toggle-off me-1"></i>Unavailable</span>';
     const descWrap = document.getElementById('viewDescWrap');
     if (pkg.description) {
         document.getElementById('viewDescription').textContent = pkg.description;
@@ -740,6 +822,82 @@ function setBtn(id, html, disabled = false) {
     btn.innerHTML = html;
 }
 
+// ── Available-for-Booking toggle (create/edit modals) ───────────
+// Flips the hidden input's value and restyles the visible button —
+// the same pattern as the spot edit page's Active/Inactive toggle,
+// just without a required-reason step, since a package toggle is a
+// plain on/off with no accompanying explanation to capture.
+function setupPkgToggleBtn(btnId) {
+    const btn = document.getElementById(btnId);
+    if (!btn) return;
+    btn.addEventListener('click', function () {
+        const hidden = document.getElementById(this.dataset.target);
+        const nowActive = hidden.value !== '1';
+        hidden.value = nowActive ? '1' : '0';
+        this.style.border = `1px solid ${nowActive ? 'rgba(13,148,136,.3)' : '#f0e4dc'}`;
+        this.style.color  = nowActive ? '#0d9488' : '#9b7b6e';
+        this.style.background = nowActive ? 'rgba(13,148,136,.08)' : 'rgba(155,123,110,.08)';
+        this.innerHTML = `<i class="bi bi-toggle-${nowActive ? 'on' : 'off'} me-1"></i> ${nowActive ? 'Active' : 'Unavailable'}`;
+    });
+}
+setupPkgToggleBtn('create_toggle_btn');
+setupPkgToggleBtn('edit_toggle_btn');
+
+// ── Quick availability toggle from the table row ────────────────
+// A lighter-weight path than opening the full Edit modal just to flip
+// one field — PUTs the package's current data plus the flipped
+// is_active value. Reuses updatePackage()'s existing endpoint rather
+// than adding a new one, since the payload shape it already expects
+// covers this.
+document.querySelectorAll('.pkg-avail-toggle').forEach(btn => {
+    btn.addEventListener('click', function () {
+        const pkgId     = this.dataset.pkgId;
+        const nowActive = this.dataset.active !== '1';
+        this.disabled = true;
+        const original = this.innerHTML;
+        this.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+
+        // updatePackage() validates name/price/duration_days as required
+        // on every update — this quick toggle PUTs to that same full-update
+        // endpoint (no partial-patch route exists), so it must resend them
+        // too, not just is_active. The row's own Edit button already
+        // carries every field's current value via data-* attributes, so
+        // pull from there rather than re-deriving them from visible text.
+        const editBtn = this.closest('tr').querySelector('[data-bs-target="#editModal"]');
+        const fd = new FormData();
+        fd.append('_method', 'PUT');
+        fd.append('is_active', nowActive ? '1' : '0');
+        fd.append('name', editBtn?.dataset.name ?? '');
+        fd.append('description', editBtn?.dataset.description ?? '');
+        fd.append('price', editBtn?.dataset.price ?? '0');
+        fd.append('duration_days', editBtn?.dataset.duration ?? '1');
+        if (editBtn?.dataset.maxpax) fd.append('max_pax', editBtn.dataset.maxpax);
+        fd.append('inclusions', editBtn?.dataset.inclusions ?? '');
+        JSON.parse(editBtn?.dataset.spots || '[]').forEach(id => fd.append('spot_ids[]', id));
+
+        fetch(`/admin/tour-guides/packages/${pkgId}`, {
+            method: 'POST',
+            headers: { 'X-CSRF-TOKEN': csrfToken, 'Accept': 'application/json' },
+            body: fd,
+        })
+        .then(async res => ({ ok: res.ok, json: await res.json().catch(() => null) }))
+        .then(({ ok, json }) => {
+            if (ok && json?.success) {
+                window.location.reload();
+            } else {
+                this.disabled = false;
+                this.innerHTML = original;
+                alert(json?.message || 'Could not update availability. Please use the Edit form instead.');
+            }
+        })
+        .catch(() => {
+            this.disabled = false;
+            this.innerHTML = original;
+            alert('Network error. Please use the Edit form instead.');
+        });
+    });
+});
+
 // ── AJAX submit ────────────────────────────────────────────────
 function ajaxSubmit({ form, url, errorBoxId, submitBtnId, originalHtml }) {
     setBtn(submitBtnId, '<span class="spinner-border spinner-border-sm me-1"></span> Saving...', true);
@@ -780,6 +938,17 @@ document.getElementById('createForm').addEventListener('submit', function(e) {
 });
 document.getElementById('createModal').addEventListener('hidden.bs.modal', function() {
     document.getElementById('createForm').reset();
+    // reset() restores the hidden input's HTML-default value ("1"), but
+    // the visible toggle button's own label/color were set via direct
+    // style/innerHTML mutation, which reset() does NOT touch — without
+    // this, closing and reopening the modal after toggling it off would
+    // show the button still reading "Unavailable" while the hidden input
+    // silently went back to "1" underneath it.
+    const createToggle = document.getElementById('create_toggle_btn');
+    createToggle.style.border = '1px solid rgba(13,148,136,.3)';
+    createToggle.style.color  = '#0d9488';
+    createToggle.style.background = 'rgba(13,148,136,.08)';
+    createToggle.innerHTML = '<i class="bi bi-toggle-on me-1"></i> Active';
     hideModalErrors('createErrors');
     setBtn('createSubmitBtn', '<i class="bi bi-plus-lg me-1"></i> Create Package', false);
 });
@@ -804,6 +973,18 @@ document.getElementById('editModal').addEventListener('show.bs.modal', function(
     document.querySelectorAll('.edit-spot-check').forEach(cb => {
         cb.checked = selectedSpots.includes(cb.value);
     });
+    // Populate the availability toggle to match this package's current
+    // state, rather than always defaulting to Active — otherwise opening
+    // Edit on an already-unavailable package would silently flip it back
+    // on the next save.
+    const isActive = btn.dataset.isActive === '1';
+    const editHidden = document.getElementById('edit_is_active');
+    const editToggle  = document.getElementById('edit_toggle_btn');
+    editHidden.value = isActive ? '1' : '0';
+    editToggle.style.border = `1px solid ${isActive ? 'rgba(13,148,136,.3)' : '#f0e4dc'}`;
+    editToggle.style.color  = isActive ? '#0d9488' : '#9b7b6e';
+    editToggle.style.background = isActive ? 'rgba(13,148,136,.08)' : 'rgba(155,123,110,.08)';
+    editToggle.innerHTML = `<i class="bi bi-toggle-${isActive ? 'on' : 'off'} me-1"></i> ${isActive ? 'Active' : 'Unavailable'}`;
     hideModalErrors('editErrors');
     setBtn('editSubmitBtn', '<i class="bi bi-check-lg me-1"></i> Save Changes', false);
 });

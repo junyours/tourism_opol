@@ -76,12 +76,26 @@ function isPlainRejected(item: any) {
   return item.status === 'rejected' && item.booking_type !== 'package';
 }
 
+// FIX: never recognized a rated service_only booking at all.
+// TouristBookingApiController::formatBooking() puts package/custom's
+// rating under `rating` (from the TourGuideRating hasOne relationship)
+// but service_only ratings live entirely separately, under
+// `already_rated` (a boolean, backed by the ServiceRating model,
+// checked via ServiceRating::where('booking_id', ...)->exists()).
+// Since none of the previously-checked fields (rating/guide_rating/
+// is_rated/rated_at) are ever populated for service_only, isRated()
+// always returned false for that booking type — meaning the "New"
+// filter's own already-correct exclusion below
+// (isRecentlyUpdated: `if completed && isRated(item) return false`)
+// never actually fired for a rated service-only booking, so it kept
+// showing up under New indefinitely instead of dropping off once rated.
 function isRated(item: any): boolean {
   return Boolean(
     item.rating ??
     item.guide_rating ??
     item.is_rated ??
-    item.rated_at
+    item.rated_at ??
+    item.already_rated
   );
 }
 

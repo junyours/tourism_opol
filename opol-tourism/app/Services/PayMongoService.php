@@ -21,11 +21,7 @@ class PayMongoService
         float  $amount,
         string $description,
     ): array {
-        // ── Gross-up so the net amount (what the business/guide should
-        // receive) stays equal to $amount, and the tourist covers the
-        // QR Ph processing fee on top. Mirrors TourGuideBooking's
-        // feeAmount()/chargedAmount() accessors so the numbers shown to
-        // the tourist always match what's stored/displayed elsewhere.
+        
         $feeRate       = (float) config('services.paymongo.qrph_fee_rate', 0.015);
         $netAmount     = round($amount, 2);
         $chargedAmount = round($netAmount / (1 - $feeRate), 2);

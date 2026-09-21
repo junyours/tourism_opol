@@ -19,6 +19,21 @@ class SlideshowController extends Controller
     // images from external video links.
     private string $highlightsTable = 'landing_highlights';
 
+    // Background Music reuses this same landing_highlights table —
+    // section = 'music', media_type = 'audio' — rather than a dedicated
+    // table. It needs no title/eyebrow/description columns beyond what
+    // 'highlight' rows already use, and every existing column
+    // (media_url, sort_order, is_active, audit fields) already covers
+    // what a track needs. The one real behavioral difference from
+    // Highlights: highlights can have MANY active rows at once (they
+    // all show together in the carousel); music must have AT MOST ONE
+    // active row at a time (only one track plays), so its own
+    // "activate" method below deactivates every other music row in the
+    // same call rather than toggling independently like
+    // toggleHighlight() does.
+    public const MAX_MUSIC_TRACKS = 10;
+    public const MAX_MUSIC_FILE_KB = 10240; // 10MB
+
     // Public-facing section key -> DB discriminator value, covering ALL
     // 5 media-carrying contexts (Hero + the 4 optional section
     // backgrounds). Used by the media-library methods below. Sections
@@ -73,6 +88,19 @@ class SlideshowController extends Controller
                 // uploaded video files as a bare, unusable relative
                 // storage path (e.g. 'landing-highlights/video-x.mp4')
                 // instead of a real playable URL.
+                $item->display_url = $this->buildUrl($item->media_url);
+                return (array) $item;
+            })
+            ->toArray();
+
+        // Background Music — up to 10 uploaded tracks, at most one
+        // active. buildUrl() works the same for audio as it does for
+        // video/images: local uploads get the host + /storage/ prefix.
+        $musicTracks = DB::table($this->highlightsTable)
+            ->where('section', 'music')
+            ->orderBy('sort_order', 'asc')
+            ->get()
+            ->map(function ($item) {
                 $item->display_url = $this->buildUrl($item->media_url);
                 return (array) $item;
             })
@@ -160,7 +188,7 @@ class SlideshowController extends Controller
             // instead of a broken image if QR generation ever fails.
         }
 
-        return view('admin.slideshow.index', compact('webSlides', 'mobileSlides', 'highlights', 'hero', 'terrainCards', 'sectionBackgrounds', 'mediaLibrary', 'appDownloadUrl', 'appQrPreview'));
+        return view('admin.slideshow.index', compact('webSlides', 'mobileSlides', 'highlights', 'musicTracks', 'hero', 'terrainCards', 'sectionBackgrounds', 'mediaLibrary', 'appDownloadUrl', 'appQrPreview'));
     }
 
 
@@ -563,6 +591,223 @@ class SlideshowController extends Controller
         return response()->json($highlights);
     }
 
+    // ═══════════════════════════════════════════════════════════
+    //  Background Music — up to 10 uploaded MP3 tracks, at most
+    //  one marked active at a time (the one that plays on the
+    //  public landing page). Same table/conventions as Highlights
+    //  above (section='music', media_type='audio'), except for the
+    //  single-active-track switching logic, which has no equivalent
+    //  in the Highlights methods since those allow many active rows
+    //  at once.
+    // ═══════════════════════════════════════════════════════════
+
+    // ── Admin: upload a new track ────────────────────────────────
+    public function storeMusic(Request $request)
+    {
+        $request->validate([
+            'title' => 'nullable|string|max:255',
+            // 'mimetypes' inspects the file's REAL content via PHP's
+            // fileinfo/finfo extension — not the client-supplied
+            // filename or Content-Type header, both of which are
+            // trivial to spoof (renaming a .php or .exe to
+            // "song.mp3" does not change what 'mimetypes' detects).
+            // 'mimes:mp3' is kept alongside as a second, independent
+            // check on the actual file extension, so a file must pass
+            // BOTH the real-content check and a sane extension before
+            // being accepted at all. This is the actual "file
+            // detection to prevent unnecessary file injection"
+            // safeguard — deliberately two layers rather than trusting
+            // either alone.
+            'audio' => 'required|file|mimetypes:audio/mpeg,audio/mp3|mimes:mp3|max:' . self::MAX_MUSIC_FILE_KB,
+        ], [
+            'audio.mimetypes' => 'That file was not detected as a real MP3 — only actual MP3 audio files are accepted.',
+            'audio.mimes'     => 'Only .mp3 files are accepted.',
+            'audio.max'       => 'That file is larger than the 10MB limit for a track.',
+        ]);
+
+        $currentCount = DB::table($this->highlightsTable)->where('section', 'music')->count();
+        if ($currentCount >= self::MAX_MUSIC_TRACKS) {
+            return back()->withErrors(['audio' => 'You already have ' . self::MAX_MUSIC_TRACKS . ' tracks — delete one before adding another.'])->with('active_tab', 'landing');
+        }
+
+        $file = $request->file('audio');
+
+        // Defense-in-depth beyond the validation rule above: re-checks
+        // the actual file's detected MIME type directly via finfo on
+        // the real bytes now sitting on disk (validation already ran
+        // against the temp upload — this confirms the same thing a
+        // second time, independent of Laravel's own validator
+        // internals, immediately before this file becomes something
+        // every visitor to the public landing page will fetch and
+        // play).
+        $realMime = finfo_file(finfo_open(FILEINFO_MIME_TYPE), $file->getRealPath());
+        if (!in_array($realMime, ['audio/mpeg', 'audio/mp3'], true)) {
+            return back()->withErrors(['audio' => 'That file could not be verified as a real MP3 file.'])->with('active_tab', 'landing');
+        }
+
+        $originalName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME);
+        $fileName     = 'landing-music/' . Str::uuid() . '.mp3';
+
+        try {
+            $path = $file->storeAs('landing-music', basename($fileName), 'public');
+        } catch (\Throwable $e) {
+            return back()->withErrors(['audio' => 'This file could not be uploaded. Please try again.'])->with('active_tab', 'landing');
+        }
+
+        if (!$path) {
+            return back()->withErrors(['audio' => 'Failed to upload the track.'])->with('active_tab', 'landing');
+        }
+
+        $maxSortOrder = DB::table($this->highlightsTable)->where('section', 'music')->max('sort_order') ?? 0;
+        $user = auth()->user();
+
+        // New tracks start inactive — uploading a track is not the
+        // same decision as choosing to play it on the live site. The
+        // admin explicitly picks which one plays via setActiveMusic()
+        // below, same separation of concerns as an attraction being
+        // uploaded vs. an admin later choosing to feature it.
+        $saved = DB::table($this->highlightsTable)->insert([
+            'id'              => (string) Str::uuid(),
+            'section'         => 'music',
+            'title'           => $request->filled('title') ? $request->title : $originalName,
+            'media_type'      => 'audio',
+            'media_url'       => $path,
+            'sort_order'      => $maxSortOrder + 1,
+            'is_active'       => false,
+            'created_by_id'   => $user->id,
+            'created_by_name' => $user->full_name,
+            'updated_by_id'   => $user->id,
+            'updated_by_name' => $user->full_name,
+            'created_at'      => now(),
+            'updated_at'      => now(),
+        ]);
+
+        if (!$saved) {
+            Storage::disk('public')->delete($path);
+            return back()->withErrors(['title' => 'Upload succeeded but the entry failed to save.'])->with('active_tab', 'landing');
+        }
+
+        return back()
+            ->with('success', 'Track uploaded. Select "Set as Playing" to make it the site\'s background music.')
+            ->with('active_tab', 'landing');
+    }
+
+    // ── Admin: rename a track ─────────────────────────────────────
+    public function updateMusic(Request $request, string $id)
+    {
+        $request->validate([
+            'title' => 'required|string|max:255',
+        ]);
+
+        $user = auth()->user();
+
+        DB::table($this->highlightsTable)
+            ->where('id', $id)
+            ->where('section', 'music')
+            ->update([
+                'title'           => $request->title,
+                'updated_by_id'   => $user->id,
+                'updated_by_name' => $user->full_name,
+                'updated_at'      => now(),
+            ]);
+
+        return back()->with('success', 'Track renamed.')->with('active_tab', 'landing');
+    }
+
+    // ── Admin: make this the ONE track that plays on the landing page ──
+    // Deliberately NOT a toggle like toggleHighlight() — highlights can
+    // have many active rows at once (they all show together in the
+    // carousel); music must have at most one, since only one track can
+    // actually play. Setting one active always means every OTHER music
+    // row becomes inactive in the same request, atomically, so the
+    // table can never end up with two rows both marked active.
+    public function setActiveMusic(string $id)
+    {
+        $track = DB::table($this->highlightsTable)->where('id', $id)->where('section', 'music')->first();
+        if (!$track) {
+            return response()->json(['success' => false, 'message' => 'Track not found.'], 404);
+        }
+
+        $user = auth()->user();
+
+        DB::transaction(function () use ($id, $user) {
+            DB::table($this->highlightsTable)
+                ->where('section', 'music')
+                ->where('id', '!=', $id)
+                ->update(['is_active' => false, 'updated_at' => now()]);
+
+            DB::table($this->highlightsTable)
+                ->where('id', $id)
+                ->update([
+                    'is_active'       => true,
+                    'updated_by_id'   => $user->id,
+                    'updated_by_name' => $user->full_name,
+                    'updated_at'      => now(),
+                ]);
+        });
+
+        // The client reloads the page after this call (fetch -> reload,
+        // not a form redirect), so flash the tab here — without it the
+        // reload falls back to the default 'web' tab. Flash data lives
+        // for exactly the next request, which is that reload.
+        session()->flash('active_tab', 'landing');
+
+        return response()->json(['success' => true]);
+    }
+
+    // ── Admin: turn off background music entirely (no track active) ──
+    // Distinct from setActiveMusic() — lets the admin silence the site
+    // without having to pick a different track or delete anything.
+    public function deactivateMusic()
+    {
+        DB::table($this->highlightsTable)
+            ->where('section', 'music')
+            ->update(['is_active' => false, 'updated_at' => now()]);
+
+        // Same reason as setActiveMusic() above.
+        session()->flash('active_tab', 'landing');
+
+        return response()->json(['success' => true]);
+    }
+
+    // ── Admin: delete a track ─────────────────────────────────────
+    public function destroyMusic(string $id)
+    {
+        $track = DB::table($this->highlightsTable)->where('id', $id)->where('section', 'music')->first();
+
+        if ($track && $track->media_url) {
+            Storage::disk('public')->delete($track->media_url);
+        }
+
+        DB::table($this->highlightsTable)->where('id', $id)->where('section', 'music')->delete();
+
+        return back()->with('success', 'Track deleted.')->with('active_tab', 'landing');
+    }
+
+    // ── Public: the one active track, for the landing page's player ──
+    // Returns null (not a 404) when nothing is active, so the frontend
+    // can distinguish "no music configured" from a genuine error and
+    // just render with the speaker button hidden / no audio element.
+    public function publicMusic()
+    {
+        $track = DB::table($this->highlightsTable)
+            ->where('section', 'music')
+            ->where('is_active', true)
+            ->first();
+
+        if (!$track) {
+            return response()->json(['track' => null]);
+        }
+
+        return response()->json([
+            'track' => [
+                'id'    => $track->id,
+                'title' => $track->title,
+                'url'   => $this->buildUrl($track->media_url),
+            ],
+        ]);
+    }
+
     // ── Public API ────────────────────────────────────────────
 
     public function publicWebSlides()
@@ -925,6 +1170,19 @@ class SlideshowController extends Controller
     {
         if (str_starts_with($imageUrl, 'http')) {
             return $imageUrl;
+        }
+
+        // Uploaded mp3 tracks are served straight from /storage/ like
+        // images — no special route, so playback never depends on
+        // anything beyond the storage symlink. Seeking under
+        // php artisan serve (which gives /storage/ files no Range
+        // support) is handled client-side in the admin view instead:
+        // the mini-bar swaps each track to a blob: URL on first play.
+
+        // Video files go through the Range-capable /media/... route
+        // (same one landingpage_index.blade.php's $videoUrl helper uses).
+        if (preg_match('/\.(mp4|webm|mov|m4v)(\?.*)?$/i', $imageUrl)) {
+            return request()->getSchemeAndHttpHost() . '/media/' . $imageUrl;
         }
 
         // Use request host — auto-adapts to web and mobile IPs

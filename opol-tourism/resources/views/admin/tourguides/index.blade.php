@@ -40,9 +40,11 @@
 .page-head h4 { font-size:1.15rem; font-weight:800; color:var(--ink); margin:0; }
 .page-head p  { font-size:.74rem; color:var(--ink-3); margin:2px 0 0; }
 
-/* ── Status stat cards (display only — filtering is handled by the Type / Status tabs below) ── */
+/* ── Status stat cards ── */
 .stat-row { display:grid; grid-template-columns:repeat(5,1fr); gap:10px; margin-bottom:16px; }
-.stat-card { background:var(--white); border-radius:var(--card-r); border:1px solid var(--border); padding:12px 14px; display:flex; align-items:center; gap:10px; }
+.stat-card { background:var(--white); border-radius:var(--card-r); border:1px solid var(--border); padding:12px 14px; display:flex; align-items:center; gap:10px; cursor:pointer; transition:all .15s; text-decoration:none; }
+.stat-card:hover { transform:translateY(-2px); box-shadow:0 4px 14px rgba(0,0,0,.08); text-decoration:none; }
+.stat-card.active { border-color:var(--red); background:var(--red-light); }
 .stat-icon { width:34px; height:34px; border-radius:9px; display:flex; align-items:center; justify-content:center; font-size:14px; flex-shrink:0; }
 .stat-icon.all  { background:var(--off-white); color:var(--ink-3); }
 .stat-icon.new  { background:#dcfce7; color:var(--success); }
@@ -257,36 +259,6 @@
         </div>
         @endif
 
-        {{-- Status stat cards — display only, no filtering (use the Type / Status tabs below to filter) --}}
-        <div class="stat-row">
-            <div class="stat-card">
-                <div class="stat-icon all"><i class="bi bi-grid-fill"></i></div>
-                <div><div class="stat-val">{{ $counts['all'] }}</div><div class="stat-lbl">All</div></div>
-            </div>
-            <div class="stat-card">
-                <div class="stat-icon new"><i class="bi bi-cash-coin"></i></div>
-                <div><div class="stat-val">{{ $counts['paid'] }}</div><div class="stat-lbl">Paid</div></div>
-            </div>
-            @if($type === 'service_only')
-            <div class="stat-card">
-                <div class="stat-icon acc"><i class="bi bi-check-circle-fill"></i></div>
-                <div><div class="stat-val">{{ $counts['approved'] }}</div><div class="stat-lbl">Approved</div></div>
-            </div>
-            @else
-            <div class="stat-card">
-                <div class="stat-icon acc"><i class="bi bi-check-circle-fill"></i></div>
-                <div><div class="stat-val">{{ $counts['accepted'] }}</div><div class="stat-lbl">Accepted</div></div>
-            </div>
-            @endif
-            <div class="stat-card">
-                <div class="stat-icon done"><i class="bi bi-trophy-fill"></i></div>
-                <div><div class="stat-val">{{ $counts['completed'] }}</div><div class="stat-lbl">Completed</div></div>
-            </div>
-            <div class="stat-card">
-                <div class="stat-icon arch"><i class="bi bi-archive-fill"></i></div>
-                <div><div class="stat-val">{{ $counts['archived'] }}</div><div class="stat-lbl">Archived</div></div>
-            </div>
-        </div>
 
         {{-- Booking type tabs — filters by booking_type only, status is preserved --}}
         <div class="filter-group-label"><i class="bi bi-funnel"></i> Type</div>
@@ -949,7 +921,7 @@ function spinButton(btn) {
     btn.style.pointerEvents = 'none';
 }
 
-// Any real navigation link (type tabs, status tabs, pagination,
+// Any real navigation link (stat cards, type tabs, status tabs, pagination,
 // "Clear" search link) — skip anchors that are just in-page hooks (#) or
 // that already have their own onclick handler opening a modal.
 document.addEventListener('click', (e) => {

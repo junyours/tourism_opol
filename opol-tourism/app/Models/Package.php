@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
+use Carbon\Carbon;
 
 class Package extends Model
 {
@@ -14,6 +15,11 @@ class Package extends Model
         'id', 'name', 'description', 'price',
         'image_url', 'images', 'spot_ids', 'inclusions',
         'duration_days', 'max_pax', 'is_archived', 'created_by',
+        // Manual, admin-controlled toggle — independent of any attraction's
+        // own status. A package can be turned off entirely regardless of
+        // whether its attractions are fine, same as an attraction can be
+        // turned off regardless of any package containing it.
+        'is_active',
     ];
 
     protected $casts = [
@@ -23,6 +29,7 @@ class Package extends Model
         'duration_days' => 'integer',
         'max_pax'       => 'integer',
         'is_archived'   => 'boolean',
+        'is_active'     => 'boolean',
         'created_at'    => 'datetime',
         'updated_at'    => 'datetime',
     ];
@@ -60,5 +67,73 @@ class Package extends Model
     public function scopeActive($query)
     {
         return $query->where('is_archived', false);
+    }
+
+    // ── Availability ──────────────────────────────────────────
+    //
+    // Two genuinely different reasons a package can be unavailable, and
+    // this deliberately keeps them separate rather than collapsing both
+    // into one boolean, since the actual cause matters for what the
+    // admin/tourist should be told:
+    //   1. The package's OWN is_active toggle is off — a manual, blanket
+    //      decision by the admin, independent of any single date.
+    //   2. One of its included spots is unavailable — either entirely
+    //      (that spot's own is_active is off, with its own
+    //      inactive_reason) or specifically on the date being checked
+    //      (a specific_date or recurring_weekday block on that spot).
+    // Both isAvailable() (blanket, no date) and isAvailableOnDate()
+    // (date-specific) return the same shape: ['available' => bool,
+    // 'reason' => string|null] — never just a bare boolean, since
+    // "not available" alone tells a tourist nothing about why, and an
+    // admin needs the same context to know whether to act on the
+    // package itself or the attraction underneath it.
+
+    // Blanket check — ignores any date-specific attraction blocks
+    // entirely, since those only matter once an actual booking date is
+    // known. Used wherever a package is shown without a date in
+    // context yet (e.g. a package listing/browse screen).
+    public function isAvailable(): array
+    {
+        if (!$this->is_active) {
+            return ['available' => false, 'reason' => 'This package is currently unavailable.'];
+        }
+
+        foreach ($this->spots() as $spot) {
+            if (!$spot->is_active) {
+                return [
+                    'available' => false,
+                    'reason'    => "{$spot->name} is currently unavailable" . ($spot->inactive_reason ? ": {$spot->inactive_reason}" : '.'),
+                ];
+            }
+        }
+
+        return ['available' => true, 'reason' => null];
+    }
+
+    // Date-specific check — same blanket checks as isAvailable() above,
+    // PLUS whether any included spot has a specific_date or
+    // recurring_weekday block covering this exact date. This is what a
+    // tourist's own date picker needs to call for every visible date,
+    // so a package correctly greys out on a date one of its attractions
+    // is closed for, even while the attraction and package are both
+    // otherwise fully active.
+    public function isAvailableOnDate(Carbon $date): array
+    {
+        $blanket = $this->isAvailable();
+        if (!$blanket['available']) {
+            return $blanket;
+        }
+
+        foreach ($this->spots() as $spot) {
+            $block = $spot->isBlockedOn($date);
+            if ($block) {
+                return [
+                    'available' => false,
+                    'reason'    => "{$spot->name} is closed on this date: {$block['reason']}",
+                ];
+            }
+        }
+
+        return ['available' => true, 'reason' => null];
     }
 }

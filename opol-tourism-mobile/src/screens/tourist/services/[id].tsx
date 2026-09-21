@@ -30,6 +30,7 @@ const T = {
   white:     '#ffffff',
   bg:        '#f5f0eb',
   danger:    '#ef4444',
+  star:      '#fbbf24',
 };
 
 // ── Image Slider Hero ──────────────────────────────────────────
@@ -137,6 +138,17 @@ const ServiceImageHero = memo(function ServiceImageHero({
   );
 });
 
+// ── Star row helper — used both in the rating pill and each review card ──
+function StarRow({ rating, size = 12 }: { rating: number; size?: number }) {
+  return (
+    <View style={{ flexDirection: 'row', gap: 1 }}>
+      {[1, 2, 3, 4, 5].map(i => (
+        <Ionicons key={i} name={i <= Math.round(rating) ? 'star' : 'star-outline'} size={size} color={T.star} />
+      ))}
+    </View>
+  );
+}
+
 export default function ServiceDetailScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -145,6 +157,24 @@ export default function ServiceDetailScreen() {
   const [service, setService] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error,   setError]   = useState(false);
+
+  // ── Reviews ──────────────────────────────────────────────────
+  // Fetched separately from the main service load, via the dedicated
+  // servicesApi.reviews(id) endpoint (ServiceApiController::reviews()) —
+  // service.average_rating/review_count from show() are only the
+  // lightweight aggregate, meant for badges/pills; the actual list of
+  // individual reviews only ever comes from this second call, same
+  // pattern already used for guide reviews and spot reviews elsewhere
+  // in the app.
+  const [reviews, setReviews]               = useState<any[]>([]);
+  const [reviewsLoading, setReviewsLoading] = useState(true);
+  const [reviewsMeta, setReviewsMeta]       = useState<{ average_rating: number | null; review_count: number }>({ average_rating: null, review_count: 0 });
+  // Pagination — 10 reviews per page (ServiceApiController::reviews()).
+  // reviewsLoadingMore is separate from reviewsLoading so tapping "Show
+  // more" only spins the button itself, not the whole reviews section.
+  const [reviewsPage, setReviewsPage]           = useState(1);
+  const [reviewsHasMore, setReviewsHasMore]     = useState(false);
+  const [reviewsLoadingMore, setReviewsLoadingMore] = useState(false);
 
   const scrollY = useRef(new Animated.Value(0)).current;
   const headerOpacity = scrollY.interpolate({ inputRange: [HERO_H - 100, HERO_H - 30], outputRange: [0, 1], extrapolate: 'clamp' });
@@ -158,7 +188,38 @@ export default function ServiceDetailScreen() {
     finally { setLoading(false); }
   }, [id]);
 
+  const loadReviews = useCallback(async (page: number = 1) => {
+    if (!id) return;
+    if (page === 1) setReviewsLoading(true);
+    else setReviewsLoadingMore(true);
+    try {
+      const res = await servicesApi.reviews(id, page);
+      const body = res.data ?? {};
+      const pageItems = body.data ?? [];
+      setReviews(prev => (page === 1 ? pageItems : [...prev, ...pageItems]));
+      setReviewsMeta({
+        average_rating: body.average_rating ?? null,
+        review_count:   body.review_count ?? pageItems.length,
+      });
+      setReviewsPage(body.meta?.current_page ?? page);
+      setReviewsHasMore((body.meta?.current_page ?? page) < (body.meta?.last_page ?? page));
+    } catch {
+      // Non-fatal — the service itself still displays fine without
+      // reviews; just leave the section showing its empty state.
+      if (page === 1) setReviews([]);
+    } finally {
+      setReviewsLoading(false);
+      setReviewsLoadingMore(false);
+    }
+  }, [id]);
+
+  const handleLoadMoreReviews = () => {
+    if (reviewsLoadingMore || !reviewsHasMore) return;
+    loadReviews(reviewsPage + 1);
+  };
+
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadReviews(); }, [loadReviews]);
 
   if (loading) return <View style={s.center}><ActivityIndicator size="large" color={T.coral} /></View>;
   if (error || !service) return (
@@ -179,6 +240,13 @@ export default function ServiceDetailScreen() {
   const hasPhone     = !!service.contact_phone;
   const hasMap       = !!service.latitude && !!service.longitude;
   const isActive     = service.is_active !== false;
+
+  // Prefer the dedicated reviews endpoint's own average/count once loaded
+  // (the actual source of truth for the list itself); fall back to the
+  // lightweight aggregate already bundled with show() so the pill has a
+  // number to show immediately, before the second request resolves.
+  const displayAvgRating = reviewsMeta.average_rating ?? (service.average_rating ?? null);
+  const displayReviewCount = reviewsLoading ? (service.review_count ?? 0) : reviewsMeta.review_count;
 
   // ── Get Route: opens in-app Mapbox map and auto-starts directions ──────────
   // Passes getRoute=true so the map screen skips the popup and fires
@@ -212,6 +280,18 @@ export default function ServiceDetailScreen() {
 
         <View style={s.content}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 16 }} contentContainerStyle={{ gap: 8 }}>
+            {/* Rating pill — same aggregate ServiceApiController::format()
+                already computes for every service; only shown once there's
+                at least one real review, since Number(null) > 0 is false
+                and 0 reviews shouldn't render an empty-looking pill. */}
+            {Number(displayAvgRating) > 0 && (
+              <View style={[s.pill, { backgroundColor: T.star + '18' }]}>
+                <Ionicons name="star" size={12} color={T.star} />
+                <Text style={[s.pillTxt, { color: '#92660a' }]}>
+                  {Number(displayAvgRating).toFixed(1)} ({displayReviewCount})
+                </Text>
+              </View>
+            )}
             {(service.price_min > 0 || service.price_max > 0) && (
               <View style={[s.pill, { backgroundColor: T.coral + '15' }]}>
                 <Ionicons name="pricetag-outline" size={12} color={T.coral} />
@@ -290,6 +370,70 @@ export default function ServiceDetailScreen() {
               </View>
             ))}
           </View>
+
+          {/* ── Reviews ──────────────────────────────────────────
+               Backed by servicesApi.reviews(id) — ServiceApiController::
+               reviews() already handles the anonymous-name/real-name
+               choice server-side (same rule as spot and guide reviews),
+               so this just renders whatever tourist_name/anonymous_name
+               it's given without re-deriving anonymity here. */}
+          <View style={s.section}>
+            <View style={s.reviewsHeadRow}>
+              <Text style={s.sectionTitle}>⭐ Reviews</Text>
+              {displayReviewCount > 0 && (
+                <View style={s.reviewsSummary}>
+                  <StarRow rating={Number(displayAvgRating) || 0} size={13} />
+                  <Text style={s.reviewsSummaryTxt}>
+                    {Number(displayAvgRating).toFixed(1)} · {displayReviewCount} review{displayReviewCount !== 1 ? 's' : ''}
+                  </Text>
+                </View>
+              )}
+            </View>
+
+            {reviewsLoading ? (
+              <View style={{ paddingVertical: 24, alignItems: 'center' }}>
+                <ActivityIndicator size="small" color={T.coral} />
+              </View>
+            ) : reviews.length === 0 ? (
+              <View style={s.reviewsEmpty}>
+                <Ionicons name="chatbubble-ellipses-outline" size={26} color={T.ink3} />
+                <Text style={s.reviewsEmptyTxt}>No reviews yet</Text>
+                <Text style={s.reviewsEmptySub}>Be the first to book and share your experience.</Text>
+              </View>
+            ) : (
+              <View style={{ gap: 10 }}>
+                {reviews.map((r: any) => (
+                  <View key={r.id} style={s.reviewCard}>
+                    <View style={s.reviewCardHead}>
+                      <Text style={s.reviewName} numberOfLines={1}>
+                        {r.is_anonymous ? (r.anonymous_name ?? 'Anonymous Traveler') : (r.tourist_name ?? 'Tourist')}
+                      </Text>
+                      {r.created_at && (
+                        <Text style={s.reviewDate}>
+                          {new Date(r.created_at).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' })}
+                        </Text>
+                      )}
+                    </View>
+                    <StarRow rating={r.rating ?? 0} />
+                    {r.comment ? <Text style={s.reviewComment}>{r.comment}</Text> : null}
+                  </View>
+                ))}
+                {reviewsHasMore && (
+                  <TouchableOpacity
+                    style={s.showMoreBtn}
+                    onPress={handleLoadMoreReviews}
+                    disabled={reviewsLoadingMore}
+                    activeOpacity={0.8}
+                  >
+                    {reviewsLoadingMore
+                      ? <ActivityIndicator size="small" color={T.coral} />
+                      : <Text style={s.showMoreBtnTxt}>Show more reviews</Text>
+                    }
+                  </TouchableOpacity>
+                )}
+              </View>
+            )}
+          </View>
         </View>
       </Animated.ScrollView>
     </View>
@@ -349,4 +493,19 @@ const s = StyleSheet.create({
   detailIcon:      { width: 36, height: 36, borderRadius: 10, backgroundColor: T.coral + '12', justifyContent: 'center', alignItems: 'center', flexShrink: 0 },
   detailLabel:     { color: T.ink3, fontSize: 11, fontWeight: '600', marginBottom: 2, textTransform: 'uppercase', letterSpacing: 0.4 },
   detailValue:     { color: T.ink, fontSize: 13, fontWeight: '600', marginTop: 1 },
+
+  // ── Reviews ──────────────────────────────────────────────────
+  reviewsHeadRow:     { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  reviewsSummary:     { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  reviewsSummaryTxt:  { fontSize: 12, fontWeight: '700', color: T.ink2 },
+  reviewsEmpty:       { alignItems: 'center', gap: 6, backgroundColor: T.white, borderRadius: 16, paddingVertical: 28, paddingHorizontal: 16 },
+  reviewsEmptyTxt:    { fontSize: 14, fontWeight: '700', color: T.ink },
+  reviewsEmptySub:    { fontSize: 12, color: T.ink3, textAlign: 'center', lineHeight: 18 },
+  reviewCard:         { backgroundColor: T.white, borderRadius: 14, padding: 14, gap: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 6, elevation: 2 },
+  reviewCardHead:     { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  reviewName:         { fontSize: 13, fontWeight: '700', color: T.ink, flex: 1, marginRight: 8 },
+  reviewDate:         { fontSize: 11, color: T.ink3 },
+  reviewComment:      { fontSize: 13, color: T.ink2, lineHeight: 19, marginTop: 2 },
+  showMoreBtn:         { alignItems: 'center', justifyContent: 'center', paddingVertical: 13, borderRadius: 14, borderWidth: 1.5, borderColor: T.coral + '40', marginTop: 4 },
+  showMoreBtnTxt:      { color: T.coral, fontWeight: '700', fontSize: 13 },
 });

@@ -141,12 +141,23 @@ interface Package {
   image_url?: string; inclusions?: string; spot_ids?: string[];
   spots?: Spot[];
   duration_days?: number; max_pax?: number;
+  // Additive — absent on an older cached response means "unknown",
+  // treated as available (see isPackageAvailable() below), not blocked.
+  is_available?: boolean;
+  unavailable_reason?: string | null;
 }
 
 interface Guide {
   id: string; full_name: string; bio?: string; avatar_url?: string;
   email?: string; phone?: string;
   guide_rate: number; avg_rating?: number; total_tours?: number;
+}
+
+// Whether a package can actually be selected/booked right now — absence
+// of is_available (older cached data, or a backend not yet carrying the
+// field) is treated as available, since the field is purely additive.
+function isPackageAvailable(pkg: Package): boolean {
+  return pkg.is_available !== false;
 }
 
 function Initials({ name, size = 54 }: { name: string; size?: number }) {
@@ -221,6 +232,7 @@ function PackageDetailModal({
 }) {
   const imgUri = storageUrl(previewPackage?.image_url);
   const spots  = previewPackage?.spots ?? [];
+  const available = previewPackage ? isPackageAvailable(previewPackage) : true;
 
   return (
     <Modal visible={!!previewPackage} transparent animationType="slide" onRequestClose={onClose}>
@@ -243,6 +255,17 @@ function PackageDetailModal({
             <View style={m.body}>
               <Text style={m.title}>{previewPackage?.name}</Text>
               <Text style={m.price}>{formatPeso(previewPackage?.price ?? 0)}</Text>
+
+              {/* Unavailable reason — shown right under the price, before
+                  the description, since it's the single most important
+                  thing to know about this package right now. */}
+              {!available && previewPackage?.unavailable_reason && (
+                <View style={m.unavailableBanner}>
+                  <Ionicons name="alert-circle" size={16} color="#b8860b" />
+                  <Text style={m.unavailableBannerTxt}>{previewPackage.unavailable_reason}</Text>
+                </View>
+              )}
+
               {previewPackage?.description && <Text style={m.desc}>{previewPackage.description}</Text>}
               <View style={m.metaRow}>
                 {previewPackage?.duration_days && (
@@ -298,14 +321,26 @@ function PackageDetailModal({
                 </View>
               )}
 
+              {/* Disabled and relabeled, not hidden, when unavailable —
+                  same "viewable but not selectable" convention as the
+                  package list cards below. */}
               <TouchableOpacity
                 style={s.nextBtn}
-                onPress={() => { if (previewPackage) onBookPackage(previewPackage); }}
+                onPress={() => { if (previewPackage && available) onBookPackage(previewPackage); }}
+                disabled={!available}
+                activeOpacity={available ? 0.85 : 1}
               >
-                <LinearGradient colors={[T.coral, T.teal]} style={s.nextBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
-                  <Text style={s.nextBtnTxt}>Book This Package</Text>
-                  <Ionicons name="arrow-forward" size={16} color={T.white} />
-                </LinearGradient>
+                {available ? (
+                  <LinearGradient colors={[T.coral, T.teal]} style={s.nextBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
+                    <Text style={s.nextBtnTxt}>Book This Package</Text>
+                    <Ionicons name="arrow-forward" size={16} color={T.white} />
+                  </LinearGradient>
+                ) : (
+                  <View style={[s.nextBtnGrad, { backgroundColor: '#d8d0c8' }]}>
+                    <Ionicons name="lock-closed-outline" size={15} color="#8a7f74" />
+                    <Text style={[s.nextBtnTxt, { color: '#8a7f74' }]}>Not Available Right Now</Text>
+                  </View>
+                )}
               </TouchableOpacity>
             </View>
           </ScrollView>
@@ -443,6 +478,15 @@ export default function PackageBookingScreen() {
   const [blockedByDate, setBlockedByDate] = useState<Record<string, string[]>>({});
   const [rangeLoading, setRangeLoading]   = useState(false);
 
+  // ── Range-wide PACKAGE attraction availability, for the same Date grid ──
+  // Separate from blockedByDate above — that's about guide bookings,
+  // this is about the selected package's own attractions being closed
+  // on a specific date (recurring weekday or one-off block set by an
+  // admin). Maps date string → the reason text, so a date can be greyed
+  // out AND explained, not just blocked with no context.
+  const [packageBlockedByDate, setPackageBlockedByDate] = useState<Record<string, string>>({});
+  const [packageRangeLoading, setPackageRangeLoading]   = useState(false);
+
   const [selectedPackage, setSelectedPackage] = useState<Package | null>(null);
   const [selectedDate,    setSelectedDate]    = useState('');
   const [groupSize,       setGroupSize]       = useState(1);
@@ -572,6 +616,27 @@ export default function PackageBookingScreen() {
     }
   }, []);
 
+  // ── Fetch which dates in the visible range are blocked for the
+  // SELECTED PACKAGE specifically (one of its own attractions closed
+  // that day) — separate call from the guide one above, since this is
+  // about the package's attractions, not guide bookings. No-ops with an
+  // empty result if no package is selected yet (nothing to check). ──
+  const loadPackageBlockedDatesInRange = useCallback(async () => {
+    if (!selectedPackage?.id || dates.length === 0) { setPackageBlockedByDate({}); return; }
+    setPackageRangeLoading(true);
+    try {
+      const start = fmtDate(dates[0]);
+      const end   = fmtDate(dates[dates.length - 1]);
+      const res = await packagesApi.blockedDatesInRange(selectedPackage.id, start, end);
+      setPackageBlockedByDate(res.data?.blocked_dates ?? {});
+    } catch (e) {
+      console.warn('loadPackageBlockedDatesInRange error', e);
+      setPackageBlockedByDate({});
+    } finally {
+      setPackageRangeLoading(false);
+    }
+  }, [selectedPackage?.id]);
+
   useFocusEffect(
     useCallback(() => {
       setLoading(true);
@@ -584,8 +649,9 @@ export default function PackageBookingScreen() {
       if (step === 'date' || step === 'guide') {
         loadGuidesAndMyBookings();
         loadBlockedGuidesInRange();
+        loadPackageBlockedDatesInRange();
       }
-    }, [step, loadGuidesAndMyBookings, loadBlockedGuidesInRange])
+    }, [step, loadGuidesAndMyBookings, loadBlockedGuidesInRange, loadPackageBlockedDatesInRange])
   );
 
   useEffect(() => {
@@ -616,13 +682,19 @@ export default function PackageBookingScreen() {
   // If we arrived here with a packageId param (tourist already viewed the
   // package and tapped Book Now), find it in the loaded list, select it,
   // and skip straight to the Date step instead of making them pick again.
+  // Guarded so a package the backend now reports as unavailable (e.g. it
+  // changed between viewing the detail screen and tapping through) can't
+  // be silently preselected into a state the tourist could never have
+  // reached by picking it from this screen's own list.
   useEffect(() => {
     if (!packageId || !bookingRequestId || packages.length === 0) return;
     if (lastHandledRequestId.current === bookingRequestId) return;
     const found = packages.find(p => p.id === packageId);
-    if (found) {
+    if (found && isPackageAvailable(found)) {
       setSelectedPackage(found);
       setStep('date');
+    } else if (found) {
+      Alert.alert('Package Unavailable', found.unavailable_reason ?? 'This package is currently unavailable.');
     }
     lastHandledRequestId.current = bookingRequestId;
   }, [packageId, bookingRequestId, packages]);
@@ -1000,8 +1072,9 @@ export default function PackageBookingScreen() {
       }
       renderItem={({ item }) => {
         const imgUri = storageUrl(item.image_url);
+        const available = isPackageAvailable(item);
         return (
-          <View style={[s.pkgCard, selectedPackage?.id === item.id && s.pkgCardActive]}>
+          <View style={[s.pkgCard, selectedPackage?.id === item.id && s.pkgCardActive, !available && s.pkgCardUnavailable]}>
             {imgUri
               ? <Image source={{ uri: imgUri }} style={s.pkgImg} contentFit="cover" cachePolicy="memory-disk" transition={300} />
               : <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={[s.pkgImg, s.pkgImgPlaceholder]}>
@@ -1009,15 +1082,35 @@ export default function PackageBookingScreen() {
                   <Text style={{ color: 'rgba(255,255,255,0.6)', fontSize: 12, marginTop: 6 }}>No image</Text>
                 </LinearGradient>
             }
+            {/* Dims the photo without hiding it — the package stays fully
+                viewable, just visually signaled as not currently
+                bookable, same convention as PackageDetailScreen's hero. */}
+            {!available && <View style={s.pkgImgDim} />}
             {selectedPackage?.id === item.id && (
               <View style={s.selectedBadge}>
                 <Ionicons name="checkmark-circle" size={14} color={T.white} />
                 <Text style={s.selectedBadgeTxt}>Selected</Text>
               </View>
             )}
+            {!available && (
+              <View style={s.unavailableBadge}>
+                <Ionicons name="pause-circle" size={12} color="#fff" />
+                <Text style={s.unavailableBadgeTxt}>Unavailable</Text>
+              </View>
+            )}
             <View style={s.pkgBody}>
               <Text style={s.pkgName}>{item.name}</Text>
               {item.description && <Text style={s.pkgDesc} numberOfLines={2}>{item.description}</Text>}
+
+              {/* Reason shown directly on the card — no need to open
+                  Details just to find out why it's greyed out. */}
+              {!available && item.unavailable_reason && (
+                <View style={s.pkgUnavailableRow}>
+                  <Ionicons name="alert-circle-outline" size={12} color="#b8860b" />
+                  <Text style={s.pkgUnavailableTxt} numberOfLines={2}>{item.unavailable_reason}</Text>
+                </View>
+              )}
+
               <View style={s.pkgMeta}>
                 {item.duration_days && (
                   <View style={s.pkgMetaItem}>
@@ -1053,14 +1146,24 @@ export default function PackageBookingScreen() {
                     <Ionicons name="eye-outline" size={13} color={T.ink3} />
                     <Text style={s.viewBtnTxt}>Details</Text>
                   </TouchableOpacity>
+                  {/* Disabled, not hidden — the package stays viewable via
+                      Details above, it's only Select that's blocked. */}
                   <TouchableOpacity
-                    style={s.selectBtn}
-                    onPress={() => { setSelectedPackage(item); setStep('date'); }}
+                    style={[s.selectBtn, !available && s.selectBtnDisabled]}
+                    disabled={!available}
+                    onPress={() => { if (available) { setSelectedPackage(item); setStep('date'); } }}
                   >
-                    <LinearGradient colors={[T.coral, T.teal]} style={s.selectBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
-                      <Text style={s.selectBtnTxt}>Select</Text>
-                      <Ionicons name="arrow-forward" size={13} color={T.white} />
-                    </LinearGradient>
+                    {available ? (
+                      <LinearGradient colors={[T.coral, T.teal]} style={s.selectBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
+                        <Text style={s.selectBtnTxt}>Select</Text>
+                        <Ionicons name="arrow-forward" size={13} color={T.white} />
+                      </LinearGradient>
+                    ) : (
+                      <View style={[s.selectBtnGrad, { backgroundColor: '#d8d0c8' }]}>
+                        <Ionicons name="lock-closed-outline" size={12} color="#8a7f74" />
+                        <Text style={[s.selectBtnTxt, { color: '#8a7f74' }]}>Unavailable</Text>
+                      </View>
+                    )}
                   </TouchableOpacity>
                 </View>
               </View>
@@ -1098,7 +1201,7 @@ export default function PackageBookingScreen() {
           </View>
           <View style={s.legendItem}>
             <View style={[s.legendDot, { backgroundColor: T.ink3 + '35', borderWidth: 1, borderColor: T.ink3 + '80' }]} />
-            <Text style={s.legendTxt}>Booked / No Guides</Text>
+            <Text style={s.legendTxt}>Booked / No Guides / Closed</Text>
           </View>
           <View style={s.legendItem}>
             <View style={[s.legendDot, { backgroundColor: T.coral + '40', borderWidth: 1, borderColor: T.coral }]} />
@@ -1112,10 +1215,10 @@ export default function PackageBookingScreen() {
           </View>
         </View>
 
-        {rangeLoading && guides.length === 0 && (
+        {(rangeLoading || packageRangeLoading) && guides.length === 0 && (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 }}>
             <ActivityIndicator size="small" color={T.teal} />
-            <Text style={{ fontSize: 11, color: T.ink3 }}>Checking guide availability across dates…</Text>
+            <Text style={{ fontSize: 11, color: T.ink3 }}>Checking availability across dates…</Text>
           </View>
         )}
 
@@ -1152,6 +1255,12 @@ export default function PackageBookingScreen() {
                       // range data — otherwise every date would look fully
                       // booked during the brief initial loading window.
                       const noGuides   = !rangeLoading && guides.length > 0 && availCount === 0;
+                      // This package's own attraction(s) closed on this
+                      // specific date — a genuinely different reason than
+                      // "no guides", so it gets its own alert message
+                      // rather than being folded into the same generic one.
+                      const packageClosedReason = packageBlockedByDate[str];
+                      const packageClosed = !!packageClosedReason;
                       // A guide arrived pre-selected via GuideListScreen's
                       // "Book Now" flow — gray out any date THIS specific
                       // guide isn't free for, reusing the same range-wide
@@ -1159,7 +1268,7 @@ export default function PackageBookingScreen() {
                       // step's own filtering.
                       const isPreselectedGuideBlocked = !!preselectedGuideId
                         && (blockedByDate[str] ?? []).includes(preselectedGuideId);
-                      const disabled   = isBlocked || noGuides || isPreselectedGuideBlocked;
+                      const disabled   = isBlocked || noGuides || isPreselectedGuideBlocked || packageClosed;
                       const weekday    = d.toLocaleDateString('en-PH', { weekday: 'short' });
                       const isWeekend  = weekday === 'Sat' || weekday === 'Sun';
                       return (
@@ -1174,6 +1283,10 @@ export default function PackageBookingScreen() {
                           onPress={() => {
                             if (isBlocked) {
                               Alert.alert('Date Unavailable', 'You already have a booking on this date.');
+                              return;
+                            }
+                            if (packageClosed) {
+                              Alert.alert('Package Unavailable This Date', packageClosedReason);
                               return;
                             }
                             if (isPreselectedGuideBlocked) {
@@ -1614,12 +1727,18 @@ const s = StyleSheet.create({
   legendBadgeSwatchInner: { width: 9, height: 9, borderRadius: 4.5, backgroundColor: T.white, borderWidth: 1.5, borderColor: T.coral },
   legendTxt:   { fontSize: 11, color: T.ink3, fontWeight: '600' },
 
-  pkgCard:           { backgroundColor: T.white, borderRadius: 16, overflow: 'hidden', elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.07, shadowRadius: 4, borderWidth: 1.5, borderColor: 'transparent' },
-  pkgCardActive:     { borderColor: T.teal },
+  pkgCard:            { backgroundColor: T.white, borderRadius: 16, overflow: 'hidden', elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.07, shadowRadius: 4, borderWidth: 1.5, borderColor: 'transparent' },
+  pkgCardActive:      { borderColor: T.teal },
+  pkgCardUnavailable: { opacity: 0.92 },
   pkgImg:            { width: '100%', height: 170 },
+  pkgImgDim:         { position: 'absolute', top: 0, left: 0, right: 0, height: 170, backgroundColor: 'rgba(0,0,0,0.28)' },
   pkgImgPlaceholder: { justifyContent: 'center', alignItems: 'center' },
   selectedBadge:     { position: 'absolute', top: 12, right: 12, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: T.teal, borderRadius: 20, paddingHorizontal: 10, paddingVertical: 4 },
   selectedBadgeTxt:  { color: T.white, fontSize: 11, fontWeight: '700' },
+  unavailableBadge:    { position: 'absolute', top: 12, left: 12, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(184,134,11,0.92)', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 4 },
+  unavailableBadgeTxt: { color: T.white, fontSize: 11, fontWeight: '700' },
+  pkgUnavailableRow:   { flexDirection: 'row', alignItems: 'flex-start', gap: 5, backgroundColor: '#fdf6e3', borderRadius: 8, padding: 7, marginTop: 2 },
+  pkgUnavailableTxt:   { flex: 1, fontSize: 11, color: '#7a5c00', lineHeight: 15 },
   pkgBody:           { padding: 14, gap: 6 },
   pkgName:           { fontSize: 16, fontWeight: '800', color: T.ink },
   pkgDesc:           { fontSize: 12, color: T.ink3, lineHeight: 18 },
@@ -1632,7 +1751,8 @@ const s = StyleSheet.create({
 
   viewBtn:       { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, borderWidth: 1.5, borderColor: T.border },
   viewBtnTxt:    { fontSize: 12, fontWeight: '700', color: T.ink3 },
-  selectBtn:     { borderRadius: 10, overflow: 'hidden' },
+  selectBtn:         { borderRadius: 10, overflow: 'hidden' },
+  selectBtnDisabled: { opacity: 0.95 },
   selectBtnGrad: { paddingHorizontal: 14, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 5 },
   selectBtnTxt:  { color: T.white, fontWeight: '700', fontSize: 12 },
 
@@ -1738,6 +1858,8 @@ const m = StyleSheet.create({
   title:           { fontSize: 22, fontWeight: '800', color: T.ink, textAlign: 'center' },
   price:           { fontSize: 20, fontWeight: '800', color: T.coral, textAlign: 'center' },
   desc:            { fontSize: 13, color: T.ink3, lineHeight: 20, textAlign: 'center' },
+  unavailableBanner:    { flexDirection: 'row', alignItems: 'flex-start', gap: 8, backgroundColor: '#fdf6e3', borderColor: '#f0dca0', borderWidth: 1, borderRadius: 12, padding: 12 },
+  unavailableBannerTxt: { flex: 1, fontSize: 12.5, color: '#7a5c00', lineHeight: 18 },
   section:         { backgroundColor: T.sand, borderRadius: 12, padding: 14 },
   sectionTitle:    { fontSize: 12, fontWeight: '700', color: T.ink3, textTransform: 'uppercase', marginBottom: 8 },
   sectionBody:     { fontSize: 13, color: T.ink, lineHeight: 20 },

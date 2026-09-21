@@ -509,6 +509,18 @@ export default function HomeScreen() {
                       : <View style={s.imgPlaceholder}><Text style={{ fontSize: 28 }}>🛠️</Text></View>
                     }
                     <LinearGradient colors={['transparent', 'rgba(0,0,0,0.75)']} locations={[0.3, 1]} style={StyleSheet.absoluteFillObject} />
+                    {/* FIX: ServiceApiController::format() already computes
+                        average_rating/review_count for every service in the
+                        list response (a lightweight AVG/COUNT aggregate) —
+                        this screen simply never read it, unlike the
+                        identical badge already shown on Suggested Spots
+                        cards above using the same average_rating field. */}
+                    {Number(service.average_rating) > 0 && (
+                      <View style={s.ratingBadge}>
+                        <Ionicons name="star" size={10} color="#fbbf24" />
+                        <Text style={s.ratingText}>{Number(service.average_rating).toFixed(1)}</Text>
+                      </View>
+                    )}
                     <View style={s.serviceBottom}>
                       <Text style={s.serviceName} numberOfLines={1}>{service.name}</Text>
                       <Text style={s.serviceLoc} numberOfLines={1}>📍 {service.barangay}</Text>

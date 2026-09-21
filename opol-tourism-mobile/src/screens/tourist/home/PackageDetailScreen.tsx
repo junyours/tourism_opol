@@ -125,8 +125,15 @@ export default function PackageDetailScreen() {
 
   const handleBack = () => router.back();
 
+  // isAvailable defaults true when the field is missing entirely — an
+  // older cached response or a backend that hasn't deployed the new
+  // field yet shouldn't accidentally block every package from being
+  // booked; the field is additive, and its absence means "unknown",
+  // not "unavailable".
+  const isAvailable = pkg?.is_available !== false;
+
  const handleBookNow = () => {
-  if (!pkg?.id) return;
+  if (!pkg?.id || !isAvailable) return;
   router.push({
     pathname: '/(tourist)/bookings/PackageBookingScreen' as any,
     params: {
@@ -179,6 +186,11 @@ export default function PackageDetailScreen() {
               </View>
             </LinearGradient>
           )}
+          {/* Unavailable packages still show their real photo/hero — only
+              the badge and a dimming overlay signal the state, so the
+              tourist can still see what the package looks like even
+              though it can't be booked right now. */}
+          {!isAvailable && <View style={s.heroDim} />}
           <LinearGradient
             colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.15)', 'rgba(0,0,0,0.75)']}
             locations={[0, 0.45, 1]}
@@ -189,6 +201,12 @@ export default function PackageDetailScreen() {
               <Ionicons name="arrow-back" size={20} color="#fff" />
             </View>
           </TouchableOpacity>
+          {!isAvailable && (
+            <View style={[s.unavailableBadge, { top: insets.top + 10 }]}>
+              <Ionicons name="pause-circle" size={13} color="#fff" />
+              <Text style={s.unavailableBadgeTxt}>Currently Unavailable</Text>
+            </View>
+          )}
           <View style={s.heroBottom}>
             <Text style={s.heroName} numberOfLines={2}>{pkg.name}</Text>
             <Text style={s.heroPrice}>₱{Number(pkg.price ?? 0).toLocaleString()} / pax</Text>
@@ -196,6 +214,18 @@ export default function PackageDetailScreen() {
         </View>
 
         <View style={s.content}>
+          {/* Unavailable reason banner — shown right at the top of the
+              scrollable content, before anything else, so it's the
+              first thing explaining why booking isn't possible right
+              now, same placement convention as the admin's own
+              inactive-attraction banner. */}
+          {!isAvailable && pkg.unavailable_reason && (
+            <View style={s.unavailableBanner}>
+              <Ionicons name="alert-circle" size={18} color="#b8860b" />
+              <Text style={s.unavailableBannerTxt}>{pkg.unavailable_reason}</Text>
+            </View>
+          )}
+
           {/* Quick info pills */}
           <View style={s.pillRow}>
             {pkg.duration_days > 0 && (
@@ -218,13 +248,28 @@ export default function PackageDetailScreen() {
             )}
           </View>
 
-          {/* Book Now */}
-          <TouchableOpacity style={s.bookBtn} onPress={handleBookNow} activeOpacity={0.88}>
-            <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={s.bookBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
-              <Ionicons name="calendar-outline" size={18} color="#fff" />
-              <Text style={s.bookBtnTxt}>Book This Package</Text>
-              <Ionicons name="arrow-forward" size={16} color="#fff" />
-            </LinearGradient>
+          {/* Book Now — disabled and relabeled rather than hidden, so the
+              package stays fully viewable (per the "viewable but not
+              selectable" requirement) with a clear reason the button
+              itself can't be tapped. */}
+          <TouchableOpacity
+            style={[s.bookBtn, !isAvailable && s.bookBtnDisabled]}
+            onPress={handleBookNow}
+            activeOpacity={isAvailable ? 0.88 : 1}
+            disabled={!isAvailable}
+          >
+            {isAvailable ? (
+              <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={s.bookBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
+                <Ionicons name="calendar-outline" size={18} color="#fff" />
+                <Text style={s.bookBtnTxt}>Book This Package</Text>
+                <Ionicons name="arrow-forward" size={16} color="#fff" />
+              </LinearGradient>
+            ) : (
+              <View style={[s.bookBtnGrad, { backgroundColor: '#d8d0c8' }]}>
+                <Ionicons name="lock-closed-outline" size={16} color="#8a7f74" />
+                <Text style={[s.bookBtnTxt, { color: '#8a7f74' }]}>Not Available Right Now</Text>
+              </View>
+            )}
           </TouchableOpacity>
 
           <View style={s.divider} />
@@ -365,9 +410,15 @@ const s = StyleSheet.create({
 
   heroBack:       { position: 'absolute', left: 16, zIndex: 10 },
   heroBackCircle: { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'center', alignItems: 'center' },
+  heroDim:        { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.35)' },
   heroBottom:     { position: 'absolute', bottom: 0, left: 0, right: 0, padding: 16 },
   heroName:       { color: '#fff', fontWeight: '800', fontSize: 24, lineHeight: 30, textShadowColor: 'rgba(0,0,0,0.6)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 6, marginBottom: 4 },
   heroPrice:      { color: 'rgba(255,255,255,0.9)', fontWeight: '700', fontSize: 15 },
+
+  unavailableBadge:    { position: 'absolute', right: 16, zIndex: 10, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(184,134,11,0.92)', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
+  unavailableBadgeTxt: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  unavailableBanner:   { flexDirection: 'row', alignItems: 'flex-start', gap: 8, backgroundColor: '#fdf6e3', borderColor: '#f0dca0', borderWidth: 1, borderRadius: 12, padding: 12, marginBottom: 16 },
+  unavailableBannerTxt:{ flex: 1, fontSize: 13, color: '#7a5c00', lineHeight: 19 },
 
   content: { backgroundColor: '#f5f0eb', borderTopLeftRadius: 28, borderTopRightRadius: 28, marginTop: -20, paddingHorizontal: 16, paddingTop: 20 },
 
@@ -375,9 +426,10 @@ const s = StyleSheet.create({
   pill:    { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: COLORS.primaryDark + '12', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
   pillTxt: { color: COLORS.primaryDark, fontSize: 11, fontWeight: '700' },
 
-  bookBtn:     { borderRadius: 14, overflow: 'hidden', marginBottom: 16 },
-  bookBtnGrad: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 15 },
-  bookBtnTxt:  { color: '#fff', fontWeight: '800', fontSize: 15 },
+  bookBtn:         { borderRadius: 14, overflow: 'hidden', marginBottom: 16 },
+  bookBtnDisabled: { opacity: 0.9 },
+  bookBtnGrad:     { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 15 },
+  bookBtnTxt:      { color: '#fff', fontWeight: '800', fontSize: 15 },
 
   divider: { height: 1, backgroundColor: COLORS.border, marginBottom: 20 },
   section: { marginBottom: 24 },

@@ -39,14 +39,6 @@ function AuthGuard() {
           break;
         case 'tourist':
         default:
-          // FIX: '/(tourist)' alone is a bare route GROUP reference, not a
-          // concrete leaf screen — Expo Router's typed-routes feature
-          // generates its valid-path union type from actual leaf routes,
-          // so a bare group path isn't recognized as valid at the type
-          // level (hence the red underline), even though it happens to
-          // still resolve correctly at runtime. Pointing at the actual
-          // leaf screen instead, matching how '/(guide)/(tabs)' is
-          // already written just above, resolves the type error.
           router.replace('/(tourist)/(tabs)');
           break;
       }

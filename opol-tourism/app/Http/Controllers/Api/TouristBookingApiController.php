@@ -20,6 +20,8 @@ use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Log;
+use Carbon\Carbon;
+use CarbonPeriod;
 
 class TouristBookingApiController extends Controller
 {
@@ -69,10 +71,6 @@ class TouristBookingApiController extends Controller
     }
 
     // ── GET /api/guides/blocked-in-range ──────────────────────
-    // Returns blocked guide ids for EVERY date in [start, end], in one query —
-    // lets the tourist app show a "X guides available" count on each date chip
-    // and gray out fully-booked dates across the whole visible date range,
-    // without making 30 separate requests (one per date).
     public function guidesBlockedInRange(Request $request)
     {
         $start = $request->query('start');
@@ -95,19 +93,8 @@ class TouristBookingApiController extends Controller
     }
 
     // ── GET /api/guides/{id}/reviews ──────────────────────────
-    // Public review history for one guide, shown to tourists browsing
-    // before they book. Mirrors GuideApiController::ratings() but scoped
-    // by the route param instead of the authenticated guide, and trimmed
-    // to fields that are safe to show a stranger (no tourist_avatar, and
-    // the tourist's name is masked to "First L.").
     public function guideReviews(Request $request, string $guideId)
     {
-        // FIX: previously ->limit(20)->get() — a hard cap, not real
-        // pagination. Any guide with more than 20 reviews had every older
-        // review permanently invisible to tourists, with no way to page
-        // through and see them. Now properly paginated, 10 per page,
-        // matching the same pattern already used for spot reviews
-        // (SpotApiController::reviews()).
         $paginated = TourGuideRating::whereHas('booking', fn($q) =>
                 $q->where('tour_guide_id', $guideId)
             )
@@ -116,10 +103,6 @@ class TouristBookingApiController extends Controller
             ->paginate(10);
 
         $mapped = collect($paginated->items())->map(function ($r) {
-            // Same fix as formatBooking() — service_only previously
-            // used $r->booking?->service?->name (only ever one
-            // service) rather than every service actually in the
-            // booking's `services` array.
             $serviceOnlyLabelReview = 'Service';
             if ($r->booking?->booking_type === 'service_only') {
                 $names = Service::whereIn('id', $r->booking?->services ?? [])->pluck('name');
@@ -135,13 +118,6 @@ class TouristBookingApiController extends Controller
                 default        => 'Tour',
             };
 
-            // Opt-in model: the tourist explicitly chose, at submission
-            // time, whether to post as themselves or anonymously. If
-            // anonymous, show ONLY the generated alias and hide their
-            // real photo (showing a real photo alongside a fake name
-            // isn't actually anonymous). If not anonymous, show their
-            // real name/photo in full — that's their explicit choice,
-            // so no partial masking on top of it.
             return [
                 'id'             => $r->id,
                 'rating'         => $r->rating,
@@ -166,11 +142,6 @@ class TouristBookingApiController extends Controller
         ]);
     }
 
-    // Generates a tourism-themed anonymous alias (e.g. "CoastalWanderer482")
-    // — called once at review/rating submission time when the tourist
-    // opts to post anonymously, then stored permanently on that row. Never
-    // regenerated on display, and never reused across a tourist's other
-    // reviews, so their anonymous posts can't be linked together by name.
     private function generateAnonymousName(): string
     {
         $adjectives = [
@@ -188,6 +159,13 @@ class TouristBookingApiController extends Controller
     }
 
     // ── GET /api/packages ─────────────────────────────────────
+    // Deliberately does NOT filter out is_active = false packages —
+    // those still need to be visible to tourists (per Package::
+    // isAvailable()'s own contract), just marked unavailable with a
+    // reason, so the mobile app can show them greyed out rather than
+    // making them disappear entirely. Only is_archived actually removes
+    // a package from this list, since that's a genuine admin deletion,
+    // not a temporary unavailability.
     public function packages()
     {
         $packages = Package::where('is_archived', false)
@@ -203,6 +181,35 @@ class TouristBookingApiController extends Controller
     {
         $package = Package::where('is_archived', false)->findOrFail($id);
         return response()->json($this->formatPackage($package));
+    }
+
+    // ── GET /api/packages/{id}/blocked-dates-in-range ─────────
+    // Mirrors guidesBlockedInRange() above in spirit — one request for
+    // the whole visible date range instead of one per date — but checks
+    // this ONE package's own attractions for date-specific blocks
+    // (Package::isAvailableOnDate()) rather than guide bookings. Powers
+    // graying out individual dates on PackageBookingScreen's calendar
+    // when one of the package's included spots is closed that day, even
+    // while the package itself and its guide are both otherwise fine.
+    public function packageBlockedDatesInRange(Request $request, string $id)
+    {
+        $start = $request->query('start');
+        $end   = $request->query('end');
+        if (!$start || !$end) {
+            return response()->json(['blocked_dates' => []]);
+        }
+
+        $package = Package::where('is_archived', false)->findOrFail($id);
+
+        $blocked = [];
+        foreach (CarbonPeriod::create($start, $end) as $date) {
+            $result = $package->isAvailableOnDate($date);
+            if (!$result['available']) {
+                $blocked[$date->toDateString()] = $result['reason'];
+            }
+        }
+
+        return response()->json(['blocked_dates' => $blocked]);
     }
 
     // ── POST /api/bookings/package ────────────────────────────
@@ -224,6 +231,16 @@ class TouristBookingApiController extends Controller
 
         if (!Availability::isAvailable($guide->id, $validated['booking_date'])) {
             return response()->json(['message' => 'Tour guide is not available on this date.'], 422);
+        }
+
+        // Server-side enforcement of the package's own availability —
+        // the mobile date picker already greys these out, but that's a
+        // UX convenience only; a request that bypasses the picker
+        // entirely (or races a block being added moments earlier) must
+        // still be rejected here, not just visually discouraged.
+        $availability = $package->isAvailableOnDate(Carbon::parse($validated['booking_date']));
+        if (!$availability['available']) {
+            return response()->json(['message' => $availability['reason']], 422);
         }
 
         $totalPrice = $package->price * $validated['group_size'];
@@ -269,6 +286,15 @@ class TouristBookingApiController extends Controller
 
         if (!Availability::isAvailable($guide->id, $validated['booking_date'])) {
             return response()->json(['message' => 'Tour guide is not available on this date.'], 422);
+        }
+
+        // Same server-side enforcement as createPackage() above — the
+        // payment-link flow is the one actually used by the app today
+        // (see PackageBookingScreen's handleSubmit), so this is the
+        // real gate that matters in practice.
+        $availability = $package->isAvailableOnDate(Carbon::parse($validated['booking_date']));
+        if (!$availability['available']) {
+            return response()->json(['message' => $availability['reason']], 422);
         }
 
         $totalPrice = $package->price * $validated['group_size'];
@@ -320,18 +346,6 @@ class TouristBookingApiController extends Controller
             'link_id' => 'required|string',
         ]);
 
-        // FIX: check for an already-created booking FIRST, before touching
-        // the cache at all. Previously this check happened further down,
-        // after the cache lookups — meaning if the webhook had already
-        // fired (creating the booking AND clearing both cache keys) before
-        // this request arrived, the function would immediately 404 with
-        // "Booking draft expired or not found" on the now-empty cache,
-        // never reaching the code that would have found the real,
-        // already-successful booking. This is very plausible: the webhook
-        // and this app-triggered confirmation are racing to process the
-        // exact same payment, and whichever runs first "wins" — if the
-        // webhook wins, the tourist's own app saw a false failure on a
-        // booking that had already gone through correctly.
         $existing = TourGuideBooking::where('paymongo_link_id', $validated['link_id'])->first();
         if ($existing) {
             return response()->json([
@@ -361,8 +375,6 @@ class TouristBookingApiController extends Controller
                 ], 422);
             }
 
-            // Booking may have been created by the webhook in the brief
-            // moment between the check above and now — don't double-create.
             $existing = TourGuideBooking::where('paymongo_link_id', $validated['link_id'])->first();
             if ($existing) {
                 cache()->forget("booking_draft:{$draftId}");
@@ -374,14 +386,12 @@ class TouristBookingApiController extends Controller
                 ]);
             }
 
-            // Re-check availability before finalizing
             if (!Availability::isAvailable($draft['tour_guide_id'], $draft['booking_date'])) {
                 return response()->json([
                     'message' => 'This guide was just booked by someone else. Please choose another date or guide.',
                 ], 422);
             }
 
-            // Create booking ONLY after confirmed payment
             $booking = TourGuideBooking::create([
                 'id'                => Str::uuid(),
                 'tourist_id'        => $draft['tourist_id'],
@@ -399,15 +409,12 @@ class TouristBookingApiController extends Controller
                 'paid_at'           => now(),
             ]);
 
-            // Block guide now that payment is confirmed
             Availability::block($draft['tour_guide_id'], $draft['booking_date']);
 
-            // Load relationships
             $booking->load(['tourGuide', 'package', 'tourist']);
 
             $this->notifyBookingPaid($booking);
 
-            // Clean up cache
             cache()->forget("booking_draft:{$draftId}");
             cache()->forget("booking_link:{$validated['link_id']}");
 
@@ -433,10 +440,6 @@ class TouristBookingApiController extends Controller
 
         try {
             $paymongo    = new PayMongoService();
-            // Same fix as formatBooking() — service_only previously
-            // used $booking->service?->name (only ever one service)
-            // rather than every service actually in the booking's
-            // `services` array.
             $serviceOnlyDesc = 'Service';
             if ($booking->booking_type === 'service_only') {
                 $names = Service::whereIn('id', $booking->services ?? [])->pluck('name');
@@ -555,12 +558,6 @@ class TouristBookingApiController extends Controller
     }
 
     // ── POST /api/webhooks/paymongo (public, no auth) ─────────────────────
-    // PayMongo's servers call this directly whenever a checkout session's
-    // payment status changes. Verifies the signature, then finalizes the
-    // matching booking/draft — mirrors the same logic as confirmPackageDraft
-    // and checkPaymentStatus so the booking gets confirmed even if the
-    // tourist's app never calls those endpoints (e.g. they close the app
-    // right after paying).
     public function handlePaymongoWebhook(Request $request)
     {
         $rawPayload = $request->getContent();
@@ -575,7 +572,6 @@ class TouristBookingApiController extends Controller
         $event     = json_decode($rawPayload, true);
         $eventType = $event['data']['attributes']['type'] ?? null;
 
-        // Only act on successful checkout session payments.
         if ($eventType !== 'checkout_session.payment.paid') {
             return response()->json(['message' => 'Event ignored'], 200);
         }
@@ -586,7 +582,6 @@ class TouristBookingApiController extends Controller
             return response()->json(['message' => 'No session id found'], 200);
         }
 
-        // ── Case 1: package draft not yet turned into a booking ───────────
         $draftId = cache()->get("booking_link:{$sessionId}");
         if ($draftId) {
             $draft   = cache()->get("booking_draft:{$draftId}");
@@ -630,23 +625,8 @@ class TouristBookingApiController extends Controller
             return response()->json(['message' => 'Processed'], 200);
         }
 
-        // ── Case 2: existing booking (custom / service_only / package via createPaymentLink) ──
         $booking = TourGuideBooking::where('paymongo_link_id', $sessionId)->first();
 
-        // FIX: previously always set status to 'paid' and always used
-        // the guide-oriented Availability::block(tour_guide_id, ...) —
-        // correct for package/custom (which charge the full amount
-        // upfront, tied to a guide), but wrong for service_only, which
-        // has no tour_guide_id at all (so the old blocking silently
-        // did nothing — availability was never actually being blocked
-        // for service_only bookings paid via the webhook path).
-        // Status itself is 'paid' for every booking type now — the
-        // 20% downpayment IS service_only's entire online-payment
-        // obligation (the remaining 80% is cash, collected entirely
-        // outside the system), so there's no longer a meaningful
-        // distinction to preserve here. 'partially_paid' kept in the
-        // check below only for backward compatibility with existing
-        // records still carrying that older value.
         $alreadyProcessed = $booking && in_array($booking->status, ['paid', 'partially_paid'], true);
 
         if ($booking && !$alreadyProcessed) {
@@ -696,12 +676,6 @@ class TouristBookingApiController extends Controller
             return response()->json(['message' => 'Tour guide is not available on this date.'], 422);
         }
 
-        // Only ONE rate column exists on the guide's account: guide_rate,
-        // which represents the exceeding-per-hour rate. The first 5 hours
-        // of a custom tour are included at no extra guide charge; any
-        // hours beyond that are billed at guide_rate per hour. (Previously
-        // this referenced a second, non-existent 'exceeding_rate' column
-        // as a fallback source — removed since there is only one rate.)
         $guideRate = (float) ($guide->guide_rate ?? 0);
         $duration  = (int) $validated['duration_hours'];
         $baseHours = 5;
@@ -743,13 +717,6 @@ class TouristBookingApiController extends Controller
         ], 201);
     }
 
-    // ── POST /api/bookings/service-only ───────────────────────
-    // service_only bookings now have their own dedicated controller —
-    // see ServiceOnlyBookingController::store(). Moved out of here
-    // entirely (not just superseded) so this shared file's payment
-    // methods below can never be accidentally affected by
-    // service-only-specific changes going forward.
-
     // ── GET /api/bookings/mine ────────────────────────────────
     public function mine(Request $request)
     {
@@ -776,9 +743,6 @@ class TouristBookingApiController extends Controller
             Availability::block($booking->tour_guide_id, $booking->booking_date);
         }
 
-        // Same fix as formatBooking() — service_only previously used
-        // $booking->service?->name (only ever one service) rather than
-        // every service actually in the booking's `services` array.
         $serviceOnlyLabelConfirm = 'Service';
         if ($booking->booking_type === 'service_only') {
             $names = Service::whereIn('id', $booking->services ?? [])->pluck('name');
@@ -794,11 +758,6 @@ class TouristBookingApiController extends Controller
             default        => 'Tour',
         };
 
-        // Persistent reminder in the tourist's own notifications feed —
-        // previously this only existed as a one-time inline API response
-        // message, which was gone the moment the screen navigated away.
-        // Without this, a tourist who didn't rate immediately had no way
-        // to be reminded to come back and do it later.
         DB::table('notifications')->insert([
             'id'           => Str::uuid(),
             'user_id'      => $booking->tourist_id,
@@ -853,20 +812,11 @@ class TouristBookingApiController extends Controller
             'rating'         => 'required|integer|min:1|max:5',
             'comment'        => 'nullable|string|max:500',
             'is_anonymous'   => 'nullable|boolean',
-            // The specific alias the tourist previewed/shuffled to in the
-            // app before submitting. Optional — falls back to generating
-            // one server-side if omitted (e.g. older app version).
             'anonymous_name' => 'nullable|string|max:255',
         ]);
 
         $isAnonymous = (bool) ($validated['is_anonymous'] ?? false);
 
-        // Verified against the actual DB schema: tour_guide_ratings'
-        // columns are id, booking_id, tourist_id, tour_guide_id, rating,
-        // comment, created_at. (A previous fix here wrongly assumed the
-        // column was 'review' instead of 'comment', and wrongly dropped
-        // 'tour_guide_id' as if it didn't exist — both were incorrect,
-        // now confirmed via the SQL dump and reverted.)
         $rating = TourGuideRating::create([
             'id'             => Str::uuid(),
             'booking_id'     => $booking->id,
@@ -875,20 +825,11 @@ class TouristBookingApiController extends Controller
             'rating'         => $validated['rating'],
             'comment'        => $validated['comment'] ?? null,
             'is_anonymous'   => $isAnonymous,
-            // Trust the client-supplied alias (came from our own
-            // randomAnonymousName() generator via the shuffle UI); fall
-            // back to generating one here only if none was sent.
             'anonymous_name' => $isAnonymous
                 ? ($validated['anonymous_name'] ?? $this->generateAnonymousName())
                 : null,
         ]);
 
-        // Notify the guide — this was previously missing entirely, so a
-        // guide had no way to know they'd been rated short of manually
-        // checking their own reviews list. Respects the same anonymity
-        // choice as the public reviews list: if the tourist posted
-        // anonymously, the guide sees the generated alias, never the
-        // tourist's real name.
         $displayName = $isAnonymous
             ? ($rating->anonymous_name ?? 'A tourist')
             : ($request->user()->full_name ?? 'A tourist');
@@ -906,14 +847,6 @@ class TouristBookingApiController extends Controller
             'updated_at'   => now(),
         ]);
 
-        // Transform the tourist's own "Tour Completed, rate your guide"
-        // notification in place, rather than leaving it sitting around
-        // unchanged — previously, tapping that same old notification
-        // again after already rating would still open the rating screen
-        // (relying on a client-side check to catch it and bounce back).
-        // Updating it here means the notification itself now reflects
-        // reality: there's no more "rate your guide" prompt to tap once
-        // it's actually been done.
         $existingNotification = DB::table('notifications')
             ->where('user_id', $booking->tourist_id)
             ->where('related_type', 'booking')
@@ -930,9 +863,6 @@ class TouristBookingApiController extends Controller
                 'updated_at' => now(),
             ]);
         } else {
-            // Covers an edge case — an older booking that predates this
-            // notification existing at all, so there's nothing to
-            // transform. Insert the confirmation fresh instead.
             DB::table('notifications')->insert([
                 'id'           => Str::uuid(),
                 'user_id'      => $booking->tourist_id,
@@ -969,22 +899,8 @@ class TouristBookingApiController extends Controller
         return response()->json(['blocked_dates' => $blocked]);
     }
 
-    // ── Shared notification logic ──────────────────────────────────────────
-    // Used by confirmPackageDraft, checkPaymentStatus, and the PayMongo
-    // webhook handler so all three paths notify the same way without
-    // duplicating the insert/mail/broadcast code three times.
-    //
-    // FIX: previously hardcoded $booking->package?->name in the notification
-    // text and mail — that's null for 'custom' and 'service_only' bookings,
-    // so guides/tourists were getting messages like "for  on 2026-07-20"
-    // with a blank spot. Now uses the same label logic as formatBooking()
-    // so every booking type gets a meaningful name in notifications/emails.
     private function notifyBookingPaid(TourGuideBooking $booking): void
     {
-        // Same fix as formatBooking() — service_only previously used
-        // $booking->service?->name (the singular relationship, only
-        // ever one service) rather than every service actually in the
-        // booking's `services` array.
         $serviceOnlyLabel = 'Service';
         if ($booking->booking_type === 'service_only') {
             $names = Service::whereIn('id', $booking->services ?? [])->pluck('name');
@@ -1000,13 +916,6 @@ class TouristBookingApiController extends Controller
             default        => 'Booking',
         };
 
-        // FIX: title/message previously always said "Paid!" — misleading
-        // for service_only, which only ever charges a 20% downpayment at
-        // this stage, not the full amount. Previously checked status ===
-        // 'partially_paid', but service_only's stored status is now
-        // 'paid' too (the 20% IS its complete online-payment obligation
-        // — see confirmPayment()), so booking_type is the correct,
-        // stable way to identify this case going forward.
         $isPartial = $booking->booking_type === 'service_only';
         $paidTitle = $isPartial ? '✅ Downpayment Received!' : '✅ Booking Confirmed & Paid!';
         $paidMsg   = $isPartial
@@ -1026,12 +935,6 @@ class TouristBookingApiController extends Controller
             'updated_at'   => now(),
         ]);
 
-        // FIX: previously always notified/emailed tour_guide_id — always
-        // null for service_only (which has no guide at all, only
-        // services/providers), meaning the actual provider(s) never
-        // learned a downpayment came in. Notifies every unique provider
-        // across the booking's services instead, for service_only
-        // specifically.
         if ($booking->booking_type === 'service_only') {
             $providerIds = Service::whereIn('id', $booking->services ?? [])
                 ->whereNotNull('provider_id')
@@ -1100,25 +1003,6 @@ class TouristBookingApiController extends Controller
 
     // ── Format helpers ────────────────────────────────────────
 
-    // Recomputes each service's exact dollar contribution for a
-    // service_only booking's Services display — genuinely accurate for
-    // non-transport services (price × nights for accommodation, or
-    // plain price otherwise, both reliably derivable from already-
-    // stored booking_date/end_date), and for transportation (at most
-    // one per booking, enforced elsewhere), whatever's left of the
-    // real, already-stored total_price after subtracting everything
-    // else IS its exact contribution.
-    //
-    // Trade-off worth being explicit about: this assumes a service's
-    // `price` hasn't changed since the booking was made. If a provider
-    // edits their rate afterward, the non-transport recalculation
-    // would silently use the new price instead of what was actually
-    // charged — and since transportation's amount is derived from that
-    // same subtraction, it would be thrown off too. Storing a real
-    // snapshot at booking time would avoid this, but was deliberately
-    // not done here to avoid a schema change for something used purely
-    // for display transparency, not as a source of truth (total_price
-    // itself is never affected by this calculation either way).
     private function computeServiceOnlyAmounts(TourGuideBooking $b)
     {
         $services = Service::whereIn('id', $b->services ?? [])
@@ -1160,13 +1044,6 @@ class TouristBookingApiController extends Controller
         })->values();
     }
 
-    // Same gross-up formula TourGuideBooking's own feeAmount/
-    // chargedAmount accessors use, and the same fee-rate config — but
-    // applied to the actual 20% downpayment amount instead of the full
-    // total_price. Package/Custom charge the full total upfront, so
-    // the accessor's assumption is correct for them; service_only only
-    // ever charges 20% at this stage, so using the accessor directly
-    // would show a fee/total roughly 5x too large.
     private function computeServiceOnlyFee(TourGuideBooking $b): array
     {
         $downpayment = round((float) $b->total_price * 0.20, 2);
@@ -1180,18 +1057,10 @@ class TouristBookingApiController extends Controller
 
     private function formatBooking(TourGuideBooking $b): array
     {
-        // Computed once here, reused twice below — avoids calling
-        // computeServiceOnlyFee() redundantly for both fee_amount and
-        // charged_amount separately.
         $serviceOnlyFee = $b->booking_type === 'service_only'
             ? $this->computeServiceOnlyFee($b)
             : null;
 
-        // FIX: was $b->service?->name — the singular relationship,
-        // which only ever pointed at ONE service (whichever is linked
-        // via service_id) even when the booking actually has multiple
-        // services in its `services` array (a combined booking). Now
-        // builds the label from every service actually selected.
         $serviceOnlyLabel = '—';
         if ($b->booking_type === 'service_only') {
             $names = Service::whereIn('id', $b->services ?? [])->pluck('name');
@@ -1225,20 +1094,9 @@ class TouristBookingApiController extends Controller
             'group_size'         => $b->group_size,
             'ride_group_size'    => $b->ride_group_size ?? null,
             'meeting_point'      => $b->meeting_point,
-            // Only meaningful for service_only — lets the mobile app
-            // decide whether to show the "Rate These Services" prompt
-            // without a separate lookup call. rating() (singular,
-            // hasOne) already covers this same purpose for package/
-            // custom, so this is only checked for service_only.
             'already_rated'      => $b->booking_type === 'service_only'
                 ? ServiceRating::where('booking_id', $b->id)->exists()
                 : null,
-            // The actual submitted rating(s) themselves — 'already_rated'
-            // above only ever said whether a rating exists at all, never
-            // what the tourist actually wrote, leaving the booking
-            // detail screen with no data to display even if it wanted
-            // to. Keyed by service_id so it's clear which rating belongs
-            // to which service in a combined booking.
             'my_service_ratings' => $b->booking_type === 'service_only'
                 ? ServiceRating::where('booking_id', $b->id)
                     ->get()
@@ -1253,12 +1111,6 @@ class TouristBookingApiController extends Controller
             'services'           => $b->booking_type === 'service_only'
                 ? $this->computeServiceOnlyAmounts($b)
                 : ($b->services ?? []),
-            // Per-service approve/reject status — only meaningful for
-            // service_only, where a combined booking can include
-            // services from different providers, each with their own
-            // independent decision (see BookingServiceStatus). Powers
-            // the per-service rejection resolution UI (Resubmit/
-            // Remove/Cancel) and the "View Reason" display.
             'service_statuses'   => $b->booking_type === 'service_only'
                 ? BookingServiceStatus::where('booking_id', $b->id)
                     ->get()
@@ -1274,17 +1126,6 @@ class TouristBookingApiController extends Controller
                     })
                 : [],
             'total_price'        => (float) $b->total_price,
-            // ── Fee breakdown ────────────────────────────────────────
-            // FIX: TourGuideBooking's fee_amount/charged_amount
-            // accessors gross up the FULL total_price — correct for
-            // Package/Custom, which charge that full amount upfront.
-            // service_only only ever charges a 20% downpayment at this
-            // stage, so using the accessor directly here would show a
-            // fee/total roughly 5x too large (grossed up from 100% of
-            // the price when only 20% was actually charged). Recomputed
-            // here specifically for service_only, same fee-rate config
-            // the accessor itself uses, applied to the real downpayment
-            // amount instead.
             'fee_amount'         => $serviceOnlyFee['fee_amount'] ?? (float) $b->fee_amount,
             'charged_amount'     => $serviceOnlyFee['charged_amount'] ?? (float) $b->charged_amount,
             'status'             => $b->status,
@@ -1300,12 +1141,6 @@ class TouristBookingApiController extends Controller
 
     private function formatPackage(Package $p): array
     {
-        // Resolve spot_ids (array of UUIDs) into full spot records so the
-        // mobile app's attraction card list has something to render — the
-        // frontend expects a `spots` array with enough detail to show a
-        // real detail view, not just image + name. Archived spots are
-        // excluded so a package never surfaces an attraction an admin has
-        // since taken down.
         $spots = collect();
         if (!empty($p->spot_ids)) {
             $spots = TouristAttraction::whereIn('id', $p->spot_ids)
@@ -1331,6 +1166,14 @@ class TouristBookingApiController extends Controller
                 ->values();
         }
 
+        // Blanket availability (no date in context yet) — whether the
+        // package's own toggle is off, or one of its spots is entirely
+        // inactive. Deliberately does NOT check date-specific attraction
+        // blocks here (see Package::isAvailable() itself), since those
+        // only matter once a booking date is actually selected — this is
+        // what a package list/browse screen shows before that point.
+        $availability = $p->isAvailable();
+
         return [
             'id'            => $p->id,
             'name'          => $p->name,
@@ -1343,6 +1186,13 @@ class TouristBookingApiController extends Controller
             'inclusions'    => $p->inclusions,
             'duration_days' => $p->duration_days,
             'max_pax'       => $p->max_pax,
+            // Still shown even when unavailable — a package the admin has
+            // switched off, or whose attraction is currently inactive,
+            // stays visible to browse but isn't bookable. The mobile app
+            // uses these two fields to grey out "Select"/"Book Now" and
+            // show why, rather than hiding the package outright.
+            'is_available'       => $availability['available'],
+            'unavailable_reason' => $availability['reason'],
         ];
     }
 }

@@ -115,27 +115,45 @@ class ServiceApiController extends Controller
     // browse list response.
     public function reviews($id)
     {
-        $reviews = ServiceRating::where('service_id', $id)
+        // FIX: was ->get() — every review for this service in one
+        // unbounded response, no pagination at all. A popular service
+        // with dozens of reviews would return them all at once. Paginated
+        // 10/page, matching guideReviews()'s own already-fixed pattern.
+        $paginated = ServiceRating::where('service_id', $id)
             ->with('tourist:id,full_name')
             ->latest()
-            ->get()
-            ->map(fn($r) => [
-                'id'             => $r->id,
-                'rating'         => $r->rating,
-                'comment'        => $r->comment,
-                'is_anonymous'   => $r->is_anonymous,
-                'anonymous_name' => $r->anonymous_name,
-                // Real name only ever shown when the tourist chose NOT
-                // to post anonymously — matches the same rule the spot
-                // review system already uses.
-                'tourist_name'   => $r->is_anonymous ? null : ($r->tourist?->full_name ?? 'Tourist'),
-                'created_at'     => $r->created_at,
-            ]);
+            ->paginate(10);
+
+        $mapped = collect($paginated->items())->map(fn($r) => [
+            'id'             => $r->id,
+            'rating'         => $r->rating,
+            'comment'        => $r->comment,
+            'is_anonymous'   => $r->is_anonymous,
+            'anonymous_name' => $r->anonymous_name,
+            // Real name only ever shown when the tourist chose NOT
+            // to post anonymously — matches the same rule the spot
+            // review system already uses.
+            'tourist_name'   => $r->is_anonymous ? null : ($r->tourist?->full_name ?? 'Tourist'),
+            'created_at'     => $r->created_at,
+        ]);
+
+        // Computed over the FULL set, not just this page's 10 items —
+        // otherwise average_rating/review_count would silently reflect
+        // only whichever page happened to load, drifting as the tourist
+        // pages through instead of staying the true overall figure.
+        $agg = ServiceRating::where('service_id', $id)
+            ->selectRaw('AVG(rating) as avg_rating, COUNT(*) as review_count')
+            ->first();
 
         return response()->json([
-            'data'           => $reviews,
-            'average_rating' => $reviews->isNotEmpty() ? round($reviews->avg('rating'), 1) : null,
-            'review_count'   => $reviews->count(),
+            'data'           => $mapped,
+            'average_rating' => $agg->avg_rating !== null ? round((float) $agg->avg_rating, 1) : null,
+            'review_count'   => (int) ($agg->review_count ?? 0),
+            'meta'           => [
+                'current_page' => $paginated->currentPage(),
+                'last_page'    => $paginated->lastPage(),
+                'total'        => $paginated->total(),
+            ],
         ]);
     }
 }

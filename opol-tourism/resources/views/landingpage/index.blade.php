@@ -144,7 +144,19 @@ img { max-width:100%; display:block; }
 .nav-brand-logo { width:28px; height:28px; object-fit:contain; }
 .nav-brand-dot { width:9px; height:9px; border-radius:50%; background:var(--glow-teal); box-shadow:0 0 12px 3px var(--glow-teal); animation:pulse 2.6s ease-in-out infinite; }
 @keyframes pulse { 0%,100%{opacity:1;transform:scale(1);} 50%{opacity:.6;transform:scale(.8);} }
-.nav-right { position:relative; }
+.nav-right { position:relative; display:flex; align-items:center; gap:10px; }
+/* ── Background music speaker button — same visual weight/shape as
+   nav-settings-btn beside it, deliberately not part of the dropdown
+   since it's a single-tap action, not a menu. ── */
+.nav-music-btn {
+    width:40px; height:40px; border-radius:12px; border:1.5px solid var(--line);
+    background:var(--depth); color:var(--mist); font-size:1.1rem; cursor:pointer;
+    display:flex; align-items:center; justify-content:center;
+    transition:border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+}
+.nav-music-btn:hover { border-color:var(--glow-teal); color:var(--glow-teal); background:rgba(var(--glow-teal-rgb),0.06); }
+.nav-music-btn:active { transform:scale(.92); }
+.nav-music-btn.state-playing { color:var(--glow-teal); border-color:var(--glow-teal); }
 .nav-settings-btn {
     width:40px; height:40px; border-radius:12px; border:1.5px solid var(--line);
     background:var(--depth); color:var(--mist); font-size:1.1rem; cursor:pointer;
@@ -481,6 +493,16 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 
 <canvas id="particleField"></canvas>
 
+@if(!empty($music['url']))
+    {{-- Hidden audio element for the site's background music — the ONE
+         track an admin has marked active via Content Manager. No native
+         controls (the speaker button below is the only control surface);
+         preload="auto" so it's ready to play the moment autoplay is
+         attempted, without waiting on a user interaction to even start
+         fetching it. --}}
+    <audio id="bgMusicPlayer" src="{{ $music['url'] }}" loop preload="auto" style="display:none;"></audio>
+@endif
+
 <nav class="nav" id="mainNav">
     <div class="nav-brand">
         <img src="{{ asset('storage/images/logo_opol.png') }}" alt="Opol Tourism" class="nav-brand-logo" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-block';">
@@ -488,6 +510,15 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
         Wonderful Opol
     </div>
     <div class="nav-right">
+        @if(!empty($music['url']))
+            {{-- Speaker button — 3-state cycle: Playing (unmuted) → Muted
+                 (still playing, silent) → Stopped (paused, resumes from
+                 where it left off) → Playing... See the script block near
+                 the end of this file for the actual state machine. --}}
+            <button class="nav-music-btn" id="musicToggleBtn" aria-label="Toggle background music" title="Background music">
+                <i class="bi bi-volume-up-fill" id="musicToggleIcon"></i>
+            </button>
+        @endif
         <button class="nav-settings-btn" id="navSettingsBtn" aria-label="Menu" aria-expanded="false">
             <i class="bi bi-list"></i>
         </button>
@@ -508,6 +539,21 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 <div class="stack-wrap" style="height:130vh;">
 
 @php
+    // Uploaded video files are routed through /media/... (a Laravel route
+    // that supports HTTP Range requests) instead of the raw /storage/...
+    // URL. `php artisan serve` serves static files WITHOUT Range support,
+    // which is exactly what breaks seeking (rewinding / skipping ahead)
+    // in a <video>. The result is also host-relative, so it loads the same
+    // whether the page was opened on 127.0.0.1 or the ngrok URL.
+    // Non-video URLs (images, YouTube/Vimeo links) pass through untouched.
+    $videoUrl = function ($url) {
+        if (!$url || !preg_match('/\.(mp4|webm|mov|m4v)(\?.*)?$/i', $url)) return $url;
+        $path = parse_url($url, PHP_URL_PATH) ?: '';
+        return str_starts_with($path, '/storage/')
+            ? '/media/' . substr($path, strlen('/storage/'))
+            : $url;
+    };
+
     $heroMediaType = $hero['media_type'] ?? 'none';
     $heroHasMedia  = !empty($hero['media_url']);
     $heroVideoIsBackground = $heroMediaType === 'video' && $heroHasMedia
@@ -522,7 +568,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 @endif
 @if($heroVideoIsBackground)
     <div class="hero-sticky-media">
-        <video class="hero-bg-video" src="{{ $hero['media_url'] }}" autoplay muted loop playsinline></video>
+        <video class="hero-bg-video" src="{{ $videoUrl($hero['media_url']) }}" autoplay muted loop playsinline></video>
         <div class="hero-bg-video-overlay"></div>
     </div>
 @endif
@@ -538,7 +584,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
     // yet, so this template doesn't break before that migration lands.
     $sectionMediaData = $sectionMedia ?? [];
 
-    $resolveSectionMedia = function ($key) use ($sectionMediaData) {
+    $resolveSectionMedia = function ($key) use ($sectionMediaData, $videoUrl) {
         $entry = $sectionMediaData[$key] ?? [];
         $type  = $entry['media_type'] ?? 'none';
         $url   = $entry['media_url'] ?? null;
@@ -547,7 +593,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
             && preg_match('/\.(mp4|webm|mov|m4v)(\?.*)?$/i', $url);
         return [
             'type'        => $type,
-            'url'         => $url,
+            'url'         => $videoUrl($url),
             'hasMedia'    => $hasMedia,
             'isVideoBg'   => $isVideoBg,
             // Text fields weren't originally part of this closure's
@@ -569,7 +615,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
     <div class="hero-actions">
         <a href="#get-app" class="btn-primary"><i class="bi bi-qr-code"></i> Get the Tourist App</a>
         @if($heroMediaType === 'video' && $heroHasMedia && !$heroVideoIsBackground)
-            <a href="javascript:void(0)" class="btn-ghost" onclick="openVideoLightbox('{{ $hero['media_url'] }}', 'Opol')"><i class="bi bi-play-circle"></i> Watch Video</a>
+            <a href="javascript:void(0)" class="btn-ghost" onclick="openVideoLightbox('{{ $videoUrl($hero['media_url']) }}', 'Opol')"><i class="bi bi-play-circle"></i> Watch Video</a>
         @else
             <a href="#highlights" class="btn-ghost"><i class="bi bi-images"></i> See the Highlights</a>
         @endif
@@ -729,7 +775,11 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
     <p class="section-lede">{{ $highlightsMedia['description'] }}</p>
 
     @php
-        $carouselItems = $highlights->take(12)->map(function ($item) {
+        $carouselItems = $highlights->take(12)->map(function ($item) use ($videoUrl) {
+            // Uploaded videos go through the Range-capable /media route so
+            // the lightbox player's seek bar (rewind / skip ahead) works.
+            $item['url'] = $videoUrl($item['url']);
+
             $thumb = ['type' => 'generic', 'src' => null];
             if ($item['media_type'] === 'image') {
                 $thumb = ['type' => 'image', 'src' => $item['url']];
@@ -1039,6 +1089,10 @@ function isUploadedVideoFile(url) {
 }
 
 function openVideoLightbox(url, title) {
+    // Pause the site's background music while a video is playing —
+    // it's resumed automatically when the lightbox closes (see
+    // closeVideoLightboxNow below and window.bgMusic further down).
+    if (window.bgMusic) window.bgMusic.pauseForVideo();
     const frame = document.getElementById('videoLightboxFrame');
     if (isUploadedVideoFile(url)) {
         frame.innerHTML = `<video src="${url}" title="${title}" controls autoplay playsinline style="width:100%;height:100%;background:#000;"></video>`;
@@ -1048,18 +1102,23 @@ function openVideoLightbox(url, title) {
     document.getElementById('videoLightbox').classList.add('open');
     document.body.style.overflow = 'hidden';
 }
-function closeVideoLightbox(e) {
-    if (e.target.id !== 'videoLightbox' && !e.target.closest('.video-lightbox-close')) return;
-    document.getElementById('videoLightbox').classList.remove('open');
+function closeVideoLightboxNow() {
+    const lb = document.getElementById('videoLightbox');
+    const wasOpen = lb.classList.contains('open');
+    lb.classList.remove('open');
     document.getElementById('videoLightboxFrame').innerHTML = '';
     document.body.style.overflow = '';
+    // Only resume the music if a video was actually open, and only if
+    // it was playing before the video started (the resume function
+    // checks that itself — a track the visitor stopped stays stopped).
+    if (wasOpen && window.bgMusic) window.bgMusic.resumeAfterVideo();
+}
+function closeVideoLightbox(e) {
+    if (e.target.id !== 'videoLightbox' && !e.target.closest('.video-lightbox-close')) return;
+    closeVideoLightboxNow();
 }
 document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') {
-        document.getElementById('videoLightbox').classList.remove('open');
-        document.getElementById('videoLightboxFrame').innerHTML = '';
-        document.body.style.overflow = '';
-    }
+    if (e.key === 'Escape') closeVideoLightboxNow();
 });
 
 // ── Events carousel ── same 3D coverflow mechanics as the
@@ -1347,6 +1406,127 @@ navDropdown.querySelectorAll('a[href^="#"]').forEach(link => {
         navSettingsBtn.classList.remove('open');
     });
 });
+
+// ── Background music: 3-state speaker button ──────────────────────
+// Cycle: Playing (unmuted) -> Muted (still playing, silent) -> Stopped
+// (paused entirely, resumes from wherever it left off) -> Playing...
+// Deliberately three distinct states, not a plain on/off toggle — a
+// visitor might want to keep the ambience running quietly in another
+// tab (muted) without fully stopping playback, or genuinely stop it
+// (freeing the browser from decoding audio at all) rather than just
+// silencing it.
+(function () {
+    const audio = document.getElementById('bgMusicPlayer');
+    const btn   = document.getElementById('musicToggleBtn');
+    const icon  = document.getElementById('musicToggleIcon');
+    if (!audio || !btn || !icon) return; // no active track configured — nothing to wire up
+
+    const ICONS = {
+        playing: 'bi-volume-up-fill',
+        muted:   'bi-volume-mute-fill',
+        stopped: 'bi-volume-off',
+    };
+    let state = 'stopped'; // set for real once the initial autoplay attempt below resolves
+
+    // ── Video-lightbox hooks ──
+    // pauseForVideo() only pauses if the track is actually running
+    // right now (playing OR muted-but-running) and remembers that it
+    // did. resumeAfterVideo() only resumes in that case — so a track
+    // the visitor had already stopped with the speaker button stays
+    // stopped after the video closes. The speaker button's own state
+    // (playing / muted / stopped) is left untouched throughout, so a
+    // track that was muted resumes muted, and one that was playing
+    // resumes playing.
+    let pausedByVideo = false;
+    window.bgMusic = {
+        pauseForVideo() {
+            if (!audio.paused) {
+                audio.pause();
+                pausedByVideo = true;
+            }
+        },
+        resumeAfterVideo() {
+            if (!pausedByVideo) return;
+            pausedByVideo = false;
+            audio.play().catch(() => {});
+        },
+    };
+
+    function applyState(newState) {
+        state = newState;
+        icon.className = 'bi ' + ICONS[state];
+        btn.classList.remove('state-playing', 'state-muted', 'state-stopped');
+        btn.classList.add('state-' + state);
+        const labels = { playing: 'Mute background music', muted: 'Stop background music', stopped: 'Play background music' };
+        btn.setAttribute('aria-label', labels[state]);
+        btn.title = labels[state];
+    }
+
+    // Attempt genuine autoplay (unmuted) on page load first. Most
+    // browsers block this unless the visitor has already interacted
+    // with the site before — expected, not an error. Rather than
+    // giving up and sitting fully stopped, fall back to MUTED autoplay,
+    // which is allowed by virtually every browser's autoplay policy
+    // regardless of prior interaction. The track is then genuinely
+    // running and looping from the moment the page loads (silently) —
+    // the very next click just unmutes it instantly, rather than
+    // needing to start playback from scratch.
+    let pendingUnmute = false; // true only in the muted-autoplay-fallback case — the first click should simply unmute, not follow the normal muted -> stopped cycle step, since the visitor never chose to mute it themselves
+    audio.muted = false;
+    const playAttempt = audio.play();
+    if (playAttempt && typeof playAttempt.then === 'function') {
+        playAttempt
+            .then(() => applyState('playing'))
+            .catch(() => {
+                audio.muted = true;
+                const mutedAttempt = audio.play();
+                if (mutedAttempt && typeof mutedAttempt.then === 'function') {
+                    mutedAttempt
+                        .then(() => { pendingUnmute = true; applyState('muted'); })
+                        .catch(() => applyState('stopped')); // even muted autoplay was blocked (rare) — genuinely nothing playing
+                } else {
+                    pendingUnmute = true;
+                    applyState('muted');
+                }
+            });
+    } else {
+        // Very old browsers without a Promise-returning play() — assume
+        // it worked, since there's no reliable way to check otherwise.
+        applyState('playing');
+    }
+
+    btn.addEventListener('click', () => {
+        if (pendingUnmute) {
+            // First click after a muted-autoplay fallback — just
+            // unmute what's already running, rather than the normal
+            // muted -> stopped step (which would pause a track the
+            // visitor never actually chose to mute).
+            pendingUnmute = false;
+            audio.muted = false;
+            applyState('playing');
+            return;
+        }
+        if (state === 'playing') {
+            audio.muted = true;
+            applyState('muted');
+        } else if (state === 'muted') {
+            audio.pause(); // currentTime is left untouched, so resuming continues from here
+            applyState('stopped');
+        } else {
+            // 'stopped' -> resume from audio.currentTime, unmuted. This
+            // click is a genuine user gesture, so play() is guaranteed
+            // to succeed here regardless of the earlier autoplay outcome.
+            audio.muted = false;
+            audio.play().catch(() => {
+                // Should not realistically happen off a direct click,
+                // but fall back to showing Stopped rather than a stuck
+                // "Playing" button if it somehow does.
+                applyState('stopped');
+            });
+            applyState('playing');
+        }
+    });
+})();
 
 const stackWraps = Array.from(document.querySelectorAll('.stack-wrap')).slice(0, -1);
 
