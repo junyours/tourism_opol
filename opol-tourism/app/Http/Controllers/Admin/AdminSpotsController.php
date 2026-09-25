@@ -285,7 +285,7 @@ class AdminSpotsController extends Controller
         return redirect()->route('admin.spots.index')->with('success', $message);
     }
 
-    public function show($id)
+    public function show(Request $request, $id)
     {
         $spot = TouristAttraction::with(['category', 'creator', 'approver', 'barangay'])->findOrFail($id);
         $spot->image_url = $this->getImageUrl($spot->image_url);
@@ -293,11 +293,19 @@ class AdminSpotsController extends Controller
             $spot->images = collect($spot->images)->map(fn ($img) => $this->getImageUrl($img))->toArray();
         }
 
+        // Both stats below now exclude archived/soft-deleted reviews so a
+        // review an admin took down for being offensive doesn't keep
+        // dragging the average or count around after it's gone.
+        $visibleReviews = DB::table('reviews')
+            ->where('tourist_spot_id', $spot->id)
+            ->where('is_archived', false)
+            ->whereNull('deleted_at');
+
         $stats = [
             'total_visits'    => DB::table('visit_history')->where('tourist_spot_id', $spot->id)->count(),
             'unique_visitors' => DB::table('visit_history')->where('tourist_spot_id', $spot->id)->distinct('tourist_id')->count('tourist_id'),
-            'total_reviews'   => DB::table('reviews')->where('tourist_spot_id', $spot->id)->count(),
-            'average_rating'  => DB::table('reviews')->where('tourist_spot_id', $spot->id)->avg('rating') ?? 0,
+            'total_reviews'   => (clone $visibleReviews)->count(),
+            'average_rating'  => (clone $visibleReviews)->avg('rating') ?? 0,
         ];
 
         $recentVisits = DB::table('visit_history')
@@ -307,7 +315,94 @@ class AdminSpotsController extends Controller
             ->orderBy('visit_history.visited_at', 'desc')
             ->limit(10)->get();
 
-        return view('admin.spots.show', compact('spot', 'stats', 'recentVisits'));
+        // Individual reviews for this spot — the stats above only ever
+        // showed the count/average, never the actual review rows, so an
+        // admin had no way to read what tourists wrote or remove an
+        // offensive one. Joined against profiles on user_id (reviews has
+        // no tourist_id column), for a display name — anonymous_name is
+        // used instead further down in the view when is_anonymous is set.
+        // Archived/soft-deleted reviews are excluded, same as the stats
+        // above. Search matches comment/title/reviewer name; results are
+        // paginated with their own page-name so this doesn't collide with
+        // any other paginator on the page.
+        $reviewsQuery = DB::table('reviews')
+            ->join('profiles', 'reviews.user_id', '=', 'profiles.id')
+            ->where('reviews.tourist_spot_id', $spot->id)
+            ->where('reviews.is_archived', false)
+            ->whereNull('reviews.deleted_at')
+            ->select('reviews.*', 'profiles.full_name');
+
+        if ($request->filled('reviews_search')) {
+            $term = $request->input('reviews_search');
+            $reviewsQuery->where(function ($q) use ($term) {
+                $q->where('reviews.comment', 'LIKE', "%{$term}%")
+                  ->orWhere('reviews.title', 'LIKE', "%{$term}%")
+                  ->orWhere('reviews.anonymous_name', 'LIKE', "%{$term}%")
+                  ->orWhere('profiles.full_name', 'LIKE', "%{$term}%");
+            });
+        }
+
+        $reviews = $reviewsQuery
+            ->orderBy('reviews.created_at', 'desc')
+            ->paginate(10, ['*'], 'reviews_page')
+            ->withQueryString();
+
+        // Resolve each review's images JSON column into real URLs the
+        // same way $spot->images already is above — raw DB::table rows
+        // give back the column as a JSON string (or null), not an array,
+        // and reviews.images may hold storage-relative paths rather than
+        // full URLs, so this needs the same getImageUrl() treatment.
+        $reviews->getCollection()->transform(function ($review) {
+            $decoded = json_decode($review->images ?? '', true);
+            $review->image_urls = is_array($decoded)
+                ? array_values(array_map(fn ($img) => $this->getImageUrl($img), $decoded))
+                : [];
+            return $review;
+        });
+
+        // ── AJAX partial reload for the reviews list ────────────────────
+        // The search box / clear button / pagination links in the view all
+        // fire a fetch() with an X-Requested-With header (or Accept: json)
+        // instead of a normal navigation, so we only need to re-render the
+        // review list fragment + updated total, not the whole page. This
+        // keeps the rest of the page (slideshow, stats, QR code, etc.)
+        // untouched and avoids a full reload on every search keystroke/page click.
+        if ($request->ajax() || $request->wantsJson()) {
+            return response()->json([
+                'html'  => view('admin.spots._reviews_list', compact('reviews', 'spot'))->render(),
+                'total' => $reviews->total(),
+            ]);
+        }
+
+        return view('admin.spots.show', compact('spot', 'stats', 'recentVisits', 'reviews'));
+    }
+
+    // ── DELETE /admin/spots/{id}/reviews/{reviewId} ────────────
+    // Removes a single review — used by admins/staff to take down
+    // offensive or vulgar reviews. Reviews already carry is_archived +
+    // deleted_at columns (the same pair TouristAttraction::archive()
+    // uses), so this soft-archives rather than hard-deleting: the row
+    // stays for audit purposes but drops out of every query above
+    // immediately. If a true permanent delete is ever wanted, this is
+    // the place to swap the update() below for delete().
+    public function destroyReview(Request $request, $id, $reviewId)
+    {
+        $updated = DB::table('reviews')
+            ->where('id', $reviewId)
+            ->where('tourist_spot_id', $id)
+            ->update(['is_archived' => true, 'deleted_at' => now()]);
+
+        if (!$updated) {
+            if ($request->wantsJson() || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => 'Review not found.'], 404);
+            }
+            return redirect()->route('admin.spots.show', $id)->with('error', 'Review not found.');
+        }
+
+        if ($request->wantsJson() || $request->ajax()) {
+            return response()->json(['success' => true, 'message' => 'Review deleted successfully.']);
+        }
+        return redirect()->route('admin.spots.show', $id)->with('success', 'Review deleted successfully.');
     }
 
     public function edit($id)

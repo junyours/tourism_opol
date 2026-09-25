@@ -169,6 +169,148 @@ class ListingController extends Controller
             ->with('success', 'Service permanently deleted!');
     }
 
+    // ── Service Detail (ratings/reviews + recent bookings) ──────────────────
+    // Mirrors AdminSpotsController::show()'s structure and AJAX-partial-reload
+    // pattern for the reviews list, adapted from the attraction reviews table
+    // (tourist_spot_id, title, images, is_archived/deleted_at soft-delete) to
+    // this app's actual service rating system: ServiceRating (service_id,
+    // booking_id, rating, comment, is_anonymous, anonymous_name — no
+    // title/images columns, no soft-delete columns), and bookings via
+    // TourGuideBooking's services JSON array (see
+    // ProviderApiController::bookingsForProviderQuery() for the same
+    // whereJsonContains pattern, there scoped to a provider's own services —
+    // here unscoped, since barangay staff can view any service in their
+    // barangay, not just one provider's).
+    public function showService(Request $request, $id)
+    {
+        $barangayId = $this->getBarangayId();
+
+        $service = Service::with(['category', 'barangay'])
+            ->where('barangay_id', $barangayId)
+            ->findOrFail($id);
+
+        $visibleRatings = \App\Models\ServiceRating::where('service_id', $service->id);
+
+        $stats = [
+            'total_bookings' => \App\Models\TourGuideBooking::whereJsonContains('services', $service->id)->count(),
+            'total_reviews'  => (clone $visibleRatings)->count(),
+            'average_rating' => (clone $visibleRatings)->avg('rating') ?? 0,
+        ];
+
+        // ── Recent bookings — searchable + paginated, same shape as
+        // reviews below. Joined to BookingServiceStatus for THIS
+        // specific service's own status within the booking, since a
+        // combined booking's overall status can differ from any one
+        // service's own status inside it (see
+        // ProviderApiController::formatProviderBooking()'s same
+        // per-service status concept). Search matches the tourist's
+        // name via TourGuideBooking's confirmed tourist() relationship.
+        $bookingsQuery = \App\Models\TourGuideBooking::with('tourist')
+            ->whereJsonContains('services', $service->id);
+
+        if ($request->filled('bookings_search')) {
+            $term = $request->input('bookings_search');
+            $bookingsQuery->whereHas('tourist', fn($q) => $q->where('full_name', 'LIKE', "%{$term}%"));
+        }
+
+        $bookings = $bookingsQuery
+            ->orderByDesc('created_at')
+            ->paginate(10, ['*'], 'bookings_page')
+            ->withQueryString();
+
+        $bookings->getCollection()->transform(function ($booking) use ($service) {
+            $myStatus = \App\Models\BookingServiceStatus::where('booking_id', $booking->id)
+                ->where('service_id', $service->id)
+                ->value('status');
+            $booking->service_status = $myStatus ?? $booking->status;
+            return $booking;
+        });
+
+        // ── Reviews — comment/anonymous_name search happens in SQL; the
+        // reviewer's real name (for non-anonymous ratings) is resolved
+        // afterward via each review's booking_id against
+        // TourGuideBooking's confirmed tourist() relationship, batched
+        // into one query rather than N+1 per review, since
+        // ServiceRating itself isn't confirmed to have its own
+        // booking() relationship anywhere in this codebase.
+        $reviewsQuery = \App\Models\ServiceRating::where('service_id', $service->id);
+
+        if ($request->filled('reviews_search')) {
+            $term = $request->input('reviews_search');
+            $reviewsQuery->where(function ($q) use ($term) {
+                $q->where('comment', 'LIKE', "%{$term}%")
+                  ->orWhere('anonymous_name', 'LIKE', "%{$term}%");
+            });
+        }
+
+        $reviews = $reviewsQuery
+            ->orderBy('created_at', 'desc')
+            ->paginate(10, ['*'], 'reviews_page')
+            ->withQueryString();
+
+        $bookingIds = $reviews->getCollection()->pluck('booking_id')->filter()->unique();
+        $bookingTourists = \App\Models\TourGuideBooking::with('tourist')
+            ->whereIn('id', $bookingIds)
+            ->get()
+            ->keyBy('id');
+
+        $reviews->getCollection()->transform(function ($review) use ($bookingTourists) {
+            $booking = $bookingTourists->get($review->booking_id);
+            $review->reviewer_name = $review->is_anonymous
+                ? ($review->anonymous_name ?: 'Anonymous Traveler')
+                : ($booking?->tourist?->full_name ?? 'Tourist');
+            return $review;
+        });
+
+        // ── AJAX partial reload — each list refreshes independently.
+        // The JS always sends an explicit ?partial=reviews or
+        // ?partial=bookings so this can't be ambiguous (both lists can
+        // carry their own search/page params on the same request URL
+        // once either has been touched, e.g. after a delete refresh).
+        if ($request->ajax() || $request->wantsJson()) {
+            if ($request->input('partial') === 'bookings') {
+                return response()->json([
+                    'html'  => view('barangay-staff.listings._bookings_list', compact('bookings', 'service'))->render(),
+                    'total' => $bookings->total(),
+                ]);
+            }
+            return response()->json([
+                'html'  => view('barangay-staff.listings._reviews_list', compact('reviews', 'service'))->render(),
+                'total' => $reviews->total(),
+            ]);
+        }
+
+        return view('barangay-staff.listings.show', compact('service', 'stats', 'bookings', 'reviews'));
+    }
+
+    // ── DELETE /barangay/listings/services/{id}/reviews/{reviewId} ──────────
+    // Removes a single service rating — lets barangay staff take down an
+    // offensive or vulgar review. Unlike AdminSpotsController::destroyReview()
+    // (which soft-archives via is_archived/deleted_at columns the attraction
+    // reviews table has), service_ratings has no such columns anywhere it's
+    // referenced elsewhere in this codebase — this is a genuine, permanent
+    // delete rather than a soft-archive.
+    public function destroyServiceReview(Request $request, $id, $reviewId)
+    {
+        $review = \App\Models\ServiceRating::where('id', $reviewId)
+            ->where('service_id', $id)
+            ->first();
+
+        if (!$review) {
+            if ($request->wantsJson() || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => 'Review not found.'], 404);
+            }
+            return redirect()->route('barangay.services.show', $id)->with('error', 'Review not found.');
+        }
+
+        $review->delete();
+
+        if ($request->wantsJson() || $request->ajax()) {
+            return response()->json(['success' => true, 'message' => 'Review deleted successfully.']);
+        }
+        return redirect()->route('barangay.services.show', $id)->with('success', 'Review deleted successfully.');
+    }
+
     // ── Products ──────────────────────────────────────────────────────────────
 
     public function storeProduct(Request $request)

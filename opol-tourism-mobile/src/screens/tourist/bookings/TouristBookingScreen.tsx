@@ -51,6 +51,13 @@ const STATUS_CONFIG = {
   // via the ?? fallback below, mislabeling an already-paid booking as
   // still awaiting a decision.
   partially_paid: { color: T.blue,    bg: T.blueBg,    label: 'Paid (20%)',   icon: 'card-outline' },
+  // 'cancelled' is a real, distinct status (confirmed from
+  // ServiceOnlyBookingController::cancel()) — separate from 'rejected'
+  // since that's a provider's own decision, while this is the booking
+  // simply being given up on (by the tourist, or automatically after
+  // 12h with no provider response). Neutral gray, not red, since
+  // nobody actively declined anything.
+  cancelled:      { color: T.ink3,    bg: '#f3f4f6',   label: 'Cancelled',    icon: 'ban-outline' },
 };
 
 function getDisplayStatus(item: any) {
@@ -74,6 +81,9 @@ function isReassigning(item: any) {
 }
 function isPlainRejected(item: any) {
   return item.status === 'rejected' && item.booking_type !== 'package';
+}
+function isCancelled(item: any) {
+  return item.status === 'cancelled';
 }
 
 // FIX: never recognized a rated service_only booking at all.
@@ -120,6 +130,37 @@ function isRecentlyUpdated(item: any): boolean {
   const mostRecent = Math.max(created, updated);
   if (!mostRecent) return false;
   return Date.now() - mostRecent < NEW_WINDOW_MS;
+}
+
+// ── Auto-cancel countdown ────────────────────────────────────
+// Only meaningful for a service_only booking still in 'pending'
+// (awaiting provider approval, no payment made yet). Mirrors the same
+// 12h deadline the backend's bookings:auto-cancel-pending command
+// enforces, and the same tick-once-a-minute pattern used on every
+// other surface this timer appears on (admin/barangay web, provider
+// mobile, tourist detail screen).
+function useCountdown(createdAt: string | null | undefined) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!createdAt) return;
+    const interval = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(interval);
+  }, [createdAt]);
+
+  if (!createdAt) return null;
+  const deadlineMs = new Date(createdAt).getTime() + 12 * 60 * 60 * 1000;
+  const diffMs = deadlineMs - now;
+
+  if (diffMs <= 0) {
+    return { label: 'Expired', urgent: true, expired: true };
+  }
+
+  const totalMinutes = Math.floor(diffMs / 60000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  const label = hours > 0 ? `${hours}h ${minutes}m left` : `${minutes}m left`;
+  return { label, urgent: hours < 2, expired: false };
 }
 
 // ── Booking Type Sheet ──
@@ -221,6 +262,9 @@ function BookingCard({ item, onPress }: { item: any; onPress: (item: any) => voi
   const tp = TYPE_CONFIG[item.booking_type as keyof typeof TYPE_CONFIG] || TYPE_CONFIG.custom;
   const isNew = isRecentlyUpdated(item);
   const isReassigningPackage = isReassigning(item);
+  const countdown = useCountdown(
+    item.booking_type === 'service_only' && item.status === 'pending' ? item.created_at : null
+  );
 
   return (
     <TouchableOpacity
@@ -246,6 +290,15 @@ function BookingCard({ item, onPress }: { item: any; onPress: (item: any) => voi
           <Text style={[c.statusTxt, { color: st.color }]}>{st.label}</Text>
         </View>
       </View>
+
+      {countdown && (
+        <View style={[c.timerRow, countdown.urgent && c.timerRowUrgent]}>
+          <Ionicons name="hourglass-outline" size={11} color={countdown.urgent ? T.red : '#b45309'} />
+          <Text style={[c.timerTxt, { color: countdown.urgent ? T.red : '#b45309' }]}>
+            Auto-cancels in {countdown.label}
+          </Text>
+        </View>
+      )}
 
       <Text style={c.cardLabel} numberOfLines={1}>{item.label}</Text>
 
@@ -446,6 +499,7 @@ export default function TouristBookingScreen() {
   const newCount         = bookings.filter(b => isRecentlyUpdated(b)).length;
   const reassigningCount = bookings.filter(b => isReassigning(b)).length;
   const rejectedCount    = bookings.filter(b => isPlainRejected(b)).length;
+  const cancelledCount   = bookings.filter(b => isCancelled(b)).length;
   const completedCount   = bookings.filter(b => b.status === 'completed').length;
   const paidCount        = bookings.filter(b => b.status === 'paid').length;
 
@@ -463,6 +517,7 @@ export default function TouristBookingScreen() {
     { key: 'approved',    label: 'Approved',    count: approvedCount,    color: T.coral,  icon: 'checkmark-circle-outline' },
     { key: 'reassigning', label: 'Reassigning', count: reassigningCount, color: T.amber,  icon: 'sync-outline'        },
     { key: 'rejected',    label: 'Rejected',    count: rejectedCount,    color: T.red,    icon: 'close-circle-outline'},
+    { key: 'cancelled',   label: 'Cancelled',   count: cancelledCount,   color: T.ink3,   icon: 'ban-outline'         },
     { key: 'completed',   label: 'Completed',   count: completedCount,   color: T.purple, icon: 'ribbon-outline'      },
     { key: 'paid',        label: 'Paid',        count: paidCount,        color: T.blue,   icon: 'card-outline'        },
   ];
@@ -669,6 +724,10 @@ const c = StyleSheet.create({
   newPillTxt:   { fontSize: 9, fontWeight: '800', color: '#92610a', letterSpacing: 0.4 },
   statusPill:   { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 8 },
   statusTxt:    { fontSize: 10, fontWeight: '700' },
+  // ── Auto-cancel timer row ──
+  timerRow:     { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: T.amberBg, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4, alignSelf: 'flex-start' },
+  timerRowUrgent: { backgroundColor: T.redBg },
+  timerTxt:     { fontSize: 10.5, fontWeight: '700' },
   cardLabel:    { fontSize: 13, fontWeight: '800', color: T.ink, letterSpacing: -0.2 },
   cardMetaCol:  { gap: 3 },
   cardMetaRow:  { flexDirection: 'row', alignItems: 'center', gap: 4 },

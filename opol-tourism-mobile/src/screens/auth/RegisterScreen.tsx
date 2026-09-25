@@ -9,6 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuthStore } from '../../../src/stores/authStore';
+import TermsModal from '../../../src/components/TermsModal';
 
 const T = {
   coral:     '#e85d4f',
@@ -76,6 +77,10 @@ export default function RegisterScreen() {
 
   const [barangayClearance, setBarangayClearance] = useState<DocImage>(null);
   const [validId, setValidId]                     = useState<DocImage>(null);
+
+  // ── Terms state ───────────────────────────────────────────
+  const [termsAgreed, setTermsAgreed]     = useState(false);
+  const [showTermsModal, setShowTermsModal] = useState(false);
 
   const { register, isLoading } = useAuthStore();
   const router = useRouter();
@@ -150,6 +155,10 @@ export default function RegisterScreen() {
       if (!barangayId)        { Alert.alert('Missing Field', 'Please select your barangay.'); return; }
       if (!barangayClearance) { Alert.alert('Missing Document', 'Please upload your Barangay Clearance.'); return; }
       if (!validId)           { Alert.alert('Missing Document', 'Please upload your Valid ID.'); return; }
+    }
+    if (!termsAgreed) {
+      Alert.alert('Terms Required', 'Please read and agree to the Terms & Conditions to continue.');
+      return;
     }
 
     try {
@@ -301,7 +310,11 @@ export default function RegisterScreen() {
                     <TouchableOpacity
                       key={opt.value}
                       style={[frm.roleOption, role === opt.value && frm.roleOptionActive]}
-                      onPress={() => { setRole(opt.value); setShowRoleDropdown(false); }}
+                      onPress={() => {
+                        setRole(opt.value);
+                        setShowRoleDropdown(false);
+                        setTermsAgreed(false); // reset terms when role changes
+                      }}
                       activeOpacity={0.8}
                     >
                       <View style={[frm.roleIconWrap, {
@@ -553,7 +566,39 @@ export default function RegisterScreen() {
               </>
             )}
 
-            <TouchableOpacity onPress={handleRegister} disabled={isLoading} activeOpacity={0.88} style={{ borderRadius: 12, overflow: 'hidden', marginTop: 8, marginBottom: 20 }}>
+            {/* ── Terms & Conditions checkbox ── */}
+            <View style={frm.termsRow}>
+              <TouchableOpacity
+                style={[frm.checkbox, termsAgreed && frm.checkboxActive]}
+                onPress={() => {
+                  if (!termsAgreed) {
+                    setShowTermsModal(true);
+                  } else {
+                    setTermsAgreed(false);
+                  }
+                }}
+                activeOpacity={0.8}
+              >
+                {termsAgreed && <Ionicons name="checkmark" size={14} color="#fff" />}
+              </TouchableOpacity>
+              <Text style={frm.termsText}>
+                I have read and agree to the{' '}
+                <Text
+                  style={frm.termsLink}
+                  onPress={() => setShowTermsModal(true)}
+                >
+                  Terms & Conditions
+                </Text>
+              </Text>
+            </View>
+
+            {/* Register button */}
+            <TouchableOpacity
+              onPress={handleRegister}
+              disabled={isLoading || !termsAgreed}
+              activeOpacity={0.88}
+              style={{ borderRadius: 12, overflow: 'hidden', marginTop: 8, marginBottom: 20, opacity: termsAgreed ? 1 : 0.5 }}
+            >
               <LinearGradient colors={[T.coral, T.coralDark]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={frm.btn}>
                 {isLoading
                   ? <ActivityIndicator color="#fff" />
@@ -577,6 +622,17 @@ export default function RegisterScreen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* ── Terms Modal ── */}
+      <TermsModal
+        visible={showTermsModal}
+        type={role === 'tourist' ? 'tourist' : 'provider'}
+        onClose={() => setShowTermsModal(false)}
+        onAgree={() => {
+          setTermsAgreed(true);
+          setShowTermsModal(false);
+        }}
+      />
     </View>
   );
 }
@@ -654,6 +710,14 @@ const frm = StyleSheet.create({
   originDot:        { width: 8, height: 8, borderRadius: 4 },
   originText:       { flex: 1, fontSize: 13, color: T.ink3, fontWeight: '500' },
   originTextActive: { color: T.coral, fontWeight: '700' },
+
+  // ── Terms ─────────────────────────────────────────────────
+  termsRow:         { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 8, marginBottom: 4 },
+  checkbox:         { width: 22, height: 22, borderRadius: 6, borderWidth: 2, borderColor: T.border, backgroundColor: '#fff', justifyContent: 'center', alignItems: 'center' },
+  checkboxActive:   { backgroundColor: T.coral, borderColor: T.coral },
+  termsText:        { flex: 1, fontSize: 13, color: T.ink3, lineHeight: 20 },
+  termsLink:        { color: T.coral, fontWeight: '700', textDecorationLine: 'underline' },
+
   btn:              { paddingVertical: 14, alignItems: 'center', justifyContent: 'center' },
   btnText:          { color: '#fff', fontWeight: '700', fontSize: 15, letterSpacing: 0.3 },
   loginRow:         { flexDirection: 'row', justifyContent: 'center' },

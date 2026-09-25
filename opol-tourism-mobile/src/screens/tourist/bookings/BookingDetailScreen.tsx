@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, ScrollView,
   ActivityIndicator, Alert,
@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { bookingApi } from '../../../services/api';
 import ViewRouteModal from './ViewRouteModal';
+import TermsModal from '../.././../../src/components/TermsModal';
 import { T, displayDate, formatPeso } from './bookingShared';
 
 const STATUS_COLORS: Record<string, string> = {
@@ -24,6 +25,10 @@ const STATUS_COLORS: Record<string, string> = {
   // them. Falls back to T.ink3 without this entry; added so it gets a
   // real color instead of just the generic fallback.
   partially_paid: '#0e9f6e',
+  // Distinct from 'rejected' (confirmed real value from
+  // ServiceOnlyBookingController::cancel()) — a provider's decision vs.
+  // the booking simply being given up on. Neutral gray, not red.
+  cancelled: '#9ca3af',
 };
 
 // Per-service approve/reject status badges — distinct from
@@ -43,6 +48,7 @@ const STATUS_ICONS: Record<string, string> = {
   completed: 'trophy-outline',
   paid:      'card-outline',
   partially_paid: 'card-outline',
+  cancelled: 'ban-outline',
 };
 
 const TYPE_LABELS: Record<string, string> = {
@@ -63,6 +69,50 @@ function formatTime12h(time: string): string {
   return `${h12}:${mStr} ${period}`;
 }
 
+// ── Auto-cancel countdown ────────────────────────────────────
+// Only meaningful for a service_only booking still in 'pending'
+// (awaiting provider approval, no payment made yet). Mirrors the same
+// 12h deadline the backend's bookings:auto-cancel-pending command
+// enforces (deadline = created_at + 12h), and the same tick-once-a-
+// minute pattern used on the provider-side screen and the web admin/
+// barangay pages.
+function useCountdown(createdAt: string | null | undefined) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!createdAt) return;
+    const interval = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(interval);
+  }, [createdAt]);
+
+  if (!createdAt) return null;
+  const deadlineMs = new Date(createdAt).getTime() + 12 * 60 * 60 * 1000;
+  const diffMs = deadlineMs - now;
+
+  if (diffMs <= 0) {
+    return { label: 'Expired', urgent: true, expired: true };
+  }
+
+  const totalMinutes = Math.floor(diffMs / 60000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  const label = hours > 0 ? `${hours}h ${minutes}m left` : `${minutes}m left`;
+  return { label, urgent: hours < 2, expired: false };
+}
+
+function AutoCancelTimerBanner({ createdAt }: { createdAt: string | null | undefined }) {
+  const countdown = useCountdown(createdAt);
+  if (!countdown) return null;
+  return (
+    <View style={[s.timerBanner, countdown.urgent && s.timerBannerUrgent]}>
+      <Ionicons name="hourglass-outline" size={15} color={countdown.urgent ? '#dc2626' : '#b45309'} />
+      <Text style={[s.timerBannerTxt, { color: countdown.urgent ? '#dc2626' : '#b45309' }]}>
+        Auto-cancels in {countdown.label} if the provider doesn't respond
+      </Text>
+    </View>
+  );
+}
+
 export default function BookingDetailScreen() {
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -81,6 +131,19 @@ export default function BookingDetailScreen() {
   const [payLoading,   setPayLoading]   = useState(false);
   const [checkoutUrl,  setCheckoutUrl]  = useState<string | null>(null);
   const [checkingPay,  setCheckingPay]  = useState(false);
+
+  // ── Payment Terms gate ───────────────────────────────────
+  // The "Pay 20% Downpayment" / "Proceed to Payment" button below is
+  // this screen's actual payment trigger (unlike PackageBookingScreen,
+  // where payment happens immediately at booking creation, here it
+  // only becomes possible AFTER a provider has approved). Gated the
+  // same checkbox+modal way, using TermsModal's generic 'payment' type
+  // rather than 'booking' — 'booking' is written specifically for
+  // package/guide bookings ("Guide Availability," "Guide
+  // Reassignment"), which doesn't fit a service_only or custom
+  // booking with no guide involved at all.
+  const [termsAgreed,    setTermsAgreed]    = useState(false);
+  const [showTermsModal, setShowTermsModal] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -230,6 +293,27 @@ export default function BookingDetailScreen() {
 
       Alert.alert(title, message);
     } finally { setPayLoading(false); }
+  };
+
+  // ── Pay button tap gate ─────────────────────────────────────
+  // The pay button itself stays tappable even before the terms are
+  // agreed to (no disabled state) — tapping it without having agreed
+  // intercepts with a nudge alert offering to open the terms, instead
+  // of silently doing nothing. Only actually proceeds to payment once
+  // termsAgreed is already true.
+  const handlePayPress = () => {
+    if (!termsAgreed) {
+      Alert.alert(
+        'Review Payment Terms',
+        'Please read and agree to the Payment Terms before proceeding.',
+        [
+          { text: 'Decline', style: 'cancel' },
+          { text: 'Read Terms', onPress: () => setShowTermsModal(true) },
+        ]
+      );
+      return;
+    }
+    handleProceedToPayment();
   };
 
   // ── Called when WebView navigates — check if payment done ─
@@ -413,6 +497,13 @@ export default function BookingDetailScreen() {
   // an amber "Reassigning Guide" treatment instead of a red "Rejected" one.
   const isReassigningPackage = booking.status === 'rejected' && booking.booking_type === 'package';
 
+  // 'cancelled' is a real, distinct status (confirmed from
+  // ServiceOnlyBookingController::cancel()) — falls through to
+  // STATUS_COLORS/STATUS_ICONS['cancelled'] naturally, no detection
+  // hack needed. Kept as its own flag only because the status note
+  // text below still needs to distinguish it from a plain rejection.
+  const isCancelled = booking.status === 'cancelled';
+
   const statusColor = isReassigningPackage ? '#f59e0b' : (STATUS_COLORS[booking.status] ?? T.ink3);
   const statusIcon  = isReassigningPackage ? 'sync-outline' : (STATUS_ICONS[booking.status] ?? 'ellipse-outline');
   const statusLabel = isReassigningPackage
@@ -495,6 +586,12 @@ export default function BookingDetailScreen() {
             {booking.status === 'rejected' && isReassigningPackage && (
               <Text style={s.statusNote}>We're finding you a new guide — no action needed on your part.</Text>
             )}
+            {isCancelled && (booking.rejection_reason ?? '').startsWith('Auto-cancelled') && (
+              <Text style={s.statusNote}>This booking was automatically cancelled because the provider didn't respond in time. No payment was taken.</Text>
+            )}
+            {isCancelled && !(booking.rejection_reason ?? '').startsWith('Auto-cancelled') && (
+              <Text style={s.statusNote}>You cancelled this booking.</Text>
+            )}
             {booking.status === 'rejected' && !isReassigningPackage && !isServiceOnlyBooking && (
               <Text style={s.statusNote}>Your booking was rejected. You can resubmit below.</Text>
             )}
@@ -516,6 +613,14 @@ export default function BookingDetailScreen() {
             )}
           </View>
         </View>
+
+        {/* Auto-cancel countdown — only meaningful for a service_only
+            booking still in 'pending' (awaiting provider approval,
+            before any payment). Mirrors the same 12h deadline the
+            backend's bookings:auto-cancel-pending command enforces. */}
+        {isServiceOnlyBooking && booking.status === 'pending' && (
+          <AutoCancelTimerBanner createdAt={booking.created_at} />
+        )}
 
         {/* ── Receipt card — only for paid bookings ──────────────
             Replaces the old paidBox + plain totalBox with a unified,
@@ -1016,24 +1121,53 @@ export default function BookingDetailScreen() {
                   already seen the numbers by the time they scroll down
                   to this button. */}
               {booking.status === 'approved' && (
-                <TouchableOpacity
-                  style={[s.actionBtn, payLoading && { opacity: 0.7 }]}
-                  onPress={handleProceedToPayment}
-                  disabled={payLoading}
-                >
-                  {payLoading
-                    ? <View style={[s.actionBtnGrad, { backgroundColor: '#10b981', borderRadius: 14 }]}>
-                        <ActivityIndicator color={T.white} />
-                        <Text style={s.actionBtnTxt}>Preparing secure payment...</Text>
-                      </View>
-                    : <LinearGradient colors={['#10b981', '#059669']} style={s.actionBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
-                        <Ionicons name="card-outline" size={18} color={T.white} />
-                        <Text style={s.actionBtnTxt}>
-                          {booking.booking_type === 'service_only' ? 'Pay 20% Downpayment' : 'Proceed to Payment'}
-                        </Text>
-                      </LinearGradient>
-                  }
-                </TouchableOpacity>
+                <>
+                  {/* ── Payment Terms checkbox ──
+                      Gates the actual payment trigger below, same
+                      pattern as PackageBookingScreen's Confirm & Pay —
+                      but using TermsModal's 'payment' type, since this
+                      button can fire for service_only (20% downpayment)
+                      or custom (full payment) bookings, neither of
+                      which involve a guide the way 'booking' type's
+                      copy assumes. */}
+                  <View style={s.termsRow}>
+                    <TouchableOpacity
+                      style={[s.checkbox, termsAgreed && s.checkboxActive]}
+                      onPress={() => {
+                        if (!termsAgreed) setShowTermsModal(true);
+                        else setTermsAgreed(false);
+                      }}
+                      activeOpacity={0.8}
+                    >
+                      {termsAgreed && <Ionicons name="checkmark" size={14} color={T.white} />}
+                    </TouchableOpacity>
+                    <Text style={s.termsText}>
+                      I have read and agree to the{' '}
+                      <Text style={s.termsLink} onPress={() => setShowTermsModal(true)}>
+                        Payment Terms
+                      </Text>
+                    </Text>
+                  </View>
+
+                  <TouchableOpacity
+                    style={[s.actionBtn, payLoading && { opacity: 0.5 }]}
+                    onPress={handlePayPress}
+                    disabled={payLoading}
+                  >
+                    {payLoading
+                      ? <View style={[s.actionBtnGrad, { backgroundColor: '#10b981', borderRadius: 14 }]}>
+                          <ActivityIndicator color={T.white} />
+                          <Text style={s.actionBtnTxt}>Preparing secure payment...</Text>
+                        </View>
+                      : <LinearGradient colors={['#10b981', '#059669']} style={s.actionBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
+                          <Ionicons name="card-outline" size={18} color={T.white} />
+                          <Text style={s.actionBtnTxt}>
+                            {booking.booking_type === 'service_only' ? 'Pay 20% Downpayment' : 'Proceed to Payment'}
+                          </Text>
+                        </LinearGradient>
+                    }
+                  </TouchableOpacity>
+                </>
               )}
             </>
           )}
@@ -1075,6 +1209,16 @@ export default function BookingDetailScreen() {
         visible={routeModalVisible}
         routeData={booking.meeting_point}
         onClose={() => setRouteModalVisible(false)}
+      />
+
+      <TermsModal
+        visible={showTermsModal}
+        type="payment"
+        onClose={() => setShowTermsModal(false)}
+        onAgree={() => {
+          setTermsAgreed(true);
+          setShowTermsModal(false);
+        }}
       />
     </View>
   );
@@ -1124,6 +1268,11 @@ const s = StyleSheet.create({
   refLabel:       { fontSize: 10, fontWeight: '700', color: T.ink3, textTransform: 'uppercase', letterSpacing: 0.4 },
   refVal:         { fontSize: 11, color: T.ink3, fontWeight: '600', fontFamily: 'monospace' },
 
+  // ── Auto-cancel timer banner ──────────────────────────────
+  timerBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#fffbeb', borderWidth: 1, borderColor: '#fde68a', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10 },
+  timerBannerUrgent: { backgroundColor: '#fef2f2', borderColor: '#fecaca' },
+  timerBannerTxt: { fontSize: 12.5, fontWeight: '700', flex: 1 },
+
   rejectionBox:   { backgroundColor: '#fef2f2', borderRadius: 12, padding: 12, borderLeftWidth: 3, borderLeftColor: '#ef4444' },
   reassignBox:    { backgroundColor: '#fef3c7', borderLeftColor: '#f59e0b' },
   rejectionHeader:{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 },
@@ -1170,4 +1319,11 @@ const s = StyleSheet.create({
   actionBtn:      { borderRadius: 14, overflow: 'hidden' },
   actionBtnGrad:  { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 13 },
   actionBtnTxt:   { color: T.white, fontWeight: '800', fontSize: 15 },
+
+  // ── Terms ─────────────────────────────────────────────────
+  termsRow:      { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 2, marginBottom: 2 },
+  checkbox:      { width: 22, height: 22, borderRadius: 6, borderWidth: 2, borderColor: T.border, backgroundColor: T.white, justifyContent: 'center', alignItems: 'center' },
+  checkboxActive:{ backgroundColor: T.coral, borderColor: T.coral },
+  termsText:     { flex: 1, fontSize: 13, color: T.ink3, lineHeight: 20 },
+  termsLink:     { color: T.coral, fontWeight: '700', textDecorationLine: 'underline' },
 });

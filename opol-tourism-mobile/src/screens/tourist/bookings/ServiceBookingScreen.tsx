@@ -21,6 +21,11 @@ interface Service {
   provider_name?: string; contact_phone?: string;
   image_url?: string; barangay?: string; category?: string;
   average_rating?: number | null; review_count?: number;
+  // Transportation-only — set by ProviderApiController::storeService()/
+  // updateService() at registration, exposed here by
+  // ServiceApiController::format() specifically for this screen's
+  // vehicle-type sub-filter (see categoryFilter/vehicleTypeFilter below).
+  vehicle_type?: string;
 }
 
 function StepBar({ current }: { current: number }) {
@@ -90,6 +95,16 @@ const formatServicePriceLabel = (s: Service) => {
   const base = s.base_fare != null ? `${formatPeso(Number(s.base_fare))}` : '—';
   const perKm = s.price_per_km != null ? ` + ${formatPeso(Number(s.price_per_km))}/km` : '';
   return `${base}${perKm}`;
+};
+
+// Same 4 vehicle types a local provider picks from when registering a
+// transportation service (see AddServiceScreen.tsx's VEHICLE_TYPES) —
+// display labels for the stored lowercase key.
+const VEHICLE_TYPE_LABELS: Record<string, string> = {
+  motorcycle: 'Motorcycle',
+  tricycle:   'Tricycle',
+  van:        'Van',
+  jeep:       'Jeep',
 };
 
 export default function ServiceBookingScreen() {
@@ -220,6 +235,10 @@ export default function ServiceBookingScreen() {
   // Transportation/Accommodation, so it scales to however many real
   // categories your data actually has.
   const [categoryFilter,   setCategoryFilter]   = useState<string | null>(null); // null = "All"
+  // Sub-filter, only shown/meaningful once categoryFilter === 'Transportation'
+  // — filters further by vehicle_type (motorcycle/tricycle/van/jeep).
+  // null = "All" vehicle types, same convention as categoryFilter itself.
+  const [vehicleTypeFilter, setVehicleTypeFilter] = useState<string | null>(null);
 
   const stepIndex = { services: 0, datetime: 1, summary: 2 }[step];
   // Only offers dates that already meet the 3-day minimum — see
@@ -232,7 +251,19 @@ export default function ServiceBookingScreen() {
   // Distinct categories actually present in the loaded services, in
   // the order first seen — "All" is always prepended separately below.
   const categories = Array.from(new Set(services.map(s => s.category).filter((c): c is string => !!c)));
-  const filteredServices = categoryFilter ? services.filter(s => s.category === categoryFilter) : services;
+  // Distinct vehicle types actually present among transportation
+  // services, in the fixed VEHICLE_TYPE_LABELS order rather than
+  // first-seen order — a stable, predictable chip order matters more
+  // here than for the general category list above, since there are
+  // only ever 4 possible values.
+  const vehicleTypesAvailable = Object.keys(VEHICLE_TYPE_LABELS).filter(vt =>
+    services.some(s => s.category === 'Transportation' && s.vehicle_type === vt)
+  );
+  const filteredServices = services.filter(s => {
+    if (categoryFilter && s.category !== categoryFilter) return false;
+    if (categoryFilter === 'Transportation' && vehicleTypeFilter && s.vehicle_type !== vehicleTypeFilter) return false;
+    return true;
+  });
 
   // Transportation needs a departure time (a tricycle/boat leaves at a
   // specific time); accommodation and most other types don't (a hotel
@@ -853,7 +884,7 @@ export default function ServiceBookingScreen() {
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s2.filterRow} contentContainerStyle={{ gap: 8 }}>
               <TouchableOpacity
                 style={[s2.filterChip, categoryFilter === null && s2.filterChipActive]}
-                onPress={() => setCategoryFilter(null)}
+                onPress={() => { setCategoryFilter(null); setVehicleTypeFilter(null); }}
               >
                 <Text style={[s2.filterChipTxt, categoryFilter === null && s2.filterChipTxtActive]}>All</Text>
               </TouchableOpacity>
@@ -861,9 +892,28 @@ export default function ServiceBookingScreen() {
                 <TouchableOpacity
                   key={cat}
                   style={[s2.filterChip, categoryFilter === cat && s2.filterChipActive]}
-                  onPress={() => setCategoryFilter(cat)}
+                  onPress={() => { setCategoryFilter(cat); if (cat !== 'Transportation') setVehicleTypeFilter(null); }}
                 >
                   <Text style={[s2.filterChipTxt, categoryFilter === cat && s2.filterChipTxtActive]}>{cat}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          )}
+          {categoryFilter === 'Transportation' && vehicleTypesAvailable.length > 0 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={[s2.filterRow, { marginTop: -4 }]} contentContainerStyle={{ gap: 8 }}>
+              <TouchableOpacity
+                style={[s2.filterChipSub, vehicleTypeFilter === null && s2.filterChipSubActive]}
+                onPress={() => setVehicleTypeFilter(null)}
+              >
+                <Text style={[s2.filterChipSubTxt, vehicleTypeFilter === null && s2.filterChipSubTxtActive]}>All</Text>
+              </TouchableOpacity>
+              {vehicleTypesAvailable.map(vt => (
+                <TouchableOpacity
+                  key={vt}
+                  style={[s2.filterChipSub, vehicleTypeFilter === vt && s2.filterChipSubActive]}
+                  onPress={() => setVehicleTypeFilter(vt)}
+                >
+                  <Text style={[s2.filterChipSubTxt, vehicleTypeFilter === vt && s2.filterChipSubTxtActive]}>{VEHICLE_TYPE_LABELS[vt]}</Text>
                 </TouchableOpacity>
               ))}
             </ScrollView>
@@ -1587,6 +1637,14 @@ const s2 = StyleSheet.create({
   filterChipActive:{ backgroundColor: T.coral, borderColor: T.coral },
   filterChipTxt:      { fontSize: 12, fontWeight: '700', color: T.ink3 },
   filterChipTxtActive:{ color: T.white },
+  // Vehicle-type sub-filter — visually smaller/subordinate to the main
+  // category chips above (teal instead of coral, less padding), so it
+  // reads as "a filter within a filter" rather than a second row of
+  // equal-weight options.
+  filterChipSub:         { paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999, backgroundColor: T.white, borderWidth: 1.5, borderColor: T.border },
+  filterChipSubActive:   { backgroundColor: T.teal, borderColor: T.teal },
+  filterChipSubTxt:      { fontSize: 11, fontWeight: '600', color: T.ink3 },
+  filterChipSubTxtActive:{ color: T.white },
 
   // Service card
   svcCard:           { flexDirection: 'row', alignItems: 'center', backgroundColor: T.white, borderRadius: 14, overflow: 'hidden', borderWidth: 1.5, borderColor: T.border },

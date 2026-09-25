@@ -160,9 +160,12 @@ export default function ProviderServiceDetailScreen() {
   );
 
   const imageUri  = normalizeImageUrl(service.image_url);
-  const isActive  = service.is_active;
   const isArchived = service.is_archived ?? false;
   const isTransportSvc = service.base_fare != null || service.price_per_km != null;
+  // Same fix as ListingsScreen.tsx: a transportation service with
+  // is_active=true but still pending/rejected credentials can't
+  // actually accept bookings yet, so it shouldn't badge as Active.
+  const isActive = isTransportSvc ? (service.is_active && service.status === 'approved') : service.is_active;
 
   return (
     <View style={s.root}>
@@ -279,6 +282,36 @@ export default function ProviderServiceDetailScreen() {
               <Text style={s.unavailTxt}>
                 Unavailable until {new Date(service.available_until).toLocaleDateString()}
               </Text>
+            </View>
+          ) : null}
+
+          {/* Credential review status — transportation only, since
+              status/rejection_reason are only meaningfully populated
+              for services with vehicle credentials (see
+              ProviderApiController::storeService()). Pending shows a
+              neutral "still being reviewed" notice; rejected surfaces
+              the actual reason text so the provider knows specifically
+              what to fix before resubmitting via Edit Service. */}
+          {isTransportSvc && service.status === 'pending' ? (
+            <View style={[s.unavailNotice, { backgroundColor: '#e0f2fe' }]}>
+              <Ionicons name="time-outline" size={13} color="#0284c7" />
+              <Text style={[s.unavailTxt, { color: '#0284c7' }]}>
+                Your vehicle credentials are awaiting barangay approval — this service can't accept bookings yet.
+              </Text>
+            </View>
+          ) : null}
+          {isTransportSvc && service.status === 'rejected' ? (
+            <View style={[s.unavailNotice, { backgroundColor: '#fee2e2', alignItems: 'flex-start' }]}>
+              <Ionicons name="alert-circle-outline" size={13} color="#dc2626" style={{ marginTop: 1 }} />
+              <View style={{ flex: 1 }}>
+                <Text style={[s.unavailTxt, { color: '#dc2626', fontWeight: '700' }]}>Credentials rejected</Text>
+                {service.rejection_reason ? (
+                  <Text style={[s.unavailTxt, { color: '#dc2626', marginTop: 2 }]}>{service.rejection_reason}</Text>
+                ) : null}
+                <Text style={[s.unavailTxt, { color: '#dc2626', marginTop: 4, fontStyle: 'italic' }]}>
+                  Tap the edit button below to update your vehicle info or documents and resubmit.
+                </Text>
+              </View>
             </View>
           ) : null}
 

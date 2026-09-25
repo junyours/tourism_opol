@@ -481,6 +481,28 @@
                                 </div>
                             </div>
 
+                            <div class="landing-edit-card mt-3">
+                                <div class="d-flex align-items-center gap-2 mb-3">
+                                    <i class="bi bi-headset" style="color:#6f42c1;font-size:.9rem;"></i>
+                                    <span class="small fw-bold" style="color:#5c4038;">Footer Support Contact — shown at the bottom of the public page</span>
+                                </div>
+                                <form method="POST" action="{{ route('admin.slideshow.supportContact') }}" class="row g-3">
+                                    @csrf
+                                    <div class="col-md-6">
+                                        <label class="form-label small fw-semibold">Support Email</label>
+                                        <input type="email" name="support_email" class="form-control form-control-sm" value="{{ $supportEmail ?? '' }}" placeholder="support@opoltourism.gov.ph" maxlength="255">
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="form-label small fw-semibold">Support Phone</label>
+                                        <input type="text" name="support_phone" class="form-control form-control-sm" value="{{ $supportPhone ?? '' }}" placeholder="09XX-XXX-XXXX" maxlength="50">
+                                    </div>
+                                    <div class="col-12">
+                                        <button type="submit" class="btn btn-sm btn-primary px-3"><i class="bi bi-check-lg me-1"></i> Save</button>
+                                        <span class="small ms-2" style="color:#9b7b6e;">Leave a field blank to hide it from the footer.</span>
+                                    </div>
+                                </form>
+                            </div>
+
                             </div>
 
                         </div>

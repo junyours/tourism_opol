@@ -163,7 +163,16 @@
                     filterInput.name = 'filter';
                     f.appendChild(filterInput);
                 }
-                var isAccounts = document.getElementById('panelAccounts').style.display !== 'none';
+                // FIX: referenced a 'panelAccounts' element that doesn't
+                // exist in this page — the actual tab sections are
+                // 'accountsSection'/'servicesSection' (see
+                // providers_index.blade.php's switchSection()). The old
+                // line threw "Cannot read properties of null" and broke
+                // the filter-preserving redirect entirely, since this
+                // handler never got past that line to actually submit
+                // the form.
+                var accountsEl = document.getElementById('accountsSection');
+                var isAccounts = !accountsEl || accountsEl.style.display !== 'none';
                 filterInput.value = isAccounts ? (window._acctFilter || 'pending') : (window._svcFilter || 'pending');
                 f.submit();
             }

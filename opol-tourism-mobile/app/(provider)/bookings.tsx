@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, memo } from 'react';
+import { useState, useCallback, useMemo, memo, useEffect } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity,
   RefreshControl, ActivityIndicator, Alert, Modal,
@@ -32,6 +32,12 @@ const STATUS_META: Record<string, { label: string; color: string; bg: string; ca
   // apart at a glance, since they looked exactly the same. Purple is a
   // distinct hue from every other status in this palette.
   completed:      { label: 'Completed',  color: '#7c3aed', bg: 'rgba(124,58,237,0.1)', cardBg: '#ede9fe' },
+  // Distinct from 'rejected' (confirmed real value from
+  // ServiceOnlyBookingController::cancel()) — a booking given up on
+  // (by the tourist, or automatically after 12h with no provider
+  // response), not an active decision the provider made. Neutral
+  // gray, not red.
+  cancelled:      { label: 'Cancelled',  color: '#6b7280', bg: 'rgba(107,114,128,0.1)', cardBg: '#f3f4f6' },
 };
 
 function formatPeso(n: number) {
@@ -71,10 +77,43 @@ function getTimelineStatus(item: any): 'ongoing' | 'overdue' | null {
   return null;
 }
 
+// ── Auto-cancel countdown ────────────────────────────────────
+// Only meaningful for a booking still in 'pending' status — mirrors
+// the same 12h deadline the backend's bookings:auto-cancel-pending
+// command enforces (deadline = created_at + 12h). Re-ticks once a
+// minute, matching the web admin/barangay pages' own timer engine.
+function useCountdown(createdAt: string | null | undefined) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!createdAt) return;
+    const interval = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(interval);
+  }, [createdAt]);
+
+  if (!createdAt) return null;
+  const deadlineMs = new Date(createdAt).getTime() + 12 * 60 * 60 * 1000;
+  const diffMs = deadlineMs - now;
+
+  if (diffMs <= 0) {
+    return { label: 'Expired', urgent: true, expired: true };
+  }
+
+  const totalMinutes = Math.floor(diffMs / 60000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  const label = hours > 0 ? `${hours}h ${minutes}m left` : `${minutes}m left`;
+  return { label, urgent: hours < 2, expired: false };
+}
+
 // ── Booking Card ─────────────────────────────────────────────
 const BookingCard = memo(function BookingCard({ item, onPress }: { item: any; onPress: (item: any) => void }) {
   const meta = STATUS_META[item.status] ?? { label: item.status, color: COLORS.textMuted, bg: COLORS.background };
   const timelineStatus = getTimelineStatus(item);
+  // Only ever relevant while pending — every other status either
+  // already got a response or is past the point where a response
+  // still matters.
+  const countdown = useCountdown(item.status === 'pending' ? item.created_at : null);
 
   return (
     <TouchableOpacity style={[s.card, { backgroundColor: meta.cardBg ?? '#fff' }]} onPress={() => onPress(item)} activeOpacity={0.93}>
@@ -94,6 +133,12 @@ const BookingCard = memo(function BookingCard({ item, onPress }: { item: any; on
             <View style={[s.statusPill, { backgroundColor: '#fef3c7' }]}>
               <Ionicons name="alert-circle-outline" size={11} color="#b45309" />
               <Text style={[s.statusPillTxt, { color: '#b45309', marginLeft: 3 }]}>Needs Completion</Text>
+            </View>
+          )}
+          {countdown && (
+            <View style={[s.statusPill, { backgroundColor: countdown.urgent ? 'rgba(220,38,38,0.1)' : 'rgba(217,119,6,0.1)' }]}>
+              <Ionicons name="hourglass-outline" size={11} color={countdown.urgent ? '#dc2626' : '#b45309'} />
+              <Text style={[s.statusPillTxt, { color: countdown.urgent ? '#dc2626' : '#b45309', marginLeft: 3 }]}>{countdown.label}</Text>
             </View>
           )}
         </View>
@@ -298,6 +343,13 @@ export default function ProviderBookingsScreen() {
                 <View style={[d.statusDot, { backgroundColor: meta.color }]} />
                 <Text style={[d.statusBadgeTxt, { color: meta.color }]}>{meta.label}</Text>
               </View>
+              {/* Auto-cancel countdown — this booking will be
+                  automatically cancelled if left pending too long, so
+                  the provider sees the actual urgency, not just the
+                  static "Pending" label. */}
+              {detailItem.status === 'pending' && (
+                <DetailTimerBanner createdAt={detailItem.created_at} />
+              )}
               {/* Only shown when this booking involves another
                   provider's service too, and this provider's own
                   decision differs from the still-pending overall
@@ -653,6 +705,7 @@ export default function ProviderBookingsScreen() {
     { key: 'paid',           label: 'Paid' },
     { key: 'completed',      label: 'Completed' },
     { key: 'rejected',       label: 'Rejected' },
+    { key: 'cancelled',      label: 'Cancelled' },
   ];
 
   const typeFilterOptions: { key: 'transportation' | 'accommodation' | null; label: string }[] = [
@@ -832,6 +885,24 @@ export default function ProviderBookingsScreen() {
   );
 }
 
+// ── Detail sheet timer banner ────────────────────────────────
+// Separate small component (rather than inlining the hook call
+// directly in renderDetailSheet, which is a plain function, not a
+// component) so useCountdown's own hooks rules are respected — hooks
+// can only be called from an actual component or another hook.
+function DetailTimerBanner({ createdAt }: { createdAt: string | null | undefined }) {
+  const countdown = useCountdown(createdAt);
+  if (!countdown) return null;
+  return (
+    <View style={[d.timerBanner, countdown.urgent && d.timerBannerUrgent]}>
+      <Ionicons name="hourglass-outline" size={15} color={countdown.urgent ? '#dc2626' : '#b45309'} />
+      <Text style={[d.timerBannerTxt, { color: countdown.urgent ? '#dc2626' : '#b45309' }]}>
+        Auto-cancels in {countdown.label} if you don't respond
+      </Text>
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
   root:   { flex: 1, backgroundColor: '#f0f2f5' },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
@@ -881,6 +952,10 @@ const d = StyleSheet.create({
   statusDot:      { width: 6, height: 6, borderRadius: 3 },
   statusBadgeTxt: { fontSize: 12, fontWeight: '700' },
   myStatusNote: { fontSize: 11.5, color: COLORS.textMuted, marginTop: 6, fontStyle: 'italic' },
+
+  timerBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#fffbeb', borderWidth: 1, borderColor: '#fde68a', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 12 },
+  timerBannerUrgent: { backgroundColor: '#fef2f2', borderColor: '#fecaca' },
+  timerBannerTxt: { fontSize: 12.5, fontWeight: '700', flex: 1 },
 
   serviceNames: { fontSize: 20, fontWeight: '800', color: COLORS.text, lineHeight: 26 },
 

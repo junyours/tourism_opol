@@ -148,7 +148,9 @@
                     </div>
                     @endif
 
-                    <!-- Basic Info -->
+                    <!-- Basic Info — now also carries what used to be the
+                         separate "Spot Info" card (Category, Coordinates)
+                         so that card doesn't need to exist on its own. -->
                     <div class="card mb-4">
                         <div class="card-header">
                             <h5 class="mb-0">📝 Spot Details</h5>
@@ -189,6 +191,24 @@
                                         </div>
                                     </div>
                                 </div>
+                                <div class="col-md-6">
+                                    <div class="p-3 bg-light rounded">
+                                        <small class="text-muted d-block mb-1">
+                                            <i class="bi bi-tag-fill text-primary"></i> <strong>Category</strong>
+                                        </small>
+                                        <div>{{ $spot->category->name ?? 'N/A' }}</div>
+                                    </div>
+                                </div>
+                                @if($spot->latitude && $spot->longitude)
+                                    <div class="col-md-6">
+                                        <div class="p-3 bg-light rounded">
+                                            <small class="text-muted d-block mb-1">
+                                                <i class="bi bi-pin-map-fill text-danger"></i> <strong>Coordinates</strong>
+                                            </small>
+                                            <div>{{ $spot->latitude }}, {{ $spot->longitude }}</div>
+                                        </div>
+                                    </div>
+                                @endif
                                 @if($spot->contact_person || $spot->contact_phone || $spot->contact_email)
                                     <div class="col-md-12">
                                         <div class="p-3 bg-light rounded">
@@ -422,34 +442,89 @@
                         </div>
                     </div>
 
-                    <!-- Spot Info -->
+                    <!-- Reviews — moved here from the left column (where the
+                         old standalone "Spot Info" card used to be) so the
+                         page reads shorter; search/pagination/delete below
+                         are all wired to fetch() so this card updates in
+                         place without a full page reload. -->
                     <div class="card mb-4">
-                        <div class="card-header">
-                            <h5 class="mb-0">ℹ️ Spot Info</h5>
+                        <div class="card-header d-flex justify-content-between align-items-center">
+                            <h5 class="mb-0">⭐ Reviews (<span id="reviewsCount">{{ $reviews->total() }}</span>)</h5>
                         </div>
-                        <div class="card-body">
-                            <ul class="list-unstyled mb-0 small">
-                                <li class="mb-2 d-flex justify-content-between">
-                                    <span class="text-muted">Category</span>
-                                    <span>{{ $spot->category->name ?? 'N/A' }}</span>
-                                </li>
-                                @if($spot->entrance_fee > 0)
-                                    <li class="mb-2 d-flex justify-content-between">
-                                        <span class="text-muted">Entrance Fee</span>
-                                        <span class="text-success fw-bold">₱{{ number_format($spot->entrance_fee, 2) }}</span>
-                                    </li>
-                                @endif
-                                @if($spot->latitude && $spot->longitude)
-                                    <li class="mb-0 d-flex justify-content-between">
-                                        <span class="text-muted">Coordinates</span>
-                                        <span>{{ $spot->latitude }}, {{ $spot->longitude }}</span>
-                                    </li>
-                                @endif
-                            </ul>
+                        <div class="card-body p-0">
+                            <div class="p-2 border-bottom">
+                                <form method="GET" action="{{ route('admin.spots.show', $spot->id) }}" id="reviewsSearchForm" class="d-flex gap-2">
+                                    <input type="text" name="reviews_search" value="{{ request('reviews_search') }}"
+                                           class="form-control form-control-sm" placeholder="Search reviews...">
+                                    <button type="submit" class="btn btn-sm btn-outline-secondary">
+                                        <i class="bi bi-search"></i>
+                                    </button>
+                                    <button type="button" id="reviewsClearBtn" class="btn btn-sm btn-outline-secondary {{ request('reviews_search') ? '' : 'd-none' }}">
+                                        <i class="bi bi-x-lg"></i>
+                                    </button>
+                                </form>
+                            </div>
+
+                            <div id="reviewsContainer" style="transition:opacity .15s ease;">
+                                @include('admin.spots._reviews_list', compact('reviews', 'spot'))
+                            </div>
                         </div>
                     </div>
 
                 </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Review Detail Modal — shared by every "View" button in the
+     Reviews list; openReviewModal() below fills it in from the
+     clicked button's data-* attributes rather than one modal per
+     review, which keeps the list itself thin. -->
+<div class="modal fade" id="reviewDetailModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="reviewDetailName"></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="text-warning mb-2" id="reviewDetailStars" style="letter-spacing:2px;"></div>
+                <div class="alert alert-danger py-2 px-3 small d-none" id="reviewDetailFlagged"></div>
+                <h6 class="fw-semibold d-none" id="reviewDetailTitle"></h6>
+                <p class="mb-2" id="reviewDetailComment" style="white-space:pre-wrap;"></p>
+                <div class="d-flex flex-wrap gap-2 mb-2" id="reviewDetailImages"></div>
+                <small class="text-muted" id="reviewDetailDate"></small>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Close</button>
+                <button type="button" id="reviewDetailDeleteBtn" class="btn btn-outline-danger">
+                    <i class="bi bi-trash"></i> Delete Review
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Delete Review Confirmation Modal — replaces the native confirm()
+     dialog. js-delete-review buttons in the reviews partial just open
+     this instead of deleting directly; the actual delete fires from
+     #confirmDeleteReviewBtn, which remembers which button triggered it. -->
+<div class="modal fade" id="deleteReviewModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-exclamation-triangle text-danger me-2"></i>Delete Review?</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <p class="mb-0 text-muted">This will remove the review from public view. This action cannot be undone.</p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" id="confirmDeleteReviewBtn" class="btn btn-danger">
+                    <i class="bi bi-trash"></i> Delete Review
+                </button>
             </div>
         </div>
     </div>
@@ -506,6 +581,52 @@ function confirmRegenerate(form) {
     return true;
 }
 
+function openReviewModal(btn) {
+    const d = btn.dataset;
+
+    document.getElementById('reviewDetailName').textContent = d.name || 'Anonymous';
+
+    let stars = '';
+    const rating = parseInt(d.rating, 10) || 0;
+    for (let i = 1; i <= 5; i++) stars += i <= rating ? '⭐' : '☆';
+    document.getElementById('reviewDetailStars').textContent = stars;
+
+    const titleEl = document.getElementById('reviewDetailTitle');
+    if (d.title) {
+        titleEl.textContent = d.title;
+        titleEl.classList.remove('d-none');
+    } else {
+        titleEl.classList.add('d-none');
+    }
+
+    document.getElementById('reviewDetailComment').textContent = d.comment || 'No written comment.';
+
+    const flaggedEl = document.getElementById('reviewDetailFlagged');
+    if (d.flagged === '1') {
+        flaggedEl.textContent = '🚩 Flagged: ' + (d.flaggedReason || 'No reason given.');
+        flaggedEl.classList.remove('d-none');
+    } else {
+        flaggedEl.classList.add('d-none');
+    }
+
+    const imagesWrap = document.getElementById('reviewDetailImages');
+    imagesWrap.innerHTML = '';
+    try {
+        const images = JSON.parse(d.images || '[]');
+        images.forEach(src => {
+            const img = document.createElement('img');
+            img.src = src;
+            img.style.cssText = 'width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid #eee;';
+            imagesWrap.appendChild(img);
+        });
+    } catch (e) { /* no images */ }
+
+    document.getElementById('reviewDetailDate').textContent = d.date || '';
+    document.getElementById('reviewDetailDeleteBtn').dataset.url = d.deleteUrl || '';
+
+    new bootstrap.Modal(document.getElementById('reviewDetailModal')).show();
+}
+
 function openQRPoster() {
     new bootstrap.Modal(document.getElementById('qrPosterModal')).show();
 }
@@ -519,6 +640,197 @@ function downloadQRPoster() {
         btn.innerHTML = '<i class="bi bi-download"></i> Download';
     }, 300);
 }
+
+// ── Reviews: search / pagination / delete, all via fetch() ───
+// Nothing here does a normal navigation — every interaction inside
+// #reviewsContainer (and the search form above it) fires a fetch()
+// to the same show() route with an X-Requested-With header, which
+// makes the controller return { html, total } instead of the full
+// page. We swap #reviewsContainer's innerHTML and update the count
+// badge, and push the new URL so back/refresh/sharing still works.
+(function () {
+    const searchForm   = document.getElementById('reviewsSearchForm');
+    const clearBtn      = document.getElementById('reviewsClearBtn');
+    const container     = document.getElementById('reviewsContainer');
+    const countEl        = document.getElementById('reviewsCount');
+    if (!container) return;
+
+    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
+    let pendingDeleteBtn = null;
+    let pendingDeleteUrl = null;
+
+    function setLoading(isLoading) {
+        container.style.opacity = isLoading ? '0.5' : '1';
+    }
+
+    function loadReviews(url, pushUrl, triggerEl) {
+        setLoading(true);
+
+        let restoreTrigger = null;
+        if (triggerEl) {
+            restoreTrigger = triggerEl.innerHTML;
+            triggerEl.classList.add('disabled');
+            triggerEl.setAttribute('aria-disabled', 'true');
+            triggerEl.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+        }
+
+        return fetch(url, {
+            headers: {
+                'X-Requested-With': 'XMLHttpRequest',
+                'Accept': 'application/json',
+            },
+        })
+        .then(res => res.json())
+        .then(data => {
+            container.innerHTML = data.html;
+            if (countEl) countEl.textContent = data.total;
+            if (clearBtn) {
+                const hasSearch = new URL(url, window.location.origin).searchParams.get('reviews_search');
+                clearBtn.classList.toggle('d-none', !hasSearch);
+            }
+            if (pushUrl !== false) history.pushState({}, '', url);
+        })
+        .catch(() => {
+            // Container wasn't replaced (still holds the old content), so
+            // any trigger inside it (a pagination link) needs its spinner
+            // manually restored. Triggers outside the container (search
+            // submit / clear) always need restoring, success or not.
+            if (triggerEl && restoreTrigger !== null) {
+                triggerEl.classList.remove('disabled');
+                triggerEl.removeAttribute('aria-disabled');
+                triggerEl.innerHTML = restoreTrigger;
+            }
+        })
+        .finally(() => setLoading(false));
+    }
+
+    // Search submit
+    searchForm?.addEventListener('submit', function (e) {
+        e.preventDefault();
+        const submitBtn = searchForm.querySelector('button[type="submit"]');
+        const params = new URLSearchParams(new FormData(searchForm));
+        const url = searchForm.action + (params.toString() ? '?' + params.toString() : '');
+        runWithButtonSpinner(submitBtn, () => loadReviews(url));
+    });
+
+    // Clear search
+    clearBtn?.addEventListener('click', function () {
+        searchForm.reset();
+        runWithButtonSpinner(clearBtn, () => loadReviews(searchForm.action));
+    });
+
+    // Shows a spinner on a button outside #reviewsContainer for the
+    // duration of an async action, then always restores it — unlike a
+    // pagination link inside the container, this button isn't replaced
+    // by the innerHTML swap on success, so nothing else will reset it.
+    function runWithButtonSpinner(btn, action) {
+        if (!btn) { action(); return; }
+        const original = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+        Promise.resolve(action()).finally(() => {
+            btn.disabled = false;
+            btn.innerHTML = original;
+        });
+    }
+
+    // Pagination links rendered inside the reviews partial
+    container.addEventListener('click', function (e) {
+        const link = e.target.closest('.pagination a.page-link');
+        if (link && link.href) {
+            e.preventDefault();
+            loadReviews(link.href, true, link);
+            return;
+        }
+
+        // Delete review — the trash button inside the partial opens the
+        // confirmation modal instead of deleting immediately.
+        const deleteBtn = e.target.closest('.js-delete-review');
+        if (deleteBtn) {
+            requestReviewDelete(deleteBtn.dataset.url, deleteBtn);
+        }
+    });
+
+    // Delete button inside the review detail modal — deletes directly,
+    // no confirmation modal. Clicking Delete from inside a modal you
+    // already opened to review the content is a deliberate action on
+    // its own; a second "are you sure?" on top of it is redundant.
+    document.getElementById('reviewDetailDeleteBtn')?.addEventListener('click', function () {
+        const url = this.dataset.url;
+        if (!url) return;
+        const btn = this;
+        performDeleteReview(url, btn).then(success => {
+            if (success) bootstrap.Modal.getInstance(document.getElementById('reviewDetailModal'))?.hide();
+        });
+    });
+
+    // Opens the confirmation modal for the given review's delete URL.
+    // Used only by the row trash icon, where there's no other context
+    // confirming intent — unlike the detail modal's Delete button above.
+    function requestReviewDelete(url, triggerBtn) {
+        if (!url) return;
+        pendingDeleteUrl = url;
+        pendingDeleteBtn = triggerBtn;
+        new bootstrap.Modal(document.getElementById('deleteReviewModal')).show();
+    }
+
+    document.getElementById('confirmDeleteReviewBtn')?.addEventListener('click', function () {
+        if (!pendingDeleteUrl) return;
+        const url = pendingDeleteUrl;
+        const deleteBtn = pendingDeleteBtn;
+        const confirmBtn = this;
+        const modalEl = document.getElementById('deleteReviewModal');
+        const originalConfirmHtml = confirmBtn.innerHTML;
+
+        confirmBtn.disabled = true;
+        confirmBtn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Deleting...';
+
+        performDeleteReview(url, deleteBtn).then(success => {
+            confirmBtn.disabled = false;
+            confirmBtn.innerHTML = originalConfirmHtml;
+            pendingDeleteUrl = null;
+            pendingDeleteBtn = null;
+            if (success) bootstrap.Modal.getInstance(modalEl)?.hide();
+        });
+    });
+
+    // Shared delete call used by both paths above. Spins/disables btn
+    // (if given) for the duration of the request and always restores
+    // it afterward. Resolves true on success (and refreshes the list),
+    // false on failure (caller decides whether to close its modal).
+    function performDeleteReview(url, btn) {
+        const original = btn ? btn.innerHTML : null;
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+        }
+
+        return fetch(url, {
+            method: 'DELETE',
+            headers: {
+                'X-Requested-With': 'XMLHttpRequest',
+                'Accept': 'application/json',
+                'X-CSRF-TOKEN': csrfToken,
+            },
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.success) {
+                loadReviews(window.location.href, false);
+                return true;
+            }
+            alert(data.message || 'Failed to delete review.');
+            return false;
+        })
+        .catch(() => {
+            alert('Failed to delete review. Please try again.');
+            return false;
+        })
+        .finally(() => {
+            if (btn) { btn.disabled = false; btn.innerHTML = original; }
+        });
+    }
+})();
 
 // ── Slideshow — same mechanics as login page ─────────────────
 (function () {
@@ -622,6 +934,25 @@ function downloadQRPoster() {
 </script>
 
 <style>
+/* ── Reviews list (compact rows) ───────────────────────────── */
+.review-row { padding: 8px 12px; }
+.review-avatar {
+    width: 28px; height: 28px; border-radius: 50%;
+    background: #f0f4ff; color: #4a6fa5;
+    display: flex; align-items: center; justify-content: center;
+    font-size: .65rem; font-weight: 700;
+}
+.review-meta { font-size: .8rem; line-height: 1.1; }
+.review-stars { font-size: .65rem; letter-spacing: 1px; }
+.review-date { font-size: .68rem; }
+.review-snippet { font-size: .76rem; max-width: 100%; }
+.btn-icon {
+    width: 26px; height: 26px; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    line-height: 1;
+}
+.review-row .text-truncate { max-width: 100%; }
+
 /* ── Print ──────────────────────────────────────────────────── */
 @media print {
     @page { size: A4 portrait; margin: 0; }

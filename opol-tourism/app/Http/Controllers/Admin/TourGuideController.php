@@ -41,10 +41,6 @@ class TourGuideController extends Controller
             'inclusions'    => 'nullable|string',
             'duration_days' => 'required|integer|min:1',
             'max_pax'       => 'nullable|integer|min:1',
-            // Manual, admin-controlled availability toggle — independent
-            // of any attraction's own status (see Package::isAvailable()).
-            // Optional here since a brand-new package should default to
-            // active unless the admin explicitly unchecks it.
             'is_active'     => 'nullable|boolean',
             'image_url'     => 'nullable|image|mimes:jpeg,png,jpg,webp|max:4096',
             'images.*'      => 'nullable|image|mimes:jpeg,png,jpg,webp|max:4096',
@@ -77,9 +73,6 @@ class TourGuideController extends Controller
                 'duration_days' => $request->duration_days,
                 'max_pax'       => $request->max_pax,
                 'is_archived'   => false,
-                // Defaults true when the field isn't sent at all (e.g. a
-                // plain HTML checkbox that's simply absent when unchecked),
-                // same convention as the attraction's own is_active default.
                 'is_active'     => $request->has('is_active') ? $request->boolean('is_active') : true,
                 'created_by'    => auth()->id(),
             ]);
@@ -135,10 +128,6 @@ class TourGuideController extends Controller
                 'inclusions'    => $request->inclusions,
                 'duration_days' => $request->duration_days,
                 'max_pax'       => $request->max_pax,
-                // Unlike storePackage(), an absent field here means the
-                // admin unchecked an existing toggle (an edit form always
-                // submits every field it renders) — so on update we take
-                // the absence itself as false, not as "leave unchanged".
                 'is_active'     => $request->boolean('is_active'),
             ]);
 
@@ -174,34 +163,48 @@ class TourGuideController extends Controller
     }
 
     // ── Tour Guides JSON (for modal) ──────────────────────────
-    public function guidesJson()
+    public function guidesJson(Request $request)
     {
-        $guides = User::where('role', 'tour_guide')
-            ->where('is_archived', false)
-            ->get()
-            ->map(function ($guide) {
-                $guide->total_bookings = TourGuideBooking::where('tour_guide_id', $guide->id)
-                    ->where('status', 'completed')->count();
+        $query = User::where('role', 'tour_guide')->where('is_archived', false);
 
-                $guide->pending_bookings = TourGuideBooking::where('tour_guide_id', $guide->id)
-                    ->where('status', 'pending')->count();
-
-                $guide->average_rating = round(
-                    TourGuideRating::whereHas('booking', fn($q) =>
-                        $q->where('tour_guide_id', $guide->id)
-                    )->avg('rating') ?? 0, 1
-                );
-
-                $guide->this_month_earnings = TourGuideBooking::where('tour_guide_id', $guide->id)
-                    ->where('status', 'completed')
-                    ->whereMonth('booking_date', now()->month)
-                    ->whereYear('booking_date', now()->year)
-                    ->sum('total_price');
-
-                return $guide;
+        if ($request->filled('search')) {
+            $term = $request->input('search');
+            $query->where(function ($q) use ($term) {
+                $q->where('full_name', 'LIKE', "%{$term}%")
+                  ->orWhere('email', 'LIKE', "%{$term}%");
             });
+        }
 
-        return response()->json($guides);
+        $paginated = $query->orderBy('full_name')->paginate(10);
+
+        $guides = collect($paginated->items())->map(function ($guide) {
+            $guide->total_bookings = TourGuideBooking::where('tour_guide_id', $guide->id)
+                ->where('status', 'completed')->count();
+
+            $guide->pending_bookings = TourGuideBooking::where('tour_guide_id', $guide->id)
+                ->where('status', 'pending')->count();
+
+            $guide->average_rating = round(
+                TourGuideRating::whereHas('booking', fn($q) =>
+                    $q->where('tour_guide_id', $guide->id)
+                )->avg('rating') ?? 0, 1
+            );
+
+            $guide->this_month_earnings = TourGuideBooking::where('tour_guide_id', $guide->id)
+                ->where('status', 'completed')
+                ->whereMonth('booking_date', now()->month)
+                ->whereYear('booking_date', now()->year)
+                ->sum('total_price');
+
+            return $guide;
+        });
+
+        return response()->json([
+            'data'         => $guides,
+            'current_page' => $paginated->currentPage(),
+            'last_page'    => $paginated->lastPage(),
+            'total'        => $paginated->total(),
+        ]);
     }
 
     // ── Guide Detail JSON (for modal) ─────────────────────────
@@ -209,23 +212,19 @@ class TourGuideController extends Controller
     {
         $guide = User::where('role', 'tour_guide')->findOrFail($id);
 
-        $ratings = TourGuideRating::whereHas('booking', fn($q) =>
-                $q->where('tour_guide_id', $id)
-            )
-            ->with('tourist', 'booking.package')
-            ->orderByDesc('created_at')
-            ->get();
+        $avgRating = round(
+            TourGuideRating::whereHas('booking', fn($q) => $q->where('tour_guide_id', $id))->avg('rating') ?? 0,
+            1
+        );
 
-        $bookings = TourGuideBooking::where('tour_guide_id', $id)
-            ->with(['tourist', 'package'])
-            ->orderByDesc('booking_date')
-            ->limit(20)
-            ->get();
-
-        $avgRating     = round($ratings->avg('rating') ?? 0, 1);
         $totalEarnings = TourGuideBooking::where('tour_guide_id', $id)
             ->where('status', 'completed')
             ->sum('total_price');
+
+        // FIX: previously counted the already-limit(20) bookings
+        // collection instead of the real total — any guide with more
+        // than 20 bookings showed a wrong (capped-at-20) stat here.
+        $totalBookings = TourGuideBooking::where('tour_guide_id', $id)->count();
 
         $monthlyStats = TourGuideBooking::where('tour_guide_id', $id)
             ->where('status', 'completed')
@@ -249,19 +248,66 @@ class TourGuideController extends Controller
                 return $stat;
             });
 
+        // ratings/bookings are no longer included here — see
+        // guideRatingsJson()/guideBookingsJson() below, which now serve
+        // them paginated + searchable via their own dedicated requests.
         return response()->json([
             'guide'          => $guide,
             'avg_rating'     => $avgRating,
             'total_earnings' => $totalEarnings,
-            'total_bookings' => $bookings->count(),
-            'ratings'        => $ratings->take(10)->map(fn($r) => [
+            'total_bookings' => $totalBookings,
+            'monthly_stats'  => $monthlyStats,
+        ]);
+    }
+
+    // ── Guide Ratings JSON (paginated + searchable, for the modal) ──
+    public function guideRatingsJson(Request $request, $id)
+    {
+        $query = TourGuideRating::whereHas('booking', fn($q) => $q->where('tour_guide_id', $id))
+            ->with('tourist', 'booking.package');
+
+        if ($request->filled('search')) {
+            $term = $request->input('search');
+            $query->where(function ($q) use ($term) {
+                $q->where('comment', 'LIKE', "%{$term}%")
+                  ->orWhereHas('tourist', fn($tq) => $tq->where('full_name', 'LIKE', "%{$term}%"));
+            });
+        }
+
+        $ratings = $query->orderByDesc('created_at')->paginate(5);
+
+        return response()->json([
+            'data' => collect($ratings->items())->map(fn($r) => [
+                'id'           => $r->id,
                 'tourist_name' => $r->tourist->full_name ?? '—',
                 'package_name' => $r->booking->package->name ?? '—',
                 'rating'       => $r->rating,
                 'comment'      => $r->comment,
                 'created_at'   => Carbon::parse($r->created_at)->format('M d, Y'),
             ]),
-            'bookings'       => $bookings->map(fn($b) => [
+            'current_page' => $ratings->currentPage(),
+            'last_page'    => $ratings->lastPage(),
+            'total'        => $ratings->total(),
+        ]);
+    }
+
+    // ── Guide Bookings JSON (paginated + searchable, for the modal) ──
+    public function guideBookingsJson(Request $request, $id)
+    {
+        $query = TourGuideBooking::where('tour_guide_id', $id)->with(['tourist', 'package']);
+
+        if ($request->filled('search')) {
+            $term = $request->input('search');
+            $query->where(function ($q) use ($term) {
+                $q->whereHas('tourist', fn($tq) => $tq->where('full_name', 'LIKE', "%{$term}%"))
+                  ->orWhereHas('package', fn($pq) => $pq->where('name', 'LIKE', "%{$term}%"));
+            });
+        }
+
+        $bookings = $query->orderByDesc('booking_date')->paginate(5);
+
+        return response()->json([
+            'data' => collect($bookings->items())->map(fn($b) => [
                 'tourist_name' => $b->tourist->full_name ?? '—',
                 'package_name' => $b->package->name ?? '—',
                 'booking_date' => $b->booking_date?->format('M d, Y'),
@@ -269,7 +315,9 @@ class TourGuideController extends Controller
                 'total_price'  => $b->total_price,
                 'status'       => $b->status,
             ]),
-            'monthly_stats'  => $monthlyStats,
+            'current_page' => $bookings->currentPage(),
+            'last_page'    => $bookings->lastPage(),
+            'total'        => $bookings->total(),
         ]);
     }
 
@@ -370,13 +418,63 @@ class TourGuideController extends Controller
     }
 
     // ── Ratings ───────────────────────────────────────────────
-    public function ratings()
+    public function ratings(Request $request)
     {
-        $ratings = TourGuideRating::with('tourist', 'booking.tourGuide')
-            ->whereHas('booking')
+        $query = TourGuideRating::with('tourist', 'booking.tourGuide')
+            ->whereHas('booking');
+
+        if ($request->filled('search')) {
+            $term = $request->input('search');
+            $query->where(function ($q) use ($term) {
+                $q->where('comment', 'LIKE', "%{$term}%")
+                  ->orWhereHas('tourist', fn($tq) => $tq->where('full_name', 'LIKE', "%{$term}%"))
+                  ->orWhereHas('booking.tourGuide', fn($gq) => $gq->where('full_name', 'LIKE', "%{$term}%"));
+            });
+        }
+
+        $ratings = $query
             ->orderByDesc('created_at')
-            ->paginate(20);
+            ->paginate(20)
+            ->withQueryString();
 
         return view('admin.tourguides.ratings', compact('ratings'));
+    }
+
+    // ── DELETE /admin/tour-guides/ratings/{id} ─────────────────
+    // Removes a single tour guide rating — lets admin take down an
+    // offensive or vulgar review. Same reasoning as
+    // ListingController::destroyServiceReview(): a plain delete()
+    // rather than a soft-archive, since nothing else referencing
+    // TourGuideRating anywhere in this codebase shows it carrying
+    // is_archived/deleted_at columns. delete() still respects
+    // SoftDeletes automatically if the model does use that trait, so
+    // this is safe either way.
+    public function destroyRating(Request $request, $id)
+    {
+        $rating = TourGuideRating::find($id);
+
+        if (!$rating) {
+            if ($request->ajax() || $request->wantsJson()) {
+                return response()->json(['success' => false, 'message' => 'Rating not found.'], 404);
+            }
+            return back()->with('error', 'Rating not found.');
+        }
+
+        $rating->delete();
+
+        // FIX: this endpoint is now called two ways — a plain form
+        // submit from the standalone ratings.blade.php page (expects a
+        // redirect back with a flash message), and fetch() from the
+        // guide detail modal in packages.blade.php (expects JSON, same
+        // as ListingController::destroyServiceReview()). Returning
+        // back() unconditionally meant the modal's fetch() call
+        // received a redirect instead of JSON, which its own
+        // redirect-following then turned into a second, invalid DELETE
+        // request against the current page's own URL.
+        if ($request->ajax() || $request->wantsJson()) {
+            return response()->json(['success' => true, 'message' => 'Rating deleted successfully.']);
+        }
+
+        return back()->with('success', 'Rating deleted successfully.');
     }
 }

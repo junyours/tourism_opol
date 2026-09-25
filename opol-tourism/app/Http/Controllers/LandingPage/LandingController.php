@@ -291,6 +291,13 @@ class LandingController extends Controller
             null
         );
 
+        // Footer support contact — same lightweight Cache::forever
+        // pattern as the app download link above, admin-editable without
+        // a migration. Both are optional; the footer itself hides
+        // whichever one hasn't been set.
+        $supportEmail = \Illuminate\Support\Facades\Cache::get('support_email');
+        $supportPhone = \Illuminate\Support\Facades\Cache::get('support_phone');
+
         return view('landingpage.index', [
             'featuredSpots' => $rawTopSpots,
             'highlights'    => $highlights,
@@ -302,6 +309,8 @@ class LandingController extends Controller
             'music'         => $music,
             'appDownloadUrl'=> $appDownloadUrl,
             'appQrSvg'      => $appQrSvg,
+            'supportEmail'  => $supportEmail,
+            'supportPhone'  => $supportPhone,
         ]);
     }
 

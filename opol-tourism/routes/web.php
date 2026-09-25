@@ -14,6 +14,7 @@ use App\Http\Controllers\BarangayStaff\ListingController;
 use App\Http\Controllers\BarangayStaff\ApprovalController;
 use App\Http\Controllers\BarangayStaff\MapController as BarangayMapController;
 use App\Http\Controllers\BarangayStaff\CategoryController;
+use App\Http\Controllers\BarangayStaff\BookingController as BarangayBookingController;
 use App\Http\Controllers\Admin\SlideshowController;
 
 // ── Root ──────────────────────────────────────────────────────
@@ -140,6 +141,14 @@ Route::middleware(['auth', 'role:admin'])
     // Package::isAvailableOnDate(), any package that includes this spot.
     Route::post('/spots/{id}/blocked-dates',                    [AdminSpotsController::class, 'storeBlockedDate'])->name('spots.blocked-dates.store');
     Route::delete('/spots/{id}/blocked-dates/{blockedDateId}',  [AdminSpotsController::class, 'destroyBlockedDate'])->name('spots.blocked-dates.destroy');
+
+    // ── Reviews (admin takedown of offensive reviews) ─────────
+    // Soft-archives a single review belonging to this spot. Used by the
+    // trash icon in _reviews_list.blade.php and the Delete button in the
+    // review detail modal on show.blade.php. Resolves to the route name
+    // admin.spots.reviews.destroy (the 'admin.' prefix comes from the group).
+    Route::delete('/spots/{id}/reviews/{reviewId}',             [AdminSpotsController::class, 'destroyReview'])->name('spots.reviews.destroy');
+
     Route::post('/amenities',                 [AdminSpotsController::class, 'storeAmenity'])->name('amenities.store');
     Route::post('/activities',                [AdminSpotsController::class, 'storeActivity'])->name('activities.store');
 
@@ -165,6 +174,18 @@ Route::middleware(['auth', 'role:admin'])
         Route::post('/packages/{id}/restore',  [TourGuideController::class, 'restorePackage'])->name('packages.restore');
         Route::get('/guides-json',             [TourGuideController::class, 'guidesJson'])->name('guides.json');
         Route::get('/guides-json/{id}',        [TourGuideController::class, 'guideDetailJson'])->name('guides.detail');
+        // NEW: paginated + searchable ratings/bookings for the guide
+        // detail modal — previously guideDetailJson() returned
+        // everything unpaginated (capped at 10 ratings / 20 bookings),
+        // these two now serve each list independently.
+        Route::get('/guides-json/{id}/ratings',  [TourGuideController::class, 'guideRatingsJson'])->name('guides.ratings');
+        Route::get('/guides-json/{id}/bookings', [TourGuideController::class, 'guideBookingsJson'])->name('guides.bookings');
+        // NEW: these two were missing entirely — ratings.blade.php had
+        // no GET route pointing to TourGuideController::ratings() at
+        // all, meaning this page was unreachable by URL before now.
+        // destroy is the new delete action from this session.
+        Route::get('/ratings',                 [TourGuideController::class, 'ratings'])->name('ratings');
+        Route::delete('/ratings/{id}',         [TourGuideController::class, 'destroyRating'])->name('ratings.destroy');
     });
 
     // ── Reports ───────────────────────────────────────────────
@@ -212,6 +233,7 @@ Route::middleware(['auth', 'role:admin'])
     // actual collision unlikely here — keeping this consistent with the
     // established convention rather than relying on that).
     Route::post('/slideshow/app-download-url', [SlideshowController::class, 'updateAppDownloadUrl'])->name('slideshow.appDownloadUrl');
+    Route::post('/slideshow/support-contact', [SlideshowController::class, 'updateSupportContact'])->name('slideshow.supportContact');
 
     Route::prefix('slideshow')->name('slideshow.')->group(function () {
         Route::get('/',             [SlideshowController::class, 'index'])->name('index');
@@ -273,14 +295,25 @@ Route::middleware(['auth', 'role:barangay_staff'])
     Route::get('/dashboard/filter', [BarangayDashboardController::class, 'filterData'])->name('dashboard.filter');
     Route::get('/map',       [BarangayMapController::class, 'index'])->name('map.index');
 
+    // ── Bookings Monitor (read-only) ───────────────────────────
+    Route::get('/bookings', [BarangayBookingController::class, 'index'])->name('bookings.index');
+
     // ── Listings ──────────────────────────────────────────────
     Route::get('/listings', [ListingController::class, 'index'])->name('listings.index');
 
+    // NEW: service detail page (ratings/reviews + recent bookings) — GET
+    // on the same '/services/{id}' path as the PUT below is fine,
+    // Laravel routes by method+path together.
+    Route::get('/services/{id}',                 [ListingController::class, 'showService'])          ->name('services.show');
     Route::put('/services/{id}',                 [ListingController::class, 'updateService'])       ->name('services.update');
     Route::post('/services/{id}/toggle',         [ListingController::class, 'toggleService'])       ->name('services.toggle');
     Route::delete('/services/{id}',              [ListingController::class, 'destroyService'])      ->name('services.destroy');
     Route::patch('/services/{id}/restore',       [ListingController::class, 'restoreService'])      ->name('services.restore');
     Route::delete('/services/{id}/force-delete', [ListingController::class, 'forceDeleteService'])  ->name('services.forceDelete');
+    // NEW: takedown of an offensive service rating — same purpose as
+    // admin.spots.reviews.destroy, but a genuine hard delete rather
+    // than a soft-archive (see ListingController::destroyServiceReview()).
+    Route::delete('/services/{id}/reviews/{reviewId}', [ListingController::class, 'destroyServiceReview']) ->name('services.reviews.destroy');
 
     Route::post('/products',                     [ListingController::class, 'storeProduct'])        ->name('products.store');
     Route::put('/products/{id}',                 [ListingController::class, 'updateProduct'])       ->name('products.update');
@@ -296,6 +329,13 @@ Route::middleware(['auth', 'role:barangay_staff'])
     Route::patch('/approvals/accounts/{id}/reject',  [ApprovalController::class, 'reject'])         ->name('approvals.accounts.reject');
     Route::patch('/approvals/accounts/{id}/archive', [ApprovalController::class, 'archiveAccount']) ->name('approvals.accounts.archive');
     Route::patch('/approvals/accounts/{id}/restore', [ApprovalController::class, 'restoreAccount']) ->name('approvals.accounts.restore');
+
+    // Service credential approvals — segregated from account approval
+    // above (Service::status, not User::approval_status). Only ever
+    // meaningful for transportation services; enforced in the
+    // controller itself, not here.
+    Route::patch('/approvals/services/{id}/approve', [ApprovalController::class, 'approveService']) ->name('approvals.services.approve');
+    Route::patch('/approvals/services/{id}/reject',  [ApprovalController::class, 'rejectService'])   ->name('approvals.services.reject');
 
     // ── Categories ────────────────────────────────────────────
     Route::post('/categories', [CategoryController::class, 'store'])->name('categories.store');

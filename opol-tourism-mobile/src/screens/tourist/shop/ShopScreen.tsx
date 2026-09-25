@@ -9,6 +9,58 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { productsApi } from '../../../services/api';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../../constants/theme';
 
+// FIX: Number(price).toLocaleString() with no fraction-digit options
+// produces inconsistent decimal formatting — a price like 150.50 shows
+// as "150.5" (silently dropping the trailing zero), which reads as a
+// typo. Matches the same formatPeso() convention already established
+// elsewhere in this app: force 2 decimals only when a real fractional
+// part exists, leave whole numbers clean (150 stays "150", not
+// "150.00").
+function formatPrice(value: number | string): string {
+  const n = Number(value) || 0;
+  const hasCents = Math.round(n * 100) % 100 !== 0;
+  return n.toLocaleString('en-PH', {
+    minimumFractionDigits: hasCents ? 2 : 0,
+    maximumFractionDigits: 2,
+  });
+}
+
+// FIX: ProductApiController::format() returns THREE separate price
+// fields — price (a fixed price) AND price_min/price_max (a range) —
+// a product uses one or the other, never both reliably populated.
+//
+// Confirmed via testing that item.price comes back as a literal 0
+// (not null) for affected products — meaning the price DB column
+// almost certainly defaults to 0.00 rather than NULL, for products
+// that were actually meant to use the price_min/price_max range
+// instead. A plain != null check can't tell "a genuine free product"
+// apart from "an unset column that happens to default to zero" — both
+// look identical as raw data. This heuristic treats a price of
+// exactly 0 as "possibly unset" and prefers the range fields when
+// they hold a real, positive value, since that's almost certainly the
+// actual intended price. It's a pragmatic frontend workaround, not a
+// true fix — the real fix is making the price column nullable at the
+// database level (NULL default, not 0.00), so this ambiguity can't
+// occur in the first place. A genuinely free product with NO range
+// set at all still correctly shows "₱0" via the final fallback below.
+function getProductPriceDisplay(item: any): string | null {
+  const price    = item.price != null ? Number(item.price) : null;
+  const priceMin = item.price_min != null ? Number(item.price_min) : null;
+  const priceMax = item.price_max != null ? Number(item.price_max) : null;
+  const hasRealRange = (priceMin !== null && priceMin > 0) || (priceMax !== null && priceMax > 0);
+
+  if (price !== null && (price > 0 || !hasRealRange)) {
+    return `₱${formatPrice(price)}`;
+  }
+  if (priceMin !== null && priceMax !== null) {
+    if (priceMin === priceMax) return `₱${formatPrice(priceMin)}`;
+    return `₱${formatPrice(priceMin)} – ₱${formatPrice(priceMax)}`;
+  }
+  if (priceMin !== null) return `From ₱${formatPrice(priceMin)}`;
+  if (priceMax !== null) return `Up to ₱${formatPrice(priceMax)}`;
+  return null; // genuinely no price data anywhere — caller shows a "Price not set" fallback instead of a misleading ₱0
+}
+
 export default function ShopScreen() {
   const insets                      = useSafeAreaInsets();
   const [products, setProducts]     = useState<any[]>([]);
@@ -144,6 +196,7 @@ export default function ShopScreen() {
         }
         renderItem={({ item }) => {
           const outOfStock = item.stock_quantity === 0;
+          const priceDisplay = getProductPriceDisplay(item);
           return (
             <View style={sh.card}>
               {/* Image */}
@@ -181,7 +234,11 @@ export default function ShopScreen() {
                 <Text style={sh.productName} numberOfLines={2}>{item.name}</Text>
 
                 <View style={sh.priceRow}>
-                  <Text style={sh.price}>₱{Number(item.price).toLocaleString()}</Text>
+                  {priceDisplay ? (
+                    <Text style={sh.price}>{priceDisplay}</Text>
+                  ) : (
+                    <Text style={[sh.price, sh.priceUnset]}>Price not set</Text>
+                  )}
                   {item.unit && <Text style={sh.unit}>/{item.unit}</Text>}
                 </View>
 
@@ -272,6 +329,7 @@ const sh = StyleSheet.create({
   productName:       { fontWeight: '700', fontSize: 13, color: COLORS.text, lineHeight: 18 },
   priceRow:          { flexDirection: 'row', alignItems: 'baseline', gap: 2 },
   price:             { fontSize: 18, fontWeight: '800', color: COLORS.primary },
+  priceUnset:        { fontSize: 13, fontWeight: '600', color: COLORS.textMuted, fontStyle: 'italic' },
   unit:              { fontSize: 11, color: COLORS.textMuted },
   metaRow:           { flexDirection: 'row', alignItems: 'center', gap: 4 },
   metaTxt:           { fontSize: 11, color: COLORS.textMuted, flex: 1 },

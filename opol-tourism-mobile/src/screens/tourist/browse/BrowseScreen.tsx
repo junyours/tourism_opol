@@ -11,11 +11,85 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { productsApi, servicesApi } from '../../../services/api';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../../constants/theme';
 
+// Same convention as formatPeso()/formatPrice() elsewhere in this app —
+// force 2 decimals only when a real fractional part exists, leave whole
+// numbers clean, rather than toLocaleString()'s inconsistent default
+// (which silently drops trailing zeros: 150.50 -> "150.5").
+function formatPrice(value: number | string): string {
+  const n = Number(value) || 0;
+  const hasCents = Math.round(n * 100) % 100 !== 0;
+  return n.toLocaleString('en-PH', {
+    minimumFractionDigits: hasCents ? 2 : 0,
+    maximumFractionDigits: 2,
+  });
+}
+
+// FIX: covers both bugs found in this file's two separate price-display
+// blocks (the detail modal and the row card each had their own,
+// differently-broken copy of this logic).
+//
+// Products: previously only ever read item.price, with no fallback to
+// price_min/price_max at all — a product priced as a range (the more
+// common case per ProductApiController::format(), which always returns
+// price/price_min/price_max as three separate fields) showed either a
+// misleading "₱0" (detail modal) or nothing whatsoever (row card, since
+// `item.price > 0` being false meant priceText was simply null with no
+// further fallback). Same DB-default ambiguity already found in
+// ShopScreen.tsx: a price of exactly 0 could be a genuinely free
+// product OR an unset column defaulting to 0.00 for a product that was
+// actually meant to use the range fields — this prefers the range
+// whenever it holds a real, positive value.
+//
+// Services: previously used `Number(item.price_min ?? 0)` unconditionally
+// once either bound existed, so a service with only price_max set showed
+// a misleading "₱0 – ₱X" instead of "Up to ₱X".
+function getPriceDisplay(item: any, type: Tab): string | null {
+  const unitSuffix = item.unit ? ` / ${item.unit}` : '';
+
+  if (type === 'products') {
+    const price    = item.price != null ? Number(item.price) : null;
+    const priceMin = item.price_min != null ? Number(item.price_min) : null;
+    const priceMax = item.price_max != null ? Number(item.price_max) : null;
+    const hasRealRange = (priceMin !== null && priceMin > 0) || (priceMax !== null && priceMax > 0);
+
+    if (price !== null && (price > 0 || !hasRealRange)) {
+      return `₱${formatPrice(price)}${unitSuffix}`;
+    }
+    if (priceMin !== null && priceMax !== null) {
+      return priceMin === priceMax
+        ? `₱${formatPrice(priceMin)}${unitSuffix}`
+        : `₱${formatPrice(priceMin)} – ₱${formatPrice(priceMax)}${unitSuffix}`;
+    }
+    if (priceMin !== null) return `From ₱${formatPrice(priceMin)}${unitSuffix}`;
+    if (priceMax !== null) return `Up to ₱${formatPrice(priceMax)}${unitSuffix}`;
+    return null;
+  }
+
+  // services — confirmed via ServiceApiController::format(): no
+  // price_min/price_max exists here at all, only 'price' (fixed) and,
+  // for transportation services specifically, 'base_fare'/'price_per_km'
+  // (distance-based — the real total fare is only computable once a
+  // route is chosen at booking time, via Service::computeTransportFare()
+  // = base_fare + (price_per_km × distance)). Both components are shown
+  // explicitly here rather than a vague "From ₱X", so it's clear how the
+  // final price actually gets calculated, not just a starting number.
+  if (item.base_fare != null || item.price_per_km != null) {
+    const baseFare   = item.base_fare != null ? Number(item.base_fare) : null;
+    const perKm      = item.price_per_km != null ? Number(item.price_per_km) : null;
+    if (baseFare !== null && perKm !== null) {
+      return `₱${formatPrice(baseFare)} + ₱${formatPrice(perKm)}/km`;
+    }
+    if (baseFare !== null) return `₱${formatPrice(baseFare)} base fare`;
+    if (perKm !== null)    return `₱${formatPrice(perKm)}/km`;
+    return null;
+  }
+  if (item.price != null) return `₱${formatPrice(item.price)}${unitSuffix}`;
+  return null;
+}
+
 type Tab = 'products' | 'services';
 const { height: SH } = Dimensions.get('window');
 
-// ── Star row helper — same pattern as ServiceDetailScreen.tsx's StarRow,
-// used for the rating badge on cards and the summary in the detail modal.
 function StarRow({ rating, size = 12 }: { rating: number; size?: number }) {
   return (
     <View style={{ flexDirection: 'row', gap: 1 }}>
@@ -35,12 +109,6 @@ function DetailModal({ item, type, visible, onClose }: {
   const router = useRouter();
   if (!item) return null;
 
-  // FIX: ServiceApiController::format() already computes average_rating/
-  // review_count for every service in list() — this modal never showed
-  // either, same gap as the row cards below and the equivalent one
-  // already fixed on HomeScreen.tsx and ServiceDetailScreen.tsx. Only
-  // relevant for services — products carry no rating data from the
-  // backend at all.
   const hasRating = type === 'services' && Number(item.average_rating) > 0;
 
   const openMap = () => {
@@ -51,23 +119,26 @@ function DetailModal({ item, type, visible, onClose }: {
     );
   };
 
-  const openPhone   = () => Linking.openURL(`tel:${item.contact_phone}`);
+  const openPhone    = () => Linking.openURL(`tel:${item.contact_phone}`);
   const openWhatsApp = () => Linking.openURL(`https://wa.me/${item.contact_phone?.replace(/\D/g, '')}`);
 
-  // Hands off to the full ServiceDetailScreen for the actual paginated
-  // reviews list — that screen already owns the complete "Show more
-  // reviews" implementation, so this quick-preview modal doesn't need
-  // (and shouldn't duplicate) a second copy of that same pagination logic.
   const openFullDetails = () => {
     onClose();
     router.push(`/(tourist)/services/${item.id}` as any);
   };
+
+  const modalPriceText = getPriceDisplay(item, type);
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <TouchableOpacity style={dm.overlay} activeOpacity={1} onPress={onClose} />
       <View style={dm.sheet}>
         <View style={dm.handle} />
+
+        {/* ── Close button ── */}
+        <TouchableOpacity style={dm.closeBtn} onPress={onClose} activeOpacity={0.8}>
+          <Ionicons name="close" size={20} color="#fff" />
+        </TouchableOpacity>
 
         {item.image_url
           ? <Image source={{ uri: item.image_url }} style={dm.heroImg} resizeMode="cover" />
@@ -93,8 +164,6 @@ function DetailModal({ item, type, visible, onClose }: {
             )}
           </View>
 
-          {/* Rating summary — services only, only once there's at least
-              one real review (Number(x) > 0 handles null/undefined too). */}
           {hasRating && (
             <TouchableOpacity style={dm.ratingRow} onPress={openFullDetails} activeOpacity={0.7}>
               <StarRow rating={Number(item.average_rating)} size={14} />
@@ -105,12 +174,11 @@ function DetailModal({ item, type, visible, onClose }: {
             </TouchableOpacity>
           )}
 
-          <Text style={dm.price}>
-            {type === 'products'
-              ? `₱${Number(item.price).toLocaleString()}${item.unit ? ' / ' + item.unit : ''}`
-              : `₱${item.price_min ?? '—'}${item.price_max ? ' – ₱' + item.price_max : ''}${item.unit ? ' / ' + item.unit : ''}`
-            }
-          </Text>
+          {modalPriceText ? (
+            <Text style={dm.price}>{modalPriceText}</Text>
+          ) : (
+            <Text style={[dm.price, { color: COLORS.textMuted, fontStyle: 'italic', fontSize: FONTS.sizes.sm }]}>Price not set</Text>
+          )}
 
           {item.barangay && (
             <View style={dm.metaRow}>
@@ -174,8 +242,6 @@ function DetailModal({ item, type, visible, onClose }: {
             </View>
           )}
 
-          {/* Services only — the full detail screen has the complete,
-              paginated reviews list and "Show more" already built in. */}
           {type === 'services' && (
             <TouchableOpacity style={dm.fullDetailsBtn} onPress={openFullDetails} activeOpacity={0.85}>
               <Text style={dm.fullDetailsBtnTxt}>
@@ -193,7 +259,7 @@ function DetailModal({ item, type, visible, onClose }: {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Shared Row Card (used by both Products & Services)
+// Shared Row Card
 // ─────────────────────────────────────────────────────────────
 function RowCard({ item, type, onView, onCall }: {
   item: any; type: Tab;
@@ -203,17 +269,14 @@ function RowCard({ item, type, onView, onCall }: {
   const outOfStock = type === 'products' && item.stock_quantity === 0;
   const hasRating  = type === 'services' && Number(item.average_rating) > 0;
 
-  const priceText = type === 'products'
-    ? `₱${Number(item.price).toLocaleString()}${item.unit ? ' / ' + item.unit : ''}`
-    : `₱${item.price_min ?? '—'}${item.price_max ? ` – ₱${item.price_max}` : ''}${item.unit ? ' / ' + item.unit : ''}`;
+  const priceText = getPriceDisplay(item, type);
 
   const categoryName = type === 'products'
     ? item.category?.name
-    : item.category;   // services returns category as string
+    : item.category;
 
   return (
     <View style={b.rowCard}>
-      {/* Image */}
       <View style={b.rowImgBox}>
         {item.image_url
           ? <Image source={{ uri: item.image_url }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
@@ -228,10 +291,6 @@ function RowCard({ item, type, onView, onCall }: {
             <Text style={b.outOfStockTxt}>Out of Stock</Text>
           </View>
         )}
-        {/* FIX: same rating gap already fixed on HomeScreen.tsx's Local
-            Services card and ServiceDetailScreen.tsx — the data
-            (average_rating) is already returned by servicesApi.list(),
-            this card just never displayed it. */}
         {hasRating && (
           <View style={b.ratingBadge}>
             <Ionicons name="star" size={9} color="#fbbf24" />
@@ -240,7 +299,6 @@ function RowCard({ item, type, onView, onCall }: {
         )}
       </View>
 
-      {/* Body */}
       <View style={b.rowBody}>
         <Text style={b.itemName} numberOfLines={1}>{item.name}</Text>
 
@@ -250,9 +308,7 @@ function RowCard({ item, type, onView, onCall }: {
           </View>
         ) : null}
 
-        {(type === 'services' ? (item.price_min || item.price_max) : item.price > 0) ? (
-          <Text style={b.price}>{priceText}</Text>
-        ) : null}
+        {priceText ? <Text style={b.price}>{priceText}</Text> : null}
 
         <View style={b.metaRow}>
           <Ionicons name="location-outline" size={10} color={COLORS.textMuted} />
@@ -282,7 +338,7 @@ function RowCard({ item, type, onView, onCall }: {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Shared Header (search + category chips)
+// Shared Header
 // ─────────────────────────────────────────────────────────────
 function ListHeader({ search, onSearch, categories, selectedCat, onSelectCat, placeholder }: {
   search: string; onSearch: (v: string) => void;
@@ -523,6 +579,7 @@ const dm = StyleSheet.create({
   overlay:            { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)' },
   sheet:              { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: '#fff', borderTopLeftRadius: RADIUS.xl, borderTopRightRadius: RADIUS.xl, maxHeight: SH * 0.88, overflow: 'hidden' },
   handle:             { width: 40, height: 4, borderRadius: 2, backgroundColor: COLORS.border, alignSelf: 'center', marginTop: SPACING.sm },
+  closeBtn:           { position: 'absolute', top: 14, right: 14, zIndex: 10, width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center' },
   heroImg:            { width: '100%', height: 200 },
   heroFallback:       { width: '100%', height: 200, justifyContent: 'center', alignItems: 'center' },
   body:               { padding: SPACING.md },
@@ -555,47 +612,45 @@ const dm = StyleSheet.create({
 // Main Styles
 // ─────────────────────────────────────────────────────────────
 const b = StyleSheet.create({
-  root:             { flex: 1, backgroundColor: COLORS.background },
-  center:           { flex: 1, justifyContent: 'center', alignItems: 'center', paddingTop: 60 },
-  header:           { paddingHorizontal: SPACING.md, paddingBottom: 0 },
-  headerTitle:      { color: '#fff', fontWeight: '800', fontSize: FONTS.sizes.xl },
-  headerSub:        { color: 'rgba(255,255,255,0.72)', fontSize: FONTS.sizes.xs, marginTop: 2, marginBottom: SPACING.sm },
-  tabBar:           { flexDirection: 'row' },
-  tabBtn:           { flex: 1, alignItems: 'center', paddingVertical: SPACING.sm, position: 'relative' },
-  tabTxt:           { color: 'rgba(255,255,255,0.65)', fontWeight: '600', fontSize: FONTS.sizes.sm },
-  tabTxtActive:     { color: '#fff', fontWeight: '800' },
-  tabIndicator:     { position: 'absolute', bottom: 0, left: '20%', right: '20%', height: 3, backgroundColor: '#fff', borderRadius: 2 },
-  tabSearch:        { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.white, borderRadius: RADIUS.lg, paddingHorizontal: SPACING.md, paddingVertical: 8, gap: SPACING.sm, marginVertical: SPACING.md, ...SHADOW },
-  tabSearchInput:   { flex: 1, fontSize: FONTS.sizes.sm, color: COLORS.text, paddingVertical: 0 },
-  chipRow:          { gap: 8, paddingBottom: SPACING.sm },
-  chip:             { paddingHorizontal: 14, paddingVertical: 6, borderRadius: RADIUS.full, backgroundColor: COLORS.white, borderWidth: 1.5, borderColor: COLORS.border },
-  chipActive:       { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
-  chipTxt:          { fontSize: FONTS.sizes.xs, color: COLORS.textMuted, fontWeight: '600' },
-  chipTxtActive:    { color: '#fff', fontWeight: '700' },
-  list:             { paddingBottom: 100 },
-
-  // ── Shared row card ───────────────────────────────────────
-  rowCard:          { flexDirection: 'row', backgroundColor: COLORS.white, borderRadius: RADIUS.lg, overflow: 'hidden', marginBottom: SPACING.sm, ...SHADOW },
-  rowImgBox:        { width: 100, height: 120, backgroundColor: COLORS.primary + '10', justifyContent: 'center', alignItems: 'center' },
-  outOfStockOverlay:{ ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center' },
-  outOfStockTxt:    { color: '#fff', fontWeight: '700', fontSize: FONTS.sizes.xs },
-  ratingBadge:      { position: 'absolute', top: 5, left: 5, flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: RADIUS.full, paddingHorizontal: 5, paddingVertical: 2 },
-  ratingBadgeTxt:   { color: '#fbbf24', fontSize: 9, fontWeight: '800' },
-  rowBody:          { flex: 1, padding: SPACING.sm },
-  itemName:         { fontWeight: '700', fontSize: FONTS.sizes.sm, color: COLORS.text, marginBottom: 3 },
-  catBadge:         { alignSelf: 'flex-start', backgroundColor: '#f59e0b18', borderRadius: RADIUS.full, paddingHorizontal: 6, paddingVertical: 2, marginBottom: 3 },
-  catBadgeTxt:      { color: '#f59e0b', fontSize: 10, fontWeight: '700' },
-  price:            { fontSize: FONTS.sizes.sm, fontWeight: '800', color: COLORS.primary, marginBottom: 2 },
-  unit:             { fontSize: FONTS.sizes.xs, color: COLORS.textMuted, fontWeight: '400' },
-  metaRow:          { flexDirection: 'row', alignItems: 'center', gap: 3, marginBottom: SPACING.xs },
-  metaTxt:          { color: COLORS.textMuted, fontSize: 10, flex: 1 },
-  rowBtns:          { flexDirection: 'row', gap: SPACING.xs, marginTop: SPACING.xs },
-  viewBtn:          { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, borderRadius: RADIUS.md, paddingVertical: 7, borderWidth: 1.5, borderColor: COLORS.primary + '50' },
-  viewBtnTxt:       { color: COLORS.primary, fontSize: FONTS.sizes.xs, fontWeight: '700' },
-  callBtn:          { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, backgroundColor: COLORS.primary, borderRadius: RADIUS.md, paddingVertical: 7 },
-  callBtnDisabled:  { backgroundColor: COLORS.textMuted },
-  callBtnTxt:       { color: '#fff', fontSize: FONTS.sizes.xs, fontWeight: '700' },
-  empty:            { alignItems: 'center', paddingTop: 60, gap: SPACING.sm },
-  emptyTitle:       { fontSize: FONTS.sizes.lg, fontWeight: '700', color: COLORS.text },
-  emptySub:         { color: COLORS.textMuted, fontSize: FONTS.sizes.sm },
+  root:              { flex: 1, backgroundColor: COLORS.background },
+  center:            { flex: 1, justifyContent: 'center', alignItems: 'center', paddingTop: 60 },
+  header:            { paddingHorizontal: SPACING.md, paddingBottom: 0 },
+  headerTitle:       { color: '#fff', fontWeight: '800', fontSize: FONTS.sizes.xl },
+  headerSub:         { color: 'rgba(255,255,255,0.72)', fontSize: FONTS.sizes.xs, marginTop: 2, marginBottom: SPACING.sm },
+  tabBar:            { flexDirection: 'row' },
+  tabBtn:            { flex: 1, alignItems: 'center', paddingVertical: SPACING.sm, position: 'relative' },
+  tabTxt:            { color: 'rgba(255,255,255,0.65)', fontWeight: '600', fontSize: FONTS.sizes.sm },
+  tabTxtActive:      { color: '#fff', fontWeight: '800' },
+  tabIndicator:      { position: 'absolute', bottom: 0, left: '20%', right: '20%', height: 3, backgroundColor: '#fff', borderRadius: 2 },
+  tabSearch:         { flexDirection: 'row', alignItems: 'center', backgroundColor: COLORS.white, borderRadius: RADIUS.lg, paddingHorizontal: SPACING.md, paddingVertical: 8, gap: SPACING.sm, marginVertical: SPACING.md, ...SHADOW },
+  tabSearchInput:    { flex: 1, fontSize: FONTS.sizes.sm, color: COLORS.text, paddingVertical: 0 },
+  chipRow:           { gap: 8, paddingBottom: SPACING.sm },
+  chip:              { paddingHorizontal: 14, paddingVertical: 6, borderRadius: RADIUS.full, backgroundColor: COLORS.white, borderWidth: 1.5, borderColor: COLORS.border },
+  chipActive:        { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
+  chipTxt:           { fontSize: FONTS.sizes.xs, color: COLORS.textMuted, fontWeight: '600' },
+  chipTxtActive:     { color: '#fff', fontWeight: '700' },
+  list:              { paddingBottom: 100 },
+  rowCard:           { flexDirection: 'row', backgroundColor: COLORS.white, borderRadius: RADIUS.lg, overflow: 'hidden', marginBottom: SPACING.sm, ...SHADOW },
+  rowImgBox:         { width: 100, height: 120, backgroundColor: COLORS.primary + '10', justifyContent: 'center', alignItems: 'center' },
+  outOfStockOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center' },
+  outOfStockTxt:     { color: '#fff', fontWeight: '700', fontSize: FONTS.sizes.xs },
+  ratingBadge:       { position: 'absolute', top: 5, left: 5, flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: RADIUS.full, paddingHorizontal: 5, paddingVertical: 2 },
+  ratingBadgeTxt:    { color: '#fbbf24', fontSize: 9, fontWeight: '800' },
+  rowBody:           { flex: 1, padding: SPACING.sm },
+  itemName:          { fontWeight: '700', fontSize: FONTS.sizes.sm, color: COLORS.text, marginBottom: 3 },
+  catBadge:          { alignSelf: 'flex-start', backgroundColor: '#f59e0b18', borderRadius: RADIUS.full, paddingHorizontal: 6, paddingVertical: 2, marginBottom: 3 },
+  catBadgeTxt:       { color: '#f59e0b', fontSize: 10, fontWeight: '700' },
+  price:             { fontSize: FONTS.sizes.sm, fontWeight: '800', color: COLORS.primary, marginBottom: 2 },
+  unit:              { fontSize: FONTS.sizes.xs, color: COLORS.textMuted, fontWeight: '400' },
+  metaRow:           { flexDirection: 'row', alignItems: 'center', gap: 3, marginBottom: SPACING.xs },
+  metaTxt:           { color: COLORS.textMuted, fontSize: 10, flex: 1 },
+  rowBtns:           { flexDirection: 'row', gap: SPACING.xs, marginTop: SPACING.xs },
+  viewBtn:           { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, borderRadius: RADIUS.md, paddingVertical: 7, borderWidth: 1.5, borderColor: COLORS.primary + '50' },
+  viewBtnTxt:        { color: COLORS.primary, fontSize: FONTS.sizes.xs, fontWeight: '700' },
+  callBtn:           { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, backgroundColor: COLORS.primary, borderRadius: RADIUS.md, paddingVertical: 7 },
+  callBtnDisabled:   { backgroundColor: COLORS.textMuted },
+  callBtnTxt:        { color: '#fff', fontSize: FONTS.sizes.xs, fontWeight: '700' },
+  empty:             { alignItems: 'center', paddingTop: 60, gap: SPACING.sm },
+  emptyTitle:        { fontSize: FONTS.sizes.lg, fontWeight: '700', color: COLORS.text },
+  emptySub:          { color: COLORS.textMuted, fontSize: FONTS.sizes.sm },
 });

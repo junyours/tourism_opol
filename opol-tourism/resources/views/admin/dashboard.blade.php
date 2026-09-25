@@ -3,7 +3,7 @@
 @section('title', 'Admin Dashboard - Opol Tourism')
 
 @push('styles')
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="{{ asset('js/chart.umd.min.js') }}"></script>
 <style>
 /* ── Design Tokens ───────────────────────────────────────────── */
 :root {
@@ -15,7 +15,7 @@
     --off-white:  #f5f5f7;
     --border:     #e8e8ed;
     --ink:        #18181b;
-    --ink-2:      #52525b;
+    --ink-2:      #6363cf;
     --ink-3:      #a1a1aa;
     --success:    #16a34a;
     --amber:      #d97706;

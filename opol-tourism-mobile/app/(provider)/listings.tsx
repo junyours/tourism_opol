@@ -53,7 +53,18 @@ function ServiceCard({ item, onPress, onToggle, onEdit, onArchive }: {
   onEdit: () => void;
   onArchive: () => void;
 }) {
-  const isActive = item.is_active;
+  // Credential review status — only meaningful for transportation
+  // services (see ProviderApiController::storeService()). 'approved' is
+  // the normal, expected state and doesn't need a special callout; the
+  // existing is_active badge already covers "normal" state info.
+  const isTransportItem = item.base_fare != null || item.price_per_km != null;
+  const needsAttention = isTransportItem && (item.status === 'pending' || item.status === 'rejected');
+  // For transportation, is_active alone isn't enough to call something
+  // "Active" — a service with is_active=true but still pending/rejected
+  // credentials can't actually accept bookings yet, so it would be
+  // misleading to badge it green. Non-transport services are always
+  // auto-approved, so their badge is unaffected by this check.
+  const isActive = isTransportItem ? (item.is_active && item.status === 'approved') : item.is_active;
   const imageUri = normalizeImageUrl(item.image_url);
 
   return (
@@ -110,6 +121,18 @@ function ServiceCard({ item, onPress, onToggle, onEdit, onArchive }: {
               <Text style={s.catPillTxt}>{item.category}</Text>
             </View>
           ) : null}
+          {needsAttention && (
+            <View style={[s.attentionPill, item.status === 'rejected' && s.attentionPillRejected]}>
+              <Ionicons
+                name={item.status === 'rejected' ? 'alert-circle' : 'time-outline'}
+                size={11}
+                color={item.status === 'rejected' ? '#dc2626' : '#d97706'}
+              />
+              <Text style={[s.attentionPillTxt, item.status === 'rejected' && s.attentionPillTxtRejected]}>
+                {item.status === 'rejected' ? 'Rejected' : 'Pending Review'}
+              </Text>
+            </View>
+          )}
           {item.average_rating != null ? (
             <View style={s.ratingPill}>
               <Ionicons name="star" size={11} color="#fbbf24" />
@@ -176,6 +199,15 @@ export default function ListingsScreen() {
   const [refreshing,    setRefreshing]    = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<'transportation' | 'accommodation' | null>(null); // null = All
   const [filterOpen, setFilterOpen] = useState(false);
+  // Separate, independent filter dimension from categoryFilter above —
+  // status and category aren't the same axis, so this is its own
+  // dropdown (matching categoryFilter's own dropdown pattern) rather
+  // than folded into the same one. Only ever meaningfully filters
+  // transportation services, since status is always 'approved' for
+  // every other category (see ProviderApiController::storeService()) —
+  // still shown for all categories though, same as categoryFilter is.
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'pending' | 'rejected'>('all');
+  const [statusFilterOpen, setStatusFilterOpen] = useState(false);
 
   // Detail sheet
   const [detailItem,    setDetailItem]    = useState<any>(null);
@@ -226,13 +258,32 @@ export default function ListingsScreen() {
   // (renderDetailSheet) — based on actual pricing fields present on
   // transport services specifically, rather than the category string,
   // which could vary in casing/wording.
+  const isServiceTransport = (item: any) => item.base_fare != null || item.price_per_km != null;
+
+  // 'active' matches 'approved' — the normal state for every service,
+  // transport or not, since non-transport services are always
+  // auto-approved on creation (see ProviderApiController::storeService()).
+  // 'pending'/'rejected' only ever meaningfully match transportation
+  // services in practice, since those are the only ones with a real
+  // credential review status — but the filter still applies uniformly
+  // across categories, same as categoryFilter does.
+  const pendingCount  = useMemo(() => services.filter(item => item.status === 'pending').length,  [services]);
+  const rejectedCount = useMemo(() => services.filter(item => item.status === 'rejected').length, [services]);
+
   const filteredServices = useMemo(() => {
-    if (!categoryFilter) return services;
-    return services.filter(item => {
-      const isTransport = item.base_fare != null || item.price_per_km != null;
-      return categoryFilter === 'transportation' ? isTransport : !isTransport;
-    });
-  }, [services, categoryFilter]);
+    let list = services;
+    if (categoryFilter) {
+      list = list.filter(item => {
+        const isTransport = isServiceTransport(item);
+        return categoryFilter === 'transportation' ? isTransport : !isTransport;
+      });
+    }
+    if (statusFilter !== 'all') {
+      const targetStatus = statusFilter === 'active' ? 'approved' : statusFilter;
+      list = list.filter(item => (item.status ?? 'approved') === targetStatus);
+    }
+    return list;
+  }, [services, categoryFilter, statusFilter]);
 
   // ── Detail sheet ────────────────────────────────────────────
   const openDetail = (item: any) => {
@@ -302,10 +353,13 @@ export default function ListingsScreen() {
   // ── Detail Sheet render ──────────────────────────────────────
   const renderDetailSheet = () => {
     if (!detailItem) return null;
-    const isActive  = detailItem.is_active;
     const isArchived = detailItem.is_archived ?? false;
     const imageUri  = normalizeImageUrl(detailItem.image_url);
     const isTransport = detailItem.base_fare != null || detailItem.price_per_km != null;
+    // Same fix as ServiceCard above: a transportation service with
+    // is_active=true but still pending/rejected credentials can't
+    // actually accept bookings yet, so it shouldn't badge as Active.
+    const isActive = isTransport ? (detailItem.is_active && detailItem.status === 'approved') : detailItem.is_active;
 
     return (
       <Modal visible={detailVisible} transparent animationType="none" onRequestClose={() => closeDetail()}>
@@ -346,6 +400,13 @@ export default function ListingsScreen() {
                   {isArchived ? 'Archived' : isActive ? 'Active' : 'Inactive'}
                 </Text>
               </View>
+
+              {/* Explicit close button — previously this sheet only
+                  closed via backdrop-tap or the drag handle, with no
+                  obvious control for someone who doesn't know that. */}
+              <TouchableOpacity style={d.closeBtn} onPress={() => closeDetail()} activeOpacity={0.8}>
+                <Ionicons name="close" size={20} color="#fff" />
+              </TouchableOpacity>
 
               {/* Name + location */}
               <View style={d.heroBottom}>
@@ -397,6 +458,34 @@ export default function ListingsScreen() {
                   <Text style={d.unavailTxt}>
                     Unavailable until {new Date(detailItem.available_until).toLocaleDateString()}
                   </Text>
+                </View>
+              ) : null}
+
+              {/* Credential review status — same pattern as
+                  ProviderServiceDetailScreen.tsx: transportation only,
+                  pending shows a neutral notice, rejected surfaces the
+                  actual reason text so the provider knows what to fix
+                  before tapping Edit below to resubmit. */}
+              {isTransport && detailItem.status === 'pending' ? (
+                <View style={[d.unavailNotice, { backgroundColor: '#e0f2fe' }]}>
+                  <Ionicons name="time-outline" size={13} color="#0284c7" />
+                  <Text style={[d.unavailTxt, { color: '#0284c7' }]}>
+                    Your vehicle credentials are awaiting barangay approval — this service can't accept bookings yet.
+                  </Text>
+                </View>
+              ) : null}
+              {isTransport && detailItem.status === 'rejected' ? (
+                <View style={[d.unavailNotice, { backgroundColor: '#fee2e2', alignItems: 'flex-start' }]}>
+                  <Ionicons name="alert-circle-outline" size={13} color="#dc2626" style={{ marginTop: 1 }} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[d.unavailTxt, { color: '#dc2626', fontWeight: '700' }]}>Credentials rejected</Text>
+                    {detailItem.rejection_reason ? (
+                      <Text style={[d.unavailTxt, { color: '#dc2626', marginTop: 2 }]}>{detailItem.rejection_reason}</Text>
+                    ) : null}
+                    <Text style={[d.unavailTxt, { color: '#dc2626', marginTop: 4, fontStyle: 'italic' }]}>
+                      Tap the edit button below to update your vehicle info or documents and resubmit.
+                    </Text>
+                  </View>
                 </View>
               ) : null}
 
@@ -576,7 +665,8 @@ export default function ListingsScreen() {
           this structurally different button+panel approach avoided it
           entirely, so it's used here from the start rather than
           risking the same issue with a different UI). */}
-      <View style={{ paddingHorizontal: SPACING.md, paddingVertical: 10, zIndex: 10 }}>
+      <View style={{ paddingHorizontal: SPACING.md, paddingVertical: 10, zIndex: 10, flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
+        <View>
         <TouchableOpacity style={s.filterBtn} onPress={() => setFilterOpen(v => !v)} activeOpacity={0.85}>
           <Ionicons name="filter-outline" size={16} color={COLORS.primary} />
           <Text style={s.filterBtnTxt}>
@@ -603,7 +693,11 @@ export default function ListingsScreen() {
                   <TouchableOpacity
                     key={opt.label}
                     style={[s.dropdownOption, isActive && s.dropdownOptionActive]}
-                    onPress={() => { setCategoryFilter(opt.key); setFilterOpen(false); }}
+                    onPress={() => {
+                      setCategoryFilter(opt.key);
+                      if (opt.key !== 'transportation') { setStatusFilter('all'); setStatusFilterOpen(false); }
+                      setFilterOpen(false);
+                    }}
                     activeOpacity={0.8}
                   >
                     <Text style={[s.dropdownOptionTxt, isActive && s.dropdownOptionTxtActive]}>{opt.label}</Text>
@@ -613,6 +707,50 @@ export default function ListingsScreen() {
               })}
             </View>
           </>
+        )}
+        </View>
+
+        {categoryFilter === 'transportation' && (
+        <View>
+        <TouchableOpacity style={s.filterBtn} onPress={() => setStatusFilterOpen(v => !v)} activeOpacity={0.85}>
+          <Ionicons name="checkmark-done-outline" size={16} color={COLORS.primary} />
+          <Text style={s.filterBtnTxt}>
+            {statusFilter === 'active' ? 'Active' : statusFilter === 'pending' ? 'Need Approval' : statusFilter === 'rejected' ? 'Need Resubmission' : 'All Status'}
+          </Text>
+          <Ionicons name={statusFilterOpen ? 'chevron-up' : 'chevron-down'} size={14} color={COLORS.textMuted} />
+        </TouchableOpacity>
+
+        {statusFilterOpen && (
+          <>
+            <TouchableOpacity
+              style={s.dropdownCatcher}
+              activeOpacity={1}
+              onPress={() => setStatusFilterOpen(false)}
+            />
+            <View style={s.dropdownPanel}>
+              {([
+                { key: 'all' as const,      label: 'All Status' },
+                { key: 'active' as const,   label: 'Active' },
+                { key: 'pending' as const,  label: `Need Approval${pendingCount > 0 ? ` (${pendingCount})` : ''}` },
+                { key: 'rejected' as const, label: `Need Resubmission${rejectedCount > 0 ? ` (${rejectedCount})` : ''}` },
+              ]).map(opt => {
+                const isActive = statusFilter === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.key}
+                    style={[s.dropdownOption, isActive && s.dropdownOptionActive]}
+                    onPress={() => { setStatusFilter(opt.key); setStatusFilterOpen(false); }}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[s.dropdownOptionTxt, isActive && s.dropdownOptionTxtActive]}>{opt.label}</Text>
+                    {isActive && <Ionicons name="checkmark" size={16} color={COLORS.primary} />}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </>
+        )}
+        </View>
         )}
       </View>
 
@@ -746,6 +884,10 @@ const s = StyleSheet.create({
   catPillTxt:   { color: COLORS.primary, fontSize: 11, fontWeight: '700' },
   ratingPill:    { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#fef9c3', borderRadius: 99, paddingHorizontal: 10, paddingVertical: 4, marginLeft: 6 },
   ratingPillTxt: { color: '#92400e', fontSize: 11, fontWeight: '700' },
+  attentionPill:          { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#fef3c7', borderRadius: 99, paddingHorizontal: 10, paddingVertical: 4, marginLeft: 6 },
+  attentionPillRejected:  { backgroundColor: '#fee2e2' },
+  attentionPillTxt:       { color: '#d97706', fontSize: 11, fontWeight: '700' },
+  attentionPillTxtRejected: { color: '#dc2626' },
   unitTxt:      { fontSize: 11, color: COLORS.textMuted, fontWeight: '500' },
   desc:         { fontSize: 13, color: COLORS.textMuted, lineHeight: 18, marginBottom: 8 },
   unavailNotice:{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#fef3c7', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 5, marginBottom: 8 },
@@ -772,6 +914,7 @@ const d = StyleSheet.create({
 
   heroWrap:     { width: '100%', height: 220, overflow: 'hidden', marginTop: 10 },
   statusBadge:  { position: 'absolute', top: 14, left: 14, flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 99, paddingHorizontal: 10, paddingVertical: 5 },
+  closeBtn:     { position: 'absolute', top: 14, right: 14, width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'center', alignItems: 'center' },
   statusDot:    { width: 5, height: 5, borderRadius: 3, backgroundColor: '#fff' },
   statusBadgeTxt: { color: '#fff', fontSize: 11, fontWeight: '700' },
   heroBottom:   { position: 'absolute', bottom: 0, left: 0, right: 0, padding: 16, paddingBottom: 20 },

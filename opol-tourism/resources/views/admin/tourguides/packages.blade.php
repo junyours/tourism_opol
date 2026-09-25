@@ -62,6 +62,23 @@
                 #guidesTableBody tr:hover {
                     background: #fefcf8;
                 }
+                .guide-review-delete-btn {
+                    width: 22px; height: 22px;
+                    border-radius: 6px;
+                    background: rgba(220,53,69,.08);
+                    color: #dc3545;
+                    font-size: .7rem;
+                    transition: background .15s ease, transform .12s ease;
+                }
+                .guide-review-delete-btn:hover {
+                    background: rgba(220,53,69,.18);
+                    color: #b02a37;
+                    transform: translateY(-1px);
+                }
+                .guide-review-delete-btn:disabled {
+                    opacity: .5;
+                    transform: none;
+                }
             </style>
             <div class="row g-2 mb-4">
                 @php
@@ -559,6 +576,10 @@
                 </h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
+            <div class="px-3 pt-3 pb-2 d-flex gap-2" style="border-bottom:1px solid #f0e4dc;">
+                <input type="text" id="guidesSearch" class="form-control form-control-sm" placeholder="Search by name or email..." style="max-width:280px;">
+                <button type="button" class="btn btn-sm btn-light" id="guidesSearchBtn" style="border:1px solid #f0e4dc;"><i class="bi bi-search"></i></button>
+            </div>
             <div class="modal-body p-0">
                 <div id="guidesLoading" class="text-center py-5">
                     <div class="spinner-border" style="color:#e85d4f;"></div>
@@ -579,6 +600,7 @@
                             <tbody id="guidesTableBody"></tbody>
                         </table>
                     </div>
+                    <div class="d-flex justify-content-center py-3" id="guidesPagination"></div>
                 </div>
             </div>
         </div>
@@ -616,28 +638,42 @@
                         </div>
                         <div class="col-md-8">
                             <div class="card mb-3" style="border-radius:14px;border:1px solid #f0e4dc;">
-                                <div class="card-header bg-white border-0 py-3" style="border-radius:14px 14px 0 0;">
-                                    <h6 class="fw-bold mb-0" style="color:#2d1f1c;"><i class="bi bi-star me-2" style="color:#e8a13d"></i>Ratings &amp; Reviews</h6>
+                                <div class="card-header bg-white border-0 py-2" style="border-radius:14px 14px 0 0;">
+                                    <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap">
+                                        <h6 class="fw-bold mb-0" style="color:#2d1f1c;font-size:.88rem;"><i class="bi bi-star me-2" style="color:#e8a13d"></i>Ratings &amp; Reviews</h6>
+                                        <div class="d-flex gap-1" style="max-width:220px;">
+                                            <input type="text" id="guideRatingsSearch" class="form-control form-control-sm" placeholder="Search reviews..." style="font-size:.76rem;">
+                                            <button type="button" class="btn btn-sm btn-light" id="guideRatingsSearchBtn" style="border:1px solid #f0e4dc;"><i class="bi bi-search" style="font-size:.72rem;"></i></button>
+                                        </div>
+                                    </div>
                                 </div>
                                 <div class="card-body p-0" id="guideRatings"></div>
+                                <div class="card-footer bg-white border-0 py-2 d-flex justify-content-center" id="guideRatingsPagination" style="border-radius:0 0 14px 14px;"></div>
                             </div>
                             <div class="card" style="border-radius:14px;border:1px solid #f0e4dc;">
-                                <div class="card-header bg-white border-0 py-3" style="border-radius:14px 14px 0 0;">
-                                    <h6 class="fw-bold mb-0" style="color:#2d1f1c;"><i class="bi bi-calendar-week me-2" style="color:#e85d4f"></i>Recent Bookings</h6>
+                                <div class="card-header bg-white border-0 py-2" style="border-radius:14px 14px 0 0;">
+                                    <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap">
+                                        <h6 class="fw-bold mb-0" style="color:#2d1f1c;font-size:.88rem;"><i class="bi bi-calendar-week me-2" style="color:#e85d4f"></i>Recent Bookings</h6>
+                                        <div class="d-flex gap-1" style="max-width:220px;">
+                                            <input type="text" id="guideBookingsSearch" class="form-control form-control-sm" placeholder="Search bookings..." style="font-size:.76rem;">
+                                            <button type="button" class="btn btn-sm btn-light" id="guideBookingsSearchBtn" style="border:1px solid #f0e4dc;"><i class="bi bi-search" style="font-size:.72rem;"></i></button>
+                                        </div>
+                                    </div>
                                 </div>
                                 <div class="card-body p-0">
                                     <div class="table-responsive">
-                                        <table class="table align-middle mb-0">
+                                        <table class="table align-middle mb-0" style="font-size:.8rem;">
                                             <thead style="background:#fefcf8;">
                                                 <tr>
-                                                    <th class="ps-4">Tourist</th><th>Package</th><th>Date</th>
-                                                    <th>Group</th><th>Amount</th><th class="pe-4">Status</th>
+                                                    <th class="ps-4 py-2">Tourist</th><th class="py-2">Package</th><th class="py-2">Date</th>
+                                                    <th class="py-2">Group</th><th class="py-2">Amount</th><th class="pe-4 py-2">Status</th>
                                                 </tr>
                                             </thead>
                                             <tbody id="guideBookings"></tbody>
                                         </table>
                                     </div>
                                 </div>
+                                <div class="card-footer bg-white border-0 py-2 d-flex justify-content-center" id="guideBookingsPagination" style="border-radius:0 0 14px 14px;"></div>
                             </div>
                         </div>
                     </div>
@@ -683,6 +719,29 @@
                 <button type="button" class="btn btn-sm btn-light" style="border:1px solid #f0e4dc;color:#5c4038;" data-bs-dismiss="modal">Cancel</button>
                 <button type="button" class="btn btn-sm btn-light" id="restoreConfirmBtn" style="border:1px solid #f0e4dc;color:#0d9488;">
                     <i class="bi bi-arrow-counterclockwise me-1"></i> Restore
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+{{-- ── Delete Review Confirm Modal ── --}}
+<div class="modal fade" id="deleteReviewConfirmModal" tabindex="-1">
+    <div class="modal-dialog modal-sm modal-dialog-centered">
+        <div class="modal-content" style="border-radius:14px;border:1px solid #f0e4dc;">
+            <div class="modal-header border-0 pb-0">
+                <h6 class="modal-title fw-bold" style="color:#2d1f1c;">
+                    <i class="bi bi-exclamation-triangle-fill me-2" style="color:#dc3545"></i>Delete this review?
+                </h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body pt-2">
+                <p class="mb-0 small" style="color:#9b7b6e;">This will permanently remove the review. This action cannot be undone.</p>
+            </div>
+            <div class="modal-footer border-0 pt-0">
+                <button type="button" class="btn btn-sm btn-light" style="border:1px solid #f0e4dc;color:#5c4038;" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-sm" id="deleteReviewConfirmBtn" style="border:1px solid rgba(220,53,69,.3);color:#fff;background:#dc3545;">
+                    <i class="bi bi-trash me-1"></i> Delete
                 </button>
             </div>
         </div>
@@ -1004,19 +1063,34 @@ document.getElementById('editForm').addEventListener('submit', function(e) {
 // ── Tour Guides Modal ──────────────────────────────────────────
 const guidesJsonUrl  = "{{ route('admin.tourguides.guides.json') }}";
 const guideDetailUrl = "{{ route('admin.tourguides.guides.detail', ['id' => '__ID__']) }}";
+const guideRatingsUrl  = "{{ route('admin.tourguides.guides.ratings', ['id' => '__ID__']) }}";
+const guideBookingsUrl = "{{ route('admin.tourguides.guides.bookings', ['id' => '__ID__']) }}";
+// NEW (this route wasn't needed before this modal had a delete button):
+// deleteGuideRating() below builds this path directly rather than via a
+// route()-with-placeholder string, since that pattern produced a broken
+// URL — the DELETE request was landing on the current page itself
+// instead of this endpoint.
 let guidesLoaded     = false;
+let currentGuideId   = null;
 
 document.getElementById('btnTourGuides').addEventListener('click', function() {
     new bootstrap.Modal(document.getElementById('guidesModal')).show();
-    if (!guidesLoaded) loadGuides();
+    if (!guidesLoaded) loadGuides(1, '');
 });
 
-function loadGuides() {
+let guidesSearchTerm = '';
+function loadGuides(page, search) {
+    if (search !== undefined) guidesSearchTerm = search;
     document.getElementById('guidesLoading').style.display = '';
     document.getElementById('guidesContent').style.display = 'none';
-    fetch(guidesJsonUrl)
+    const url = new URL(guidesJsonUrl, window.location.origin);
+    url.searchParams.set('page', page);
+    if (guidesSearchTerm) url.searchParams.set('search', guidesSearchTerm);
+
+    fetch(url)
         .then(r => r.json())
-        .then(guides => {
+        .then(result => {
+            const guides = result.data;
             const tbody = document.getElementById('guidesTableBody');
             tbody.innerHTML = guides.length
                 ? guides.map(g => `
@@ -1044,7 +1118,8 @@ function loadGuides() {
                             ? '<span class="badge rounded-pill" style="background:rgba(13,148,136,.1);color:#0d9488;"><i class="bi bi-circle-fill me-1" style="font-size:8px;"></i>Active</span>'
                             : '<span class="badge rounded-pill" style="background:rgba(220,53,69,.1);color:#dc3545;"><i class="bi bi-circle-fill me-1" style="font-size:8px;"></i>Inactive</span>'}</td>
                     </tr>`).join('')
-                : '<tr><td colspan="5" class="text-center py-4" style="color:#9b7b6e;">No tour guides registered yet.</td></tr>';
+                : `<tr><td colspan="5" class="text-center py-4" style="color:#9b7b6e;">${guidesSearchTerm ? 'No tour guides match your search.' : 'No tour guides registered yet.'}</td></tr>`;
+            buildGuidePagination('guidesPagination', result.current_page, result.last_page, (p) => loadGuides(p));
             document.getElementById('guidesLoading').style.display = 'none';
             document.getElementById('guidesContent').style.display = '';
             guidesLoaded = true;
@@ -1054,7 +1129,17 @@ function loadGuides() {
         });
 }
 
+document.getElementById('guidesSearchBtn').addEventListener('click', () => {
+    loadGuides(1, document.getElementById('guidesSearch').value.trim());
+});
+document.getElementById('guidesSearch').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); loadGuides(1, e.target.value.trim()); }
+});
+
 function loadGuideDetail(id) {
+    currentGuideId = id;
+    document.getElementById('guideRatingsSearch').value = '';
+    document.getElementById('guideBookingsSearch').value = '';
     bootstrap.Modal.getInstance(document.getElementById('guidesModal')).hide();
     new bootstrap.Modal(document.getElementById('guideDetailModal')).show();
     document.getElementById('guideDetailLoading').style.display = '';
@@ -1088,7 +1173,6 @@ function loadGuideDetail(id) {
                 pill('Average Rating', data.avg_rating, 'star-fill', '#e8a13d', 'rgba(232,161,61,.08)', 'rgba(232,161,61,.28)')
               + pill('Total Bookings', data.total_bookings, 'calendar-check', '#5c4038', 'rgba(92,64,56,.06)', 'rgba(92,64,56,.2)')
               + pill('Total Earnings', '₱' + Number(data.total_earnings).toLocaleString('en-PH',{minimumFractionDigits:2}), 'cash-coin', '#0d9488', 'rgba(13,148,136,.07)', 'rgba(13,148,136,.25)')
-              + pill('Total Reviews', data.ratings.length, 'chat-left-text', '#9b7b6e', 'rgba(155,123,110,.08)', 'rgba(155,123,110,.28)')
               + pill('Exceeding Rate / hr', '₱' + Number(g.guide_rate ?? 50).toLocaleString('en-PH',{minimumFractionDigits:2}), 'cash-stack', '#e85d4f', 'rgba(232,93,79,.07)', 'rgba(232,93,79,.25)');
             document.getElementById('guideMonthlyStats').innerHTML = data.monthly_stats.length
                 ? data.monthly_stats.map(s => `
@@ -1105,53 +1189,199 @@ function loadGuideDetail(id) {
                         </div>
                     </div>`).join('')
                 : '<div class="text-center py-4" style="color:#9b7b6e;">No completed tours yet.</div>';
-            document.getElementById('guideRatings').innerHTML = data.ratings.length
-                ? data.ratings.map(r => `
-                    <div class="px-3 py-3" style="border-bottom:1px solid #f0e4dc;">
-                        <div class="d-flex justify-content-between align-items-start">
-                            <div>
-                                <div class="fw-semibold" style="color:#2d1f1c;">${r.tourist_name}</div>
-                                <small style="color:#9b7b6e;">${r.package_name}</small>
-                            </div>
-                            <div class="text-end">
-                                <div>${[1,2,3,4,5].map(i=>`<i class="bi bi-star-fill" style="font-size:12px;color:${i<=r.rating?'#e8a13d':'#f0e4dc'};"></i>`).join('')}</div>
-                                <small style="color:#9b7b6e;">${r.created_at}</small>
-                            </div>
-                        </div>
-                        ${r.comment?`<p class="small mb-0 mt-1 fst-italic" style="color:#5c4038;">"${r.comment}"</p>`:''}
-                    </div>`).join('')
-                : '<div class="text-center py-4" style="color:#9b7b6e;">No ratings yet.</div>';
-            const sb = {
-                pending:   ['rgba(232,161,61,.12)', '#b8860b'],
-                accepted:  ['rgba(13,148,136,.1)',  '#0d9488'],
-                completed: ['rgba(13,148,136,.1)',  '#0d9488'],
-                rejected:  ['rgba(220,53,69,.1)',   '#dc3545'],
-                cancelled: ['rgba(155,123,110,.12)','#9b7b6e'],
-            };
-            document.getElementById('guideBookings').innerHTML = data.bookings.length
-                ? data.bookings.map(b => {
-                    const c = sb[b.status] ?? ['rgba(155,123,110,.12)', '#9b7b6e'];
-                    const label = b.status === 'pending_confirmation'
-                        ? '<span class="badge rounded-pill" style="background:rgba(124,58,237,.1);color:#7c3aed;">Awaiting Confirmation</span>'
-                        : `<span class="badge rounded-pill" style="background:${c[0]};color:${c[1]};">${b.status.replace('_',' ').replace(/\b\w/g,l=>l.toUpperCase())}</span>`;
-                    return `
-                    <tr>
-                        <td class="ps-4 small" style="color:#2d1f1c;">${b.tourist_name}</td>
-                        <td class="small" style="color:#5c4038;">${b.package_name}</td>
-                        <td class="small" style="color:#5c4038;">${b.booking_date??'—'}</td>
-                        <td class="small" style="color:#5c4038;">${b.group_size} pax</td>
-                        <td class="fw-semibold" style="color:#e85d4f;">₱${Number(b.total_price).toLocaleString('en-PH',{minimumFractionDigits:2})}</td>
-                        <td class="pe-4">${label}</td>
-                    </tr>`;
-                }).join('')
-                : '<tr><td colspan="6" class="text-center py-4" style="color:#9b7b6e;">No bookings yet.</td></tr>';
             document.getElementById('guideDetailLoading').style.display = 'none';
             document.getElementById('guideDetailContent').style.display = '';
+            // Ratings/bookings are fetched independently, paginated —
+            // see loadGuideRatings()/loadGuideBookings() below.
+            loadGuideRatings(1, '');
+            loadGuideBookings(1, '');
         })
         .catch(() => {
             document.getElementById('guideDetailLoading').innerHTML = '<p class="py-4 text-center" style="color:#dc3545;">Couldn\'t load guide details. Go back and try again.</p>';
         });
 }
+
+// ── Compact pagination control builder — shared by ratings/bookings ──
+function buildGuidePagination(containerId, currentPage, lastPage, onGoto) {
+    const el = document.getElementById(containerId);
+    if (lastPage <= 1) { el.innerHTML = ''; return; }
+    let html = '<div class="d-flex align-items-center gap-1">';
+    html += `<button type="button" class="btn btn-sm btn-light" style="border:1px solid #f0e4dc;padding:2px 8px;" ${currentPage <= 1 ? 'disabled' : ''} data-page="${currentPage - 1}"><i class="bi bi-chevron-left" style="font-size:.7rem;"></i></button>`;
+    html += `<span class="small mx-1" style="color:#9b7b6e;">${currentPage} / ${lastPage}</span>`;
+    html += `<button type="button" class="btn btn-sm btn-light" style="border:1px solid #f0e4dc;padding:2px 8px;" ${currentPage >= lastPage ? 'disabled' : ''} data-page="${currentPage + 1}"><i class="bi bi-chevron-right" style="font-size:.7rem;"></i></button>`;
+    html += '</div>';
+    el.innerHTML = html;
+    el.querySelectorAll('button[data-page]').forEach(btn => {
+        btn.addEventListener('click', () => onGoto(parseInt(btn.dataset.page, 10)));
+    });
+}
+
+// ── Ratings — paginated + searchable, with expand for long comments ──
+let guideRatingsSearchTerm = '';
+let guideRatingsCurrentPage = 1;
+function loadGuideRatings(page, search) {
+    if (search !== undefined) guideRatingsSearchTerm = search;
+    guideRatingsCurrentPage = page;
+    const box = document.getElementById('guideRatings');
+    box.style.opacity = '0.5';
+    const url = new URL(guideRatingsUrl.replace('__ID__', currentGuideId), window.location.origin);
+    url.searchParams.set('page', page);
+    if (guideRatingsSearchTerm) url.searchParams.set('search', guideRatingsSearchTerm);
+
+    fetch(url)
+        .then(r => r.json())
+        .then(data => {
+            box.innerHTML = data.data.length
+                ? data.data.map((r, i) => {
+                    const rid = `gr_${page}_${i}`;
+                    const long = r.comment && r.comment.length > 60;
+                    return `
+                    <div class="px-2 py-1" style="border-bottom:1px solid #f0e4dc;">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <span class="fw-semibold" style="color:#2d1f1c;font-size:.78rem;">${r.tourist_name}</span>
+                            <span class="d-flex align-items-center gap-1">
+                                <span>${[1,2,3,4,5].map(i=>`<i class="bi bi-star-fill" style="font-size:10px;color:${i<=r.rating?'#e8a13d':'#f0e4dc'};"></i>`).join('')}</span>
+                                <button type="button" class="btn p-0 d-inline-flex align-items-center justify-content-center guide-review-delete-btn" title="Delete review" onclick="deleteGuideRating(this, '${r.id}')">
+                                    <i class="bi bi-trash"></i>
+                                </button>
+                            </span>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center" style="font-size:.66rem;color:#9b7b6e;">
+                            <span>${r.package_name}</span><span>${r.created_at}</span>
+                        </div>
+                        ${r.comment ? `
+                        <div id="${rid}_snippet" class="fst-italic" style="color:#5c4038;font-size:.74rem;line-height:1.3;max-height:${long ? '1.3em' : 'none'};overflow:hidden;">"${r.comment}"</div>
+                        ${long ? `<button type="button" class="btn btn-link btn-sm p-0" style="font-size:.64rem;line-height:1;" onclick="guideReviewToggle('${rid}')" id="${rid}_toggle">Show more</button>` : ''}
+                        ` : ''}
+                    </div>`;
+                }).join('')
+                : `<div class="text-center py-4" style="color:#9b7b6e;">${guideRatingsSearchTerm ? 'No reviews match your search.' : 'No ratings yet.'}</div>`;
+            buildGuidePagination('guideRatingsPagination', data.current_page, data.last_page, (p) => loadGuideRatings(p));
+        })
+        .catch(() => { box.innerHTML = '<div class="text-center py-4" style="color:#dc3545;">Failed to load reviews.</div>'; })
+        .finally(() => { box.style.opacity = '1'; });
+}
+
+function guideReviewToggle(id) {
+    const snippet = document.getElementById(id + '_snippet');
+    const toggle  = document.getElementById(id + '_toggle');
+    if (!snippet) return;
+    const expanded = snippet.style.maxHeight === 'none';
+    snippet.style.maxHeight = expanded ? '1.3em' : 'none';
+    if (toggle) toggle.textContent = expanded ? 'Show more' : 'Show less';
+}
+
+let pendingDeleteReview = null;
+
+function deleteGuideRating(btn, ratingId) {
+    pendingDeleteReview = { btn, ratingId };
+    new bootstrap.Modal(document.getElementById('deleteReviewConfirmModal')).show();
+}
+
+document.getElementById('deleteReviewConfirmBtn').addEventListener('click', function() {
+    if (!pendingDeleteReview) return;
+    const { btn, ratingId } = pendingDeleteReview;
+    const confirmBtn = this;
+    const cancelBtn  = document.querySelector('#deleteReviewConfirmModal [data-bs-dismiss="modal"]');
+
+    // Spinner shown INSIDE the confirmation modal itself, which stays
+    // open until the request finishes — rather than closing immediately
+    // and only spinning the small row-level trash icon.
+    const originalConfirmHtml = confirmBtn.innerHTML;
+    confirmBtn.disabled = true;
+    cancelBtn.disabled  = true;
+    confirmBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Deleting...';
+
+    // FIX: built directly here (matching the pkg-avail-toggle pattern
+    // already used elsewhere in this file) instead of the previous
+    // route()-with-placeholder JS string, which was producing a broken
+    // URL — the DELETE request was landing on this page's own URL
+    // instead of the ratings endpoint.
+    fetch(`/admin/tour-guides/ratings/${ratingId}`, {
+        method: 'DELETE',
+        headers: {
+            'X-CSRF-TOKEN': csrfToken,
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+        },
+    })
+    .then(async res => ({ ok: res.ok, json: await res.json().catch(() => null) }))
+    .then(({ ok, json }) => {
+        if (ok) {
+            bootstrap.Modal.getInstance(document.getElementById('deleteReviewConfirmModal')).hide();
+            loadGuideRatings(guideRatingsCurrentPage);
+        } else {
+            alert(json?.message || 'Failed to delete review.');
+        }
+    })
+    .catch(() => {
+        alert('Network error. Please try again.');
+    })
+    .finally(() => {
+        confirmBtn.disabled = false;
+        cancelBtn.disabled  = false;
+        confirmBtn.innerHTML = originalConfirmHtml;
+        pendingDeleteReview = null;
+    });
+});
+
+document.getElementById('guideRatingsSearchBtn').addEventListener('click', () => {
+    loadGuideRatings(1, document.getElementById('guideRatingsSearch').value.trim());
+});
+document.getElementById('guideRatingsSearch').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); loadGuideRatings(1, e.target.value.trim()); }
+});
+
+// ── Bookings — paginated + searchable, compact rows ──
+let guideBookingsSearchTerm = '';
+function loadGuideBookings(page, search) {
+    if (search !== undefined) guideBookingsSearchTerm = search;
+    const tbody = document.getElementById('guideBookings');
+    tbody.style.opacity = '0.5';
+    const url = new URL(guideBookingsUrl.replace('__ID__', currentGuideId), window.location.origin);
+    url.searchParams.set('page', page);
+    if (guideBookingsSearchTerm) url.searchParams.set('search', guideBookingsSearchTerm);
+
+    const sb = {
+        pending:   ['rgba(232,161,61,.12)', '#b8860b'],
+        accepted:  ['rgba(13,148,136,.1)',  '#0d9488'],
+        completed: ['rgba(13,148,136,.1)',  '#0d9488'],
+        rejected:  ['rgba(220,53,69,.1)',   '#dc3545'],
+        cancelled: ['rgba(155,123,110,.12)','#9b7b6e'],
+    };
+
+    fetch(url)
+        .then(r => r.json())
+        .then(data => {
+            tbody.innerHTML = data.data.length
+                ? data.data.map(b => {
+                    const c = sb[b.status] ?? ['rgba(155,123,110,.12)', '#9b7b6e'];
+                    const label = b.status === 'pending_confirmation'
+                        ? '<span class="badge rounded-pill" style="background:rgba(124,58,237,.1);color:#7c3aed;font-size:.68rem;">Confirming</span>'
+                        : `<span class="badge rounded-pill" style="background:${c[0]};color:${c[1]};font-size:.68rem;">${b.status.replace('_',' ').replace(/\b\w/g,l=>l.toUpperCase())}</span>`;
+                    return `
+                    <tr>
+                        <td class="ps-4 py-2" style="color:#2d1f1c;">${b.tourist_name}</td>
+                        <td class="py-2" style="color:#5c4038;">${b.package_name}</td>
+                        <td class="py-2" style="color:#5c4038;">${b.booking_date??'—'}</td>
+                        <td class="py-2" style="color:#5c4038;">${b.group_size} pax</td>
+                        <td class="py-2 fw-semibold" style="color:#e85d4f;">₱${Number(b.total_price).toLocaleString('en-PH',{minimumFractionDigits:2})}</td>
+                        <td class="pe-4 py-2">${label}</td>
+                    </tr>`;
+                }).join('')
+                : `<tr><td colspan="6" class="text-center py-4" style="color:#9b7b6e;">${guideBookingsSearchTerm ? 'No bookings match your search.' : 'No bookings yet.'}</td></tr>`;
+            buildGuidePagination('guideBookingsPagination', data.current_page, data.last_page, (p) => loadGuideBookings(p));
+        })
+        .catch(() => { tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4" style="color:#dc3545;">Failed to load bookings.</td></tr>'; })
+        .finally(() => { tbody.style.opacity = '1'; });
+}
+
+document.getElementById('guideBookingsSearchBtn').addEventListener('click', () => {
+    loadGuideBookings(1, document.getElementById('guideBookingsSearch').value.trim());
+});
+document.getElementById('guideBookingsSearch').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); loadGuideBookings(1, e.target.value.trim()); }
+});
 
 document.getElementById('backToGuides').addEventListener('click', function() {
     bootstrap.Modal.getInstance(document.getElementById('guideDetailModal')).hide();

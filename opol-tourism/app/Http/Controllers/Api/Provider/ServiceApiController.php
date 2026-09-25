@@ -92,6 +92,12 @@ class ServiceApiController extends Controller
             'base_fare'       => $service->base_fare,
             'price_per_km'    => $service->price_per_km,
             'max_passengers'  => $service->max_passengers,
+            // FEATURE: exposed for the tourist-facing vehicle-type
+            // sub-filter in ServiceBookingScreen.tsx — only ever set
+            // for transportation services (see the migration that
+            // added these columns to `services`), null for everything
+            // else, same optionality as base_fare/price_per_km above.
+            'vehicle_type'    => $service->vehicle_type,
             'unit'            => $service->unit,
             'latitude'        => $service->latitude,
             'longitude'       => $service->longitude,

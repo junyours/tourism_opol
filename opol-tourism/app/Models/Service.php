@@ -13,6 +13,12 @@ class Service extends Model
     protected $fillable = [
         'id', 'name', 'slug', 'description', 'category_id',
         'price', 'base_fare', 'price_per_km', 'max_passengers', 'unit', 'provider_name', 'provider_id',
+        // Only ever meaningful for transportation-category services —
+        // same optionality as base_fare/price_per_km above. Required at
+        // submission time via the controller's validation
+        // (required_if:category_id,24), not at the schema level.
+        'vehicle_type', 'license_image', 'license_expiry',
+        'vehicle_registration_image', 'vehicle_registration_expiry', 'rejection_reason',
         'barangay_id', 'address', 'image_url', 'images',
         'contact_person', 'contact_phone', 'contact_email',
         'operating_hours', 'status', 'is_active', 'is_archived',
@@ -36,6 +42,8 @@ class Service extends Model
         'max_passengers'  => 'integer',
         'latitude'        => 'decimal:7',
         'longitude'       => 'decimal:7',
+        'license_expiry'              => 'date',
+        'vehicle_registration_expiry' => 'date',
     ];
 
     protected static function boot()
@@ -108,6 +116,17 @@ class Service extends Model
     public function getProviderDisplayNameAttribute(): string
     {
         return $this->provider?->full_name ?? $this->provider_name ?? '';
+    }
+
+    // Same stable category_id already relied on by the mobile app's own
+    // isTransport() check (see AddServiceScreen.tsx) — kept here as the
+    // single source of truth for the backend side of that same check,
+    // rather than hardcoding '24' inline wherever it's needed.
+    public const TRANSPORTATION_CATEGORY_ID = 24;
+
+    public function isTransportService(): bool
+    {
+        return (int) $this->category_id === self::TRANSPORTATION_CATEGORY_ID;
     }
 
     // Computes the total fare for a transportation service given a

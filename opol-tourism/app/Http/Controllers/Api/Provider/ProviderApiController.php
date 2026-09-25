@@ -46,20 +46,20 @@ class ProviderApiController extends Controller
         return $fromProfile ? (int) $fromProfile : null;
     }
 
-    private function handleImage(Request $request, string $folder, ?string $existing = null): ?string
+    private function handleImage(Request $request, string $folder, ?string $existing = null, string $field = 'image_url'): ?string
     {
-        if ($request->hasFile('image_url') && $request->file('image_url')->isValid()) {
+        if ($request->hasFile($field) && $request->file($field)->isValid()) {
             if ($existing && !str_starts_with($existing, 'http')) {
                 Storage::disk('public')->delete($existing);
             }
-            return $request->file('image_url')->store($folder, 'public');
+            return $request->file($field)->store($folder, 'public');
         }
 
-        if (!$request->filled('image_url')) {
+        if (!$request->filled($field)) {
             return $existing;
         }
 
-        $imageData = $request->image_url;
+        $imageData = $request->$field;
 
         if (str_starts_with($imageData, 'data:image')) {
             if ($existing && !str_starts_with($existing, 'http')) {
@@ -146,6 +146,11 @@ class ProviderApiController extends Controller
             'base_fare'       => $service->base_fare,
             'price_per_km'    => $service->price_per_km,
             'max_passengers'  => $service->max_passengers,
+            'vehicle_type'                 => $service->vehicle_type,
+            'license_image'                => $this->buildUrl($service->license_image),
+            'license_expiry'               => $service->license_expiry?->toDateString(),
+            'vehicle_registration_image'   => $this->buildUrl($service->vehicle_registration_image),
+            'vehicle_registration_expiry'  => $service->vehicle_registration_expiry?->toDateString(),
             'unit'            => $service->unit,
             'provider_name'   => $service->provider_name,
             'address'         => $service->address,
@@ -158,6 +163,7 @@ class ProviderApiController extends Controller
             'contact_email'   => $service->contact_email,
             'operating_hours' => $service->operating_hours,
             'status'          => $service->status,
+            'rejection_reason'=> $service->rejection_reason,
             'is_active'       => $service->is_active,
             'is_archived'     => $service->is_archived,
             'available_until' => $service->available_until,
@@ -319,6 +325,8 @@ class ProviderApiController extends Controller
 
     public function storeService(Request $request)
     {
+        $isTransport = (int) $request->category_id === Service::TRANSPORTATION_CATEGORY_ID;
+
         $request->validate([
             'name'          => 'required|string|max:255',
             'latitude'      => 'required|numeric',
@@ -339,12 +347,29 @@ class ProviderApiController extends Controller
             // message.
             'max_passengers'=> 'nullable|integer|min:1|max:10',
             'contact_email' => 'nullable|email',
+            // Vehicle type + credentials — required specifically when
+            // category_id is transportation, never for any other
+            // category. An already-expired license/registration is
+            // rejected outright (after:today) rather than accepted and
+            // silently flagged, since it's not something a barangay
+            // reviewer should have to catch manually.
+            'vehicle_type'                 => 'required_if:category_id,' . Service::TRANSPORTATION_CATEGORY_ID . '|nullable|in:motorcycle,tricycle,van,jeep',
+            'license_image'                => 'required_if:category_id,' . Service::TRANSPORTATION_CATEGORY_ID,
+            'license_expiry'               => 'required_if:category_id,' . Service::TRANSPORTATION_CATEGORY_ID . '|nullable|date|after:today',
+            'vehicle_registration_image'   => 'required_if:category_id,' . Service::TRANSPORTATION_CATEGORY_ID,
+            'vehicle_registration_expiry'  => 'required_if:category_id,' . Service::TRANSPORTATION_CATEGORY_ID . '|nullable|date|after:today',
         ]);
 
         $user           = Auth::user();
         $barangayId     = $this->resolveBarangayId($request);
         $imageUrl       = $this->handleImage($request, 'services');
         $operatingHours = $this->decodeOperatingHours($request);
+
+        // Same upload handling as the main service photo, reused via the
+        // now-generalized handleImage() — separate storage folder since
+        // these are verification documents, not service gallery photos.
+        $licenseImage      = $isTransport ? $this->handleImage($request, 'services/credentials', null, 'license_image') : null;
+        $vehicleRegImage   = $isTransport ? $this->handleImage($request, 'services/credentials', null, 'vehicle_registration_image') : null;
 
         $galleryImages = [];
 
@@ -378,6 +403,11 @@ class ProviderApiController extends Controller
             'base_fare'       => $request->base_fare,
             'price_per_km'    => $request->price_per_km,
             'max_passengers'  => $request->max_passengers,
+            'vehicle_type'                 => $isTransport ? $request->vehicle_type : null,
+            'license_image'                => $licenseImage,
+            'license_expiry'               => $isTransport ? $request->license_expiry : null,
+            'vehicle_registration_image'   => $vehicleRegImage,
+            'vehicle_registration_expiry'  => $isTransport ? $request->vehicle_registration_expiry : null,
             'unit'            => $request->unit,
             'provider_name'   => $request->provider_name,
             // The authenticated provider creating this service IS its
@@ -397,7 +427,14 @@ class ProviderApiController extends Controller
             'contact_phone'   => $request->contact_phone,
             'contact_email'   => $request->contact_email,
             'operating_hours' => $operatingHours,
-            'status'          => 'approved',
+            // FIX: every new service previously went straight to
+            // 'approved' with no review at all. Transport services now
+            // start 'pending' instead — their vehicle/credential
+            // documents genuinely need a barangay to actually look at
+            // them before this service can accept bookings. Every other
+            // category keeps the existing auto-approve behavior
+            // completely unchanged.
+            'status'          => $isTransport ? 'pending' : 'approved',
             'is_active'       => true,
             'is_archived'     => false,
             'created_by'      => $user->id,
@@ -405,7 +442,9 @@ class ProviderApiController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Service submitted successfully.',
+            'message' => $isTransport
+                ? 'Service submitted — your vehicle and credentials are now pending barangay approval.'
+                : 'Service submitted successfully.',
             'data'    => $this->formatService($service->load(['category', 'barangay'])),
         ], 201);
     }
@@ -428,6 +467,11 @@ class ProviderApiController extends Controller
             ->where('created_by', $user->id)
             ->firstOrFail();
 
+        // Whichever category the service ends up as after this update —
+        // its own current one unless the request is actually changing it.
+        $effectiveCategoryId = $request->filled('category_id') ? (int) $request->category_id : (int) $service->category_id;
+        $isTransport = $effectiveCategoryId === Service::TRANSPORTATION_CATEGORY_ID;
+
         $request->validate([
             'name'          => 'sometimes|required|string|max:255',
             'latitude'      => 'sometimes|required|numeric',
@@ -438,6 +482,16 @@ class ProviderApiController extends Controller
             'price_per_km'  => 'nullable|numeric|min:0',
             'max_passengers'=> 'nullable|integer|min:1|max:10',
             'contact_email' => 'nullable|email',
+            // Same required_if pattern as storeService() — only enforced
+            // when the service is (or is becoming) transportation. An
+            // existing transport service that already has valid
+            // credentials on file isn't forced to re-upload them on
+            // every unrelated edit (see $credentialsChanged below) —
+            // this validation only fires when the request actually
+            // includes these fields.
+            'vehicle_type'                 => 'nullable|in:motorcycle,tricycle,van,jeep',
+            'license_expiry'               => 'nullable|date|after:today',
+            'vehicle_registration_expiry'  => 'nullable|date|after:today',
         ]);
 
         $barangayId = $service->barangay_id;
@@ -514,6 +568,29 @@ class ProviderApiController extends Controller
             }
         }
 
+        // Credential documents — only ever touched when this is (or is
+        // becoming) a transportation service. handleImage() preserves
+        // the existing file when the request doesn't actually include a
+        // new one, same behavior as the main service photo above.
+        $licenseImage    = $isTransport ? $this->handleImage($request, 'services/credentials', $service->license_image, 'license_image') : $service->license_image;
+        $vehicleRegImage = $isTransport ? $this->handleImage($request, 'services/credentials', $service->vehicle_registration_image, 'vehicle_registration_image') : $service->vehicle_registration_image;
+
+        // Detects whether THIS specific request actually changed any of
+        // the 5 vehicle/credential fields — an unrelated edit (price,
+        // description, gallery photos) to an already-approved transport
+        // service should NOT force it back through barangay review; only
+        // a genuine change to the credentials themselves should. Image
+        // changes are detected by comparing the resolved path against
+        // what was already on file, since handleImage() already
+        // collapses "no new file sent" down to the existing value.
+        $credentialsChanged = $isTransport && (
+            ($request->filled('vehicle_type') && $request->vehicle_type !== $service->vehicle_type) ||
+            ($request->filled('license_expiry') && (string) $request->license_expiry !== (string) $service->license_expiry) ||
+            ($request->filled('vehicle_registration_expiry') && (string) $request->vehicle_registration_expiry !== (string) $service->vehicle_registration_expiry) ||
+            $licenseImage !== $service->license_image ||
+            $vehicleRegImage !== $service->vehicle_registration_image
+        );
+
         $updateData = [
             'name'            => $request->name           ?? $service->name,
             'description'     => $request->description    ?? $service->description,
@@ -523,6 +600,11 @@ class ProviderApiController extends Controller
             'base_fare'       => $request->base_fare      ?? $service->base_fare,
             'price_per_km'    => $request->price_per_km   ?? $service->price_per_km,
             'max_passengers'  => $request->max_passengers ?? $service->max_passengers,
+            'vehicle_type'                 => $isTransport ? ($request->vehicle_type ?? $service->vehicle_type) : null,
+            'license_image'                => $isTransport ? $licenseImage : null,
+            'license_expiry'               => $isTransport ? ($request->license_expiry ?? $service->license_expiry) : null,
+            'vehicle_registration_image'   => $isTransport ? $vehicleRegImage : null,
+            'vehicle_registration_expiry'  => $isTransport ? ($request->vehicle_registration_expiry ?? $service->vehicle_registration_expiry) : null,
             'unit'            => $request->unit            ?? $service->unit,
             'provider_name'   => $request->provider_name  ?? $service->provider_name,
             'address'         => $request->address         ?? $service->address,
@@ -536,6 +618,18 @@ class ProviderApiController extends Controller
             'operating_hours' => $operatingHours,
         ];
 
+        // FIX: credential changes on an already-live transport service
+        // previously had no effect on its approval status at all — a
+        // provider could swap in a fake or already-expired license photo
+        // and the service would just keep running, since nothing ever
+        // sent it back to a barangay for review. Only actually resets
+        // status when $credentialsChanged is true (see above) — every
+        // other kind of edit leaves the service's current status
+        // untouched.
+        if ($credentialsChanged) {
+            $updateData['status'] = 'pending';
+        }
+
         if ($request->has('is_active')) {
             $updateData['is_active']       = $request->is_active;
             $updateData['available_until'] = $request->available_until ?? null;
@@ -545,7 +639,9 @@ class ProviderApiController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Service updated successfully.',
+            'message' => $credentialsChanged
+                ? 'Service updated — your new credentials are now pending barangay approval.'
+                : 'Service updated successfully.',
             'data'    => $this->formatService($service->fresh(['category', 'barangay'])),
         ]);
     }

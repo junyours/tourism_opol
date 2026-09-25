@@ -453,12 +453,13 @@ img { max-width:100%; display:block; }
 .app-qr-label { font-family:'JetBrains Mono',monospace; font-size:.7rem; color:var(--mist); text-align:center; letter-spacing:.04em; }
 .app-qr-label strong { color:var(--glow-teal); display:block; font-size:.78rem; margin-bottom:4px; }
 
-.footer { position:relative; z-index:1; border-top:1px solid var(--line); padding:26px 6vw 20px; }
+.footer { position:relative; z-index:20; border-top:1px solid var(--line); padding:26px 6vw 20px; background:var(--void); }
 .footer-row { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:20px; margin-bottom:30px; }
 .footer-brand { display:flex; align-items:center; gap:10px; font-family:'Space Grotesk',sans-serif; font-weight:700; }
 .footer-links { display:flex; gap:26px; flex-wrap:wrap; }
 .footer-links a { font-size:.8rem; color:var(--mist); transition:color var(--dur-base) var(--ease); }
 .footer-links a:hover { color:var(--glow-teal); }
+.footer-support a { display:inline-flex; align-items:center; gap:6px; }
 .footer-fine { font-size:.72rem; color:var(--mist); opacity:.6; font-family:'JetBrains Mono',monospace; }
 
 @media(max-width:900px) {
@@ -960,6 +961,16 @@ window.EVENTS_DATA = @json($events);
             <a href="#highlights">Highlights</a>
             <a href="#get-app">Get the App</a>
         </div>
+        @if(!empty($supportEmail) || !empty($supportPhone))
+        <div class="footer-links footer-support">
+            @if(!empty($supportEmail))
+                <a href="mailto:{{ $supportEmail }}"><i class="bi bi-envelope"></i> {{ $supportEmail }}</a>
+            @endif
+            @if(!empty($supportPhone))
+                <a href="tel:{{ $supportPhone }}"><i class="bi bi-telephone"></i> {{ $supportPhone }}</a>
+            @endif
+        </div>
+        @endif
     </div>
     <div class="footer-fine">© {{ date('Y') }} Opol Tourism Office · Misamis Oriental, Philippines</div>
 </footer>

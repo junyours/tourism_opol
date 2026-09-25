@@ -371,8 +371,23 @@ export default function AddServiceScreen() {
     unit: '', provider_name: '', address: '',
     contact_person: '', contact_phone: '', contact_email: '',
     open_time: '', close_time: '', latitude: '', longitude: '',
+    // Transportation-only — vehicle type + credential expiry dates.
+    // The actual credential IMAGES are tracked separately below
+    // (licenseImage/vehicleRegImage), matching how the main gallery
+    // `images` array is already kept outside this text-field object.
+    vehicle_type: '', license_expiry: '', vehicle_registration_expiry: '',
   });
   const set = (k: string) => (v: string) => setForm(f => ({ ...f, [k]: v }));
+
+  const [licenseImage, setLicenseImage]       = useState<string | null>(null);
+  const [vehicleRegImage, setVehicleRegImage] = useState<string | null>(null);
+
+  const VEHICLE_TYPES: { key: string; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
+    { key: 'motorcycle', label: 'Motorcycle', icon: 'bicycle' },
+    { key: 'tricycle',   label: 'Tricycle',   icon: 'car-sport' },
+    { key: 'van',        label: 'Van',        icon: 'car' },
+    { key: 'jeep',       label: 'Jeep',       icon: 'bus' },
+  ];
 
   const showTransportFields = isTransport(form.category_id);
   // Capacity limit applies to accommodation too (a room's real max
@@ -414,6 +429,18 @@ export default function AddServiceScreen() {
     setImages(prev => {
       const arr = [...prev]; const item = arr.splice(from, 1)[0]; arr.splice(to, 0, item); return arr;
     });
+  };
+
+  // Single-document pickers for the two transportation credentials —
+  // one file each, not a gallery, so these are separate from pickImages()
+  // above rather than reusing its multi-select logic.
+  const pickCredentialImage = async (setter: (uri: string) => void) => {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) { Alert.alert('Permission needed', 'Please allow photo library access in Settings.'); return; }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'], allowsMultipleSelection: false, quality: 0.85,
+    });
+    if (!result.canceled && result.assets[0]) setter(result.assets[0].uri);
   };
 
   const injectLocationToMap = async () => {
@@ -507,6 +534,13 @@ export default function AddServiceScreen() {
     if (!form.name.trim())                 return Alert.alert('Required', 'Service name is required.');
     if (images.length === 0)               return Alert.alert('Required', 'Please add at least one photo.');
     if (!form.latitude || !form.longitude) return Alert.alert('Required', 'Please set a location.');
+    if (showTransportFields) {
+      if (!form.vehicle_type)                    return Alert.alert('Required', 'Please select a vehicle type.');
+      if (!licenseImage)                          return Alert.alert('Required', "Please upload a photo of the driver's license.");
+      if (!form.license_expiry)                   return Alert.alert('Required', "Please enter the driver's license expiry date.");
+      if (!vehicleRegImage)                        return Alert.alert('Required', 'Please upload a photo of the vehicle registration (CR).');
+      if (!form.vehicle_registration_expiry)       return Alert.alert('Required', 'Please enter the vehicle registration expiry date.');
+    }
 
     setSubmitting(true);
     try {
@@ -530,6 +564,22 @@ export default function AddServiceScreen() {
       // accommodation just as much as transportation.
       if (showCapacityField && form.max_passengers) {
         formData.append('max_passengers', String(parseInt(form.max_passengers, 10) || 0));
+      }
+
+      // Vehicle type + credentials — transportation only. Images go
+      // through the same uriToFile() conversion as the main gallery
+      // photos above, just appended under their own field names so the
+      // backend's handleImage() picks them up via the `field` param.
+      if (showTransportFields) {
+        formData.append('vehicle_type', form.vehicle_type);
+        formData.append('license_expiry', form.license_expiry);
+        formData.append('vehicle_registration_expiry', form.vehicle_registration_expiry);
+        if (licenseImage) {
+          formData.append('license_image', uriToFile(licenseImage, 0) as any);
+        }
+        if (vehicleRegImage) {
+          formData.append('vehicle_registration_image', uriToFile(vehicleRegImage, 0) as any);
+        }
       }
 
       formData.append('unit',            form.unit);
@@ -668,6 +718,55 @@ export default function AddServiceScreen() {
             </View>
           </>
         )}
+
+        {showTransportFields && (
+          <>
+            <Text style={styles.sectionTitle}>Vehicle & Credentials <Text style={styles.req}>*</Text></Text>
+            <Text style={styles.hint}>Required for transportation services — your barangay will review these before this service can accept bookings.</Text>
+
+            <Text style={styles.label}>Vehicle Type</Text>
+            <View style={styles.chipRow}>
+              {VEHICLE_TYPES.map(vt => (
+                <TouchableOpacity
+                  key={vt.key}
+                  style={[styles.chip, form.vehicle_type === vt.key && styles.chipActive]}
+                  onPress={() => setForm(f => ({ ...f, vehicle_type: vt.key }))}>
+                  <Ionicons name={vt.icon} size={14} color={form.vehicle_type === vt.key ? COLORS.white : COLORS.textMuted} style={{ marginRight: 4 }} />
+                  <Text style={[styles.chipText, form.vehicle_type === vt.key && styles.chipTextActive]}>{vt.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <Text style={styles.label}>Driver's License</Text>
+            <TouchableOpacity style={styles.credentialUpload} onPress={() => pickCredentialImage(setLicenseImage)}>
+              {licenseImage ? (
+                <Image source={{ uri: licenseImage }} style={styles.credentialPreview} resizeMode="cover" />
+              ) : (
+                <View style={styles.credentialPlaceholder}>
+                  <Ionicons name="camera-outline" size={22} color={COLORS.textMuted} />
+                  <Text style={styles.credentialPlaceholderText}>Upload license photo</Text>
+                </View>
+              )}
+            </TouchableOpacity>
+            <Text style={styles.label}>License Expiry Date</Text>
+            <TextInput style={styles.input} placeholder="YYYY-MM-DD" value={form.license_expiry} onChangeText={set('license_expiry')} />
+
+            <Text style={styles.label}>Vehicle Registration (CR)</Text>
+            <TouchableOpacity style={styles.credentialUpload} onPress={() => pickCredentialImage(setVehicleRegImage)}>
+              {vehicleRegImage ? (
+                <Image source={{ uri: vehicleRegImage }} style={styles.credentialPreview} resizeMode="cover" />
+              ) : (
+                <View style={styles.credentialPlaceholder}>
+                  <Ionicons name="camera-outline" size={22} color={COLORS.textMuted} />
+                  <Text style={styles.credentialPlaceholderText}>Upload vehicle registration photo</Text>
+                </View>
+              )}
+            </TouchableOpacity>
+            <Text style={styles.label}>Vehicle Registration Expiry Date</Text>
+            <TextInput style={styles.input} placeholder="YYYY-MM-DD" value={form.vehicle_registration_expiry} onChangeText={set('vehicle_registration_expiry')} />
+          </>
+        )}
+
         {!showTransportFields && (
           <>
             <Text style={styles.label}>Unit / Per</Text>
@@ -823,6 +922,10 @@ const styles = StyleSheet.create({
   counterBtn:   { width: 38, height: 38, borderRadius: 19, backgroundColor: COLORS.primary + '12', justifyContent: 'center', alignItems: 'center' },
   counterVal:   { fontSize: 20, fontWeight: '800', color: COLORS.text, minWidth: 28, textAlign: 'center' },
   counterUnit:  { fontSize: FONTS.sizes.xs, color: COLORS.textMuted },
+  credentialUpload:            { height: 140, borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.border, borderStyle: 'dashed', overflow: 'hidden', marginTop: 4 },
+  credentialPreview:           { width: '100%', height: '100%' },
+  credentialPlaceholder:       { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 6, backgroundColor: COLORS.background },
+  credentialPlaceholderText:   { fontSize: FONTS.sizes.xs, color: COLORS.textMuted },
   chipRow:           { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
   chip:              { borderRadius: RADIUS.full, borderWidth: 1, borderColor: COLORS.border, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: COLORS.white },
   chipActive:        { backgroundColor: COLORS.primary, borderColor: COLORS.primary },

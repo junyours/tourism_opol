@@ -188,7 +188,10 @@ class SlideshowController extends Controller
             // instead of a broken image if QR generation ever fails.
         }
 
-        return view('admin.slideshow.index', compact('webSlides', 'mobileSlides', 'highlights', 'musicTracks', 'hero', 'terrainCards', 'sectionBackgrounds', 'mediaLibrary', 'appDownloadUrl', 'appQrPreview'));
+        $supportEmail = \Illuminate\Support\Facades\Cache::get('support_email');
+        $supportPhone = \Illuminate\Support\Facades\Cache::get('support_phone');
+
+        return view('admin.slideshow.index', compact('webSlides', 'mobileSlides', 'highlights', 'musicTracks', 'hero', 'terrainCards', 'sectionBackgrounds', 'mediaLibrary', 'appDownloadUrl', 'appQrPreview', 'supportEmail', 'supportPhone'));
     }
 
 
@@ -1202,5 +1205,30 @@ class SlideshowController extends Controller
         \Illuminate\Support\Facades\Cache::forever('app_download_url', $request->url);
 
         return back()->with('success', 'App download link updated.')->with('active_tab', 'landing');
+    }
+
+    // ── Admin: Footer support contact (email/phone) ──
+    // Same Cache::forever pattern as the app download link above — both
+    // fields optional, either can be cleared by submitting it blank.
+    public function updateSupportContact(Request $request)
+    {
+        $request->validate([
+            'support_email' => 'nullable|email|max:255',
+            'support_phone' => 'nullable|string|max:50',
+        ]);
+
+        if ($request->filled('support_email')) {
+            \Illuminate\Support\Facades\Cache::forever('support_email', $request->support_email);
+        } else {
+            \Illuminate\Support\Facades\Cache::forget('support_email');
+        }
+
+        if ($request->filled('support_phone')) {
+            \Illuminate\Support\Facades\Cache::forever('support_phone', $request->support_phone);
+        } else {
+            \Illuminate\Support\Facades\Cache::forget('support_phone');
+        }
+
+        return back()->with('success', 'Support contact details updated.')->with('active_tab', 'landing');
     }
 }

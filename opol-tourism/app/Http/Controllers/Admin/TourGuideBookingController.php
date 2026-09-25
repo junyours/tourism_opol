@@ -40,8 +40,9 @@ class TourGuideBookingController extends Controller
         } else {
             $query->where('is_archived', false);
             if ($status === 'all' || $status === null) {
-                // "All" excludes reassignment-flagged bookings, same as the main index query
-                $query->where('status', '!=', 'rejected');
+                // "All" excludes reassignment-flagged bookings and
+                // cancelled ones, same as the main index query.
+                $query->whereNotIn('status', ['rejected', 'cancelled']);
             } else {
                 $query->where('status', $status);
             }
@@ -64,12 +65,13 @@ class TourGuideBookingController extends Controller
             // Archived tab: show archived bookings regardless of status
             $query->where('is_archived', true);
         } elseif ($status === 'all') {
-            // "All" excludes archived AND excludes reassignment-flagged bookings —
-            // those only ever show up under the dedicated Reassign filter.
+            // "All" excludes archived, reassignment-flagged, and
+            // cancelled bookings — those only ever show up under their
+            // own dedicated filters.
             $query->where('is_archived', false)
-                  ->where('status', '!=', 'rejected');
+                  ->whereNotIn('status', ['rejected', 'cancelled']);
         } else {
-            // Every other specific-status view (pending, paid, accepted, completed, rejected)
+            // Every other specific-status view (pending, paid, accepted, completed, rejected, cancelled)
             $query->where('is_archived', false)
                   ->where('status', $status);
         }
@@ -107,6 +109,13 @@ class TourGuideBookingController extends Controller
             'completed' => $this->scopedCount($type, 'completed'),
             // 'rejected' drives the dedicated Reassign tab — separate from "All"
             'rejected'  => $this->scopedCount($type, 'rejected'),
+            // 'cancelled' is a real, distinct status (confirmed from
+            // ServiceOnlyBookingController::cancel()) — separate from
+            // 'rejected' since that's a provider's own decision, while
+            // this is the booking simply being given up on (by the
+            // tourist, or automatically after 12h with no provider
+            // response).
+            'cancelled' => $this->scopedCount($type, 'cancelled'),
             'archived'  => $this->scopedCount($type, 'archived'),
         ];
 

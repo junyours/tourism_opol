@@ -120,6 +120,15 @@
 .type-custom  { background:rgba(124,58,237,.08); color:var(--purple); }
 .type-service { background:rgba(22,163,74,.08); color:var(--success); }
 
+/* ── Countdown timer (auto-cancel, service_only pending only) ── */
+.timer-chip {
+    display:inline-flex; align-items:center; gap:4px;
+    padding:2px 8px; border-radius:999px; font-size:.63rem; font-weight:700;
+    background:#fffbeb; color:#b45309; border:1px solid #fde68a;
+    margin-top:3px; white-space:nowrap;
+}
+.timer-chip.timer-urgent { background:var(--red-light); color:var(--red); border-color:#fecaca; }
+
 /* ── Icon-only action buttons ── */
 .btn-icon { display:inline-flex; align-items:center; justify-content:center; width:30px; height:30px; border-radius:9px; border:1.5px solid var(--border); background:var(--white); color:var(--ink-2); cursor:pointer; transition:all .12s; font-size:.82rem; position:relative; }
 .btn-icon:hover { transform:translateY(-1px); }
@@ -321,6 +330,11 @@
                 @endif
                 <span class="tab-count">{{ $counts['rejected'] }}</span>
             </a>
+            <a href="{{ request()->fullUrlWithQuery(['status'=>'cancelled','type'=>$type]) }}"
+               class="type-tab {{ $status==='cancelled' ?'active':'' }}">
+                <i class="bi bi-slash-circle"></i> Cancelled
+                <span class="tab-count">{{ $counts['cancelled'] ?? 0 }}</span>
+            </a>
             <a href="{{ request()->fullUrlWithQuery(['status'=>'completed','type'=>$type]) }}"
                class="type-tab {{ $status==='completed' ?'active':'' }}">
                 <i class="bi bi-trophy"></i> Completed
@@ -468,6 +482,14 @@
                                 <i class="bi bi-pin-map me-1"></i>{{ count($booking->spot_ids) }} spot(s)
                             </div>
                             @endif
+                            {{-- Auto-cancel countdown — service_only pending only.
+                                 Deadline is created_at + 12h, computed here in PHP
+                                 (Carbon) so the client just reads a fixed timestamp. --}}
+                            @if($booking->booking_type === 'service_only' && $booking->status === 'pending')
+                            <div class="timer-chip" data-deadline="{{ \Carbon\Carbon::parse($booking->created_at)->addHours(12)->toIso8601String() }}">
+                                <i class="bi bi-hourglass-split"></i> <span class="timer-text">—</span>
+                            </div>
+                            @endif
                         </td>
                         @if($type !== 'service_only')
                         <td>
@@ -601,6 +623,12 @@
                                     // service_only booking gets plain rejected styling instead,
                                     // not one implying a guide needs reassigning.
                                     'rejected'             => $booking->booking_type === 'service_only' ? 'badge-cancelled' : 'badge-reassign',
+                                    // 'cancelled' is a real, distinct status (confirmed from
+                                    // ServiceOnlyBookingController::cancel()) — separate from
+                                    // 'rejected' since that's a provider's own decision, while
+                                    // this is the booking simply being given up on (by the
+                                    // tourist, or automatically after 12h with no response).
+                                    'cancelled'            => 'badge-cancelled',
                                     'completed'            => 'badge-completed',
                                     'pending'              => 'badge-pending',
                                     'pending_confirmation' => 'badge-confirming',
@@ -608,6 +636,7 @@
                                 };
                                 $badgeLabel = match($booking->status) {
                                     'rejected'             => $booking->booking_type === 'service_only' ? 'Rejected' : 'Needs Reassignment',
+                                    'cancelled'            => 'Cancelled',
                                     'paid'                 => 'Paid',
                                     // Shown as "Paid" here specifically — not "Partially Paid" as
                                     // the tourist correctly sees it. The 20% downpayment IS the
@@ -668,7 +697,8 @@
                                         '{{ $booking->id }}',
                                         '{{ addslashes($paymentRef ?? '') }}',
                                         '{{ $booking->booking_type }}',
-                                        '{{ $serviceDetailsJson ? base64_encode($serviceDetailsJson) : '' }}'
+                                        '{{ $serviceDetailsJson ? base64_encode($serviceDetailsJson) : '' }}',
+                                        '{{ ($booking->booking_type === 'service_only' && $booking->status === 'pending') ? \Carbon\Carbon::parse($booking->created_at)->addHours(12)->toIso8601String() : '' }}'
                                     )"
                                 ><i class="bi bi-eye"></i></button>
 
@@ -770,6 +800,9 @@
             <span class="badge" id="viewStatusBadge" style="flex-shrink:0;margin-top:2px;">—</span>
         </div>
         <div class="modal-body">
+            <div id="viewTimerBox" class="timer-chip" style="display:none;margin-bottom:12px;">
+                <i class="bi bi-hourglass-split"></i> Auto-cancels in <span class="timer-text">—</span> if the provider doesn't respond
+            </div>
             <div class="view-row">
                 <div class="view-section" style="flex:1;">
                     <div class="view-label">Tourist</div>
@@ -1069,7 +1102,7 @@ function confirmArchive(btn) {
 </script>
 
 <script>
-function openView(bookingId, touristName, touristEmail, typeLabel, packageName, meetingPoint, spotCount, guideName, guideEmail, tourDate, submitted, pax, total, statusLabel, statusClass, rejectionReason, notes, tourDateRaw, tourGuideId, canReassign, canComplete, canApprove, bookingRef, paymentRef, bookingType, serviceDetailsB64) {
+function openView(bookingId, touristName, touristEmail, typeLabel, packageName, meetingPoint, spotCount, guideName, guideEmail, tourDate, submitted, pax, total, statusLabel, statusClass, rejectionReason, notes, tourDateRaw, tourGuideId, canReassign, canComplete, canApprove, bookingRef, paymentRef, bookingType, serviceDetailsB64, autoCancelDeadline) {
     currentViewBooking = {
         id: bookingId,
         touristName: touristName,
@@ -1106,6 +1139,17 @@ function openView(bookingId, touristName, touristEmail, typeLabel, packageName, 
         meetingBox.querySelector('span').textContent = meetingPoint;
     } else {
         meetingBox.style.display = 'none';
+    }
+
+    // Auto-cancel countdown — service_only pending only
+    const timerBox = document.getElementById('viewTimerBox');
+    if (autoCancelDeadline) {
+        timerBox.style.display = 'flex';
+        timerBox.dataset.deadline = autoCancelDeadline;
+        updateTimerChip(timerBox);
+    } else {
+        timerBox.style.display = 'none';
+        delete timerBox.dataset.deadline;
     }
 
     const spotBox = document.getElementById('viewSpotCount');
@@ -1365,5 +1409,40 @@ function selectGuide(label) {
 document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { closeReassign(); closeView(); closeConfirm(); }
 });
+</script>
+
+{{-- ── Countdown timer engine — updates every timer-chip element (both
+     the table rows and the View Details modal) once per minute.
+     Deadline is created_at + 12h, computed server-side in PHP so this
+     purely reads a fixed timestamp rather than guessing at booking age
+     from anything client-side. --}}
+<script>
+function updateTimerChip(el) {
+    const deadline = el.dataset.deadline;
+    if (!deadline) return;
+    const textEl = el.querySelector('.timer-text');
+    const diffMs = new Date(deadline).getTime() - Date.now();
+
+    if (diffMs <= 0) {
+        if (textEl) textEl.textContent = 'Expired — refresh to update';
+        el.classList.add('timer-urgent');
+        return;
+    }
+
+    const totalMinutes = Math.floor(diffMs / 60000);
+    const hours   = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    const label = hours > 0 ? `${hours}h ${minutes}m left` : `${minutes}m left`;
+
+    if (textEl) textEl.textContent = label;
+    el.classList.toggle('timer-urgent', hours < 2);
+}
+
+function tickAllTimers() {
+    document.querySelectorAll('.timer-chip[data-deadline]').forEach(updateTimerChip);
+}
+
+tickAllTimers();
+setInterval(tickAllTimers, 60000);
 </script>
 @endsection

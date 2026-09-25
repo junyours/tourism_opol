@@ -15,6 +15,7 @@
             ['route' => 'barangay.dashboard',       'icon' => 'speedometer2',  'label' => 'Dashboard',          'badge' => null],
             ['route' => 'barangay.map.index',       'icon' => 'map',           'label' => 'Map',                'badge' => null],
             ['route' => 'barangay.listings.index',  'icon' => 'grid',          'label' => 'Listing Management', 'badge' => null],
+            ['route' => 'barangay.bookings.index',  'icon' => 'binoculars',    'label' => 'Bookings Monitor',   'badge' => null],
             ['route' => 'barangay.approvals.index', 'icon' => 'person-check',  'label' => 'Provider Approvals', 'badge' => 'pending_providers'],
         ],
     ];
@@ -36,15 +37,23 @@
         default          => 'User',
     };
 
-    $pendingProviders = 0;
+    // Provider Approvals badge = pending provider ACCOUNTS + pending
+    // transportation SERVICES (the two tabs on the approvals page).
+    $pendingAccounts = 0;
+    $pendingServices = 0;
     if ($currentRole === 'barangay_staff' && $user->barangay_id) {
-        $pendingProviders = \App\Models\User::where('barangay_id', $user->barangay_id)
+        $pendingAccounts = \App\Models\User::where('barangay_id', $user->barangay_id)
             ->whereIn('role', ['local_provider'])
             ->where('approval_status', 'pending')
             ->where('is_archived', false)
             ->whereNull('deleted_at')
             ->count();
+
+        $pendingServices = \App\Models\Service::where('barangay_id', $user->barangay_id)
+            ->where('status', 'pending')
+            ->count();
     }
+    $pendingProviders = $pendingAccounts + $pendingServices;
 @endphp
 
 <style>

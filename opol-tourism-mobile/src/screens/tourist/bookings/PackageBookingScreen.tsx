@@ -12,6 +12,7 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { packagesApi, bookingApi, BASE_URL } from '../../../services/api';
 import { T, getAvailableDates, fmtDate, displayDate, formatPeso } from './bookingShared';
 import GuideDetailModal from './GuideDetailModal';
+import TermsModal from '../../../../src/components/TermsModal';
 
 const STORAGE_BASE = BASE_URL.replace(/\/api\/?$/, '') + '/storage/';
 const { width: SW } = Dimensions.get('window');
@@ -508,6 +509,10 @@ export default function PackageBookingScreen() {
   const [linkId,      setLinkId]      = useState<string | null>(null);
   const [checkingPay, setCheckingPay] = useState(false);
 
+  // ── Terms & Conditions state ─────────────────────────────
+  const [termsAgreed,    setTermsAgreed]    = useState(false);
+  const [showTermsModal, setShowTermsModal] = useState(false);
+
   const stepIndex = STEP_ORDER.indexOf(step);
   const dates     = getAvailableDates(30);
   const maxPax    = selectedPackage?.max_pax ?? 20;
@@ -528,6 +533,7 @@ export default function PackageBookingScreen() {
   };
 
   const changeStep = (index: number) => {
+    setTermsAgreed(false); // reset terms whenever leaving Summary for an earlier step
     if (index <= 0) { setSelectedPackage(null); setSelectedDate(''); setGroupSize(1); setSelectedGuide(null); setViewedGuideIds(new Set()); }
     else if (index <= 1) { setSelectedDate(''); setGroupSize(1); setSelectedGuide(null); setViewedGuideIds(new Set()); }
     else if (index <= 2) { setSelectedGuide(null); setViewedGuideIds(new Set()); }
@@ -773,6 +779,26 @@ export default function PackageBookingScreen() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  // ── Confirm & Pay tap gate ───────────────────────────────────
+  // Stays tappable even before the terms are agreed to (no disabled
+  // state) — tapping without having agreed intercepts with a nudge
+  // alert offering to open the terms, instead of silently doing
+  // nothing. Only actually submits once termsAgreed is already true.
+  const handleConfirmPress = () => {
+    if (!termsAgreed) {
+      Alert.alert(
+        'Review Booking & Payment Terms',
+        'Please read and agree to the Booking & Payment Terms before proceeding.',
+        [
+          { text: 'Decline', style: 'cancel' },
+          { text: 'Read Terms', onPress: () => setShowTermsModal(true) },
+        ]
+      );
+      return;
+    }
+    handleSubmit();
   };
 
   // ── X button / Android back while WebView is open ────────
@@ -1629,14 +1655,29 @@ export default function PackageBookingScreen() {
         </View>
       </View>
 
-      <View style={s.termsNote}>
-        <Ionicons name="shield-checkmark-outline" size={14} color={T.teal} />
-        <Text style={s.termsNoteTxt}>By confirming, you agree to our booking terms and cancellation policy.</Text>
+      {/* ── Terms & Conditions ── */}
+      <View style={s.termsRow}>
+        <TouchableOpacity
+          style={[s.checkbox, termsAgreed && s.checkboxActive]}
+          onPress={() => {
+            if (!termsAgreed) setShowTermsModal(true);
+            else setTermsAgreed(false);
+          }}
+          activeOpacity={0.8}
+        >
+          {termsAgreed && <Ionicons name="checkmark" size={14} color={T.white} />}
+        </TouchableOpacity>
+        <Text style={s.termsText}>
+          I have read and agree to the{' '}
+          <Text style={s.termsLink} onPress={() => setShowTermsModal(true)}>
+            Booking & Payment Terms
+          </Text>
+        </Text>
       </View>
 
       <TouchableOpacity
-        style={[s.nextBtn, submitting && { opacity: 0.7 }]}
-        onPress={handleSubmit}
+        style={[s.nextBtn, submitting && { opacity: 0.5 }]}
+        onPress={handleConfirmPress}
         disabled={submitting}
       >
         {submitting
@@ -1695,6 +1736,16 @@ export default function PackageBookingScreen() {
           setPreviewGuide(null);
           setSelectedGuide(guide);
           setStep('summary');
+        }}
+      />
+
+      <TermsModal
+        visible={showTermsModal}
+        type="booking"
+        onClose={() => setShowTermsModal(false)}
+        onAgree={() => {
+          setTermsAgreed(true);
+          setShowTermsModal(false);
         }}
       />
     </View>
@@ -1836,8 +1887,13 @@ const s = StyleSheet.create({
   feeBreakdownVal:   { fontSize: 13, color: 'rgba(255,255,255,0.95)', fontWeight: '700', marginTop: 1 },
   totalNoteBadge:    { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 20, paddingHorizontal: 12, paddingVertical: 5 },
   totalNote:         { fontSize: 11, color: 'rgba(255,255,255,0.85)', fontWeight: '600' },
-  termsNote:         { flexDirection: 'row', alignItems: 'flex-start', gap: 8, backgroundColor: T.teal + '12', borderRadius: 10, padding: 12 },
-  termsNoteTxt:      { fontSize: 11, color: T.teal, flex: 1, lineHeight: 16 },
+
+  // ── Terms ─────────────────────────────────────────────────
+  termsRow:      { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 4 },
+  checkbox:      { width: 22, height: 22, borderRadius: 6, borderWidth: 2, borderColor: T.border, backgroundColor: T.white, justifyContent: 'center', alignItems: 'center' },
+  checkboxActive:{ backgroundColor: T.coral, borderColor: T.coral },
+  termsText:     { flex: 1, fontSize: 13, color: T.ink3, lineHeight: 20 },
+  termsLink:     { color: T.coral, fontWeight: '700', textDecorationLine: 'underline' },
 
   nextBtn:         { borderRadius: 14, overflow: 'hidden', marginTop: 4 },
   nextBtnDisabled: { opacity: 0.4 },

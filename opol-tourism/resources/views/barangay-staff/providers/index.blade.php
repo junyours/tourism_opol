@@ -14,7 +14,7 @@
                 <h2 class="fw-bold mb-0">Provider Approvals</h2>
                 <p class="text-muted mb-0">Review and manage local provider accounts for your barangay</p>
             </div>
-            <button class="archive-trigger-btn"
+            <button class="archive-trigger-btn" id="archivedAccountsBtn"
                     data-bs-toggle="modal" data-bs-target="#archiveAccountsModal">
                 <i class="bi bi-archive"></i> Archived Accounts
                 @if($archivedProviderCount > 0)
@@ -23,6 +23,28 @@
             </button>
         </div>
 
+        {{-- Section Tabs — segregates account-level approval (User::
+             approval_status, is this person allowed to be a provider at
+             all) from service credential approval (Service::status, is
+             THIS transportation service's vehicle/license/CR valid) —
+             two genuinely different models/workflows kept visually
+             separate rather than merged into one list. --}}
+        <div class="section-tabs mb-4">
+            <button type="button" class="section-tab-btn section-tab-active" id="accountsTabBtn" onclick="switchSection('accounts')">
+                <i class="bi bi-person-badge"></i> Accounts
+                @if($counts->pending > 0)
+                    <span class="section-tab-badge">{{ $counts->pending }}</span>
+                @endif
+            </button>
+            <button type="button" class="section-tab-btn" id="servicesTabBtn" onclick="switchSection('services')">
+                <i class="bi bi-truck"></i> Services
+                @if($serviceCounts->pending > 0)
+                    <span class="section-tab-badge">{{ $serviceCounts->pending }}</span>
+                @endif
+            </button>
+        </div>
+
+        <div id="accountsSection">
         {{-- Alerts --}}
         @if(session('success'))
             <div class="alert alert-success alert-dismissible fade show">
@@ -165,6 +187,121 @@
 
         @include('barangay-staff.providers.modals.archived-accounts')
 
+        </div>{{-- end #accountsSection --}}
+
+        <div id="servicesSection" style="display:none;">
+            {{-- Filter Bar --}}
+            <div class="filter-bar mb-3">
+                <div class="search-wrap">
+                    <i class="bi bi-search search-icon"></i>
+                    <input type="text" id="serviceSearch" class="search-input" placeholder="Search by service or provider...">
+                    <button type="button" class="search-clear" id="serviceSearchClear" style="display:none;"
+                            onclick="clearClientSearch('serviceSearch')">
+                        <i class="bi bi-x"></i>
+                    </button>
+                </div>
+                <div class="status-pills" id="servicePills">
+                    <button class="pill-btn" onclick="filterServices('all')">All</button>
+                    <button class="pill-btn pill-active pill-pending" onclick="filterServices('pending')">
+                        Pending <span class="pill-num">{{ $serviceCounts->pending }}</span>
+                    </button>
+                    <button class="pill-btn" onclick="filterServices('approved')">
+                        Approved <span class="pill-num">{{ $serviceCounts->approved }}</span>
+                    </button>
+                    <button class="pill-btn" onclick="filterServices('rejected')">
+                        Rejected <span class="pill-num">{{ $serviceCounts->rejected }}</span>
+                    </button>
+                </div>
+            </div>
+
+            {{-- Services Table --}}
+            <div class="approval-card">
+                @if($services->isEmpty())
+                    <div class="empty-state">
+                        <i class="bi bi-truck"></i>
+                        <p>No transportation service submissions found.</p>
+                    </div>
+                @else
+                <div class="table-responsive">
+                    <table class="approval-table" id="servicesTable">
+                        <thead>
+                            <tr>
+                                <th>Service</th>
+                                <th>Provider</th>
+                                <th>Vehicle</th>
+                                <th class="col-svc-submitted">Submitted</th>
+                                <th>Status</th>
+                                <th class="text-end">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach($services as $service)
+                            @php
+                                $svcIsPending  = $service->status === 'pending';
+                                $svcIsApproved = $service->status === 'approved';
+                                $svcSc   = match($service->status) { 'approved'=>'success','rejected'=>'danger',default=>'warning' };
+                                $svcName = $service->name ?? 'Unnamed Service';
+                                $provName = $service->provider?->full_name ?? $service->provider_name ?? 'Unknown';
+                                $vehicleLabels = ['motorcycle'=>'Motorcycle','tricycle'=>'Tricycle','van'=>'Van','jeep'=>'Jeep'];
+                                $vehicleLabel  = $vehicleLabels[$service->vehicle_type] ?? '—';
+                            @endphp
+                            <tr class="{{ $svcIsPending ? 'row-clickable' : '' }} svc-row"
+                                data-status="{{ $service->status }}"
+                                data-name="{{ strtolower($svcName) }} {{ strtolower($provName) }}"
+                                @if($svcIsPending) onclick="openModal('svcModal{{ $service->id }}')" @endif>
+                                <td>
+                                    <div class="row-title">{{ $svcName }}</div>
+                                </td>
+                                <td><div class="row-sub">{{ $provName }}</div></td>
+                                <td><div class="row-sub">{{ $vehicleLabel }}</div></td>
+                                <td class="col-svc-submitted">
+                                    <span class="row-sub">{{ $service->updated_at->format('M d, Y') }}</span>
+                                </td>
+                                <td>
+                                    <span class="status-badge status-{{ $svcSc }}">{{ ucfirst($service->status) }}</span>
+                                    @if($service->status === 'rejected' && $service->rejection_reason)
+                                        <div class="reject-reason">{{ Str::limit($service->rejection_reason, 45) }}</div>
+                                    @endif
+                                </td>
+                                <td class="text-end" onclick="event.stopPropagation()">
+                                    <div class="action-group">
+                                        @if($svcIsPending)
+                                            <span class="row-sub fst-italic">Click row to review</span>
+                                        @else
+                                            <button type="button" class="action-btn action-view"
+                                                    onclick="openModal('svcModal{{ $service->id }}')">
+                                                <i class="bi bi-eye"></i> View
+                                            </button>
+                                        @endif
+                                    </div>
+                                </td>
+                            </tr>
+                            @include('barangay-staff.providers.modals.service-detail', [
+                                'service'       => $service,
+                                'isPending'     => $svcIsPending,
+                                'isApproved'    => $svcIsApproved,
+                                'sc'            => $svcSc,
+                                'svcName'       => $svcName,
+                                'provName'      => $provName,
+                                'vehicleLabel'  => $vehicleLabel,
+                            ])
+                            @endforeach
+                        </tbody>
+                    </table>
+                    <div id="servicesEmpty" class="empty-state" style="display:none;">
+                        <i class="bi bi-truck"></i><p>No services found.</p>
+                    </div>
+                </div>
+
+                {{-- Pagination (10 per page, driven by the client-side filter/search) --}}
+                <div id="servicesPagination" class="pagination-bar" style="display:none;">
+                    <div id="servicesPageInfo" class="pagination-info"></div>
+                    <div id="servicesPageBtns" class="pagination-btns"></div>
+                </div>
+                @endif
+            </div>
+        </div>{{-- end #servicesSection --}}
+
     </div>
 </div>
 
@@ -193,6 +330,11 @@
 
 <style>
 .main-content { padding: 28px 24px; height: 100vh; overflow-y: auto; }
+.section-tabs { display: flex; gap: 8px; border-bottom: 1.5px solid #e2e8f0; }
+.section-tab-btn { display: inline-flex; align-items: center; gap: 7px; padding: 10px 18px; border: none; background: transparent; font-size: 0.9rem; font-weight: 600; color: #64748b; cursor: pointer; border-bottom: 2.5px solid transparent; margin-bottom: -1.5px; transition: all 0.15s; }
+.section-tab-btn:hover { color: #334155; }
+.section-tab-active { color: #0f172a; border-bottom-color: #0f172a; }
+.section-tab-badge { background: #f59e0b; color: #fff; border-radius: 100px; padding: 1px 8px; font-size: 0.72rem; font-weight: 700; }
 .page-header-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 1.5rem; }
 .archive-trigger-btn { display: inline-flex; align-items: center; gap: 7px; padding: 8px 16px; border-radius: 10px; border: 1.5px solid #e2e8f0; background: #fff; font-size: 0.85rem; font-weight: 600; color: #64748b; cursor: pointer; transition: all 0.15s; position: relative; white-space: nowrap; }
 .archive-trigger-btn:hover { border-color: #94a3b8; color: #334155; background: #f8fafc; }
@@ -449,6 +591,153 @@
     document.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') window.closeArchivePopup();
     });
+
+})();
+
+// ── Section tab switching (Accounts / Services) ──────────────────
+function switchSection(section) {
+    document.getElementById('accountsSection').style.display = (section === 'accounts') ? '' : 'none';
+    document.getElementById('servicesSection').style.display = (section === 'services') ? '' : 'none';
+    document.getElementById('accountsTabBtn').classList.toggle('section-tab-active', section === 'accounts');
+    document.getElementById('servicesTabBtn').classList.toggle('section-tab-active', section === 'services');
+    // FIX: "Archived Accounts" is an accounts-only concept (services
+    // archiving/restoring lives entirely in the provider's own mobile
+    // app Listings tab, not here) — this button previously sat in the
+    // page header outside both section divs, so it stayed visible on
+    // the Services tab too. It now hides itself whenever Services is
+    // the active section.
+    var archiveBtn = document.getElementById('archivedAccountsBtn');
+    if (archiveBtn) archiveBtn.style.display = (section === 'accounts') ? '' : 'none';
+    var url = new URL(window.location);
+    url.searchParams.set('section', section);
+    window.history.replaceState({}, '', url);
+}
+(function () {
+    var initSection = new URLSearchParams(window.location.search).get('section') || 'accounts';
+    switchSection(initSection);
+})();
+
+// ── Services tab: filter + search + pagination ────────────────────
+// Mirrors the accounts IIFE above exactly, scoped to the services
+// table — kept as a fully separate, independent state (its own filter/
+// search/page) rather than sharing variables with the accounts tab, so
+// switching tabs never resets or interferes with the other tab's view.
+(function () {
+
+    var PER_PAGE = 10;
+    window._svcFilter = 'pending';
+    var _svcSearch = '';
+    var _svcPage   = 1;
+
+    window.filterServices = function (status, keepPage) {
+        window._svcFilter = status;
+        var labels = ['all', 'pending', 'approved', 'rejected'];
+        document.querySelectorAll('#servicePills .pill-btn').forEach(function (btn, i) {
+            btn.className = 'pill-btn';
+            if (labels[i] === status) btn.classList.add('pill-active', 'pill-' + status);
+        });
+        var showSubmitted = status === 'pending';
+        document.querySelectorAll('.col-svc-submitted').forEach(function (el) {
+            el.style.display = showSubmitted ? '' : 'none';
+        });
+        if (!keepPage) _svcPage = 1;
+        applyServiceFilter();
+    };
+
+    function applyServiceFilter() {
+        var matched = [];
+        document.querySelectorAll('.svc-row').forEach(function (row) {
+            var show = (window._svcFilter === 'all' || row.dataset.status === window._svcFilter)
+                    && (!_svcSearch || row.dataset.name.includes(_svcSearch));
+            row.style.display = 'none';
+            if (show) matched.push(row);
+        });
+
+        var total = matched.length;
+        var pages = Math.max(1, Math.ceil(total / PER_PAGE));
+        if (_svcPage > pages) _svcPage = pages;
+        if (_svcPage < 1)     _svcPage = 1;
+
+        var start = (_svcPage - 1) * PER_PAGE;
+        matched.slice(start, start + PER_PAGE).forEach(function (row) {
+            row.style.display = '';
+        });
+
+        var empty = document.getElementById('servicesEmpty');
+        if (empty) empty.style.display = total === 0 ? '' : 'none';
+
+        renderServicePagination(total, pages);
+    }
+
+    function svcPageBtn(label, page, opts) {
+        opts = opts || {};
+        var cls = 'page-btn' + (opts.active ? ' page-active' : '');
+        var dis = opts.disabled ? ' disabled' : '';
+        return '<button type="button" class="' + cls + '"' + dis +
+               ' onclick="goToServicePage(' + page + ')">' + label + '</button>';
+    }
+
+    function svcPageList(current, pages) {
+        if (pages <= 7) {
+            var all = [];
+            for (var i = 1; i <= pages; i++) all.push(i);
+            return all;
+        }
+        var set = {};
+        [1, pages, current - 1, current, current + 1].forEach(function (p) {
+            if (p >= 1 && p <= pages) set[p] = true;
+        });
+        var nums = Object.keys(set).map(Number).sort(function (a, b) { return a - b; });
+        var out = [];
+        nums.forEach(function (n, idx) {
+            if (idx > 0 && n - nums[idx - 1] > 1) out.push('…');
+            out.push(n);
+        });
+        return out;
+    }
+
+    function renderServicePagination(total, pages) {
+        var bar = document.getElementById('servicesPagination');
+        if (!bar) return;
+        if (total <= PER_PAGE) { bar.style.display = 'none'; return; }
+        bar.style.display = '';
+
+        var from = (_svcPage - 1) * PER_PAGE + 1;
+        var to   = Math.min(_svcPage * PER_PAGE, total);
+        document.getElementById('servicesPageInfo').textContent =
+            'Showing ' + from + '–' + to + ' of ' + total;
+
+        var html = svcPageBtn('<i class="bi bi-chevron-left"></i>', _svcPage - 1, { disabled: _svcPage === 1 });
+        svcPageList(_svcPage, pages).forEach(function (p) {
+            html += (p === '…')
+                ? '<span class="page-ellipsis">…</span>'
+                : svcPageBtn(p, p, { active: p === _svcPage });
+        });
+        html += svcPageBtn('<i class="bi bi-chevron-right"></i>', _svcPage + 1, { disabled: _svcPage === pages });
+        document.getElementById('servicesPageBtns').innerHTML = html;
+    }
+
+    window.goToServicePage = function (page) {
+        _svcPage = page;
+        applyServiceFilter();
+        var card = document.querySelector('#servicesSection .approval-card');
+        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+
+    var svcSearchEl = document.getElementById('serviceSearch');
+    if (svcSearchEl) {
+        svcSearchEl.addEventListener('input', function () {
+            _svcSearch = this.value.toLowerCase().trim();
+            document.getElementById('serviceSearchClear').style.display = _svcSearch ? '' : 'none';
+            _svcPage = 1;
+            applyServiceFilter();
+        });
+    }
+
+    // Initial render — same default (pending) as the accounts tab.
+    if (document.getElementById('servicesTable')) {
+        filterServices('pending', true);
+    }
 
 })();
 </script>

@@ -162,6 +162,11 @@
                             </thead>
                             <tbody>
                                 @foreach($services as $service)
+                                @php
+                                    $svcPriceDisplay = ($service->base_fare !== null || $service->price_per_km !== null)
+                                        ? '₱' . number_format($service->base_fare ?? 0, 2) . ' + ₱' . number_format($service->price_per_km ?? 0, 2) . '/km'
+                                        : '₱' . number_format($service->price ?? 0, 2);
+                                @endphp
                                 <tr>
                                     <td class="ps-4">
                                         @if($service->image_url)
@@ -176,7 +181,7 @@
                                     </td>
                                     <td class="fw-semibold">{{ $service->name }}</td>
                                     <td>{{ $service->category->name ?? 'N/A' }}</td>
-                                    <td>₱{{ number_format($service->price_min,2) }} – ₱{{ number_format($service->price_max,2) }}</td>
+                                    <td>{{ $svcPriceDisplay }}</td>
                                     <td>
                                         @if($service->latitude && $service->longitude)
                                             <span class="badge bg-success">
@@ -196,25 +201,14 @@
                                         </form>
                                     </td>
                                     <td class="text-end pe-4">
-                                        {{-- View --}}
-                                        <button class="btn btn-sm btn-outline-info"
-                                                onclick='viewListing("service", {
-                                                    name: @json($service->name),
-                                                    description: @json($service->description ?? ""),
-                                                    category: @json($service->category->name ?? "N/A"),
-                                                    price: "₱{{ number_format($service->price_min,2) }} – ₱{{ number_format($service->price_max,2) }}",
-                                                    contact_person: @json($service->contact_person ?? ""),
-                                                    contact_phone: @json($service->contact_phone ?? ""),
-                                                    contact_email: @json($service->contact_email ?? ""),
-                                                    barangay: @json($service->barangay?->name ?? ""),
-                                                    latitude: @json($service->latitude ?? ""),
-                                                    longitude: @json($service->longitude ?? ""),
-                                                    image_url: @json($service->image_url ?? ""),
-                                                    images: @json([]),
-                                                    created_at: "{{ $service->created_at->format('M d, Y') }}"
-                                                })'>
+                                        {{-- View — goes straight to the full detail page
+                                             (basic info + ratings/reviews/bookings all in
+                                             one place), same as admin/spots does for
+                                             attractions. No modal for services. --}}
+                                        <a href="{{ route('barangay.services.show', $service->id) }}"
+                                           class="btn btn-sm btn-outline-info" title="View Details">
                                             <i class="bi bi-eye"></i>
-                                        </button>
+                                        </a>
 
                                         {{-- Edit Location only --}}
                                         <button class="btn btn-sm btn-outline-primary"
