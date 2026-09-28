@@ -956,6 +956,19 @@ class ProviderApiController extends Controller
                 'respond_by'       => ($isCustom && $row->status === 'pending')
                     ? \Carbon\Carbon::parse($row->updated_at)->addHours(12)->toIso8601String()
                     : null,
+                // Custom tour: the provider can mark THIS service completed now — the tour
+                // is paid, the service approved, and its own date has started. The app
+                // shows its Mark Completed button from this; the server re-checks it.
+                'can_complete'     => $isCustom && $booking->status === 'paid' && $row->status === 'approved'
+                    && self::customServiceDateStarted($row),
+                // Approved and paid but its date hasn't started: the day it becomes
+                // completable, so the app can say WHY there's no button yet instead of
+                // leaving the provider guessing. (A stay counts from its check-out day,
+                // which can be a day after the guide is able to complete the tour.)
+                'complete_from'    => ($isCustom && $booking->status === 'paid' && $row->status === 'approved'
+                    && !self::customServiceDateStarted($row))
+                    ? \Carbon\Carbon::parse($row->service_check_out ?? $row->service_check_in ?? $row->service_date)->format('M d, Y')
+                    : null,
             ];
         });
 
@@ -1109,15 +1122,20 @@ class ProviderApiController extends Controller
         // is trusted to have occurred at the moment the provider marks
         // the booking complete, so 'completed' genuinely shouldn't be
         // reachable from 'pending' or 'approved' directly.
-        // A custom tour is one trip run by the guide — it's completed by
-        // the guide, not by any single add-on service's provider.
-        if ($booking->booking_type === 'custom' && $request->status === 'completed') {
-            return response()->json([
-                'message' => 'A custom tour is completed by the tour guide, not by an individual service provider.',
-            ], 422);
+        // A custom tour is made of parts — the guide and each service — that are
+        // completed one by one; the tour itself completes when the LAST part does.
+        // A provider completes their OWN service(s) here, never the whole tour.
+        // (This used to refuse every provider completion on a custom tour, which left
+        // the services with nobody able to complete them once the guide had.)
+        $isCustomCompletion = $booking->booking_type === 'custom' && $request->status === 'completed';
+        if ($isCustomCompletion) {
+            $error = $this->completeOwnCustomServices($booking, $request->service_id, $myServiceIds);
+            if ($error) {
+                return response()->json(['message' => $error], 422);
+            }
         }
 
-        if ($request->status === 'completed' && $booking->status !== 'paid') {
+        if ($request->status === 'completed' && !$isCustomCompletion && $booking->status !== 'paid') {
             return response()->json([
                 'message' => 'This booking cannot be marked complete until the tourist has paid the downpayment.',
             ], 422);
@@ -1129,7 +1147,7 @@ class ProviderApiController extends Controller
         // a multi-night stay isn't markable complete on check-in day —
         // falls back to booking_date for anything single-day (a plain
         // transport ride, or a service with no end_date at all).
-        if ($request->status === 'completed') {
+        if ($request->status === 'completed' && !$isCustomCompletion) {
             $serviceDate = $booking->end_date ?? $booking->booking_date;
             if ($serviceDate && \Carbon\Carbon::parse($serviceDate)->isFuture()) {
                 return response()->json([
@@ -1138,7 +1156,10 @@ class ProviderApiController extends Controller
             }
         }
 
-        if ($request->status === 'completed') {
+        if ($isCustomCompletion) {
+            // Already done above: only this provider's own service rows were completed,
+            // and the tour's overall status was recomputed from all of its parts.
+        } elseif ($request->status === 'completed') {
             // Completion is a whole-booking concept (payment and the
             // service date both apply to the booking as a whole), so
             // this alone still writes directly to the booking's own
@@ -1198,6 +1219,54 @@ class ProviderApiController extends Controller
             'message' => 'Booking status updated.',
             'data'    => $this->formatProviderBooking($booking->fresh(), $myServiceIds),
         ]);
+    }
+
+    // Has this custom-tour service's own date started? A stay counts from its
+    // CHECK-OUT day (so a multi-night stay isn't completable on check-in day); a ride
+    // or a plain add-on from its date. Same rule as service_only's completion.
+    private static function customServiceDateStarted($row): bool
+    {
+        $d = $row->service_check_out ?? $row->service_check_in ?? $row->service_date;
+        return !$d || \Carbon\Carbon::parse($d)->startOfDay()->lte(now()->startOfDay());
+    }
+
+    // A provider marks THEIR OWN service(s) on a paid custom tour as completed.
+    // service_id narrows it to one (they may own several); without it, every one of
+    // theirs that is approved and due. Returns an error message, or null on success.
+    private function completeOwnCustomServices($booking, ?string $serviceId, array $myServiceIds): ?string
+    {
+        if ($booking->status !== 'paid') {
+            return 'This service can only be marked completed after the tourist has paid.';
+        }
+
+        $rows = BookingServiceStatus::where('booking_id', $booking->id)
+            ->whereIn('service_id', $myServiceIds)
+            ->when($serviceId, fn($q) => $q->where('service_id', $serviceId))
+            ->get();
+        if ($rows->isEmpty()) {
+            return 'This service is not part of this booking, or is not yours.';
+        }
+
+        $open = $rows->where('status', 'approved');
+        if ($open->isEmpty()) {
+            return $rows->every(fn($r) => $r->status === 'completed')
+                ? 'This service is already marked completed.'
+                : 'Only an approved service can be marked completed.';
+        }
+
+        if ($open->contains(fn($r) => !self::customServiceDateStarted($r))) {
+            return 'This service cannot be marked complete until its scheduled date has started.';
+        }
+
+        BookingServiceStatus::where('booking_id', $booking->id)
+            ->whereIn('service_id', $open->pluck('service_id')->all())
+            ->update(['status' => 'completed', 'was_resubmitted' => false]);
+
+        // If this was the last open part (the guide and every other service are
+        // already completed), the whole tour becomes Completed now.
+        (new \App\Http\Controllers\Api\CustomBookingController())->syncCustomStatus($booking);
+
+        return null;
     }
 
     // Same derivation logic as ServiceOnlyBookingController's own

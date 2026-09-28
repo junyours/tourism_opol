@@ -227,8 +227,10 @@ export default function ProviderBookingsScreen() {
     // (or cancelled / rejected) booking in Needs Action forever.
     if (['completed', 'cancelled', 'rejected'].includes(b.status)) return false;
     if (b.booking_type === 'custom') {
-      return ['pending', 'accepted'].includes(b.status)
-        && (b.my_service_statuses ?? []).some((s: any) => s.status === 'pending');
+      return (['pending', 'accepted'].includes(b.status)
+        && (b.my_service_statuses ?? []).some((s: any) => s.status === 'pending'))
+        // a paid tour with a service of theirs that can now be marked completed
+        || (b.my_service_statuses ?? []).some((s: any) => s.can_complete);
     }
     if (b.status === 'pending') return true;
     if (b.status === 'paid') {
@@ -290,9 +292,10 @@ export default function ProviderBookingsScreen() {
     setActingOn(true);
     try {
       const res = await providerApi.updateBookingStatus(detailItem.id, status, rejectionReason, serviceId);
-      if (status === 'completed') {
+      if (status === 'completed' && detailItem.booking_type !== 'custom') {
         // Whole-booking action — nothing else to decide on, safe to
-        // close and return to the list.
+        // close and return to the list. (A custom tour completes one SERVICE at a
+        // time, and the provider may own several, so that stays open like approve.)
         closeDetail();
       } else {
         // FIX: previously always closed the whole sheet here — but a
@@ -636,6 +639,35 @@ export default function ProviderBookingsScreen() {
                               <Text style={[d.serviceBtnTxt, { color: '#16a34a' }]}>Approve</Text>
                             </TouchableOpacity>
                           </View>
+                        )}
+                        {/* Custom tour: complete THIS service once it's paid, approved and its
+                            date has started (the server decides, and sends can_complete). */}
+                        {svc.can_complete && (
+                          <View style={d.serviceBtnRow}>
+                            <TouchableOpacity
+                              style={[d.serviceBtn, d.serviceApproveBtn]}
+                              onPress={() => {
+                                Alert.alert(
+                                  'Mark as Completed?',
+                                  `Confirm ${svc.service_name} has been fully provided.`,
+                                  [
+                                    { text: 'Cancel', style: 'cancel' },
+                                    { text: 'Mark Complete', onPress: () => updateStatus('completed', svc.service_id) },
+                                  ]
+                                );
+                              }}
+                              disabled={actingOn}
+                            >
+                              <Ionicons name="checkmark-done-outline" size={15} color="#16a34a" />
+                              <Text style={[d.serviceBtnTxt, { color: '#16a34a' }]}>Mark Completed</Text>
+                            </TouchableOpacity>
+                          </View>
+                        )}
+                        {/* Paid and approved, but its date hasn't started yet — say when. */}
+                        {!!svc.complete_from && (
+                          <Text style={{ fontSize: 11, color: COLORS.textMuted, marginTop: 6 }}>
+                            You can mark this service completed from {svc.complete_from}.
+                          </Text>
                         )}
                       </View>
                     );
