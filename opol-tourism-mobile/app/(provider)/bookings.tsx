@@ -18,6 +18,10 @@ const { height: SH } = Dimensions.get('window');
 const STATUS_META: Record<string, { label: string; color: string; bg: string; cardBg: string }> = {
   pending:        { label: 'Pending',    color: '#d97706', bg: 'rgba(217,119,6,0.1)',  cardBg: '#fef3c7' },
   approved:       { label: 'Approved',   color: '#0e9f6e', bg: 'rgba(14,159,110,0.1)', cardBg: '#d1fae5' },
+  // Custom tour only: the GUIDE has accepted; this provider's own
+  // service (and any others) may still be pending, and payment is still
+  // to come. Without an entry the raw word 'accepted' was shown.
+  accepted:       { label: 'Guide accepted', color: '#0e9f6e', bg: 'rgba(14,159,110,0.1)', cardBg: '#d1fae5' },
   rejected:       { label: 'Rejected',   color: '#dc2626', bg: 'rgba(220,38,38,0.1)',  cardBg: '#fee2e2' },
   // Keyed 'paid' (not 'partially_paid') to match what's actually
   // stored now — the 20% downpayment IS service_only's complete
@@ -113,7 +117,14 @@ const BookingCard = memo(function BookingCard({ item, onPress }: { item: any; on
   // Only ever relevant while pending — every other status either
   // already got a response or is past the point where a response
   // still matters.
-  const countdown = useCountdown(item.status === 'pending' ? item.created_at : null);
+  // service_only: 12h from when it was created (auto-CANCELLED). Custom tour: this
+  // provider's OWN service window (auto-REJECTED) — the server sends its exact
+  // deadline, which useCountdown takes as "deadline minus 12h".
+  const countdown = useCountdown(
+    item.booking_type === 'custom'
+      ? (item.respond_by ? new Date(new Date(item.respond_by).getTime() - 12 * 60 * 60 * 1000).toISOString() : null)
+      : (item.status === 'pending' ? item.created_at : null)
+  );
 
   return (
     <TouchableOpacity style={[s.card, { backgroundColor: meta.cardBg ?? '#fff' }]} onPress={() => onPress(item)} activeOpacity={0.93}>
@@ -211,6 +222,14 @@ export default function ProviderBookingsScreen() {
   // (canComplete) — replicated here so the list-level filter matches
   // exactly, not an approximation of it.
   const needsAction = useCallback((b: any) => {
+    // A finished booking never needs the provider's action — this also stops a
+    // stale "resubmitted" flag on an old service row from keeping a completed
+    // (or cancelled / rejected) booking in Needs Action forever.
+    if (['completed', 'cancelled', 'rejected'].includes(b.status)) return false;
+    if (b.booking_type === 'custom') {
+      return ['pending', 'accepted'].includes(b.status)
+        && (b.my_service_statuses ?? []).some((s: any) => s.status === 'pending');
+    }
     if (b.status === 'pending') return true;
     if (b.status === 'paid') {
       const serviceDateStr = b.end_date ?? b.booking_date;
@@ -219,6 +238,11 @@ export default function ProviderBookingsScreen() {
     }
     return (b.my_service_statuses ?? []).some((s: any) => s.was_resubmitted);
   }, []);
+
+  // Latest activity on a booking as THIS provider sees it (server-computed);
+  // older payloads without it fall back to updated_at / created_at.
+  const activityMs = (b: any) =>
+    new Date(b.last_activity_at ?? b.updated_at ?? b.created_at ?? 0).getTime();
 
   const filteredBookings = useMemo(
     () => bookings
@@ -239,7 +263,9 @@ export default function ProviderBookingsScreen() {
         return typeFilter === 'transportation'
           ? myServices.some((s: any) => s.is_transport)
           : myServices.some((s: any) => !s.is_transport);
-      }),
+      })
+      // "Needs Action" is the provider's feed (their New): latest activity on top.
+      .sort((a, b) => statusFilter === 'needs_action' ? activityMs(b) - activityMs(a) : 0),
     [bookings, statusFilter, typeFilter, needsAction]
   );
   const pendingCount = bookings.filter(b => b.status === 'pending').length;
@@ -326,7 +352,7 @@ export default function ProviderBookingsScreen() {
     // day, falling back to booking_date otherwise.
     const serviceDateStr = detailItem.end_date ?? detailItem.booking_date;
     const serviceDateStarted = serviceDateStr ? new Date(serviceDateStr) <= new Date() : true;
-    const canComplete = detailItem.status === 'paid' && serviceDateStarted;
+    const canComplete = detailItem.status === 'paid' && serviceDateStarted && detailItem.booking_type !== 'custom';
 
     return (
       <Modal visible={detailVisible} transparent animationType="none" onRequestClose={closeDetail}>
@@ -347,9 +373,14 @@ export default function ProviderBookingsScreen() {
                   automatically cancelled if left pending too long, so
                   the provider sees the actual urgency, not just the
                   static "Pending" label. */}
-              {detailItem.status === 'pending' && (
-                <DetailTimerBanner createdAt={detailItem.created_at} />
-              )}
+              {detailItem.booking_type === 'custom'
+                ? (!!detailItem.respond_by && (
+                    <DetailTimerBanner
+                      createdAt={new Date(new Date(detailItem.respond_by).getTime() - 12 * 60 * 60 * 1000).toISOString()}
+                      verb="rejects"
+                    />
+                  ))
+                : (detailItem.status === 'pending' && <DetailTimerBanner createdAt={detailItem.created_at} />)}
               {/* Only shown when this booking involves another
                   provider's service too, and this provider's own
                   decision differs from the still-pending overall
@@ -360,7 +391,9 @@ export default function ProviderBookingsScreen() {
               {detailItem.my_status && detailItem.my_status !== detailItem.status && (
                 <Text style={d.myStatusNote}>
                   Your decision: {detailItem.my_status === 'approved' ? 'Approved' : detailItem.my_status === 'rejected' ? 'Rejected' : 'Pending'}
-                  {detailItem.status === 'pending' ? ' — waiting on another provider\'s service' : ''}
+                  {detailItem.status === 'pending'
+                    ? (detailItem.booking_type === 'custom' ? ' — still waiting on the guide or another provider' : ' — waiting on another provider\'s service')
+                    : ''}
                 </Text>
               )}
 
@@ -890,14 +923,14 @@ export default function ProviderBookingsScreen() {
 // directly in renderDetailSheet, which is a plain function, not a
 // component) so useCountdown's own hooks rules are respected — hooks
 // can only be called from an actual component or another hook.
-function DetailTimerBanner({ createdAt }: { createdAt: string | null | undefined }) {
+function DetailTimerBanner({ createdAt, verb = 'cancels' }: { createdAt: string | null | undefined; verb?: 'cancels' | 'rejects' }) {
   const countdown = useCountdown(createdAt);
   if (!countdown) return null;
   return (
     <View style={[d.timerBanner, countdown.urgent && d.timerBannerUrgent]}>
       <Ionicons name="hourglass-outline" size={15} color={countdown.urgent ? '#dc2626' : '#b45309'} />
       <Text style={[d.timerBannerTxt, { color: countdown.urgent ? '#dc2626' : '#b45309' }]}>
-        Auto-cancels in {countdown.label} if you don't respond
+        Auto-{verb} in {countdown.label} if you don't respond
       </Text>
     </View>
   );

@@ -103,7 +103,35 @@ class GuideApiController extends Controller
             ->orderBy('booking_date', 'desc');
 
         if ($status) {
-            $query->where('status', $status);
+            if (in_array($status, ['pending', 'accepted', 'rejected'], true)) {
+                // A custom tour still being decided is filed under the GUIDE's
+                // own decision (guide_status), not the tour's overall status —
+                // a tour can be Pending overall while this guide has already
+                // declined their part of it.
+                $query->where(function ($q) use ($status) {
+                    $q->where(function ($c) use ($status) {
+                        $c->where('booking_type', 'custom')
+                          ->whereIn('status', ['pending', 'accepted', 'rejected'])
+                          ->where('guide_status', $status);
+                    })->orWhere(function ($o) use ($status) {
+                        $o->where('status', $status)
+                          ->where('booking_type', '!=', 'custom');
+                    });
+                });
+            } elseif ($status === 'paid') {
+                // A custom tour whose guide part is already completed shows as Completed to the guide.
+                $query->where('status', 'paid')->where(function ($q) {
+                    $q->where('booking_type', '!=', 'custom')->orWhere('guide_status', '!=', 'completed');
+                });
+            } elseif ($status === 'completed') {
+                $query->where(function ($q) {
+                    $q->where('status', 'completed')->orWhere(function ($c) {
+                        $c->where('booking_type', 'custom')->where('status', 'paid')->where('guide_status', 'completed');
+                    });
+                });
+            } else {
+                $query->where('status', $status);
+            }
         }
 
         if ($upcoming) {
@@ -132,9 +160,25 @@ class GuideApiController extends Controller
             ->firstOrFail();
 
         if ($request->status === 'accepted') {
-            if (!Availability::isAvailable(Auth::id(), $booking->booking_date)) {
+            // Custom bookings can span up to 7 days — a guide with even
+            // one conflicting day anywhere in the range can't take the
+            // whole trip, since it's one continuous booking. Package
+            // bookings have no end_date and stay a single-day check,
+            // exactly as before.
+            $rangeEnd = $booking->end_date ?? $booking->booking_date;
+            $cursor   = Carbon::parse($booking->booking_date)->startOfDay();
+            $rangeEndDate = Carbon::parse($rangeEnd)->startOfDay();
+            $conflictDates = [];
+            while ($cursor->lte($rangeEndDate)) {
+                if (!Availability::isAvailable(Auth::id(), $cursor->toDateString())) {
+                    $conflictDates[] = $cursor->toDateString();
+                }
+                $cursor->addDay();
+            }
+
+            if (!empty($conflictDates)) {
                 return response()->json([
-                    'message' => 'You are already booked or unavailable on this date. Please reject one of the conflicting requests first.',
+                    'message' => 'You are already booked or unavailable on: ' . implode(', ', $conflictDates) . '. Please reject one of the conflicting requests first.',
                 ], 422);
             }
         }
@@ -144,24 +188,75 @@ class GuideApiController extends Controller
                 return response()->json(['message' => 'Only paid or accepted bookings can be marked complete.'], 422);
             }
 
-            $bookingDate = Carbon::parse($booking->booking_date)->startOfDay();
-            if (now()->startOfDay()->lt($bookingDate)) {
+            // A custom tour is completed only after it has been paid, and the
+            // guide completes THEIR part — the tour itself becomes Completed
+            // once every service is completed too.
+            if ($booking->booking_type === 'custom') {
+                if ($booking->status !== 'paid') {
+                    return response()->json(['message' => 'A custom tour can only be completed after it has been paid.'], 422);
+                }
+                if (($booking->guide_status ?? '') === 'completed') {
+                    return response()->json(['message' => 'You have already completed your part of this tour.'], 422);
+                }
+            }
+
+            // FIX: multi-day custom bookings have their own end_date —
+            // using booking_date alone would let a 7-day trip be marked
+            // complete on day 1, well before it's actually over.
+            // Package bookings have no end_date, so this falls back to
+            // the exact same single-day check as before.
+            $eligibleFrom = Carbon::parse($booking->end_date ?? $booking->booking_date)->startOfDay();
+            if (now()->startOfDay()->lt($eligibleFrom)) {
                 return response()->json([
-                    'message' => "This tour is scheduled for {$bookingDate->format('M j, Y')}. You can mark it complete on or after that date.",
+                    'message' => "This tour runs until {$eligibleFrom->format('M j, Y')}. You can mark it complete on or after that date.",
                 ], 422);
             }
         }
 
-        $booking->update([
-            'status'           => $request->status,
-            'rejection_reason' => $request->status === 'rejected' ? $request->rejection_reason : null,
-        ]);
-
-        if ($request->status === 'accepted') {
-            Availability::block(Auth::id(), $booking->booking_date);
+        if ($booking->booking_type === 'custom' && in_array($request->status, ['accepted', 'rejected', 'completed'], true)) {
+            // The guide's decision is ONE PART of a custom tour (see
+            // CustomBookingController::setGuideStatus) — it does not reject the
+            // whole tour while other parts are still pending or approved.
+            $guideNow = $booking->guide_status ?? 'pending';
+            if ($request->status === 'accepted' && ($guideNow !== 'pending' || $booking->status !== 'pending')) {
+                return response()->json(['message' => 'This tour is no longer waiting for your answer.'], 422);
+            }
+            if ($request->status === 'rejected'
+                && (!in_array($guideNow, ['pending', 'accepted'], true) || !in_array($booking->status, ['pending', 'accepted'], true))) {
+                return response()->json(['message' => 'This tour can no longer be declined.'], 422);
+            }
+            $custom = new CustomBookingController();
+            $custom->setGuideStatus($booking, $request->status, $request->status === 'rejected' ? $request->rejection_reason : null);
+            $custom->syncCustomStatus($booking);   // 'completed' here is the guide's part only
+        } else {
+            $booking->update([
+                'status'           => $request->status,
+                'rejection_reason' => $request->status === 'rejected' ? $request->rejection_reason : null,
+            ]);
         }
 
-        if ($request->status === 'completed') {
+        // A CUSTOM tour doesn't block the guide's calendar when accepted —
+        // only once the tourist has actually paid (see
+        // CustomBookingController::lockInGuideForBooking()), so an unpaid
+        // request never holds their days. Other booking types keep their
+        // existing behavior.
+        if ($request->status === 'accepted' && $booking->booking_type !== 'custom') {
+            // Same reasoning as the availability check above — blocks
+            // every day in the range, not just the start date, so a
+            // second booking request can't slip in on day 3 of an
+            // already-accepted 7-day trip.
+            $rangeEnd = $booking->end_date ?? $booking->booking_date;
+            $cursor   = Carbon::parse($booking->booking_date)->startOfDay();
+            $rangeEndDate = Carbon::parse($rangeEnd)->startOfDay();
+            while ($cursor->lte($rangeEndDate)) {
+                Availability::block(Auth::id(), $cursor->toDateString());
+                $cursor->addDay();
+            }
+        }
+
+        // (A custom tour's "Tour Completed" notification is sent by
+        // CustomBookingController::syncCustomStatus once every part is done.)
+        if ($request->status === 'completed' && $booking->booking_type !== 'custom') {
             $booking->load(['tourist', 'package', 'service']);
 
             // FIX: previously hardcoded $booking->package?->name, which is null
@@ -394,6 +489,31 @@ class GuideApiController extends Controller
             default        => '—',
         };
 
+        // ── New: resolves each itinerary day's spot_ids into actual
+        // attraction names — the raw 'itinerary' column only ever
+        // stores UUIDs (see CustomBookingController::store()), which
+        // is meaningless to show directly in the guide app. Only
+        // meaningful for 'custom' bookings; every other type has no
+        // itinerary at all.
+        $itinerary = null;
+        // Decoded here because, if the model doesn't cast 'itinerary' to an
+        // array, it arrives as raw JSON text.
+        $rawItinerary = $b->itinerary;
+        if (is_string($rawItinerary)) $rawItinerary = json_decode($rawItinerary, true);
+        if ($b->booking_type === 'custom' && !empty($rawItinerary)) {
+            $allSpotIds = collect($rawItinerary)->pluck('spot_ids')->flatten()->unique()->values()->all();
+            $spotNames  = \App\Models\TouristAttraction::whereIn('id', $allSpotIds)->pluck('name', 'id');
+
+            $itinerary = collect($rawItinerary)->map(function ($day) use ($spotNames) {
+                return [
+                    'date' => $day['date'] ?? null,
+                    'spots' => collect($day['spot_ids'] ?? [])
+                        ->map(fn($id) => ['id' => $id, 'name' => $spotNames->get($id, 'Unknown Spot')])
+                        ->values(),
+                ];
+            })->values();
+        }
+
         return [
             'id'                => $b->id,
             'booking_type'      => $b->booking_type,
@@ -408,16 +528,31 @@ class GuideApiController extends Controller
             'group_size'        => $b->group_size,
             'meeting_point'     => $b->meeting_point,
             'notes'             => $b->notes,
+            'itinerary'         => $itinerary,
             'guide_rate'        => (float) $b->guide_rate,
             'total_price'       => (float) $b->total_price,
-            'status'            => $b->status,
+            // A custom tour still being decided shows the guide THEIR OWN
+            // decision, not the tour's overall status (which also depends on
+            // the services). Once paid / completed it is the tour's status.
+            'status'            => ($b->booking_type === 'custom' && in_array($b->status, ['pending', 'accepted', 'rejected'], true))
+                ? ($b->guide_status ?? 'pending')
+                : (($b->booking_type === 'custom' && $b->status === 'paid' && ($b->guide_status ?? '') === 'completed')
+                    ? 'completed'   // this guide's part is done, even though services may still be open
+                    : $b->status),
             'rejection_reason'  => $b->rejection_reason,
+            // Custom tour still waiting on THIS guide: when their 12-hour window
+            // ends (the same clock the auto-reject uses)
+            'guide_respond_by'  => ($b->booking_type === 'custom' && $b->status === 'pending' && ($b->guide_status ?? 'pending') === 'pending')
+                ? \Carbon\Carbon::parse($b->guide_requested_at ?? $b->created_at)->addHours(12)->toIso8601String()
+                : null,
             // ── New: needed for GuideBookingDetailScreen's receipt view,
             // which already reads booking.payment_reference / paid_at —
             // these were simply never sent, so the field silently no-oped.
             'payment_reference' => $b->payment_reference ?? null,
             'paid_at'           => $b->paid_at ?? null,
             'created_at'        => $b->created_at,
+            // For the New tab's latest-updated-first ordering
+            'updated_at'        => $b->updated_at,
         ];
     }
 }

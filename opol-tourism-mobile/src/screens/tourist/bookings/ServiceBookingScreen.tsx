@@ -1503,6 +1503,9 @@ export default function ServiceBookingScreen() {
         <View style={md.overlay}>
           <View style={md.sheet}>
             <View style={md.handle} />
+            <TouchableOpacity style={md.closeBtn} onPress={() => setPreviewService(null)} activeOpacity={0.8}>
+              <Ionicons name="close" size={20} color={T.ink3} />
+            </TouchableOpacity>
             <ScrollView>
               {previewService?.image_url && (
                 <Image source={{ uri: previewService.image_url }} style={md.heroImg} contentFit="cover" />
@@ -1745,6 +1748,7 @@ const md = StyleSheet.create({
   overlay:    { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
   sheet:      { backgroundColor: T.white, borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '85%' },
   handle:     { width: 40, height: 4, borderRadius: 2, backgroundColor: T.border, alignSelf: 'center', marginTop: 12 },
+  closeBtn:   { position: 'absolute', top: 14, right: 14, width: 32, height: 32, borderRadius: 16, backgroundColor: T.sand, justifyContent: 'center', alignItems: 'center', zIndex: 10 },
   heroImg:    { width: '100%', height: 200 },
   body:       { padding: 20, gap: 12 },
   title:      { fontSize: 20, fontWeight: '800', color: T.ink, textAlign: 'center' },

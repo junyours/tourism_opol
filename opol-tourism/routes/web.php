@@ -115,9 +115,16 @@ Route::middleware(['auth', 'role:admin'])
         Route::get   ('/',               [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'index'])        ->name('index');
         Route::get   ('/blocked-guides', [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'blockedGuidesForDate']) ->name('blocked-guides');
         Route::post  ('/{id}/status',    [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'updateStatus']) ->name('status');
+        // Approve/reject ONE add-on service of a custom tour on its provider's behalf
+        Route::post  ('/{id}/service-status', [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'updateServiceStatus']) ->name('service-status');
         Route::post  ('/{id}/reassign',  [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'reassign'])     ->name('reassign');
         Route::post  ('/{id}/archive',   [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'archive'])      ->name('archive');
         Route::post  ('/{id}/unarchive', [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'unarchive'])    ->name('unarchive');
+        // Admin-configurable per-day rate for a Custom Tour's own
+        // itinerary (guide's time + attraction-visiting service, one
+        // flat daily charge) — powers the "Set Custom Tour Daily Rate"
+        // button/modal at the top of this same bookings list.
+        Route::post  ('/custom-tour-rate', [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'updateCustomTourRate']) ->name('custom-tour-rate.update');
     });
 
     // ── Tourist Spots ─────────────────────────────────────────

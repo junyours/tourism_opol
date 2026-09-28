@@ -10,12 +10,19 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { bookingApi } from '../../../services/api';
 import ViewRouteModal from './ViewRouteModal';
+import ResubmitCustomServiceModal from './ResubmitCustomServiceModal';
+import ChangeGuideModal from './ChangeGuideModal';
+import AddCustomServiceModal from './AddCustomServiceModal';
 import TermsModal from '../.././../../src/components/TermsModal';
-import { T, displayDate, formatPeso } from './bookingShared';
+import { T, fmtDate, displayDate, formatPeso } from './bookingShared';
 
 const STATUS_COLORS: Record<string, string> = {
   pending:   '#f59e0b',
   approved:  T.teal,
+  // A custom tour's status after its GUIDE accepts (still awaiting the
+  // services' providers and payment) — was missing, so it fell back to
+  // the generic grey with no icon.
+  accepted:  T.teal,
   rejected:  '#ef4444',
   completed: '#6366f1',
   paid:      '#10b981',
@@ -39,11 +46,14 @@ const SERVICE_STATUS_META: Record<string, { label: string; color: string; bg: st
   pending:  { label: 'Pending',  color: '#d97706', bg: 'rgba(217,119,6,0.1)' },
   approved: { label: 'Approved', color: T.teal,     bg: T.teal + '15' },
   rejected: { label: 'Rejected', color: '#dc2626',  bg: 'rgba(220,38,38,0.1)' },
+  // A custom tour's service the admin has marked as delivered
+  completed: { label: 'Completed', color: '#7c3aed', bg: 'rgba(124,58,237,0.1)' },
 };
 
 const STATUS_ICONS: Record<string, string> = {
   pending:   'time-outline',
   approved:  'checkmark-circle-outline',
+  accepted:  'checkmark-circle-outline',
   rejected:  'close-circle-outline',
   completed: 'trophy-outline',
   paid:      'card-outline',
@@ -113,6 +123,18 @@ function AutoCancelTimerBanner({ createdAt }: { createdAt: string | null | undef
   );
 }
 
+// Custom tour: live "auto-rejects in …" for ONE part still waiting for an answer
+// (the guide, or a service). iso is that part's deadline.
+function RespondCountdown({ iso }: { iso: string }) {
+  const countdown = useCountdown(new Date(new Date(iso).getTime() - 12 * 60 * 60 * 1000).toISOString());
+  if (!countdown) return null;
+  return (
+    <Text style={[s.svcRateSub, { marginTop: 2, fontWeight: '700', color: countdown.urgent ? '#dc2626' : '#b45309' }]}>
+      ⏳ {countdown.expired ? 'Time is up — being auto-rejected' : `Auto-rejects in ${countdown.label}`}
+    </Text>
+  );
+}
+
 export default function BookingDetailScreen() {
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -125,6 +147,16 @@ export default function BookingDetailScreen() {
   // own buttons show their own loading state independently, rather
   // than one shared spinner disabling every service's buttons at once.
   const [actingOnServiceId, setActingOnServiceId] = useState<string | null>(null);
+  // Custom tour: the declined service currently being edited for resubmit
+  const [resubmitSvc, setResubmitSvc] = useState<any | null>(null);
+  const [resubmittingSvc, setResubmittingSvc] = useState(false);
+  // Custom tour: choosing a different guide, or adding / swapping a service
+  const [changeGuideOpen, setChangeGuideOpen] = useState(false);
+  const [changingGuide, setChangingGuide] = useState(false);
+  const [svcPickerOpen, setSvcPickerOpen] = useState(false);
+  const [swapOutId, setSwapOutId] = useState<string | null>(null);   // the declined service being swapped out (null = plain add)
+  const [newSvc, setNewSvc] = useState<any | null>(null);            // the service picked, waiting for its schedule
+  const [addingSvc, setAddingSvc] = useState(false);
   const [expandedReasonId, setExpandedReasonId] = useState<string | null>(null);
   const [cancellingBooking, setCancellingBooking] = useState(false);
   const [routeModalVisible, setRouteModalVisible] = useState(false);
@@ -230,6 +262,79 @@ export default function BookingDetailScreen() {
     );
   };
 
+  // Custom tour: drops a declined (or unanswered) service and takes its
+  // cost off the total, so the booking isn't stuck waiting on something
+  // that will never be approved.
+  const handleRemoveCustomService = (serviceId: string, serviceName: string) => {
+    Alert.alert(
+      'Remove This Service?',
+      `${serviceName} will be removed from your tour and its cost taken off your total.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove', style: 'destructive',
+          onPress: async () => {
+            setActingOnServiceId(serviceId);
+            try {
+              const res = await bookingApi.removeCustomService(id!, serviceId);
+              await load();
+              Alert.alert('Done', res.data?.message ?? 'Service removed.');
+            } catch (e: any) {
+              Alert.alert('Error', e?.response?.data?.message ?? 'Failed to remove service.');
+            } finally { setActingOnServiceId(null); }
+          },
+        },
+      ]
+    );
+  };
+
+  // Custom tour: "responds by" text for the 12-hour rule.
+  const fmtRespondBy = (iso?: string | null) =>
+    iso ? new Date(iso).toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+
+  // Custom tour: hand a rejected (or auto-rejected) tour to a different guide.
+  const submitChangeGuide = async (guideId: string) => {
+    setChangingGuide(true);
+    try {
+      const res = await bookingApi.changeCustomGuide(id!, guideId);
+      setChangeGuideOpen(false);
+      await load();
+      Alert.alert('Sent', res.data?.message ?? 'Sent to the new guide.');
+    } catch (e: any) {
+      Alert.alert('Could not change guide', e?.response?.data?.message ?? 'Please try again.');
+    } finally { setChangingGuide(false); }
+  };
+
+  // Custom tour: add a service, or swap a declined one for a different service.
+  const submitAddService = async (details: Record<string, any>) => {
+    if (!newSvc) return;
+    setAddingSvc(true);
+    try {
+      const res = await bookingApi.addCustomService(id!, newSvc.id, details, swapOutId ?? undefined);
+      setNewSvc(null);
+      setSwapOutId(null);
+      await load();
+      Alert.alert('Done', res.data?.message ?? 'Service added.');
+    } catch (e: any) {
+      Alert.alert('Could not add service', e?.response?.data?.message ?? 'Please check your entries and try again.');
+    } finally { setAddingSvc(false); }
+  };
+
+  // Custom tour: sends a declined service back to the same provider with
+  // whatever the tourist just changed (date/time/route, or check-in/out).
+  const submitCustomServiceResubmit = async (details: Record<string, any>) => {
+    if (!resubmitSvc) return;
+    setResubmittingSvc(true);
+    try {
+      const res = await bookingApi.resubmitCustomService(id!, resubmitSvc.id, details);
+      setResubmitSvc(null);
+      await load();
+      Alert.alert('Resubmitted', res.data?.message ?? 'Sent back to the provider.');
+    } catch (e: any) {
+      Alert.alert('Could not resubmit', e?.response?.data?.message ?? 'Please check your entries and try again.');
+    } finally { setResubmittingSvc(false); }
+  };
+
   const handleCancelServiceOnly = () => {
     Alert.alert(
       'Cancel This Booking?',
@@ -253,18 +358,29 @@ export default function BookingDetailScreen() {
   };
 
   // ── Create PayMongo link and open WebView ─────────────────
-  // Only change from the original: service_only bookings use the
-  // dedicated createServicePaymentLink endpoint (charges the correct
-  // 20% downpayment) instead of the shared createPaymentLink (which
-  // charges the full total_price — wrong for this booking type).
-  // Package/Custom are completely unaffected, still call the exact
-  // same shared endpoint as before.
+  // service_only bookings use the dedicated createServicePaymentLink
+  // endpoint (charges the correct 20% downpayment) instead of the
+  // shared createPaymentLink (which charges the full total_price —
+  // wrong for this booking type).
+  //
+  // FIX: custom bookings now ALSO need their own dedicated endpoint —
+  // the new guide-approval flow uses status='accepted' after the guide
+  // approves, but the shared createPaymentLink() only allows
+  // status IN ('pending','approved'). Without this branch, every
+  // custom booking's payment attempt would silently fail with a 404
+  // the moment the guide approved it, since 'accepted' never matches
+  // that shared endpoint's own status check.
+  //
+  // Package is the only type still on the original shared endpoint,
+  // completely unaffected.
   const handleProceedToPayment = async () => {
     setPayLoading(true);
     try {
       const res = booking.booking_type === 'service_only'
         ? await bookingApi.createServicePaymentLink(id!)
-        : await bookingApi.createPaymentLink(id!);
+        : booking.booking_type === 'custom'
+          ? await bookingApi.createCustomPaymentLink(id!)
+          : await bookingApi.createPaymentLink(id!);
       setCheckoutUrl(res.data.checkout_url);
     } catch (e: any) {
       const rawMessage = e?.response?.data?.message ?? '';
@@ -331,9 +447,20 @@ export default function BookingDetailScreen() {
       setCheckoutUrl(null);
       setCheckingPay(true);
       try {
+        // FIX: same reasoning as handleProceedToPayment above — custom
+        // bookings must use the dedicated endpoint here too. The
+        // shared checkPaymentStatus() has no status filter to conflict
+        // with (unlike createPaymentLink()), but it also has no idea
+        // about the services attached to a custom booking — only
+        // CustomBookingController::checkPaymentStatus() actually runs
+        // blockServicesForBooking() for them. Using the shared one
+        // would silently skip blocking any attached service's
+        // availability at all.
         const res = booking.booking_type === 'service_only'
           ? await bookingApi.checkServicePaymentStatus(id!)
-          : await bookingApi.checkPayment(id!);
+          : booking.booking_type === 'custom'
+            ? await bookingApi.checkCustomPaymentStatus(id!)
+            : await bookingApi.checkPayment(id!);
         if (res.data.status === 'paid' || res.data.status === 'partially_paid' || res.data.already_paid) {
           await load();
           Alert.alert('✅ Payment Confirmed!', 'Your booking is now paid.');
@@ -529,6 +656,28 @@ export default function BookingDetailScreen() {
   // the base tour cost; charged_amount is what actually got charged
   // (tour price + service fee) via PayMongo.
   const isServiceOnlyBooking = booking.booking_type === 'service_only';
+  // A custom tour pays the same 20% downpayment (once the guide accepts)
+  // that service_only does, so the two share the downpayment/fee display.
+  const isCustomBooking = booking.booking_type === 'custom';
+  const hasDownpayment  = isServiceOnlyBooking || isCustomBooking;
+  // A custom tour needs the guide AND every service's provider to
+  // approve before it can be paid. The guide's decision is the booking's
+  // own status ('accepted'); each provider's is on its service row.
+  const customSvcStatuses = isCustomBooking ? (booking.service_statuses ?? []) : [];
+  // The GUIDE's own part of the tour — separate from the tour's overall status,
+  // which also depends on the services (a tour stays Pending while the guide
+  // has declined but other parts are still pending or approved).
+  const guideState: 'pending' | 'accepted' | 'rejected' = isCustomBooking
+    ? ((booking.guide_status as any) ?? (booking.status === 'accepted' ? 'accepted' : booking.status === 'rejected' ? 'rejected' : 'pending'))
+    : 'pending';
+  // Custom tour, once completed: the services the tourist hasn't rated yet (the
+  // guide and each service are rated separately).
+  const unratedCustomServices: any[] = isCustomBooking
+    ? (booking.services ?? []).filter((x: any) => x && typeof x === 'object'
+        && !(booking.my_service_ratings ?? []).some((r: any) => r.service_id === x.id))
+    : [];
+  const customReadyToPay  = isCustomBooking && booking.status === 'accepted'
+    && customSvcStatuses.every((ss: any) => ss.status === 'approved');
   // Detects which service types are actually present, so the schedule
   // can be split into clearly-labeled sections instead of one generic
   // list mixing accommodation's check-in/check-out with transport's
@@ -598,8 +747,20 @@ export default function BookingDetailScreen() {
             {booking.status === 'rejected' && isServiceOnlyBooking && (
               <Text style={s.statusNote}>A service in this booking was rejected — see below for your options.</Text>
             )}
-            {booking.status === 'paid' && !isServiceOnlyBooking && (
+            {isCustomBooking && booking.status === 'pending' && (
+              <Text style={s.statusNote}>Waiting for your guide and your service providers to approve.</Text>
+            )}
+            {isCustomBooking && booking.status === 'accepted' && !customReadyToPay && (
+              <Text style={s.statusNote}>Your guide accepted. Waiting on your service providers — you can pay once they've all approved.</Text>
+            )}
+            {customReadyToPay && (
+              <Text style={s.statusNote}>Your guide and every provider approved! You can now pay the 20% downpayment.</Text>
+            )}
+            {booking.status === 'paid' && !isServiceOnlyBooking && !isCustomBooking && (
               <Text style={s.statusNote}>Payment confirmed! Your tour is booked. 🎉</Text>
+            )}
+            {booking.status === 'paid' && isCustomBooking && (
+              <Text style={s.statusNote}>20% downpayment confirmed! Your custom tour is booked. 🎉</Text>
             )}
             {booking.status === 'paid' && isServiceOnlyBooking && (
               <Text style={s.statusNote}>20% downpayment confirmed! The remainder is settled with your provider directly.</Text>
@@ -608,7 +769,9 @@ export default function BookingDetailScreen() {
               <Text style={s.statusNote}>
                 {isServiceOnlyBooking
                   ? `Service completed! ${!booking.already_rated ? 'You can now rate these services.' : ''}`
-                  : `Tour completed! ${!booking.rating ? 'You can now rate your guide.' : ''}`}
+                  : isCustomBooking
+                    ? `Tour completed! ${(!booking.rating || unratedCustomServices.length > 0) ? 'You can now rate your guide and your services.' : ''}`
+                    : `Tour completed! ${!booking.rating ? 'You can now rate your guide.' : ''}`}
               </Text>
             )}
           </View>
@@ -715,10 +878,10 @@ export default function BookingDetailScreen() {
                 fee/total below it visually makes sense (based on the
                 downpayment, not the full booking value). */}
             <View style={s.lineRow}>
-              <Text style={s.lineLabel}>{isServiceOnlyBooking ? 'Booking Total' : 'Tour Price'}</Text>
+              <Text style={s.lineLabel}>{hasDownpayment ? 'Booking Total' : 'Tour Price'}</Text>
               <Text style={s.lineVal}>{formatPeso(totalPrice)}</Text>
             </View>
-            {isServiceOnlyBooking && (
+            {hasDownpayment && (
               <View style={s.lineRow}>
                 <Text style={s.lineLabel}>Downpayment (20%)</Text>
                 <Text style={s.lineVal}>{formatPeso(totalPrice * 0.2)}</Text>
@@ -732,7 +895,7 @@ export default function BookingDetailScreen() {
             <View style={s.dashedDivider} />
 
             <View style={s.totalLineRow}>
-              <Text style={s.totalLineLabel}>{isServiceOnlyBooking ? 'TOTAL PAID (DOWNPAYMENT)' : 'TOTAL PAID'}</Text>
+              <Text style={s.totalLineLabel}>{hasDownpayment ? 'TOTAL PAID (DOWNPAYMENT)' : 'TOTAL PAID'}</Text>
               <Text style={s.totalLineVal}>{formatPeso(amountCharged)}</Text>
             </View>
 
@@ -920,14 +1083,39 @@ export default function BookingDetailScreen() {
           </View>
         )}
 
-        {/* Custom: spots */}
-        {booking.booking_type === 'custom' && booking.spot_ids?.length > 0 && (
+        {/* Custom: per-day itinerary — replaces the old flat spot list
+            (which only ever showed generic "Spot 1", "Spot 2" labels,
+            not real names, and had no day breakdown at all). Falls
+            back to that old flat list only if a booking genuinely has
+            no itinerary data (e.g. a single-day custom booking created
+            before this feature existed). */}
+        {booking.booking_type === 'custom' && Array.isArray(booking.itinerary) && booking.itinerary.length > 0 ? (
+          <View style={s.section}>
+            <Text style={s.sectionTitle}>Itinerary ({booking.itinerary.length} day{booking.itinerary.length !== 1 ? 's' : ''})</Text>
+            {booking.itinerary.map((day: any, i: number) => (
+              <View key={day.date ?? i} style={s.dayCard}>
+                <View style={s.dayHead}>
+                  <View style={s.dayBadge}><Text style={s.dayBadgeTxt}>DAY {i + 1}</Text></View>
+                  <Text style={s.dayDate}>{day.date ? displayDate(day.date) : '—'}</Text>
+                  <Text style={s.dayCount}>{(day.spots ?? []).length} spot{(day.spots ?? []).length !== 1 ? 's' : ''}</Text>
+                </View>
+                {(day.spots ?? []).map((spot: any, j: number) => (
+                  <View key={spot.id ?? j} style={s.daySpotRow}>
+                    <View style={s.daySpotNum}><Text style={s.daySpotNumTxt}>{j + 1}</Text></View>
+                    <Text style={s.daySpotName}>{spot.name}</Text>
+                  </View>
+                ))}
+              </View>
+            ))}
+          </View>
+        ) : booking.booking_type === 'custom' && booking.spot_ids?.length > 0 && (
           <View style={s.section}>
             <Text style={s.sectionTitle}>Spots ({booking.spot_ids.length})</Text>
+            <Text style={[s.svcRateSub, { marginBottom: 4 }]}>Day-by-day details aren't available for this booking.</Text>
             {(booking.spot_ids ?? []).map((spotId: string, i: number) => (
               <View key={spotId} style={s.row}>
                 <Ionicons name="location-outline" size={13} color={T.ink3} />
-                <Text style={[s.val, { flex: 1 }]}>Spot {i + 1}</Text>
+                <Text style={[s.val, { flex: 1 }]}>{booking.spots?.find((sp: any) => sp.id === spotId)?.name ?? `Spot ${i + 1}`}</Text>
               </View>
             ))}
           </View>
@@ -939,12 +1127,27 @@ export default function BookingDetailScreen() {
             below now correctly handles service_only bookings too,
             after the backend fix resolving them into full objects. */}
 
+        {/* Custom: how the itinerary charge is worked out — the admin-set
+            per-day rate x the number of days. Shown in every status,
+            including paid, unlike the total box which is hidden once paid. */}
+        {isCustomBooking && booking.custom_pricing && (
+          <View style={s.section}>
+            <Text style={s.sectionTitle}>Itinerary Charge</Text>
+            <View style={s.row}>
+              <Text style={s.label}>
+                {formatPeso(booking.custom_pricing.itinerary_rate_per_day)}/day × {booking.custom_pricing.days} day{booking.custom_pricing.days !== 1 ? 's' : ''}
+              </Text>
+              <Text style={s.val}>{formatPeso(booking.custom_pricing.itinerary_total)}</Text>
+            </View>
+          </View>
+        )}
+
         {/* Guide — hidden for paid (already shown in receipt) */}
         {!isPaid && booking.guide_name && booking.guide_name !== '—' && (
           <View style={s.section}>
             <Text style={s.sectionTitle}>Tour Guide</Text>
             <View style={s.row}><Text style={s.label}>Name</Text><Text style={s.val}>{booking.guide_name}</Text></View>
-            {booking.guide_rate > 0 && <View style={s.row}><Text style={s.label}>Rate</Text><Text style={s.val}>{formatPeso(booking.guide_rate)}/hr</Text></View>}
+            {booking.guide_rate > 0 && !isCustomBooking && <View style={s.row}><Text style={s.label}>Rate</Text><Text style={s.val}>{formatPeso(booking.guide_rate)}/hr</Text></View>}
           </View>
         )}
 
@@ -959,6 +1162,45 @@ export default function BookingDetailScreen() {
           <View style={s.section}>
             <Text style={s.sectionTitle}>Services ({booking.services.length})</Text>
             {booking.services.map((svc: any, i: number) => {
+              // Custom: the API now sends full per-service details (name,
+              // its own status, schedule, route, cost) — the generic row
+              // below expects service_only's shape and would show a blank
+              // name and ₱0 for these.
+              if (isCustomBooking && svc && typeof svc === 'object') {
+                const cStatus = SERVICE_STATUS_META[svc.status] ?? null;
+                const when = svc.is_accommodation
+                  ? (svc.check_in ? `${displayDate(svc.check_in)} → ${displayDate(svc.check_out ?? svc.check_in)}` : '')
+                  : [svc.date ? displayDate(svc.date) : '', svc.is_transport && svc.time ? formatTime12h(svc.time) : ''].filter(Boolean).join(' · ');
+                return (
+                  <View key={svc.id ?? i} style={[s.row, i > 0 && { borderTopWidth: 1, borderTopColor: T.border, paddingTop: 8, marginTop: 4 }]}>
+                    <View style={{ flex: 1 }}>
+                      <View style={s.svcNameRow}>
+                        <Text style={s.svcName}>{svc.name}</Text>
+                        {cStatus && (
+                          <View style={[s.svcStatusBadge, { backgroundColor: cStatus.bg }]}>
+                            <Text style={[s.svcStatusBadgeTxt, { color: cStatus.color }]}>{cStatus.label}</Text>
+                          </View>
+                        )}
+                      </View>
+                      {!!when && <Text style={[s.svcRateSub, { marginTop: 2 }]}>{when}</Text>}
+                      {svc.is_accommodation && svc.nights != null && (
+                        <Text style={[s.svcRateSub, { marginTop: 2 }]}>
+                          {formatPeso(svc.price ?? 0)}/night × {svc.nights} night{svc.nights !== 1 ? 's' : ''}
+                        </Text>
+                      )}
+                      {svc.is_transport && svc.distance_km != null && (
+                        <Text style={[s.svcRateSub, { marginTop: 2 }]}>
+                          {formatPeso(svc.base_fare ?? 0)} base + {formatPeso(svc.price_per_km ?? 0)}/km × {Number(svc.distance_km).toFixed(1)} km{svc.duration_min ? ` · about ${svc.duration_min} min` : ''}
+                        </Text>
+                      )}
+                      {svc.status === 'rejected' && !!svc.rejection_reason && (
+                        <Text style={[s.svcRateSub, { marginTop: 2, color: '#c0392b' }]}>Reason: {svc.rejection_reason}</Text>
+                      )}
+                    </View>
+                    <Text style={s.svcAmount}>{formatPeso(svc.amount ?? 0)}</Text>
+                  </View>
+                );
+              }
               const isTransport = svc.base_fare != null || svc.price_per_km != null;
               const isAccommodation = svc.category_id === 23;
               const finalAmount = svc.amount ?? svc.price_at_booking ?? svc.price ?? 0;
@@ -1011,7 +1253,7 @@ export default function BookingDetailScreen() {
                 bookings (see ServiceBookingScreen.tsx's submit
                 payload), so its presence alone is a reliable signal
                 there's a route worth showing here. */}
-            {booking.meeting_point && (
+            {isServiceOnlyBooking && booking.meeting_point && (
               <TouchableOpacity
                 style={s.viewRouteBtn}
                 onPress={() => setRouteModalVisible(true)}
@@ -1028,12 +1270,29 @@ export default function BookingDetailScreen() {
         {/* Total — hidden for paid (already shown in receipt) */}
         {!isPaid && (
           <View style={s.totalBox}>
-            <Text style={s.totalLabel}>{isServiceOnlyBooking ? 'Booking Total' : 'Total Amount'}</Text>
+            <Text style={s.totalLabel}>{hasDownpayment ? 'Booking Total' : 'Total Amount'}</Text>
             <Text style={s.totalVal}>{formatPeso(booking.total_price)}</Text>
 
-            {isServiceOnlyBooking && (
+            {hasDownpayment && (
               <>
                 <View style={s.totalDivider} />
+                {isCustomBooking && booking.custom_pricing && (
+                  <>
+                    <View style={s.totalBreakRow}>
+                      <Text style={s.totalBreakLabel}>
+                        Itinerary · {booking.custom_pricing.days} day{booking.custom_pricing.days !== 1 ? 's' : ''} × {formatPeso(booking.custom_pricing.itinerary_rate_per_day)}
+                      </Text>
+                      <Text style={s.totalBreakVal}>{formatPeso(booking.custom_pricing.itinerary_total)}</Text>
+                    </View>
+                    {booking.custom_pricing.services_total > 0 && (
+                      <View style={s.totalBreakRow}>
+                        <Text style={s.totalBreakLabel}>Services</Text>
+                        <Text style={s.totalBreakVal}>{formatPeso(booking.custom_pricing.services_total)}</Text>
+                      </View>
+                    )}
+                    <View style={s.totalDivider} />
+                  </>
+                )}
                 <View style={s.totalBreakRow}>
                   <Text style={s.totalBreakLabel}>Downpayment (20%)</Text>
                   <Text style={s.totalBreakVal}>{formatPeso(totalPrice * 0.2)}</Text>
@@ -1044,7 +1303,9 @@ export default function BookingDetailScreen() {
                 </View>
                 <View style={s.totalChargeBox}>
                   <Text style={s.totalChargeLabel}>
-                    {booking.status === 'pending' ? "If approved, you'll pay" : "You'll be charged"}
+                    {booking.status === 'pending'
+                      ? (isCustomBooking ? "Once everyone approves, you'll pay" : "If approved, you'll pay")
+                      : "You'll be charged"}
                   </Text>
                   <Text style={s.totalChargeVal}>{formatPeso(amountCharged)}</Text>
                 </View>
@@ -1071,7 +1332,7 @@ export default function BookingDetailScreen() {
             service in a single booking (e.g. transport + accommodation),
             each rated independently, so this shows each one under its
             own service name rather than a single combined rating. */}
-        {booking.status === 'completed' && isServiceOnlyBooking && (booking.my_service_ratings ?? []).length > 0 && (
+        {booking.status === 'completed' && (isServiceOnlyBooking || isCustomBooking) && (booking.my_service_ratings ?? []).length > 0 && (
           <View style={s.section}>
             <Text style={s.sectionTitle}>Your Ratings</Text>
             {(booking.my_service_ratings ?? []).map((r: any) => {
@@ -1110,7 +1371,97 @@ export default function BookingDetailScreen() {
             </TouchableOpacity>
           )}
 
-          {(booking.status === 'approved' || booking.status === 'pending') && (
+          {isCustomBooking && (booking.status === 'pending' || booking.status === 'accepted' || booking.status === 'rejected') && (
+            <View style={s.section}>
+              <Text style={s.sectionTitle}>Approvals</Text>
+              <View style={s.approvalRow}>
+                <Text style={s.svcName}>Tour guide</Text>
+                <View style={[s.svcStatusBadge, { backgroundColor: guideState === 'accepted' ? T.teal + '15' : guideState === 'rejected' ? 'rgba(220,38,38,0.1)' : 'rgba(217,119,6,0.1)' }]}>
+                  <Text style={[s.svcStatusBadgeTxt, { color: guideState === 'accepted' ? T.teal : guideState === 'rejected' ? '#dc2626' : '#d97706' }]}>
+                    {guideState === 'accepted' ? 'Accepted' : guideState === 'rejected' ? 'Rejected' : 'Pending'}
+                  </Text>
+                </View>
+              </View>
+              {guideState === 'rejected' && (
+                <>
+                  {!!booking.rejection_reason && (
+                    <Text style={[s.svcRateSub, { marginTop: 2, color: '#c0392b' }]}>Reason: {booking.rejection_reason}</Text>
+                  )}
+                  <TouchableOpacity
+                    style={{ marginTop: 6, alignSelf: 'flex-start', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, borderWidth: 1, borderColor: T.teal + '66', backgroundColor: T.teal + '12' }}
+                    onPress={() => setChangeGuideOpen(true)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: T.teal }}>Choose another guide</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+              {guideState === 'pending' && !!booking.guide_respond_by && (
+                <RespondCountdown iso={booking.guide_respond_by} />
+              )}
+              {customSvcStatuses.map((ss: any) => {
+                const meta = SERVICE_STATUS_META[ss.status] ?? null;
+                return (
+                  <View key={ss.service_id} style={s.approvalBlock}>
+                    <View style={s.approvalRow}>
+                      <Text style={s.svcName}>{ss.service_name}</Text>
+                      {meta && (
+                        <View style={[s.svcStatusBadge, { backgroundColor: meta.bg }]}>
+                          <Text style={[s.svcStatusBadgeTxt, { color: meta.color }]}>{meta.label}</Text>
+                        </View>
+                      )}
+                    </View>
+                    {ss.status === 'rejected' && !!ss.rejection_reason && (
+                      <Text style={[s.svcRateSub, { marginTop: 2, color: '#c0392b' }]}>Reason: {ss.rejection_reason}</Text>
+                    )}
+                    {ss.status === 'rejected' && (
+                      <TouchableOpacity
+                        style={{ marginTop: 6, alignSelf: 'flex-start', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, borderWidth: 1, borderColor: T.teal + '66', backgroundColor: T.teal + '12' }}
+                        onPress={() => setResubmitSvc((booking.services ?? []).find((x: any) => x && x.id === ss.service_id) ?? null)}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: T.teal }}>Edit & resubmit</Text>
+                      </TouchableOpacity>
+                    )}
+                    {ss.status === 'pending' && !!(booking.services ?? []).find((x: any) => x && x.id === ss.service_id)?.respond_by && (
+                      <RespondCountdown iso={(booking.services ?? []).find((x: any) => x && x.id === ss.service_id)?.respond_by} />
+                    )}
+                    {ss.status === 'rejected' && (
+                      <TouchableOpacity
+                        style={{ marginTop: 6, alignSelf: 'flex-start', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, borderWidth: 1, borderColor: T.coral + '66', backgroundColor: T.coral + '12' }}
+                        onPress={() => { setSwapOutId(ss.service_id); setSvcPickerOpen(true); }}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: T.coral }}>Choose a different service</Text>
+                      </TouchableOpacity>
+                    )}
+                    {ss.status !== 'approved' && (
+                      <TouchableOpacity
+                        style={{ marginTop: 6, alignSelf: 'flex-start', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, borderWidth: 1, borderColor: '#ef444450', backgroundColor: '#ef444410', opacity: actingOnServiceId === ss.service_id ? 0.5 : 1 }}
+                        disabled={actingOnServiceId === ss.service_id}
+                        onPress={() => handleRemoveCustomService(ss.service_id, ss.service_name)}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: '#dc2626' }}>
+                          {ss.status === 'rejected' ? 'Remove this service' : 'Remove from tour'}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                );
+              })}
+              <TouchableOpacity
+                style={{ marginTop: 10, alignSelf: 'flex-start', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, borderWidth: 1, borderColor: T.teal + '66', backgroundColor: T.teal + '12' }}
+                onPress={() => { setSwapOutId(null); setSvcPickerOpen(true); }}
+                activeOpacity={0.8}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: T.teal }}>+ Add a service</Text>
+              </TouchableOpacity>
+              <Text style={[s.svcRateSub, { marginTop: 4 }]}>One ride and one stay at most.</Text>
+            </View>
+          )}
+
+          {(booking.status === 'approved' || booking.status === 'pending' || customReadyToPay) && (
             <>
               {/* The full downpayment/fee/total breakdown already
                   shows higher on this screen (the "Total" section,
@@ -1120,7 +1471,7 @@ export default function BookingDetailScreen() {
                   in favor of just the action itself; the tourist has
                   already seen the numbers by the time they scroll down
                   to this button. */}
-              {booking.status === 'approved' && (
+              {(booking.status === 'approved' || customReadyToPay) && (
                 <>
                   {/* ── Payment Terms checkbox ──
                       Gates the actual payment trigger below, same
@@ -1162,7 +1513,7 @@ export default function BookingDetailScreen() {
                       : <LinearGradient colors={['#10b981', '#059669']} style={s.actionBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
                           <Ionicons name="card-outline" size={18} color={T.white} />
                           <Text style={s.actionBtnTxt}>
-                            {booking.booking_type === 'service_only' ? 'Pay 20% Downpayment' : 'Proceed to Payment'}
+                            {hasDownpayment ? 'Pay 20% Downpayment' : 'Proceed to Payment'}
                           </Text>
                         </LinearGradient>
                     }
@@ -1190,6 +1541,20 @@ export default function BookingDetailScreen() {
             </TouchableOpacity>
           )}
 
+          {/* Custom tour: each service on the tour can be rated too, on top of the
+              guide ("Rate Your Guide" below). */}
+          {booking.status === 'completed' && isCustomBooking && unratedCustomServices.length > 0 && (
+            <TouchableOpacity
+              style={s.actionBtn}
+              onPress={() => router.push({ pathname: '/(tourist)/bookings/RateServiceBookingScreen' as any, params: { id: booking.id, kind: 'custom' } })}
+            >
+              <LinearGradient colors={['#f59e0b', '#d97706']} style={s.actionBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
+                <Ionicons name="star-outline" size={18} color={T.white} />
+                <Text style={s.actionBtnTxt}>Rate Your Services</Text>
+              </LinearGradient>
+            </TouchableOpacity>
+          )}
+
           {booking.status === 'completed' && !isServiceOnlyBooking && !booking.rating && (
             <TouchableOpacity
               style={s.actionBtn}
@@ -1209,6 +1574,58 @@ export default function BookingDetailScreen() {
         visible={routeModalVisible}
         routeData={booking.meeting_point}
         onClose={() => setRouteModalVisible(false)}
+      />
+
+      <ChangeGuideModal
+        visible={changeGuideOpen}
+        tripStart={booking.booking_date ? fmtDate(new Date(booking.booking_date)) : ''}
+        tripEnd={(booking.end_date ?? booking.booking_date) ? fmtDate(new Date(booking.end_date ?? booking.booking_date)) : ''}
+        currentGuideId={booking.tour_guide_id ?? null}
+        submitting={changingGuide}
+        onClose={() => setChangeGuideOpen(false)}
+        onPick={submitChangeGuide}
+      />
+
+      <AddCustomServiceModal
+        visible={svcPickerOpen}
+        swapKind={(() => {
+          const sw = swapOutId ? (booking.services ?? []).find((x: any) => x && x.id === swapOutId) : null;
+          return sw ? (sw.is_transport ? 'transport' : sw.is_accommodation ? 'stay' : 'other') : null;
+        })()}
+        excludeIds={(booking.service_statuses ?? []).map((x: any) => x.service_id)}
+        hasTransport={(booking.services ?? []).some((x: any) => x && x.id !== swapOutId && x.is_transport)}
+        hasAccommodation={(booking.services ?? []).some((x: any) => x && x.id !== swapOutId && x.is_accommodation)}
+        onClose={() => setSvcPickerOpen(false)}
+        onPick={(svc: any) => {
+          setSvcPickerOpen(false);
+          // Give the first sheet a moment to dismiss — iOS can't present a
+          // second modal in the same tick.
+          setTimeout(() => setNewSvc(svc), 350);
+        }}
+      />
+
+      {/* The picked service's schedule (date/time/route or check-in/out) */}
+      <ResubmitCustomServiceModal
+        mode="add"
+        visible={!!newSvc}
+        service={newSvc}
+        reason={null}
+        tripStart={booking.booking_date ? fmtDate(new Date(booking.booking_date)) : ''}
+        tripEnd={(booking.end_date ?? booking.booking_date) ? fmtDate(new Date(booking.end_date ?? booking.booking_date)) : ''}
+        submitting={addingSvc}
+        onClose={() => setNewSvc(null)}
+        onSubmit={submitAddService}
+      />
+
+      <ResubmitCustomServiceModal
+        visible={!!resubmitSvc}
+        service={resubmitSvc}
+        reason={(booking.service_statuses ?? []).find((x: any) => x.service_id === resubmitSvc?.id)?.rejection_reason ?? null}
+        tripStart={booking.booking_date ? fmtDate(new Date(booking.booking_date)) : ''}
+        tripEnd={(booking.end_date ?? booking.booking_date) ? fmtDate(new Date(booking.end_date ?? booking.booking_date)) : ''}
+        submitting={resubmittingSvc}
+        onClose={() => setResubmitSvc(null)}
+        onSubmit={submitCustomServiceResubmit}
       />
 
       <TermsModal
@@ -1300,6 +1717,24 @@ const s = StyleSheet.create({
   svcStatusBadge:   { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 },
   svcStatusBadgeTxt:{ fontSize: 10, fontWeight: '700' },
   val:            { fontSize: 13, color: T.ink, fontWeight: '600', flex: 2, textAlign: 'right' },
+  // Custom itinerary — one card per day
+  dayCard:        { borderWidth: 1, borderColor: T.border, borderRadius: 10, padding: 10, marginTop: 8, gap: 6, backgroundColor: T.white },
+  dayHead:        { flexDirection: 'row', alignItems: 'center', gap: 8, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: T.border },
+  dayBadge:       { backgroundColor: T.coral, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3 },
+  dayBadgeTxt:    { color: T.white, fontSize: 10, fontWeight: '800', letterSpacing: 0.4 },
+  dayDate:        { flex: 1, fontSize: 13, fontWeight: '700', color: T.ink },
+  dayCount:       { fontSize: 10, color: T.ink3, fontWeight: '600' },
+  daySpotRow:     { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  daySpotNum:     { width: 18, height: 18, borderRadius: 9, backgroundColor: T.coral + '18', justifyContent: 'center', alignItems: 'center', marginTop: 1 },
+  daySpotNumTxt:  { fontSize: 10, fontWeight: '800', color: T.coral },
+  daySpotName:    { flex: 1, fontSize: 13, color: T.ink, fontWeight: '600', lineHeight: 18 },
+  // Custom services — name takes the free width and wraps by word; the
+  // status badge drops below it if there's no room; amount keeps its own width
+  svcNameRow:     { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, rowGap: 4 },
+  svcName:        { fontSize: 13, fontWeight: '700', color: T.ink, flexShrink: 1 },
+  svcAmount:      { fontSize: 13, fontWeight: '700', color: T.ink, flexShrink: 0 },
+  approvalRow:    { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  approvalBlock:  { marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: T.border },
   totalBox:       { backgroundColor: T.teal, borderRadius: 14, padding: 13, alignItems: 'center', gap: 2 },
   totalLabel:     { fontSize: 13, color: 'rgba(255,255,255,0.7)', fontWeight: '600' },
   totalVal:       { fontSize: 26, fontWeight: '800', color: T.white },

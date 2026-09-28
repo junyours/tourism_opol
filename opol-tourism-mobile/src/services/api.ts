@@ -177,6 +177,63 @@ export const bookingApi = {
   guidesBlockedInRange: (start: string, end: string) =>
     api.get('/guides/blocked-in-range', { params: { start, end } }),
 
+  // ── New: available guides across a whole date range, for the
+  // multi-day custom booking flow (CustomBookingController::
+  // availableGuides()) — distinct from guidesBlockedInRange() above,
+  // which just reports raw blocked-date data for the caller to filter
+  // itself. This does the filtering server-side and returns
+  // ready-to-display guide objects (same shape as guides() above),
+  // already excluding anyone with a conflict on even one day in range.
+  getAvailableGuidesForCustom: (booking_date: string, end_date: string) =>
+    api.get('/bookings/custom/available-guides', { params: { booking_date, end_date } }),
+
+  // Which attractions are closed on which dates across the whole trip
+  // range, in one request — same reasoning as getAvailableGuidesForCustom
+  // above, so the itinerary step can gray out unavailable attractions
+  // the moment the active day changes, without a fresh request each time.
+  // Response: { blocked_by_date: { "2026-10-01": { "<spot_id>": "reason" } } }
+  getAttractionBlockedDatesInRange: (start_date: string, end_date: string) =>
+    api.get('/bookings/custom/attraction-blocked-dates', { params: { start_date, end_date } }),
+
+  // Which dates each service is unavailable across the whole trip
+  // range, in one request — lets the services steps gray out services
+  // and dates that can't be booked instead of letting the tourist pick
+  // them and fail at submit.
+  // Response: { services: { "<service_id>": { blocked: [...dates],
+  //   morning_blocked: [...], afternoon_blocked: [...] } } }
+  getServiceBlockedDatesInRange: (start_date: string, end_date: string) =>
+    api.get('/bookings/custom/service-blocked-dates', { params: { start_date, end_date } }),
+
+  // The admin-configurable per-day rate for a custom tour's own
+  // itinerary (guide's time + attraction-visiting service, one flat
+  // daily charge) — set via the admin's own "Set Custom Tour Daily
+  // Rate" button, read here so the booking flow's live price preview
+  // reflects the real, current rate rather than a stale hardcoded one.
+  getItineraryRate: () => api.get('/bookings/custom/itinerary-rate'),
+
+  // Drops a declined/unanswered service from a custom tour and takes its
+  // cost off the total — the tourist's way out when a provider says no.
+  removeCustomService: (id: string, serviceId: string) =>
+    api.post(`/bookings/custom/${id}/remove-service`, { service_id: serviceId }),
+
+  // Sends a declined service back to the same provider, optionally with a
+  // new date/time/route (anything left out keeps its old value).
+  resubmitCustomService: (id: string, serviceId: string, details: Record<string, any> = {}) =>
+    api.post(`/bookings/custom/${id}/resubmit-service`, { service_id: serviceId, ...details }),
+
+  // A rejected (or auto-rejected) custom tour handed to a DIFFERENT guide.
+  changeCustomGuide: (id: string, guideId: string) =>
+    api.post(`/bookings/custom/${id}/change-guide`, { tour_guide_id: guideId }),
+
+  // Adds a service to a custom tour, or — with replaceServiceId — swaps a
+  // declined/unanswered one for a different service.
+  addCustomService: (id: string, serviceId: string, details: Record<string, any> = {}, replaceServiceId?: string) =>
+    api.post(`/bookings/custom/${id}/add-service`, {
+      service_id: serviceId,
+      ...(replaceServiceId ? { replace_service_id: replaceServiceId } : {}),
+      ...details,
+    }),
+
   // My bookings list
   mine: () => api.get('/bookings/mine'),
 
@@ -236,6 +293,17 @@ export const bookingApi = {
     api.post(`/bookings/service-only/${id}/remove-service`, { service_id: serviceId }),
   cancelServiceOnly: (id: string) =>
     api.post(`/bookings/service-only/${id}/cancel`),
+
+  // ── Custom payment (isolated from the shared trio too) ──────────
+  // Same reasoning as the service-only pair above — 'accepted' (custom's
+  // real post-guide-approval status) never matches the shared
+  // createPaymentLink/checkPayment's own status filter, so this stays
+  // fully separate rather than risk breaking package's existing flow
+  // on the shared methods below.
+  createCustomPaymentLink: (id: string) =>
+    api.post(`/bookings/custom/${id}/payment-link`),
+  checkCustomPaymentStatus: (id: string) =>
+    api.post(`/bookings/custom/${id}/check-payment`),
 
   // Actions
   confirm:  (id: string)            => api.post(`/bookings/${id}/confirm`),

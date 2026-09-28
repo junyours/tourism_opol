@@ -631,6 +631,7 @@ class TouristBookingApiController extends Controller
 
         if ($booking && !$alreadyProcessed) {
             $isServiceOnly = $booking->booking_type === 'service_only';
+            $isCustom      = $booking->booking_type === 'custom';
 
             $booking->update([
                 'status'            => 'paid',
@@ -640,6 +641,20 @@ class TouristBookingApiController extends Controller
 
             if ($isServiceOnly) {
                 (new ServiceOnlyBookingController())->blockProvidersForBooking($booking);
+            } elseif ($isCustom) {
+                // FIX: previously fell through to the generic
+                // 'elseif ($booking->tour_guide_id)' branch below, which
+                // only ever blocks the guide's own SINGLE booking_date —
+                // wrong for a multi-day custom trip (the guide's whole
+                // range is blocked separately, once payment is confirmed,
+                // by CustomBookingController::lockInGuideForBooking()), and it
+                // never touches any service attached to the trip at
+                // all. This is the same gap CustomBookingController's
+                // own checkPaymentStatus() already fixes for the
+                // app-polling path; this covers the OTHER path — when
+                // PayMongo's servers call this webhook directly instead.
+                (new CustomBookingController())->blockServicesForBooking($booking);
+                (new CustomBookingController())->lockInGuideForBooking($booking);
             } elseif ($booking->tour_guide_id) {
                 Availability::block($booking->tour_guide_id, $booking->booking_date);
             }
@@ -789,6 +804,20 @@ class TouristBookingApiController extends Controller
             'status'           => 'pending',
             'rejection_reason' => null,
         ]);
+
+        // Custom tour: the guide is asked again, so their 12-hour window
+        // restarts (and the pending services' too — providers couldn't see
+        // the tour while it was rejected) and the guide is told.
+        if ($booking->booking_type === 'custom') {
+            $custom = new CustomBookingController();
+            // Sending the whole tour again: every rejected service goes back to its provider too.
+            DB::table('booking_service_statuses')
+                ->where('booking_id', $booking->id)
+                ->where('status', 'rejected')
+                ->update(['status' => 'pending', 'rejection_reason' => null, 'was_resubmitted' => true, 'updated_at' => now()]);
+            $custom->restartApprovalClocks($booking);   // guide part back to pending + clocks + tells the guide
+            $custom->syncCustomStatus($booking);
+        }
 
         return response()->json([
             'message' => 'Booking resubmitted successfully.',
@@ -1044,6 +1073,85 @@ class TouristBookingApiController extends Controller
         })->values();
     }
 
+    // Full per-service details for a CUSTOM booking's add-on services.
+    // The booking's own `services` column only holds bare ids, and each
+    // service's schedule (date/time, or check-in/check-out for a stay),
+    // route and approval status live on its BookingServiceStatus row —
+    // so without this the tourist's screen had nothing real to show
+    // (blank names, ₱0 rows). Amounts use the same formulas
+    // CustomBookingController::store() charged with: price x nights for
+    // accommodation, base fare + per-km x the picked route's distance
+    // for transport, plain price otherwise.
+    private function computeCustomServiceDetails(TourGuideBooking $b): array
+    {
+        if (empty($b->services)) return [];
+
+        $rows     = BookingServiceStatus::where('booking_id', $b->id)->get();
+        $services = Service::whereIn('id', $b->services ?? [])->get()->keyBy('id');
+        $toDate   = fn($v) => $v ? \Carbon\Carbon::parse($v)->toDateString() : null;
+
+        return $rows->map(function ($row) use ($services, $toDate) {
+            $s = $services->get($row->service_id);
+            if (!$s) return null;
+
+            $isTransport     = $s->base_fare !== null || $s->price_per_km !== null;
+            $isAccommodation = (int) $s->category_id === 23;
+
+            $checkIn  = $toDate($row->service_check_in);
+            $checkOut = $toDate($row->service_check_out);
+            $nights   = ($isAccommodation && $checkIn && $checkOut)
+                ? max(1, \Carbon\Carbon::parse($checkIn)->diffInDays(\Carbon\Carbon::parse($checkOut)))
+                : null;
+
+            $route = null;
+            if ($row->service_meeting_point) {
+                $decoded = json_decode($row->service_meeting_point, true);
+                if (is_array($decoded)) $route = $decoded;
+            }
+            $distanceKm = $row->service_distance_km !== null
+                ? (float) $row->service_distance_km
+                : (float) ($route['distance_km'] ?? 0);
+
+            if ($isTransport) {
+                $amount = $s->computeTransportFare($distanceKm) ?? 0;
+            } elseif ($isAccommodation) {
+                $amount = (float) ($s->price ?? 0) * ($nights ?? 1);
+            } else {
+                $amount = (float) ($s->price ?? 0);
+            }
+
+            return [
+                'id'               => $s->id,
+                'name'             => $s->name,
+                'price'            => $s->price,
+                'base_fare'        => $s->base_fare,
+                'price_per_km'     => $s->price_per_km,
+                'category_id'      => $s->category_id,
+                'is_transport'     => $isTransport,
+                'is_accommodation' => $isAccommodation,
+                'status'           => $row->status,
+                'rejection_reason' => $row->rejection_reason,
+                'date'             => $toDate($row->service_date),
+                'time'             => $row->service_time ? substr($row->service_time, 0, 5) : null,
+                'check_in'         => $checkIn,
+                'check_out'        => $checkOut,
+                'nights'           => $nights,
+                'distance_km'      => $isTransport ? round($distanceKm, 2) : null,
+                'duration_min'     => $route['duration_min'] ?? null,
+                // The saved pickup/destination points, so the tourist's
+                // edit-and-resubmit sheet can open the map already
+                // showing the route they originally picked.
+                'pickup'           => $route['pickup'] ?? null,
+                'destination'      => $route['destination'] ?? null,
+                'amount'           => round((float) $amount, 2),
+                // When this provider's 12-hour window ends (pending only)
+                'respond_by'       => $row->status === 'pending'
+                    ? \Carbon\Carbon::parse($row->updated_at)->addHours(12)->toIso8601String()
+                    : null,
+            ];
+        })->filter()->values()->all();
+    }
+
     private function computeServiceOnlyFee(TourGuideBooking $b): array
     {
         $downpayment = round((float) $b->total_price * 0.20, 2);
@@ -1057,9 +1165,36 @@ class TouristBookingApiController extends Controller
 
     private function formatBooking(TourGuideBooking $b): array
     {
+        // service_only always shows the computed estimate. A custom
+        // booking pays the same 20% downpayment + QR Ph fee, so it gets
+        // the same estimate until a real fee has actually been recorded.
         $serviceOnlyFee = $b->booking_type === 'service_only'
             ? $this->computeServiceOnlyFee($b)
-            : null;
+            : (($b->booking_type === 'custom' && (float) $b->fee_amount <= 0)
+                ? $this->computeServiceOnlyFee($b)
+                : null);
+
+        // Custom only: each add-on service's real details, and the price
+        // split into its parts. The itinerary charge is derived by
+        // subtraction from the stored total so the lines always add up
+        // to the total the tourist is actually charged, even if the
+        // admin later changes the daily rate.
+        $customServiceDetails = $b->booking_type === 'custom'
+            ? $this->computeCustomServiceDetails($b)
+            : [];
+        $customPricing = null;
+        if ($b->booking_type === 'custom') {
+            $servicesTotal  = round((float) collect($customServiceDetails)->sum('amount'), 2);
+            $itineraryDays  = max(1, \Carbon\Carbon::parse($b->booking_date)->diffInDays(\Carbon\Carbon::parse($b->end_date ?? $b->booking_date)) + 1);
+            $itineraryTotal = max(0, round((float) $b->total_price - $servicesTotal, 2));
+            $customPricing  = [
+                'days'                   => $itineraryDays,
+                'itinerary_total'        => $itineraryTotal,
+                'itinerary_rate_per_day' => round($itineraryTotal / $itineraryDays, 2),
+                'services_total'         => $servicesTotal,
+                'downpayment'            => round((float) $b->total_price * 0.20, 2),
+            ];
+        }
 
         $serviceOnlyLabel = '—';
         if ($b->booking_type === 'service_only') {
@@ -1076,6 +1211,37 @@ class TouristBookingApiController extends Controller
             default        => '—',
         };
 
+        // ── New: resolves each itinerary day's spot_ids into actual
+        // attraction names for the tourist's own view — same logic
+        // already built for GuideApiController::formatBooking(), since
+        // the raw 'itinerary' column only ever stores UUIDs.
+        $itinerary = null;
+        // Decoded here in case the model doesn't cast 'itinerary' to an
+        // array (then it arrives as a raw JSON string).
+        $rawItinerary = $b->itinerary;
+        if (is_string($rawItinerary)) $rawItinerary = json_decode($rawItinerary, true);
+        if ($b->booking_type === 'custom' && !empty($rawItinerary)) {
+            $allSpotIds = collect($rawItinerary)->pluck('spot_ids')->flatten()->unique()->values()->all();
+            $spotNames  = TouristAttraction::whereIn('id', $allSpotIds)->pluck('name', 'id');
+
+            $itinerary = collect($rawItinerary)->map(function ($day) use ($spotNames) {
+                return [
+                    'date' => $day['date'] ?? null,
+                    'spots' => collect($day['spot_ids'] ?? [])
+                        ->map(fn($id) => ['id' => $id, 'name' => $spotNames->get($id, 'Unknown Spot')])
+                        ->values(),
+                ];
+            })->values();
+        }
+
+        $flatSpots = null;
+        if ($b->booking_type === 'custom' && empty($itinerary) && !empty($b->spot_ids)) {
+            $names = TouristAttraction::whereIn('id', $b->spot_ids)->pluck('name', 'id');
+            $flatSpots = collect($b->spot_ids)
+                ->map(fn($id) => ['id' => $id, 'name' => $names->get($id, 'Unknown Spot')])
+                ->values();
+        }
+
         return [
             'id'                 => $b->id,
             'booking_type'       => $b->booking_type,
@@ -1083,6 +1249,16 @@ class TouristBookingApiController extends Controller
             'package'            => $b->package ? $this->formatPackage($b->package) : null,
             'service'            => $b->service ? ['id' => $b->service->id, 'name' => $b->service->name] : null,
             'spot_ids'           => $b->spot_ids ?? [],
+            'itinerary'          => $itinerary,
+            'spots'              => $flatSpots,
+            'tour_guide_id'      => $b->tour_guide_id,
+            // Custom tour: the GUIDE's own part (pending / accepted / rejected),
+            // separate from the tour's overall status
+            'guide_status'       => $b->booking_type === 'custom' ? ($b->guide_status ?? 'pending') : null,
+            // Custom tour: when the guide's 12-hour window ends (still waiting only)
+            'guide_respond_by'   => ($b->booking_type === 'custom' && $b->status === 'pending' && ($b->guide_status ?? 'pending') === 'pending')
+                ? \Carbon\Carbon::parse($b->guide_requested_at ?? $b->created_at)->addHours(12)->toIso8601String()
+                : null,
             'guide_name'         => $b->tourGuide?->full_name ?? '—',
             'guide_avatar'       => $b->tourGuide?->avatar_url ?? null,
             'guide_rate'         => (float) $b->guide_rate,
@@ -1097,7 +1273,7 @@ class TouristBookingApiController extends Controller
             'already_rated'      => $b->booking_type === 'service_only'
                 ? ServiceRating::where('booking_id', $b->id)->exists()
                 : null,
-            'my_service_ratings' => $b->booking_type === 'service_only'
+            'my_service_ratings' => in_array($b->booking_type, ['service_only', 'custom'], true)
                 ? ServiceRating::where('booking_id', $b->id)
                     ->get()
                     ->map(fn($r) => [
@@ -1110,8 +1286,9 @@ class TouristBookingApiController extends Controller
             'notes'              => $b->notes,
             'services'           => $b->booking_type === 'service_only'
                 ? $this->computeServiceOnlyAmounts($b)
-                : ($b->services ?? []),
-            'service_statuses'   => $b->booking_type === 'service_only'
+                : ($b->booking_type === 'custom' ? $customServiceDetails : ($b->services ?? [])),
+            'custom_pricing'     => $customPricing,
+            'service_statuses'   => in_array($b->booking_type, ['service_only', 'custom'], true)
                 ? BookingServiceStatus::where('booking_id', $b->id)
                     ->get()
                     ->map(function ($row) {
@@ -1136,6 +1313,9 @@ class TouristBookingApiController extends Controller
             'rating'             => $b->rating?->rating ?? null,
             'comment'            => $b->rating?->comment ?? null,
             'created_at'         => $b->created_at,
+            // Needed by the app's "New" (recently created OR updated) and its
+            // latest-updated-first ordering — it was never being sent.
+            'updated_at'         => $b->updated_at,
         ];
     }
 

@@ -727,12 +727,113 @@ class ProviderApiController extends Controller
 
     private function bookingsForProviderQuery(array $myServiceIds)
     {
-        return \App\Models\TourGuideBooking::where('booking_type', 'service_only')
-            ->where(function ($q) use ($myServiceIds) {
-                foreach ($myServiceIds as $sid) {
-                    $q->orWhereJsonContains('services', $sid);
-                }
-            });
+        // service_only bookings, plus Custom Tours (whose add-on
+        // services also need their own provider's approval). A custom
+        // tour drops out of the provider's list once the guide has
+        // rejected it or it was cancelled — there's nothing left to
+        // approve.
+        $query = \App\Models\TourGuideBooking::where(function ($q) {
+            $q->where('booking_type', 'service_only')
+              ->orWhere(function ($q2) {
+                  $q2->where('booking_type', 'custom')->whereNotIn('status', ['rejected', 'cancelled']);
+              });
+        });
+
+        // No services of their own = nothing to see. (An empty group of
+        // OR-clauses below would otherwise add no condition at all.)
+        if (empty($myServiceIds)) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        return $query->where(function ($q) use ($myServiceIds) {
+            foreach ($myServiceIds as $sid) {
+                $q->orWhereJsonContains('services', $sid);
+            }
+        });
+    }
+
+    // Per-service details for a CUSTOM tour, keyed by service id. A
+    // custom tour keeps each add-on service's own date/time/route on its
+    // BookingServiceStatus row (there's no single booking-level date or
+    // route like service_only has), and its total also contains the
+    // itinerary charge — so service_only's "total minus the others"
+    // amount would be wrong here. Same cost formulas as
+    // CustomBookingController::store().
+    private function customServiceInfo(\App\Models\TourGuideBooking $b): array
+    {
+        $rows     = BookingServiceStatus::where('booking_id', $b->id)->get();
+        $services = Service::whereIn('id', $rows->pluck('service_id'))->get()->keyBy('id');
+        $toDate   = fn($v) => $v ? \Carbon\Carbon::parse($v)->toDateString() : null;
+
+        $out = [];
+        foreach ($rows as $row) {
+            $s = $services->get($row->service_id);
+            if (!$s) continue;
+
+            $isTransport = $s->base_fare !== null || $s->price_per_km !== null;
+            $isAcc       = (int) $s->category_id === 23;
+            $checkIn     = $toDate($row->service_check_in);
+            $checkOut    = $toDate($row->service_check_out);
+            $nights      = ($isAcc && $checkIn && $checkOut)
+                ? max(1, \Carbon\Carbon::parse($checkIn)->diffInDays(\Carbon\Carbon::parse($checkOut)))
+                : null;
+            $distanceKm  = $row->service_distance_km !== null ? (float) $row->service_distance_km : 0.0;
+
+            $amount = $isTransport
+                ? ($s->computeTransportFare($distanceKm) ?? 0)
+                : ($isAcc ? (float) ($s->price ?? 0) * ($nights ?? 1) : (float) ($s->price ?? 0));
+
+            $out[$s->id] = [
+                'amount'       => round((float) $amount, 2),
+                'base_fare'    => $s->base_fare,
+                'price_per_km' => $s->price_per_km,
+                'price'        => $s->price,
+                'nights'       => $nights,
+                'date'         => $toDate($row->service_date),
+                'time'         => $row->service_time ? substr($row->service_time, 0, 5) : null,
+                'check_in'     => $checkIn,
+                'check_out'    => $checkOut,
+                // Same JSON shape service_only stores in meeting_point, so
+                // the existing "View Route" button can read it as-is.
+                'route_json'   => $row->service_meeting_point,
+            ];
+        }
+        return $out;
+    }
+
+    // Tells the tourist about a provider's decision on one of their
+    // custom-tour services, and — once the guide has accepted AND this
+    // was the last outstanding service — that it's now time to pay.
+    private function notifyTouristOfServiceDecision(\App\Models\TourGuideBooking $booking, string $serviceId, string $status, ?string $reason): void
+    {
+        $name     = Service::find($serviceId)?->name ?? 'A service';
+        $approved = $status === 'approved';
+
+        $insert = function (string $title, string $message) use ($booking) {
+            \Illuminate\Support\Facades\DB::table('notifications')->insert([
+                'id'           => (string) \Illuminate\Support\Str::uuid(),
+                'user_id'      => $booking->tourist_id,
+                'title'        => $title,
+                'message'      => $message,
+                'type'         => 'booking',
+                'related_type' => 'booking',
+                'related_id'   => $booking->id,
+                'is_read'      => false,
+                'created_at'   => now(),
+                'updated_at'   => now(),
+            ]);
+        };
+
+        if ($approved) {
+            $insert('✅ Service approved', "{$name} was approved by its provider.");
+        } else {
+            $insert('❌ Service declined', "{$name} was declined by its provider" . ($reason ? ": {$reason}" : '.') . ' Open your booking to remove it or cancel.');
+        }
+
+        if ($approved && $booking->status === 'accepted'
+            && !BookingServiceStatus::where('booking_id', $booking->id)->where('status', '!=', 'approved')->exists()) {
+            $insert('💳 Ready to pay', 'Your guide and every provider have approved your custom tour. You can now pay the 20% downpayment.');
+        }
     }
 
     // Same exact calculation TouristBookingApiController's own
@@ -795,7 +896,8 @@ class ProviderApiController extends Controller
         // include services from OTHER providers too, so this shows
         // every service's own status, not just this provider's.
         $serviceStatusRows = BookingServiceStatus::where('booking_id', $booking->id)->get();
-        $amountsById = $this->computeServiceOnlyAmounts($booking);
+        $customInfo  = $booking->booking_type === 'custom' ? $this->customServiceInfo($booking) : null;
+        $amountsById = $customInfo !== null ? collect() : $this->computeServiceOnlyAmounts($booking);
         // Keyed by service_id — the SPECIFIC rating the tourist left for
         // THIS booking, not the service's overall average_rating (a
         // separate, broader aggregate across every booking of that
@@ -803,9 +905,10 @@ class ProviderApiController extends Controller
         // what THIS tourist said about THIS transaction.
         $myRatings = ServiceRating::where('booking_id', $booking->id)->get()->keyBy('service_id');
 
-        $serviceStatuses = $serviceStatusRows->map(function ($row) use ($amountsById, $booking, $myRatings) {
+        $serviceStatuses = $serviceStatusRows->map(function ($row) use ($amountsById, $booking, $myRatings, $customInfo) {
             $service = Service::find($row->service_id);
-            $amountInfo = $amountsById->get($row->service_id);
+            $isCustom = $customInfo !== null;
+            $amountInfo = $isCustom ? ($customInfo[$row->service_id] ?? null) : $amountsById->get($row->service_id);
             $isTransport = $service && ($service->base_fare !== null || $service->price_per_km !== null);
             $rating = $myRatings->get($row->service_id);
             return [
@@ -844,10 +947,15 @@ class ProviderApiController extends Controller
                 // rather than the mobile UI needing to guess which of
                 // the booking's several date fields applies to which
                 // service.
-                'transport_date'   => $isTransport ? ($booking->transport_date ?? $booking->booking_date) : null,
-                'start_time'       => $isTransport ? $booking->start_time : null,
-                'check_in'         => !$isTransport ? $booking->booking_date : null,
-                'check_out'        => !$isTransport ? $booking->end_date : null,
+                'transport_date'   => $isTransport ? ($isCustom ? ($amountInfo['date'] ?? null) : ($booking->transport_date ?? $booking->booking_date)) : null,
+                'start_time'       => $isTransport ? ($isCustom ? ($amountInfo['time'] ?? null) : $booking->start_time) : null,
+                'check_in'         => !$isTransport ? ($isCustom ? ($amountInfo['check_in'] ?? ($amountInfo['date'] ?? null)) : $booking->booking_date) : null,
+                'check_out'        => !$isTransport ? ($isCustom ? ($amountInfo['check_out'] ?? null) : $booking->end_date) : null,
+                // Custom tour: when THIS service's 12-hour window ends (still pending
+                // only) — the same clock the auto-reject command uses (its updated_at).
+                'respond_by'       => ($isCustom && $row->status === 'pending')
+                    ? \Carbon\Carbon::parse($row->updated_at)->addHours(12)->toIso8601String()
+                    : null,
             ];
         });
 
@@ -875,7 +983,31 @@ class ProviderApiController extends Controller
         // entries are even this provider's to act on.
         $myServiceStatuses = $serviceStatuses->whereIn('service_id', $myServiceIds)->values();
 
-        return [
+        // Custom: the provider's own screen reads booking-level dates,
+        // route and total, so those are re-pointed at THIS provider's
+        // own service(s) — not the tour's date range, the guide's meeting
+        // point text, or the whole tour's total.
+        $customBooking = [];
+        if ($customInfo !== null) {
+            $myInfo = collect($customInfo)->only($myServiceIds);
+            $tId    = $myServiceStatuses->firstWhere('is_transport', true)['service_id'] ?? null;
+            $oId    = $myServiceStatuses->firstWhere('is_transport', false)['service_id'] ?? null;
+            $tInfo  = $tId ? ($customInfo[$tId] ?? null) : null;
+            $oInfo  = $oId ? ($customInfo[$oId] ?? null) : null;
+            $customBooking = [
+                'booking_date'    => $oInfo ? ($oInfo['check_in'] ?? $oInfo['date']) : ($tInfo['date'] ?? $booking->booking_date),
+                'end_date'        => $oInfo ? ($oInfo['check_out'] ?? null) : null,
+                'transport_date'  => $tInfo['date'] ?? null,
+                'start_time'      => $tInfo['time'] ?? null,
+                'ride_group_size' => $tInfo ? $booking->group_size : null,
+                'meeting_point'   => $tInfo['route_json'] ?? null,
+                'total_price'     => round((float) $myInfo->sum('amount'), 2),
+                // The soonest deadline among the provider's own pending services
+                'respond_by'      => $myServiceStatuses->pluck('respond_by')->filter()->sort()->first(),
+            ];
+        }
+
+        $result = [
             'id'             => $booking->id,
             'tourist_name'   => $booking->tourist?->full_name,
             'tourist_email'  => $booking->tourist?->email,
@@ -911,8 +1043,16 @@ class ProviderApiController extends Controller
             'meeting_point'  => $booking->meeting_point,
             'total_price'    => (float) $booking->total_price,
             'status'         => $booking->status,
+            'booking_type'   => $booking->booking_type,
             'created_at'     => $booking->created_at?->toDateTimeString(),
+            'updated_at'     => $booking->updated_at?->toDateTimeString(),
+            // The latest of the booking's own update and THIS provider's own service
+            // rows (a resubmit only touches the row) — what "latest activity first" sorts on.
+            'last_activity_at' => collect([$booking->updated_at, $serviceStatusRows->whereIn('service_id', $myServiceIds)->max('updated_at')])
+                ->filter()->sortDesc()->first()?->toDateTimeString(),
         ];
+
+        return array_merge($result, $customBooking);
     }
 
     public function myBookings()
@@ -969,6 +1109,14 @@ class ProviderApiController extends Controller
         // is trusted to have occurred at the moment the provider marks
         // the booking complete, so 'completed' genuinely shouldn't be
         // reachable from 'pending' or 'approved' directly.
+        // A custom tour is one trip run by the guide — it's completed by
+        // the guide, not by any single add-on service's provider.
+        if ($booking->booking_type === 'custom' && $request->status === 'completed') {
+            return response()->json([
+                'message' => 'A custom tour is completed by the tour guide, not by an individual service provider.',
+            ], 422);
+        }
+
         if ($request->status === 'completed' && $booking->status !== 'paid') {
             return response()->json([
                 'message' => 'This booking cannot be marked complete until the tourist has paid the downpayment.',
@@ -1032,7 +1180,18 @@ class ProviderApiController extends Controller
                     'was_resubmitted'  => false,
                 ]);
 
-            $this->recomputeOverallStatus($booking->id);
+            if ($booking->booking_type === 'service_only') {
+                $this->recomputeOverallStatus($booking->id);
+            } else {
+                // Custom: the booking's own status belongs to the GUIDE
+                // (pending -> accepted -> paid). Rolling the services up
+                // into it here would overwrite that. A provider's decision
+                // lives on its own service row; the tourist just gets told.
+                $this->notifyTouristOfServiceDecision($booking, $request->service_id, $request->status, $request->rejection_reason);
+                // A service being rejected can be the last part still standing
+                // — recompute the tour's overall status from all its parts.
+                (new \App\Http\Controllers\Api\CustomBookingController())->syncCustomStatus($booking);
+            }
         }
 
         return response()->json([

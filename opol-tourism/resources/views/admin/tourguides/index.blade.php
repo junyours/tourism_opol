@@ -237,6 +237,11 @@
 .confirm-btn-cancel { background:var(--off-white); color:var(--ink-2); border:1.5px solid var(--border) !important; }
 .confirm-btn-cancel:hover { background:var(--border); }
 .confirm-btn-action:hover { filter:brightness(0.92); }
+/* Reject-reason modal — the confirm modal's card with a text box in it */
+.reason-field { width:100%; box-sizing:border-box; border:1.5px solid var(--border); border-radius:12px; padding:10px 12px; font-size:.85rem; font-family:inherit; color:var(--ink); resize:vertical; min-height:88px; background:var(--white); text-align:left; }
+.reason-field:focus { outline:none; border-color:#b91c1c; box-shadow:0 0 0 3px rgba(185,28,28,.12); }
+.reason-field.invalid { border-color:#dc2626; box-shadow:0 0 0 3px rgba(220,38,38,.15); }
+.reason-error { display:none; color:#b91c1c; font-size:.76rem; font-weight:600; text-align:left; margin:6px 0 0; }
 
 @media(max-width:1300px) { .stat-row{grid-template-columns:repeat(3,1fr)} }
 @media(max-width:700px)  { .stat-row{grid-template-columns:repeat(2,1fr)} }
@@ -255,6 +260,10 @@
                 <h4><i class="bi bi-calendar-check me-2" style="color:var(--red);"></i>Tour Guide Bookings</h4>
                 <p>Manage all tour bookings · approve, complete, reassign, archive</p>
             </div>
+            {{-- Admin-configurable per-day rate charged for a Custom Tour's itinerary (guide's time + attraction-visiting service, one flat daily charge) -- see CustomBookingController's own pricing for why guide_rate/hr itself is no longer used for this. --}}
+            <button type="button" class="btn btn-outline-danger d-flex align-items-center gap-2" style="border-radius:10px;font-size:.82rem;height:fit-content;" onclick="document.getElementById('customTourRateModal').classList.add('open')">
+                <i class="bi bi-cash-coin"></i> Set Custom Tour Daily Rate
+            </button>
         </div>
 
         @if(session('success'))
@@ -322,14 +331,26 @@
             </a>
             @endif
             <a href="{{ request()->fullUrlWithQuery(['status'=>'rejected','type'=>$type]) }}"
-               class="type-tab {{ $type !== 'service_only' ? 'reassign-tab' : '' }} {{ $status==='rejected' ?'active':'' }}">
-                @if($type === 'service_only')
-                <i class="bi bi-x-circle"></i> Rejected
-                @else
+               class="type-tab {{ $type === 'package' ? 'reassign-tab' : '' }} {{ $status==='rejected' ?'active':'' }}">
+                {{-- Only PACKAGES are "reassigned" (paid up front, so the admin has to find a
+                     replacement guide). Custom and service-only tours are simply Rejected. --}}
+                @if($type === 'package')
                 <i class="bi bi-arrow-repeat"></i> Reassigning
+                @else
+                <i class="bi bi-x-circle"></i> Rejected
                 @endif
                 <span class="tab-count">{{ $counts['rejected'] }}</span>
             </a>
+            @if($type === 'custom')
+            {{-- Paid custom tours that can still be handed to another guide — the ones with a
+                 "Change guide" button. Before payment nothing is reassigned: the tourist
+                 changes the guide themselves (that's the Rejected tab). --}}
+            <a href="{{ request()->fullUrlWithQuery(['status'=>'reassigning','type'=>$type]) }}"
+               class="type-tab reassign-tab {{ $status==='reassigning' ?'active':'' }}">
+                <i class="bi bi-arrow-repeat"></i> Reassigning
+                <span class="tab-count">{{ $counts['reassigning'] ?? 0 }}</span>
+            </a>
+            @endif
             <a href="{{ request()->fullUrlWithQuery(['status'=>'cancelled','type'=>$type]) }}"
                class="type-tab {{ $status==='cancelled' ?'active':'' }}">
                 <i class="bi bi-slash-circle"></i> Cancelled
@@ -505,6 +526,14 @@
                         <td>
                             <div class="ts-tour">
                                 {{ \Carbon\Carbon::parse($booking->booking_date)->format('M d, Y') }}
+                                {{-- Multi-day custom booking has its own end_date — same
+                                     fix already applied to the modal, guide screens, and
+                                     tourist's own list card. Previously this table row was
+                                     the last remaining place still showing only the single
+                                     start date, making a 7-day trip look like one day. --}}
+                                @if($booking->end_date && $booking->end_date !== $booking->booking_date)
+                                    <br><span style="font-size:.72rem;color:var(--ink-3);">→ {{ \Carbon\Carbon::parse($booking->end_date)->format('M d, Y') }}</span>
+                                @endif
                             </div>
                         </td>
                         <td>
@@ -607,6 +636,89 @@
                                         'total_price' => (float) $booking->total_price,
                                     ]);
                                 }
+
+                                // Custom tour: each add-on service's own status, schedule,
+                                // route and cost (kept on its BookingServiceStatus row — a
+                                // custom tour has no single booking-level date/route), plus
+                                // the price split into its parts. The itinerary charge is
+                                // derived from the stored total so the lines always add up
+                                // to what was actually charged.
+                                if ($booking->booking_type === 'custom' && !empty($booking->services)) {
+                                    $cSvcModels = \App\Models\Service::whereIn('id', $booking->services)->get()->keyBy('id');
+                                    $cRows = \App\Models\BookingServiceStatus::where('booking_id', $booking->id)->get();
+                                    $cServices = $cRows->map(function ($row) use ($cSvcModels) {
+                                        $svc = $cSvcModels->get($row->service_id);
+                                        if (!$svc) return null;
+                                        $isTransport = $svc->base_fare !== null || $svc->price_per_km !== null;
+                                        $isAcc = (int) $svc->category_id === 23;
+                                        $ci = $row->service_check_in ? \Carbon\Carbon::parse($row->service_check_in) : null;
+                                        $co = $row->service_check_out ? \Carbon\Carbon::parse($row->service_check_out) : null;
+                                        $nights = ($isAcc && $ci && $co) ? max(1, $ci->diffInDays($co)) : null;
+                                        $km = $row->service_distance_km !== null ? (float) $row->service_distance_km : 0.0;
+                                        $route = $row->service_meeting_point ? json_decode($row->service_meeting_point, true) : null;
+                                        $amount = $isTransport
+                                            ? (float) ($svc->computeTransportFare($km) ?? 0)
+                                            : ($isAcc ? (float) ($svc->price ?? 0) * ($nights ?? 1) : (float) ($svc->price ?? 0));
+                                        $dateSrc = $isAcc ? $ci : ($row->service_date ? \Carbon\Carbon::parse($row->service_date) : null);
+                                        return [
+                                            'service_id'       => $svc->id,
+                                            'name'             => $svc->name,
+                                            'is_transport'     => $isTransport,
+                                            'is_accommodation' => $isAcc,
+                                            'status'           => $row->status,
+                                            'reason'           => $row->rejection_reason,
+                                            'amount'           => round($amount, 2),
+                                            'date'             => $dateSrc ? $dateSrc->format('M d, Y') : '—',
+                                            'end_date'         => ($isAcc && $co) ? $co->format('M d, Y') : null,
+                                            'time'             => ($isTransport && $row->service_time) ? \Carbon\Carbon::createFromFormat('H:i', substr($row->service_time, 0, 5))->format('g:i A') : null,
+                                            'nights'           => $nights,
+                                            'distance_km'      => $isTransport ? round($km, 1) : null,
+                                        ];
+                                    })->filter()->values();
+                                    $cServicesTotal = round((float) $cServices->sum('amount'), 2);
+                                    $cDays = max(1, \Carbon\Carbon::parse($booking->booking_date)->diffInDays(\Carbon\Carbon::parse($booking->end_date ?? $booking->booking_date)) + 1);
+                                    $cItinTotal = max(0, round((float) $booking->total_price - $cServicesTotal, 2));
+                                    $serviceDetailsJson = json_encode([
+                                        'services'    => $cServices,
+                                        'total_price' => (float) $booking->total_price,
+                                        // The admin can only act while the tour is still being decided
+                                        'can_act'     => !$booking->is_archived && in_array($booking->status, ['pending', 'accepted']),
+                                        // Once paid, each service can be marked completed on its own
+                                        'can_complete' => !$booking->is_archived && in_array($booking->status, ['paid', 'completed']),
+                                        'custom'      => [
+                                            'days'                   => $cDays,
+                                            'itinerary_rate_per_day' => round($cItinTotal / $cDays, 2),
+                                            'itinerary_total'        => $cItinTotal,
+                                            'services_total'         => $cServicesTotal,
+                                        ],
+                                    ]);
+                                }
+
+                                // ── New: per-day itinerary breakdown for
+                                // 'custom' bookings — resolves each day's
+                                // spot_ids into actual attraction names,
+                                // since the raw itinerary column only
+                                // ever stores UUIDs. Same base64-encoded
+                                // JSON pattern as $serviceDetailsJson
+                                // above, just for a different booking type.
+                                $itineraryJson = null;
+                                // Decoded here because, if the model doesn't cast 'itinerary'
+                                // to an array, it arrives as raw JSON text.
+                                $itinRaw = $booking->itinerary;
+                                if (is_string($itinRaw)) $itinRaw = json_decode($itinRaw, true);
+                                if ($booking->booking_type === 'custom' && !empty($itinRaw)) {
+                                    $allItinerarySpotIds = collect($itinRaw)->pluck('spot_ids')->flatten()->unique()->values()->all();
+                                    $itinerarySpotNames = \App\Models\TouristAttraction::whereIn('id', $allItinerarySpotIds)->pluck('name', 'id');
+                                    $itineraryDays = collect($itinRaw)->map(function ($day) use ($itinerarySpotNames) {
+                                        return [
+                                            'date'  => $day['date'] ?? null,
+                                            'spots' => collect($day['spot_ids'] ?? [])
+                                                ->map(fn($sid) => $itinerarySpotNames->get($sid, 'Unknown Spot'))
+                                                ->values(),
+                                        ];
+                                    })->values();
+                                    $itineraryJson = json_encode(['days' => $itineraryDays]);
+                                }
                                 $badgeClass = match($booking->status) {
                                     'paid'                 => 'badge-paid',
                                     // Same styling as fully 'paid' — see badgeLabel below for why.
@@ -622,7 +734,11 @@
                                     // service_only has no guide concept at all, so a rejected
                                     // service_only booking gets plain rejected styling instead,
                                     // not one implying a guide needs reassigning.
-                                    'rejected'             => $booking->booking_type === 'service_only' ? 'badge-cancelled' : 'badge-reassign',
+                                    // A rejected CUSTOM tour isn't paid yet, so nobody needs to "reassign" it
+                                    // — the tourist can pick another guide themselves — and it is shown
+                                    // as plainly Rejected, like service_only. "Needs Reassignment" stays
+                                    // for packages, which are paid up front.
+                                    'rejected'             => in_array($booking->booking_type, ['service_only', 'custom']) ? 'badge-cancelled' : 'badge-reassign',
                                     // 'cancelled' is a real, distinct status (confirmed from
                                     // ServiceOnlyBookingController::cancel()) — separate from
                                     // 'rejected' since that's a provider's own decision, while
@@ -635,7 +751,7 @@
                                     default                => 'badge-cancelled',
                                 };
                                 $badgeLabel = match($booking->status) {
-                                    'rejected'             => $booking->booking_type === 'service_only' ? 'Rejected' : 'Needs Reassignment',
+                                    'rejected'             => in_array($booking->booking_type, ['service_only', 'custom']) ? 'Rejected' : 'Needs Reassignment',
                                     'cancelled'            => 'Cancelled',
                                     'paid'                 => 'Paid',
                                     // Shown as "Paid" here specifically — not "Partially Paid" as
@@ -663,6 +779,7 @@
                                 <button
                                     type="button"
                                     class="btn-icon icon-view"
+                                    data-view-booking="{{ $booking->id }}"
                                     title="View details"
                                     onclick="openView(
                                         '{{ $booking->id }}',
@@ -680,25 +797,28 @@
                                         '{{ number_format($booking->total_price, 2) }}',
                                         '{{ addslashes($badgeLabel) }}',
                                         '{{ $badgeClass }}',
-                                        '{{ addslashes($booking->rejection_reason ?? '') }}',
+                                        '{{ (in_array($booking->status, ['rejected', 'cancelled']) || ($booking->booking_type === 'custom' && ($booking->guide_status ?? '') === 'rejected')) ? addslashes($booking->rejection_reason ?? '') : '' }}',
                                         '{{ addslashes($booking->notes ?? '') }}',
                                         '{{ $booking->booking_date }}',
                                         '{{ $booking->tour_guide_id }}',
-                                        {{ (!$booking->is_archived && $booking->booking_type !== 'service_only' && in_array($booking->status, ['rejected', 'paid'])) ? 'true' : 'false' }},
+                                        {{ (!$booking->is_archived && $booking->booking_type !== 'service_only' && ($booking->booking_type === 'custom' ? ($booking->status === 'paid' && ($booking->guide_status ?? '') !== 'completed') : in_array($booking->status, ['rejected', 'paid']))) ? 'true' : 'false' }},
                                         {{ (!$booking->is_archived && (
                                             ($booking->booking_type === 'package' && $booking->status === 'paid')
-                                            || ($booking->booking_type === 'custom' && $booking->status === 'accepted')
+                                            || ($booking->booking_type === 'custom' && $booking->status === 'paid' && ($booking->guide_status ?? '') !== 'completed')
                                             || ($booking->booking_type === 'service_only' && $booking->status === 'paid')
                                         )) ? 'true' : 'false' }},
                                         {{ (
                                             ($booking->booking_type === 'service_only' && $booking->status === 'pending')
-                                            || ($booking->booking_type === 'custom' && in_array($booking->status, ['paid', 'pending']))
+                                            || ($booking->booking_type === 'custom' && $booking->status === 'pending' && ($booking->guide_status ?? 'pending') === 'pending')
                                         ) ? 'true' : 'false' }},
                                         '{{ $booking->id }}',
                                         '{{ addslashes($paymentRef ?? '') }}',
                                         '{{ $booking->booking_type }}',
                                         '{{ $serviceDetailsJson ? base64_encode($serviceDetailsJson) : '' }}',
-                                        '{{ ($booking->booking_type === 'service_only' && $booking->status === 'pending') ? \Carbon\Carbon::parse($booking->created_at)->addHours(12)->toIso8601String() : '' }}'
+                                        '{{ ($booking->booking_type === 'service_only' && $booking->status === 'pending') ? \Carbon\Carbon::parse($booking->created_at)->addHours(12)->toIso8601String() : '' }}',
+                                        '{{ $itineraryJson ? base64_encode($itineraryJson) : '' }}',
+                                        {{ ($booking->booking_type === 'custom' && !$booking->is_archived && in_array($booking->status, ['pending', 'accepted']) && in_array($booking->guide_status ?? 'pending', ['pending', 'accepted'])) ? 'true' : 'false' }},
+                                        '{{ ($booking->booking_type === 'custom' && in_array($booking->status, ['pending', 'accepted', 'rejected'])) ? ($booking->guide_status ?? 'pending') : (($booking->booking_type === 'custom' && $booking->status === 'paid' && ($booking->guide_status ?? '') === 'completed') ? 'completed' : $booking->status) }}'
                                     )"
                                 ><i class="bi bi-eye"></i></button>
 
@@ -789,6 +909,37 @@
     </div>
 </div>
 
+{{-- ── Custom Tour Daily Rate Modal ──
+     Admin-configurable rate charged per day for a Custom Tour's own
+     itinerary (guide's time + attraction-visiting service, one flat
+     daily charge) — see CustomBookingController's own pricing for why
+     guide_rate/hr itself is no longer used for this. --}}
+<div class="modal-bd" id="customTourRateModal" onclick="if(event.target===this)document.getElementById('customTourRateModal').classList.remove('open')">
+    <div class="modal-box" style="max-width:420px;">
+        <div class="modal-header">
+            <h5><i class="bi bi-cash-coin me-2"></i>Custom Tour Daily Rate</h5>
+            <p>Charged per day for every custom tour's itinerary (guide + attractions)</p>
+        </div>
+        <div class="modal-body">
+            <form method="POST" action="{{ route('admin.tour-guide-bookings.custom-tour-rate.update') }}">
+                @csrf
+                <label for="customTourRateInput" class="view-label" style="display:block;margin-bottom:6px;">Rate per day (₱)</label>
+                <input type="number" step="0.01" min="0" name="rate" id="customTourRateInput"
+                       value="{{ $customTourRate }}" class="form-control" required
+                       style="border-radius:10px;padding:10px 14px;font-size:.95rem;border:1px solid var(--border);width:100%;">
+                <p class="view-sub" style="margin-top:8px;">
+                    Applies to every day in a custom tour's date range, regardless of how many attractions (1-3) that day includes.
+                </p>
+                <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
+                    <button type="button" class="btn btn-outline-secondary" style="border-radius:10px;font-size:.85rem;"
+                            onclick="document.getElementById('customTourRateModal').classList.remove('open')">Cancel</button>
+                    <button type="submit" class="btn btn-danger" style="border-radius:10px;font-size:.85rem;">Save Rate</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
 {{-- ── View Details Modal ── --}}
 <div class="modal-bd" id="viewModal" onclick="if(event.target===this)closeView()">
     <div class="modal-box">
@@ -820,6 +971,11 @@
             <div class="view-section" id="viewServicesSection" style="display:none;">
                 <div class="view-label">Services</div>
                 <div id="viewServicesList"></div>
+            </div>
+
+            <div class="view-section" id="viewItinerarySection" style="display:none;">
+                <div class="view-label">Itinerary</div>
+                <div id="viewItineraryList"></div>
             </div>
 
             <div class="view-row">
@@ -886,7 +1042,7 @@
         <div class="modal-footer">
             <button type="button" class="btn-sm btn-outline" onclick="closeView()" style="border-radius:999px;padding:8px 16px;border:1.5px solid var(--border);background:none;color:var(--ink-2);font-size:.78rem;font-weight:700;">Close</button>
             <button type="button" id="viewApproveBtn" onclick="approveFromView()" style="display:none;border-radius:999px;padding:8px 16px;border:none;background:#15803d;color:#fff;font-size:.78rem;font-weight:700;align-items:center;gap:5px;">
-                <i class="bi bi-check-circle"></i> Approve
+                <i class="bi bi-check-circle"></i> <span id="viewApproveBtnLabel">Approve</span>
             </button>
             <button type="button" id="viewCompleteBtn" onclick="completeFromView()" style="display:none;border-radius:999px;padding:8px 16px;border:none;background:var(--purple);color:#fff;font-size:.78rem;font-weight:700;align-items:center;gap:5px;">
                 <i class="bi bi-trophy"></i> Mark Completed
@@ -913,6 +1069,22 @@
     </div>
 </div>
 
+{{-- ── Reject-reason modal — same card as the confirm modal, with a text box.
+     Replaces the browser's prompt()/alert() for rejecting a custom tour or one of its services. --}}
+<div class="modal-bd" id="reasonModal">
+    <div class="modal-sm">
+        <div class="confirm-icon-wrap" style="color:#b91c1c;background:#fee2e2;"><i class="bi bi-x-circle"></i></div>
+        <h5 class="confirm-title" id="reasonTitle">Reject?</h5>
+        <p class="confirm-message" id="reasonMessage" style="margin-bottom:14px;"></p>
+        <textarea class="reason-field" id="reasonInput" rows="3" maxlength="500"></textarea>
+        <p class="reason-error" id="reasonError"></p>
+        <div class="confirm-actions" style="margin-top:18px;">
+            <button type="button" class="confirm-btn-cancel" onclick="closeReason(null)">Cancel</button>
+            <button type="button" class="confirm-btn-action" id="reasonConfirmBtn" style="background:#b91c1c;color:#fff;">Reject</button>
+        </div>
+    </div>
+</div>
+
 <form id="completeForm" method="POST" style="display:none;">
     @csrf
     <input type="hidden" name="status" value="completed">
@@ -921,6 +1093,21 @@
 <form id="approveForm" method="POST" style="display:none;">
     @csrf
     <input type="hidden" name="status" value="accepted">
+</form>
+
+{{-- Custom tour: reject the guide's part (reason is shown to the tourist) --}}
+<form id="rejectForm" method="POST" style="display:none;">
+    @csrf
+    <input type="hidden" name="status" value="rejected">
+    <input type="hidden" name="rejection_reason" value="">
+</form>
+
+{{-- Custom tour: approve/reject ONE add-on service on its provider's behalf --}}
+<form id="serviceStatusForm" method="POST" style="display:none;">
+    @csrf
+    <input type="hidden" name="service_id" value="">
+    <input type="hidden" name="status" value="">
+    <input type="hidden" name="reason" value="">
 </form>
 
 <script>
@@ -1000,10 +1187,12 @@ function completeFromView() {
         message: 'This confirms the tour was conducted. The tourist will be notified and can leave a rating for their guide. This cannot be undone.',
         confirmLabel: 'Mark Completed',
         confirmColor: 'var(--purple)',
-        onConfirm: () => {
+        onConfirm: async () => {
             const form = document.getElementById('completeForm');
             form.action = `/admin/tour-guide-bookings/${currentViewBooking.id}/status`;
-            form.submit();
+            await submitInPlace(form);
+            closeConfirm();
+            if (document.getElementById('viewModal').classList.contains('open')) document.body.style.overflow = 'hidden';
         }
     });
 }
@@ -1020,16 +1209,261 @@ function approveFromView() {
         icon: 'bi-check-circle',
         iconColor: '#15803d',
         iconBg: '#dcfce7',
-        title: 'Approve this booking?',
-        message: 'The tourist will be notified that their booking has been approved.',
+        title: currentViewBooking.bookingType === 'custom' ? 'Approve the guide part?' : 'Approve this booking?',
+        message: currentViewBooking.bookingType === 'custom'
+            ? 'This accepts the tour on the guide side. The tourist is notified, but they can only pay once every service is approved too.'
+            : 'The tourist will be notified that their booking has been approved.',
         confirmLabel: 'Approve',
         confirmColor: '#15803d',
-        onConfirm: () => {
+        onConfirm: async () => {
             const form = document.getElementById('approveForm');
             form.querySelector('input[name=status]').value = approveStatus;
             form.action = `/admin/tour-guide-bookings/${currentViewBooking.id}/status`;
-            form.submit();
+            await submitInPlace(form);
+            closeConfirm();
+            if (document.getElementById('viewModal').classList.contains('open')) document.body.style.overflow = 'hidden';
         }
+    });
+}
+
+// ── Act without leaving the details window ──────────────────
+// Approve / Reject / Complete used to submit a hidden form, which reloads
+// the whole page — so the window vanished after every action, even when
+// several services had to be approved one after another. Now the action is
+// sent in the background. The server's usual redirect hands back the fresh
+// page; from it we (1) swap this booking's table row for the updated one and
+// (2) re-open the window from that row's own up-to-date data, so it stays
+// open and shows the new state. If the booking no longer belongs in the
+// current filtered list (e.g. it just moved to another status tab) there's
+// no row to refresh from, so we fall back to a normal reload — carrying the
+// message across so it isn't lost.
+function hideLoadingBar() {
+    const bar = document.getElementById('pageLoadingBar');
+    if (bar) bar.classList.remove('active');
+}
+function showToast(message, ok) {
+    if (!message) return;
+    const t = document.createElement('div');
+    t.textContent = message;
+    t.style.cssText = 'position:fixed;top:20px;left:50%;transform:translateX(-50%);z-index:10050;max-width:90vw;padding:10px 18px;border-radius:12px;font-size:.82rem;font-weight:700;box-shadow:0 8px 24px rgba(0,0,0,.18);color:#fff;background:' + (ok ? '#15803d' : '#b91c1c') + ';';
+    document.body.appendChild(t);
+    setTimeout(() => {
+        t.style.transition = 'opacity .3s';
+        t.style.opacity = '0';
+        setTimeout(() => t.remove(), 300);
+    }, 3500);
+}
+// Looks a booking up by id across ALL tabs and types (the list's own
+// search matches on id), returning its "view" button from the fresh page.
+async function fetchRowAnywhere(bookingId) {
+    try {
+        const url = new URL(window.location.href);
+        url.search = '';
+        url.searchParams.set('status', 'all');
+        url.searchParams.set('type', 'all');
+        url.searchParams.set('search', bookingId);
+        const res = await fetch(url.toString(), { credentials: 'same-origin' });
+        const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+        return doc.querySelector(`[data-view-booking="${bookingId}"]`);
+    } catch (e) {
+        return null;
+    }
+}
+async function submitInPlace(form) {
+    const bookingId = currentViewBooking ? currentViewBooking.id : null;
+    let ok = false;
+    let message = '';
+    try {
+        showLoadingBar();
+        const res = await fetch(form.action, { method: 'POST', body: new FormData(form), credentials: 'same-origin' });
+        const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+        const success = doc.querySelector('.alert-success');
+        const failure = doc.querySelector('.alert-danger');
+        ok = !!success && !failure;
+        message = ((success || failure) ? (success || failure).textContent.trim() : '')
+            || 'The action may not have completed — please refresh and check.';
+
+        const selector = bookingId ? `[data-view-booking="${bookingId}"]` : null;
+        const freshBtn = selector ? doc.querySelector(selector) : null;
+        const liveBtn  = selector ? document.querySelector(selector) : null;
+        const liveRow  = liveBtn ? liveBtn.closest('tr') : null;
+        const freshRow = freshBtn ? freshBtn.closest('tr') : null;
+
+        if (liveRow && freshRow) {
+            // Still in this tab: swap the row and re-render the window from it.
+            console.info('[admin] refreshed in place (row still in this list)');
+            liveRow.replaceWith(document.importNode(freshRow, true));
+            document.querySelector(selector).click();
+        } else {
+            // The action moved the booking to another tab (say Pending ->
+            // Accepted), so its row isn't in this list any more. Look it up
+            // by id across every tab and re-draw the window from THAT row.
+            // The list behind is now out of date, so it refreshes when the
+            // window is closed.
+            const found = bookingId ? await fetchRowAnywhere(bookingId) : null;
+            if (found) {
+                console.info('[admin] refreshed in place (booking found on another tab)');
+                const holder = document.createElement('div');
+                holder.style.display = 'none';
+                holder.appendChild(document.importNode(found, true));
+                document.body.appendChild(holder);
+                holder.firstElementChild.click();   // runs its openView(...) with the fresh data
+                holder.remove();
+                window.__adminListStale = true;
+            } else {
+                console.warn('[admin] could not refresh in place — reloading');
+                sessionStorage.setItem('adminToast', JSON.stringify({ message, ok }));
+                window.location.reload();
+                return ok;
+            }
+        }
+    } catch (e) {
+        message = 'Something went wrong — please try again.';
+        ok = false;
+    } finally {
+        hideLoadingBar();
+    }
+    showToast(message, ok);
+    return ok;
+}
+// Shows the message that was carried across a fallback reload.
+(function () {
+    const show = () => {
+        try {
+            const raw = sessionStorage.getItem('adminToast');
+            if (!raw) return;
+            sessionStorage.removeItem('adminToast');
+            const t = JSON.parse(raw);
+            showToast(t.message, t.ok);
+        } catch (e) { /* ignore */ }
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', show); else show();
+})();
+
+// ── Reject-reason modal ─────────────────────────────────────
+// Resolves to the trimmed reason, or null if cancelled. A real text box
+// with an inline "required" message, instead of prompt() + alert().
+let reasonResolve = null;
+function openReason({ title, message, placeholder, confirmLabel, requiredMessage }) {
+    return new Promise(resolve => {
+        reasonResolve = resolve;
+        document.getElementById('reasonTitle').textContent = title || 'Reject?';
+        document.getElementById('reasonMessage').textContent = message || '';
+        const input = document.getElementById('reasonInput');
+        input.value = '';
+        input.placeholder = placeholder || '';
+        input.classList.remove('invalid');
+        const err = document.getElementById('reasonError');
+        err.style.display = 'none';
+        err.textContent = requiredMessage || 'Please enter a reason.';
+        document.getElementById('reasonConfirmBtn').textContent = confirmLabel || 'Reject';
+        document.getElementById('reasonModal').classList.add('open');
+        setTimeout(() => input.focus(), 30);
+    });
+}
+function closeReason(value) {
+    document.getElementById('reasonModal').classList.remove('open');
+    const resolve = reasonResolve;
+    reasonResolve = null;
+    if (resolve) resolve(value);
+}
+document.getElementById('reasonConfirmBtn').addEventListener('click', () => {
+    const input = document.getElementById('reasonInput');
+    const value = input.value.trim();
+    if (!value) {
+        input.classList.add('invalid');
+        document.getElementById('reasonError').style.display = 'block';
+        input.focus();
+        return;
+    }
+    closeReason(value);
+});
+document.getElementById('reasonInput').addEventListener('input', function () {
+    this.classList.remove('invalid');
+    document.getElementById('reasonError').style.display = 'none';
+});
+// Escape cancels ONLY this box (capture phase + stop), so it doesn't also
+// close the booking details window behind it.
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && document.getElementById('reasonModal').classList.contains('open')) {
+        e.stopPropagation();
+        e.preventDefault();
+        closeReason(null);
+    }
+}, true);
+
+// Custom tour: reject the guide's part. The reason is shown to the tourist.
+async function rejectFromView() {
+    if (!currentViewBooking) return;
+    const booking = currentViewBooking;
+    const reason = await openReason({
+        title: 'Reject this custom tour?',
+        message: 'The tourist will see this reason. They can then choose another guide or send it again.',
+        placeholder: 'e.g. The guide is unavailable on these dates',
+        confirmLabel: 'Reject Tour',
+        requiredMessage: 'Please enter a reason for rejecting this tour.'
+    });
+    if (reason === null) return;   // cancelled
+    const form = document.getElementById('rejectForm');
+    form.querySelector('input[name=rejection_reason]').value = reason;
+    form.action = `/admin/tour-guide-bookings/${booking.id}/status`;
+    await submitInPlace(form);
+}
+
+// Custom tour: approve or reject ONE add-on service on its provider's behalf.
+async function adminServiceAction(serviceId, status) {
+    if (!currentViewBooking) return;
+    const booking = currentViewBooking;
+    const submit = async (reason) => {
+        const form = document.getElementById('serviceStatusForm');
+        form.querySelector('input[name=service_id]').value = serviceId;
+        form.querySelector('input[name=status]').value = status;
+        form.querySelector('input[name=reason]').value = reason || '';
+        form.action = `/admin/tour-guide-bookings/${booking.id}/service-status`;
+        await submitInPlace(form);
+    };
+    if (status === 'rejected') {
+        const reason = await openReason({
+            title: 'Reject this service?',
+            message: 'The tourist will see this reason. They can then edit and resubmit it, choose a different service, or remove it.',
+            placeholder: 'e.g. The provider cannot serve on that date',
+            confirmLabel: 'Reject Service',
+            requiredMessage: 'Please enter a reason for rejecting this service.'
+        });
+        if (reason === null) return;   // cancelled
+        await submit(reason);
+        return;
+    }
+    if (status === 'completed') {
+        openConfirm({
+            icon: 'bi-trophy',
+            iconColor: 'var(--purple)',
+            iconBg: 'rgba(124,58,237,.1)',
+            title: 'Mark this service completed?',
+            message: 'This confirms the service was delivered. This cannot be undone.',
+            confirmLabel: 'Mark Completed',
+            confirmColor: 'var(--purple)',
+            onConfirm: async () => {
+                await submit('');
+                closeConfirm();
+                if (document.getElementById('viewModal').classList.contains('open')) document.body.style.overflow = 'hidden';
+            }
+        });
+        return;
+    }
+    openConfirm({
+        icon: 'bi-check-circle',
+        iconColor: '#15803d',
+        iconBg: '#dcfce7',
+        title: 'Approve this service?',
+        message: 'This approves the service on its provider behalf. The tourist and the provider will be notified.',
+        confirmLabel: 'Approve',
+        confirmColor: '#15803d',
+        onConfirm: async () => {
+                await submit('');
+                closeConfirm();
+                if (document.getElementById('viewModal').classList.contains('open')) document.body.style.overflow = 'hidden';
+            }
     });
 }
 
@@ -1102,7 +1536,7 @@ function confirmArchive(btn) {
 </script>
 
 <script>
-function openView(bookingId, touristName, touristEmail, typeLabel, packageName, meetingPoint, spotCount, guideName, guideEmail, tourDate, submitted, pax, total, statusLabel, statusClass, rejectionReason, notes, tourDateRaw, tourGuideId, canReassign, canComplete, canApprove, bookingRef, paymentRef, bookingType, serviceDetailsB64, autoCancelDeadline) {
+function openView(bookingId, touristName, touristEmail, typeLabel, packageName, meetingPoint, spotCount, guideName, guideEmail, tourDate, submitted, pax, total, statusLabel, statusClass, rejectionReason, notes, tourDateRaw, tourGuideId, canReassign, canComplete, canApprove, bookingRef, paymentRef, bookingType, serviceDetailsB64, autoCancelDeadline, itineraryB64, canReject, bookingStatus) {
     currentViewBooking = {
         id: bookingId,
         touristName: touristName,
@@ -1114,7 +1548,7 @@ function openView(bookingId, touristName, touristEmail, typeLabel, packageName, 
     };
 
     const reassignBtn = document.getElementById('viewReassignBtn');
-    if (canReassign) {
+    if (canReassign && bookingType !== 'custom') {
         reassignBtn.style.display = 'inline-flex';
         document.getElementById('viewReassignBtnLabel').textContent = statusClass === 'badge-reassign' ? 'Reassign Guide' : 'Change Guide';
     } else {
@@ -1122,10 +1556,12 @@ function openView(bookingId, touristName, touristEmail, typeLabel, packageName, 
     }
 
     const completeBtn = document.getElementById('viewCompleteBtn');
-    completeBtn.style.display = canComplete ? 'inline-flex' : 'none';
+    completeBtn.style.display = (canComplete && bookingType !== 'custom') ? 'inline-flex' : 'none';
 
     const approveBtn = document.getElementById('viewApproveBtn');
-    approveBtn.style.display = canApprove ? 'inline-flex' : 'none';
+    // Custom tour: the guide's Approve / Reject / Complete sit in the guide's own
+    // row of the Approvals list below, next to each service's, not down here.
+    approveBtn.style.display = (canApprove && bookingType !== 'custom') ? 'inline-flex' : 'none';
 
     document.getElementById('viewSubtitle').textContent = `${touristName} · ${packageName} · ${tourDate}`;
     document.getElementById('viewTouristName').textContent = touristName || '—';
@@ -1165,7 +1601,7 @@ function openView(bookingId, touristName, touristEmail, typeLabel, packageName, 
     // which implies a guide could be assigned when that's never true
     // for this booking type.
     const guideSection = document.getElementById('viewGuideSection');
-    if (bookingType === 'service_only') {
+    if (bookingType === 'service_only' || bookingType === 'custom') {
         guideSection.style.display = 'none';
     } else {
         guideSection.style.display = '';
@@ -1186,7 +1622,7 @@ function openView(bookingId, touristName, touristEmail, typeLabel, packageName, 
             const parsed = JSON.parse(atob(serviceDetailsB64));
             const services = parsed.services ?? [];
             const totalPrice = parsed.total_price ?? 0;
-            const statusColors = { approved: '#15803d', rejected: '#b91c1c', pending: '#b45309' };
+            const statusColors = { approved: '#15803d', rejected: '#b91c1c', pending: '#b45309', completed: '#7c3aed' };
             const esc = (s) => { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; };
             const formatPeso = (n) => {
                 // Same fix as the mobile app's own formatPeso — this
@@ -1205,11 +1641,13 @@ function openView(bookingId, touristName, touristEmail, typeLabel, packageName, 
                 const row = document.createElement('div');
                 row.style.cssText = 'padding:6px 0;border-bottom:1px solid var(--border);';
                 const dateLine = svc.is_transport
-                    ? `Ride date: ${svc.date}${svc.time ? ' · ' + svc.time : ''}`
-                    : `Check-in: ${svc.date}${svc.end_date ? ' · Check-out: ' + svc.end_date : ''}`;
+                    ? `Ride date: ${svc.date}${svc.time ? ' · ' + svc.time : ''}${svc.distance_km ? ' · ' + svc.distance_km + ' km' : ''}`
+                    : (svc.is_accommodation === false
+                        ? `Date: ${svc.date}`   // a plain add-on service (custom tour only)
+                        : `Check-in: ${svc.date}${svc.end_date ? ' · Check-out: ' + svc.end_date : ''}${svc.nights ? ' · ' + svc.nights + ' night' + (svc.nights !== 1 ? 's' : '') : ''}`);
                 row.innerHTML = `
                     <div style="display:flex;align-items:baseline;">
-                        <span style="font-weight:700;font-size:.8rem;">${svc.is_transport ? '🚗' : '🏨'} ${esc(svc.name)}</span>
+                        <span style="font-weight:700;font-size:.8rem;">${svc.is_transport ? '🚗' : (svc.is_accommodation === false ? '🛎️' : '🏨')} ${esc(svc.name)}</span>
                         ${leader()}
                         <span style="font-size:.72rem;font-weight:700;color:${statusColors[svc.status] || '#6b7280'};text-transform:capitalize;">${svc.status}</span>
                     </div>
@@ -1219,6 +1657,13 @@ function openView(bookingId, touristName, touristEmail, typeLabel, packageName, 
                         <span style="font-size:.78rem;font-weight:700;">${formatPeso(svc.amount ?? 0)}</span>
                     </div>
                     ${svc.reason ? `<div style="font-size:.72rem;color:#b91c1c;font-style:italic;margin-top:2px;">"${esc(svc.reason)}"</div>` : ''}
+                    ${(parsed.can_act && svc.service_id) ? `<div style="display:flex;gap:6px;margin-top:6px;">
+                        ${svc.status !== 'approved' ? `<button type="button" onclick="adminServiceAction('${svc.service_id}','approved')" style="border:none;border-radius:999px;padding:4px 12px;background:#15803d;color:#fff;font-size:.7rem;font-weight:700;">Approve</button>` : ''}
+                        ${svc.status !== 'rejected' ? `<button type="button" onclick="adminServiceAction('${svc.service_id}','rejected')" style="border:none;border-radius:999px;padding:4px 12px;background:#b91c1c;color:#fff;font-size:.7rem;font-weight:700;">Reject</button>` : ''}
+                    </div>` : ''}
+                    ${(parsed.can_complete && svc.service_id && svc.status === 'approved') ? `<div style="display:flex;gap:6px;margin-top:6px;">
+                        <button type="button" onclick="adminServiceAction('${svc.service_id}','completed')" style="border:none;border-radius:999px;padding:4px 12px;background:#7c3aed;color:#fff;font-size:.7rem;font-weight:700;">Mark completed</button>
+                    </div>` : ''}
                 `;
                 servicesList.appendChild(row);
             });
@@ -1232,8 +1677,21 @@ function openView(bookingId, touristName, touristEmail, typeLabel, packageName, 
             // was actually charged.
             if (services.length > 0) {
                 const breakdown = document.createElement('div');
+                // Custom tour: the price split into its parts (itinerary charge + services)
+                const customRowsHtml = parsed.custom ? `
+                    <div style="display:flex;align-items:baseline;padding:3px 10px;">
+                        <span style="font-size:.75rem;color:var(--ink-3);">Itinerary · ${parsed.custom.days} day${parsed.custom.days !== 1 ? 's' : ''} × ${formatPeso(parsed.custom.itinerary_rate_per_day)}</span>
+                        ${leader()}
+                        <span style="font-size:.78rem;font-weight:700;">${formatPeso(parsed.custom.itinerary_total)}</span>
+                    </div>
+                    <div style="display:flex;align-items:baseline;padding:3px 10px;margin-bottom:4px;">
+                        <span style="font-size:.75rem;color:var(--ink-3);">Services</span>
+                        ${leader()}
+                        <span style="font-size:.78rem;font-weight:700;">${formatPeso(parsed.custom.services_total)}</span>
+                    </div>` : '';
                 breakdown.style.cssText = 'padding-top:8px;margin-top:4px;border-top:2px solid var(--border);';
                 breakdown.innerHTML = `
+                    ${customRowsHtml}
                     <div style="display:flex;align-items:baseline;background:#fef3c7;border-radius:8px;padding:8px 10px;margin-bottom:4px;">
                         <span style="font-size:.85rem;font-weight:800;color:#78350f;">Total</span>
                         ${leader()}
@@ -1245,7 +1703,7 @@ function openView(bookingId, touristName, touristEmail, typeLabel, packageName, 
                         <span style="font-size:.78rem;font-weight:700;">${formatPeso(totalPrice * 0.2)}</span>
                     </div>
                     <div style="display:flex;align-items:baseline;padding:3px 10px;">
-                        <span style="font-size:.75rem;font-weight:700;">Collect in Cash</span>
+                        <span style="font-size:.75rem;font-weight:700;">${parsed.custom ? 'Remaining balance (80%)' : 'Collect in Cash'}</span>
                         ${leader()}
                         <span style="font-size:.78rem;font-weight:700;color:#0e9f6e;">${formatPeso(totalPrice * 0.8)}</span>
                     </div>
@@ -1259,6 +1717,68 @@ function openView(bookingId, touristName, touristEmail, typeLabel, packageName, 
     } else {
         servicesSection.style.display = 'none';
     }
+
+    // Custom tour: the guide is one of the parts that needs approving, so it is
+    // shown as the FIRST row of the same list as the services — same layout, its
+    // own status, its own buttons — instead of a separate block far below.
+    if (bookingType === 'custom') {
+        const gEsc = (s) => { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; };
+        const gColors = { pending: '#b45309', accepted: '#15803d', paid: '#1d4ed8', completed: '#7c3aed', rejected: '#b91c1c', cancelled: '#6b7280' };
+        const gLeader = '<span style="flex:1;border-bottom:1px dotted #c7cdd6;margin:0 6px 3px;"></span>';
+        const gBtn = (label, fn, bg) => `<button type="button" onclick="${fn}" style="border:none;border-radius:999px;padding:4px 12px;background:${bg};color:#fff;font-size:.7rem;font-weight:700;">${label}</button>`;
+        const gActions = [
+            canApprove  ? gBtn('Approve', 'approveFromView()', '#15803d') : '',
+            canReject   ? gBtn('Reject', 'rejectFromView()', '#b91c1c') : '',
+            canComplete ? gBtn('Mark completed', 'completeFromView()', '#7c3aed') : '',
+            // A PAID tour can be handed to another guide (the old guide's blocked days
+            // move to the new one). Before payment the tourist changes the guide themselves.
+            canReassign ? gBtn('Change guide', 'reassignFromView()', '#b45309') : '',
+        ].join('');
+        const guideRow = document.createElement('div');
+        guideRow.style.cssText = 'padding:6px 0;border-bottom:1px solid var(--border);';
+        guideRow.innerHTML = `
+            <div style="display:flex;align-items:baseline;">
+                <span style="font-weight:700;font-size:.8rem;">🧭 ${gEsc(guideName || 'No guide assigned')}</span>
+                ${gLeader}
+                <span style="font-size:.72rem;font-weight:700;color:${gColors[bookingStatus] || '#6b7280'};">${gEsc(bookingStatus ? bookingStatus.charAt(0).toUpperCase() + bookingStatus.slice(1) : statusLabel)}</span>
+            </div>
+            <div style="font-size:.75rem;color:var(--ink-3);margin-top:2px;">Tour guide${guideEmail ? ' · ' + gEsc(guideEmail) : ''}${tourDate ? ' · ' + gEsc(tourDate) : ''}</div>
+            ${(bookingStatus === 'rejected' && rejectionReason) ? `<div style="font-size:.72rem;color:#b91c1c;font-style:italic;margin-top:2px;">"${gEsc(rejectionReason)}"</div>` : ''}
+            ${gActions ? `<div style="display:flex;gap:6px;margin-top:6px;">${gActions}</div>` : ''}
+        `;
+        servicesList.prepend(guideRow);
+        servicesSection.style.display = '';
+        servicesSection.querySelector('.view-label').textContent = 'Approvals';
+    } else {
+        servicesSection.querySelector('.view-label').textContent = 'Services';
+    }
+
+    // New: per-day itinerary — only meaningful for 'custom' bookings.
+    const itinerarySection = document.getElementById('viewItinerarySection');
+    const itineraryList = document.getElementById('viewItineraryList');
+    itineraryList.innerHTML = '';
+    if (itineraryB64) {
+        try {
+            const parsedItinerary = JSON.parse(atob(itineraryB64));
+            const days = parsedItinerary.days ?? [];
+            days.forEach((day, i) => {
+                const row = document.createElement('div');
+                row.style.cssText = i > 0 ? 'padding-top:8px;margin-top:6px;border-top:1px solid var(--border);' : '';
+                const dateLabel = day.date ? new Date(day.date).toLocaleDateString('en-PH', { weekday: 'short', month: 'short', day: 'numeric' }) : '—';
+                const spotsHtml = (day.spots ?? []).map(name => {
+                    const d = document.createElement('div'); d.textContent = name ?? ''; return `<div style="font-size:.78rem;color:var(--ink);margin-top:2px;">📍 ${d.innerHTML}</div>`;
+                }).join('');
+                row.innerHTML = `<div style="font-size:.8rem;font-weight:700;color:var(--ink);">Day ${i + 1} · ${dateLabel}</div>${spotsHtml}`;
+                itineraryList.appendChild(row);
+            });
+            itinerarySection.style.display = days.length > 0 ? '' : 'none';
+        } catch {
+            itinerarySection.style.display = 'none';
+        }
+    } else {
+        itinerarySection.style.display = 'none';
+    }
+
     document.getElementById('viewSubmitted').textContent = submitted || '—';
     document.getElementById('viewPax').textContent = pax ? `${pax} pax` : '—';
     // Redundant for service_only — the payment breakdown in the
@@ -1274,7 +1794,7 @@ function openView(bookingId, touristName, touristEmail, typeLabel, packageName, 
     badge.className = 'badge ' + (statusClass || 'badge-cancelled');
 
     const rejectionBox = document.getElementById('viewRejectionBox');
-    if (rejectionReason) {
+    if (rejectionReason && bookingType !== 'custom') {
         rejectionBox.style.display = 'block';
         document.getElementById('viewRejectionTxt').textContent = rejectionReason;
     } else {
@@ -1307,6 +1827,12 @@ function openView(bookingId, touristName, touristEmail, typeLabel, packageName, 
 function closeView() {
     document.getElementById('viewModal').classList.remove('open');
     document.body.style.overflow = '';
+    // The window stayed open through an action that moved this booking to
+    // another tab, so the list behind is out of date — refresh it now.
+    if (window.__adminListStale) {
+        window.__adminListStale = false;
+        window.location.reload();
+    }
 }
 </script>
 

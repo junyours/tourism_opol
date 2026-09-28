@@ -15,6 +15,11 @@ class AutoCancelPendingServiceBookings extends Command
 
     public function handle(): int
     {
+        // Custom tours have their own 12-hour rule (they're REJECTED, not
+        // cancelled, so the tourist can fix the unanswered part) — run it
+        // from here so a single scheduler entry covers both.
+        $this->call('bookings:auto-reject-custom');
+
         $cutoff = now()->subHours(12);
 
         // Scoped to service_only + status='pending' only — per confirmed

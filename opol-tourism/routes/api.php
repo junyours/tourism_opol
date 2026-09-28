@@ -15,6 +15,7 @@ use App\Http\Controllers\Admin\SlideshowController;
 use App\Http\Controllers\Api\GuideApiController;
 use App\Http\Controllers\Api\TouristBookingApiController;
 use App\Http\Controllers\Api\ServiceOnlyBookingController;
+use App\Http\Controllers\Api\CustomBookingController;
 use App\Http\Controllers\Api\Provider\ProviderApiController;
 
 // ── Slideshow (public) ────────────────────────────────────────────────────────
@@ -131,7 +132,27 @@ Route::middleware(['auth:sanctum', 'api.role:tourist'])->group(function () {
      // ── Package draft payment (no booking until paid) ──
     Route::post('/bookings/package/payment-link',  [TouristBookingApiController::class, 'createPackagePaymentLink']);
     Route::post('/bookings/package/confirm-draft', [TouristBookingApiController::class, 'confirmPackageDraft']);
-    Route::post('/bookings/custom',               [TouristBookingApiController::class, 'createCustom']);
+
+    // ── Custom (multi-day) bookings — separate controller (see
+    // CustomBookingController) so the date-range/per-day-itinerary/
+    // guide-approval logic can evolve on its own without ever touching
+    // TouristBookingApiController's own createCustom(), which used to
+    // serve this same route under the old single-day flow. That old
+    // method is left as-is in the shared controller (unused now, no
+    // route points to it), but is intentionally not modified or
+    // removed. ──
+    Route::post('/bookings/custom',                    [CustomBookingController::class, 'store']);
+    Route::get ('/bookings/custom/available-guides',   [CustomBookingController::class, 'availableGuides']);
+    Route::get ('/bookings/custom/itinerary-rate',      [CustomBookingController::class, 'getItineraryRate']);
+    Route::get ('/bookings/custom/attraction-blocked-dates', [CustomBookingController::class, 'attractionBlockedDatesInRange']);
+    Route::get ('/bookings/custom/service-blocked-dates',    [CustomBookingController::class, 'serviceBlockedDatesInRange']);
+    Route::post('/bookings/custom/{id}/remove-service', [CustomBookingController::class, 'removeService']);
+    Route::post('/bookings/custom/{id}/resubmit-service', [CustomBookingController::class, 'resubmitService']);
+    Route::post('/bookings/custom/{id}/change-guide',     [CustomBookingController::class, 'changeGuide']);
+    Route::post('/bookings/custom/{id}/add-service',      [CustomBookingController::class, 'addService']);
+    Route::post('/bookings/custom/{id}/payment-link',  [CustomBookingController::class, 'createPaymentLink']);
+    Route::post('/bookings/custom/{id}/check-payment', [CustomBookingController::class, 'checkPaymentStatus']);
+
     // ── service_only bookings — fully separate controller (see
     // ServiceOnlyBookingController) so its 20%-downpayment payment
     // methods below can never affect package/custom's own payment

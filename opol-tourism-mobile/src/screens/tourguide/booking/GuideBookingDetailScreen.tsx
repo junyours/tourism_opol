@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   ActivityIndicator, Modal, TextInput, Alert,
@@ -74,13 +74,38 @@ const dr = StyleSheet.create({
   value:    { fontSize: 14, color: T.ink, fontWeight: '600' },
 });
 
+// Custom tour request still waiting on the guide: how long is left before the
+// 12-hour rule auto-rejects it. Ticks once a minute.
+function RespondBy({ iso }: { iso: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(t);
+  }, []);
+  const ms = new Date(iso).getTime() - now;
+  if (ms <= 0) {
+    return <Text style={{ fontSize: 11, fontWeight: '700', color: '#b91c1c', marginTop: 4 }}>⏳ Time is up — this request is being auto-rejected</Text>;
+  }
+  const h = Math.floor(ms / 3600000);
+  const m = Math.floor((ms % 3600000) / 60000);
+  return (
+    <Text style={{ fontSize: 11, fontWeight: '700', color: '#b45309', marginTop: 4 }}>
+      ⏳ Respond within {h}h {m}m — auto-rejected if unanswered
+    </Text>
+  );
+}
+
 // ── Decline Modal ─────────────────────────────────
 function DeclineModal({
-  visible, onClose, onConfirm,
+  visible, onClose, onConfirm, title, subtitle, confirmLabel, requiredMessage,
 }: {
   visible: boolean;
   onClose: () => void;
   onConfirm: (reason: string) => void;
+  title?: string;
+  subtitle?: string;
+  confirmLabel?: string;
+  requiredMessage?: string;
 }) {
   const [reason, setReason]   = useState('');
   const [loading, setLoading] = useState(false);
@@ -95,7 +120,7 @@ function DeclineModal({
 
   const handleConfirm = async () => {
     if (!reason.trim()) {
-      Alert.alert('Required', 'Please provide a reason for reassigning.');
+      Alert.alert('Required', requiredMessage ?? 'Please provide a reason for reassigning.');
       return;
     }
     setLoading(true);
@@ -117,9 +142,9 @@ function DeclineModal({
             <View style={dm.iconWrap}>
               <Ionicons name="close-circle" size={48} color={T.coral} />
             </View>
-            <Text style={dm.title}>Reassign Booking</Text>
+            <Text style={dm.title}>{title ?? 'Reassign Booking'}</Text>
             <Text style={dm.sub}>
-              Please provide a reason. The admin will be notified and may reassign another guide.
+              {subtitle ?? 'Please provide a reason. The admin will be notified and may reassign another guide.'}
             </Text>
 
             <Text style={dm.quickLabel}>Quick reasons:</Text>
@@ -159,7 +184,7 @@ function DeclineModal({
                   ? <ActivityIndicator color={T.white} />
                   : <>
                       <Ionicons name="close-circle-outline" size={16} color={T.white} />
-                      <Text style={dm.declineBtnTxt}>Confirm Reassign</Text>
+                      <Text style={dm.declineBtnTxt}>{confirmLabel ?? 'Confirm Reassign'}</Text>
                     </>
                 }
               </LinearGradient>
@@ -210,6 +235,18 @@ export default function GuideBookingDetailScreen() {
   const [booking, setBooking]           = useState<any>(initialBooking);
   const [declineModal, setDeclineModal] = useState(false);
   const [completing, setCompleting]     = useState(false);
+  // ── New: guide approval, before payment ────────────────────
+  // Previously this screen had no accept/reject path for a
+  // status='pending' booking at all — the action bar only ever
+  // rendered once a booking was already isPaid/isAccepted (see
+  // canComplete below), meaning a fresh, un-actioned request was
+  // silently unactionable from here. accepting/rejecting/reject
+  // modal state below drives the new dedicated action bar for this
+  // case, matching the same "guide approves before the tourist pays"
+  // pattern service_only already uses for providers.
+  const [accepting, setAccepting]       = useState(false);
+  const [rejectModal, setRejectModal]   = useState(false);
+  const [rejecting, setRejecting]       = useState(false);
 
   if (!booking) {
     return (
@@ -227,6 +264,13 @@ export default function GuideBookingDetailScreen() {
   const isCompleted = booking.status === 'completed';
   const isDeclined  = booking.status === 'rejected';
   const isPackage   = booking.booking_type === 'package';
+  const isCustom    = booking.booking_type === 'custom';
+  // New: a fresh, un-actioned request the guide hasn't responded to at
+  // all yet — distinct from isDeclined ('rejected' after a decision was
+  // already made). Only custom bookings get the new approve-before-
+  // payment gate for now, matching the confirmed scope; package keeps
+  // its existing pay-first-then-guide-can-reassign behavior untouched.
+  const isPendingApproval = booking.status === 'pending' && isCustom;
   // Package declines always auto-reassign to a new guide — this guide's
   // decline is a completed action, not an open problem, so it gets the
   // same amber "Reassigning" framing as the tourist sees, not a red
@@ -260,7 +304,7 @@ export default function GuideBookingDetailScreen() {
   // before they've accepted.
   const canDecline = isPackage
     ? (canComplete && isBeforeTourDate)
-    : isPaid;
+    : (isPaid && !isCustom);   // a custom tour can't be declined once paid — the guide answers before payment
 
   // ── Receipt figures ──────────────────────────────────────────
   const groupSize   = Number(booking.group_size ?? 1);
@@ -280,7 +324,17 @@ export default function GuideBookingDetailScreen() {
     : null;
 
   const tourDateLabel = booking.booking_date
-    ? new Date(booking.booking_date).toLocaleDateString('en-PH', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+    ? (() => {
+        const startLabel = new Date(booking.booking_date).toLocaleDateString('en-PH', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+        // A multi-day custom booking has its own end_date — show the
+        // full range rather than just the start day, same fix already
+        // applied to the list screen's own date display.
+        if (booking.end_date && booking.end_date !== booking.booking_date) {
+          const endLabel = new Date(booking.end_date).toLocaleDateString('en-PH', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+          return `${startLabel} → ${endLabel}`;
+        }
+        return startLabel;
+      })()
     : '—';
 
   const confirmDecline = async (reason: string) => {
@@ -293,6 +347,51 @@ export default function GuideBookingDetailScreen() {
       ]);
     } catch (err: any) {
       Alert.alert('Error', err.response?.data?.message ?? 'Failed to reassign booking.');
+    }
+  };
+
+  // ── New: accept/reject a still-pending request ─────────────
+  // Distinct from confirmDecline above, which is for an already-
+  // committed (paid/accepted) booking the guide needs to back out of —
+  // this is the guide's very first response to a brand-new request,
+  // before the tourist has paid anything at all.
+  const handleAccept = () => {
+    Alert.alert(
+      'Accept This Booking?',
+      'The tourist will be notified and can then proceed to payment.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Accept', onPress: doAccept },
+      ]
+    );
+  };
+
+  const doAccept = async () => {
+    setAccepting(true);
+    try {
+      await guideApi.updateBookingStatus(booking.id, 'accepted');
+      setBooking((prev: any) => ({ ...prev, status: 'accepted' }));
+      Alert.alert('Booking Accepted', 'The tourist has been notified and can now proceed to payment.');
+    } catch (err: any) {
+      Alert.alert('Error', err.response?.data?.message ?? 'Failed to accept booking.');
+    } finally {
+      setAccepting(false);
+    }
+  };
+
+  const confirmRejectPending = async (reason: string) => {
+    setRejecting(true);
+    try {
+      await guideApi.updateBookingStatus(booking.id, 'rejected', reason);
+      setBooking((prev: any) => ({ ...prev, status: 'rejected', rejection_reason: reason }));
+      setRejectModal(false);
+      Alert.alert('Booking Rejected', 'The tourist has been notified.', [
+        { text: 'OK', onPress: () => router.back() },
+      ]);
+    } catch (err: any) {
+      Alert.alert('Error', err.response?.data?.message ?? 'Failed to reject booking.');
+    } finally {
+      setRejecting(false);
     }
   };
 
@@ -480,6 +579,30 @@ export default function GuideBookingDetailScreen() {
               )}
               <DetailRow icon="pricetag-outline" label="Reference" value={booking.id} />
             </View>
+
+            {/* New: per-day itinerary breakdown — only meaningful for
+                custom bookings, since that's the only type with more
+                than one day and more than one attraction per day. */}
+            {isCustom && Array.isArray(booking.itinerary) && booking.itinerary.length > 0 && (
+              <>
+                <Text style={s.sectionTitle}>Itinerary</Text>
+                <View style={s.card}>
+                  {booking.itinerary.map((day: any, i: number) => (
+                    <View key={day.date ?? i} style={i > 0 ? { marginTop: 14, paddingTop: 14, borderTopWidth: 1, borderTopColor: T.border } : undefined}>
+                      <Text style={s.itineraryDayLabel}>
+                        Day {i + 1} · {day.date ? new Date(day.date).toLocaleDateString('en-PH', { weekday: 'short', month: 'short', day: 'numeric' }) : '—'}
+                      </Text>
+                      {(day.spots ?? []).map((spot: any, j: number) => (
+                        <View key={spot.id ?? j} style={s.itinerarySpotRow}>
+                          <Ionicons name="location-outline" size={14} color={T.coral} />
+                          <Text style={s.itinerarySpotTxt}>{spot.name}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  ))}
+                </View>
+              </>
+            )}
           </>
         )}
 
@@ -515,16 +638,64 @@ export default function GuideBookingDetailScreen() {
           </View>
         )}
 
+        {isPendingApproval && !!booking.guide_respond_by && (
+          <View style={{ paddingHorizontal: 4 }}>
+            <RespondBy iso={booking.guide_respond_by} />
+          </View>
+        )}
+
         {/* Completed confirmation */}
         {isCompleted && (
           <View style={[s.card, s.completedCard]}>
             <Ionicons name="checkmark-circle" size={20} color={T.purple} />
-            <Text style={s.completedTxt}>This tour has been marked as completed.</Text>
+            <Text style={s.completedTxt}>
+              {isCustom
+                ? "You've completed your part of this tour."   // the tour is finished once every service is completed too
+                : 'This tour has been marked as completed.'}
+            </Text>
           </View>
         )}
 
         <View style={{ height: 24 }} />
       </ScrollView>
+
+      {/* New: Accept/Reject bar for a still-pending request — the
+          guide's first response, before any payment has happened.
+          Separate from the canComplete bar below, which only ever
+          applies to an already-committed (paid/accepted) booking. */}
+      {isPendingApproval && (
+        <View style={[s.actionBar, { paddingBottom: insets.bottom + 12 }]}>
+          <TouchableOpacity
+            style={s.declineActionBtn}
+            onPress={() => setRejectModal(true)}
+            activeOpacity={0.85}
+            disabled={accepting || rejecting}
+          >
+            <Ionicons name="close-circle-outline" size={17} color={T.coral} />
+            <Text style={s.declineActionTxt}>Reject</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[s.completeBtn, accepting && { opacity: 0.5 }]}
+            onPress={handleAccept}
+            activeOpacity={0.88}
+            disabled={accepting || rejecting}
+          >
+            <LinearGradient
+              colors={[T.success, '#047857']}
+              start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+              style={s.completeBtnGrad}
+            >
+              {accepting
+                ? <ActivityIndicator color={T.white} />
+                : <>
+                    <Ionicons name="checkmark-circle-outline" size={18} color={T.white} />
+                    <Text style={s.completeBtnTxt}>Accept</Text>
+                  </>
+              }
+            </LinearGradient>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {/* Bottom action bar */}
       {canComplete && (
@@ -570,6 +741,16 @@ export default function GuideBookingDetailScreen() {
         onClose={() => setDeclineModal(false)}
         onConfirm={confirmDecline}
       />
+
+      <DeclineModal
+        visible={rejectModal}
+        onClose={() => setRejectModal(false)}
+        onConfirm={confirmRejectPending}
+        title="Reject This Booking?"
+        subtitle="The tourist will be notified that you're unable to take this tour."
+        confirmLabel="Confirm Reject"
+        requiredMessage="Please provide a reason for rejecting this booking."
+      />
     </View>
   );
 }
@@ -583,6 +764,9 @@ const s = StyleSheet.create({
   headerTitle:     { fontSize: 17, fontWeight: '700', color: T.white },
   body:            { padding: 16, gap: 12 },
   sectionTitle:    { fontSize: 13, fontWeight: '700', color: T.ink3, marginBottom: 8, marginTop: 4, textTransform: 'uppercase', letterSpacing: 0.4 },
+  itineraryDayLabel: { fontSize: 13, fontWeight: '700', color: T.ink, marginBottom: 8 },
+  itinerarySpotRow:  { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },
+  itinerarySpotTxt:  { fontSize: 13, color: T.ink2, fontWeight: '600' },
   card:            { backgroundColor: T.white, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: T.border },
   cardTop:         { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, marginBottom: 14 },
   label:           { fontSize: 17, fontWeight: '800', color: T.ink },

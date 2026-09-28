@@ -37,6 +37,36 @@ function isPlainRejectedBooking(b: any) {
 // FIX: icons added to each tab — helps them read at a glance instead of
 // being a wall of same-weight text competing for attention, which was a
 // big part of what made the row feel "messy" at a glance.
+// Custom tour request still waiting on the guide: how long is left before the
+// 12-hour rule auto-rejects it. Ticks once a minute.
+function RespondBy({ iso }: { iso: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(t);
+  }, []);
+  const ms = new Date(iso).getTime() - now;
+  if (ms <= 0) {
+    return <Text style={{ fontSize: 11, fontWeight: '700', color: '#b91c1c', marginTop: 4 }}>⏳ Time is up — this request is being auto-rejected</Text>;
+  }
+  const h = Math.floor(ms / 3600000);
+  const m = Math.floor((ms % 3600000) / 60000);
+  return (
+    <Text style={{ fontSize: 11, fontWeight: '700', color: '#b45309', marginTop: 4 }}>
+      ⏳ Respond within {h}h {m}m — auto-rejected if unanswered
+    </Text>
+  );
+}
+
+// "New" = what needs the guide's attention: a booking that has just been paid,
+// or a custom tour REQUEST still waiting for their answer. The screen opens on
+// this tab, and a new request is 'pending' (it only becomes paid after the
+// guide accepts AND the tourist pays), so New used to miss it entirely — the
+// guide landed on a tab where the request they'd just been notified about
+// wasn't shown.
+const isNewBooking = (b: any) =>
+  b.status === 'paid' || (b.booking_type === 'custom' && b.status === 'pending');
+
 const STATUS_TABS = [
   { key: 'all',          label: 'All',           icon: 'apps-outline' },
   { key: 'paid',         label: 'New',           icon: 'sparkles-outline' },
@@ -45,7 +75,7 @@ const STATUS_TABS = [
   { key: 'accepted',     label: 'Accepted',      icon: 'checkmark-circle-outline' },
   { key: 'completed',    label: 'Completed',     icon: 'trophy-outline' },
   { key: 'reassigning',  label: 'Reassigning',   icon: 'sync-outline' },
-  { key: 'rejected',     label: 'Reassigned',    icon: 'swap-horizontal-outline' },
+  { key: 'rejected',     label: 'Declined',      icon: 'close-circle-outline' },
 ];
 
 function StatusBadge({ status }: { status: string }) {
@@ -68,7 +98,7 @@ function StatusBadge({ status }: { status: string }) {
   const c = cfg[status] ?? { color: T.ink3, bg: '#f4f4f5', icon: 'help-circle-outline' };
   const label =
     status === 'reassigning' ? 'Reassigning' :
-    status === 'rejected'    ? 'Reassigned' :
+    status === 'rejected'    ? 'Declined' :
     status === 'to_complete' ? 'To Be Completed' :
     status.charAt(0).toUpperCase() + status.slice(1);
   return (
@@ -295,15 +325,22 @@ export default function GuideBookingsScreen() {
     // 'Paid' — genuinely upcoming paid bookings only (tour date hasn't
     // arrived yet). A separate tab from 'New', which is unchanged below.
     activeTab === 'paid_upcoming'? bookings.filter(b => b.status === 'paid' && !isOverdueForCompletion(b)) :
-    // 'New' (key: 'paid') — UNCHANGED from original behavior: every paid
-    // booking regardless of date, falls through to this generic status
-    // match exactly like it always did.
+    // 'New' (key: 'paid') — every paid booking regardless of date, plus custom
+    // tour requests still waiting for the guide's answer (see isNewBooking).
+    activeTab === 'paid'         ? bookings.filter(isNewBooking) :
     bookings.filter(b => b.status === activeTab)
   ).slice().sort((a, b) => {
     // 'To Complete' — oldest overdue first, since those have been
     // waiting longest and are the most urgent to address.
     if (activeTab === 'to_complete') {
       return new Date(a.booking_date ?? 0).getTime() - new Date(b.booking_date ?? 0).getTime();
+    }
+
+    // 'New' is a feed: the most recently updated booking (or newly arrived request)
+    // goes on top — last in, first out.
+    if (activeTab === 'paid') {
+      const t = (x: any) => Math.max(new Date(x.created_at ?? 0).getTime(), new Date(x.updated_at ?? 0).getTime());
+      return t(b) - t(a);
     }
 
     const dateField = (activeTab === 'completed' || activeTab === 'reassigning')
@@ -429,6 +466,7 @@ export default function GuideBookingsScreen() {
               tab.key === 'rejected'     ? bookings.filter(isPlainRejectedBooking).length :
               tab.key === 'to_complete'  ? bookings.filter(isOverdueForCompletion).length :
               tab.key === 'paid_upcoming'? bookings.filter(b => b.status === 'paid' && !isOverdueForCompletion(b)).length :
+              tab.key === 'paid'         ? bookings.filter(isNewBooking).length :
               bookings.filter(b => b.status === tab.key).length;
             const isActive = activeTab === tab.key;
             return (
@@ -500,17 +538,19 @@ export default function GuideBookingsScreen() {
           todayObj.setHours(0, 0, 0, 0);
           if (bookingDateObj) bookingDateObj.setHours(0, 0, 0, 0);
           const isBeforeTourDate = !!(bookingDateObj && todayObj < bookingDateObj);
+          // A custom tour can't be declined once paid (the guide answers BEFORE
+          // payment) — the server refuses it, so don't offer the button.
           const canDecline = isPackage
             ? (canComplete && isBeforeTourDate)
-            : isPaid;
+            : (isPaid && booking.booking_type !== 'custom');
 
           return (
             <TouchableOpacity
-              style={[s.card, isPaid && s.cardNew]}
+              style={[s.card, isNewBooking(booking) && s.cardNew]}
               onPress={() => openDetail(booking)}
               activeOpacity={0.88}
             >
-              {isPaid && (
+              {isNewBooking(booking) && (
                 <View style={s.newDot}>
                   <View style={s.newDotInner} />
                 </View>
@@ -539,7 +579,21 @@ export default function GuideBookingsScreen() {
                   <Ionicons name="calendar-outline" size={12} color={T.ink3} />
                   <Text style={s.detailTxt} numberOfLines={1}>
                     {booking.booking_date
-                      ? new Date(booking.booking_date).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })
+                      ? (() => {
+                          const startLabel = new Date(booking.booking_date).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
+                          // A multi-day custom booking has its own
+                          // end_date, distinct from booking_date —
+                          // showing only the start date here would make
+                          // a 7-day trip look like a single-day one.
+                          // Package/service_only bookings have no
+                          // end_date at all, so they fall through to
+                          // the plain single-date label unchanged.
+                          if (booking.end_date && booking.end_date !== booking.booking_date) {
+                            const endLabel = new Date(booking.end_date).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
+                            return `${startLabel} – ${endLabel}`;
+                          }
+                          return startLabel;
+                        })()
                       : '—'}
                   </Text>
                   <Text style={s.detailDot}>·</Text>
@@ -558,6 +612,10 @@ export default function GuideBookingsScreen() {
                   <Ionicons name="pricetag-outline" size={12} color={T.ink3} />
                   <Text style={[s.detailTxt, { flex: 1 }]} numberOfLines={1}>Ref: {booking.id}</Text>
                 </View>
+
+                {booking.booking_type === 'custom' && booking.status === 'pending' && !!booking.guide_respond_by && (
+                  <RespondBy iso={booking.guide_respond_by} />
+                )}
 
                 {isDeclined && booking.rejection_reason && (
                   <View style={[s.detailRow, s.reasonRow, isReassigningPackage && s.reassignRow]}>

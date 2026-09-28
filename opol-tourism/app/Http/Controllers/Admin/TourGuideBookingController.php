@@ -7,6 +7,7 @@ use App\Models\TourGuideBooking;
 use App\Models\BookingServiceStatus;
 use App\Models\User;
 use App\Models\Availability;
+use App\Models\Setting;
 use App\Events\BookingPaid;
 use App\Mail\BookingPaidMail;
 use Illuminate\Http\Request;
@@ -37,6 +38,8 @@ class TourGuideBookingController extends Controller
 
         if ($status === 'archived') {
             $query->where('is_archived', true);
+        } elseif ($status === 'reassigning') {
+            $this->applyReassignable($query);
         } else {
             $query->where('is_archived', false);
             if ($status === 'all' || $status === null) {
@@ -49,6 +52,21 @@ class TourGuideBookingController extends Controller
         }
 
         return $query->count();
+    }
+
+    // The "Reassigning" view for CUSTOM tours: paid tours that can still be handed
+    // to another guide — the exact rule that decides whether "Change guide" is
+    // offered (paid, guide's part not yet completed). Used by both the list and
+    // the pill's count, so the pill, its number and the button can never disagree.
+    // Before payment nothing is reassigned — the tourist changes the guide.
+    private function applyReassignable($query)
+    {
+        return $query->where('is_archived', false)
+            ->where('booking_type', 'custom')
+            ->where('status', 'paid')
+            ->where(function ($q) {
+                $q->whereNull('guide_status')->orWhere('guide_status', '!=', 'completed');
+            });
     }
 
     // ── GET /admin/tour-guide-bookings ────────────────────────
@@ -70,6 +88,9 @@ class TourGuideBookingController extends Controller
             // own dedicated filters.
             $query->where('is_archived', false)
                   ->whereNotIn('status', ['rejected', 'cancelled']);
+        } elseif ($status === 'reassigning') {
+            // Custom tours only — see applyReassignable()
+            $this->applyReassignable($query);
         } else {
             // Every other specific-status view (pending, paid, accepted, completed, rejected, cancelled)
             $query->where('is_archived', false)
@@ -109,6 +130,8 @@ class TourGuideBookingController extends Controller
             'completed' => $this->scopedCount($type, 'completed'),
             // 'rejected' drives the dedicated Reassign tab — separate from "All"
             'rejected'  => $this->scopedCount($type, 'rejected'),
+            // Custom tours: paid tours that can still be reassigned
+            'reassigning' => $this->scopedCount($type, 'reassigning'),
             // 'cancelled' is a real, distinct status (confirmed from
             // ServiceOnlyBookingController::cancel()) — separate from
             // 'rejected' since that's a provider's own decision, while
@@ -130,8 +153,10 @@ class TourGuideBookingController extends Controller
             ->where('is_archived', false)
             ->get(['id', 'full_name', 'email']);
 
+        $customTourRate = (float) Setting::get('custom_tour_daily_rate', 500);
+
         return view('admin.tourguides.index', compact(
-            'bookings', 'counts', 'typeCounts', 'guides', 'status', 'type', 'search'
+            'bookings', 'counts', 'typeCounts', 'guides', 'status', 'type', 'search', 'customTourRate'
         ));
     }
 
@@ -147,10 +172,23 @@ class TourGuideBookingController extends Controller
         // is exactly why clicking Approve on a service_only booking looked
         // like it did nothing: the request never got past validation.
         $validated = $request->validate([
-            'status' => 'required|in:accepted,completed,approved',
+            'status'           => 'required|in:accepted,completed,approved,rejected',
+            'rejection_reason' => 'nullable|string|max:500|required_if:status,rejected',
         ]);
 
         $booking = TourGuideBooking::with(['tourist', 'package', 'service'])->findOrFail($id);
+
+        // A CUSTOM tour has its own lifecycle (pending -> accepted by the
+        // guide -> paid -> completed), so the admin acting on the guide's
+        // part follows the same rules the guide does. Rejecting only
+        // exists for custom tours here.
+        if ($booking->booking_type === 'custom') {
+            if ($guard = $this->customStatusGuard($booking, $validated['status'])) {
+                return back()->with('error', $guard);
+            }
+        } elseif ($validated['status'] === 'rejected') {
+            return back()->with('error', 'Only a custom tour can be rejected from here.');
+        }
 
         if ($booking->booking_type === 'service_only' && $validated['status'] === 'approved') {
             // FIX: service_only doesn't trust its own booking.status column
@@ -175,9 +213,33 @@ class TourGuideBookingController extends Controller
                 ? 'approved'
                 : $booking->status;
             $booking->update(['status' => $overall]);
+        } elseif ($booking->booking_type === 'custom' && in_array($validated['status'], ['accepted', 'rejected', 'completed'], true)) {
+            // For a custom tour, accepting / rejecting is the decision on the
+            // GUIDE's part only. The tour's overall status is worked out from
+            // all its parts: it becomes Rejected only when the guide AND every
+            // service are rejected, and otherwise stays Pending.
+            $custom = new \App\Http\Controllers\Api\CustomBookingController();
+            $custom->setGuideStatus($booking, $validated['status'], $validated['rejection_reason'] ?? null);
+            $custom->syncCustomStatus($booking);
+
+            if ($validated['status'] === 'completed') {
+                // This completes the GUIDE's part. The tour itself becomes Completed
+                // (and the tourist is told, and can rate) only once every service is
+                // completed too — syncCustomStatus already did that if they were.
+                return back()->with('success', $booking->status === 'completed'
+                    ? 'Tour completed.'
+                    : 'Guide part marked completed — the tour completes once every service is done too.');
+            }
         } else {
+            // A reason only belongs to a rejection. Accepting / completing
+            // clears any old one, otherwise a tour that was once rejected
+            // (say, auto-rejected) keeps showing that reason after it is
+            // approved.
             $booking->update([
-                'status' => $validated['status'],
+                'status'           => $validated['status'],
+                'rejection_reason' => $validated['status'] === 'rejected'
+                    ? $validated['rejection_reason']
+                    : null,
             ]);
         }
 
@@ -209,6 +271,7 @@ class TourGuideBookingController extends Controller
             'accepted'  => ['✅ Booking Approved!', "Your booking for {$label} on {$booking->booking_date} has been approved!", 'booking'],
             'approved'  => ['✅ Booking Approved!', "Your booking for {$label} on {$booking->booking_date} has been approved!", 'booking'],
             'completed' => ['🎉 Tour Completed!',   "Your {$label} tour is complete. Tap here to rate your guide!", 'rating'],
+            'rejected'  => ['❌ Guide declined',    "Your tour guide was declined for your {$label}: " . ($validated['rejection_reason'] ?? 'no reason given') . '. Open your booking to choose another guide.', 'booking'],
         ];
 
         if (isset($messages[$validated['status']])) {
@@ -233,6 +296,154 @@ class TourGuideBookingController extends Controller
 
         $statusLabel = ucfirst($validated['status']);
         return back()->with('success', "Booking {$statusLabel} successfully.");
+    }
+
+    // What the admin may do for a custom tour's GUIDE part, given where it
+    // is in its lifecycle. Returns an error message, or null if allowed.
+    private function customStatusGuard(TourGuideBooking $booking, string $status): ?string
+    {
+        if ($booking->is_archived) return 'This booking is archived.';
+
+        switch ($status) {
+            case 'accepted':
+                if ($booking->status !== 'pending' || ($booking->guide_status ?? 'pending') !== 'pending') {
+                    return 'The guide has already answered this tour.';
+                }
+                // Same rule the guide's own accept enforces: the guide must
+                // be free on every day. (Nothing is blocked on accept — the
+                // calendar is only blocked once the tourist has paid.)
+                $conflicts = [];
+                $cursor = \Carbon\Carbon::parse($booking->booking_date)->startOfDay();
+                $end    = \Carbon\Carbon::parse($booking->end_date ?? $booking->booking_date)->startOfDay();
+                while ($cursor->lte($end)) {
+                    if (!Availability::isAvailable($booking->tour_guide_id, $cursor->toDateString())) {
+                        $conflicts[] = $cursor->toDateString();
+                    }
+                    $cursor->addDay();
+                }
+                return empty($conflicts)
+                    ? null
+                    : 'The guide is already booked or unavailable on: ' . implode(', ', $conflicts) . '.';
+
+            case 'rejected':
+                // Rejecting rejects the GUIDE's part only — see the note in updateStatus().
+                return (in_array($booking->status, ['pending', 'accepted'])
+                        && in_array($booking->guide_status ?? 'pending', ['pending', 'accepted']))
+                    ? null
+                    : 'The guide part of this tour can no longer be rejected.';
+
+            case 'completed':
+                if ($booking->status !== 'paid') {
+                    return 'A custom tour can only be completed after the downpayment is paid.';
+                }
+                if (($booking->guide_status ?? '') === 'completed') {
+                    return 'The guide part of this tour is already completed.';
+                }
+                return null;
+        }
+
+        return 'That action is not valid for a custom tour.';
+    }
+
+    // ── POST /admin/tour-guide-bookings/{id}/service-status ───
+    // Approve or reject ONE add-on service of a custom tour on its
+    // provider's behalf. Only that service's own row changes — the
+    // booking's status belongs to the guide's part and is never rolled up
+    // from the services. The tourist can pay once the guide has accepted
+    // AND every service is approved.
+    public function updateServiceStatus(Request $request, $id)
+    {
+        $validated = $request->validate([
+            'service_id' => 'required|string',
+            'status'     => 'required|in:approved,rejected,completed',
+            'reason'     => 'nullable|string|max:500|required_if:status,rejected',
+        ]);
+
+        $booking = TourGuideBooking::where('booking_type', 'custom')->findOrFail($id);
+
+        // Approve/reject happen while the tour is still being decided;
+        // completing a service only makes sense once the tour is paid.
+        $completing = $validated['status'] === 'completed';
+        if ($completing) {
+            if ($booking->is_archived || !in_array($booking->status, ['paid', 'completed'])) {
+                return back()->with('error', 'A service can only be marked completed after the tour has been paid.');
+            }
+        } elseif ($booking->is_archived || !in_array($booking->status, ['pending', 'accepted'])) {
+            return back()->with('error', 'Services can only be approved or rejected while the tour is pending or accepted.');
+        }
+
+        $rowQuery = BookingServiceStatus::where('booking_id', $booking->id)
+            ->where('service_id', $validated['service_id']);
+        $existingRow = (clone $rowQuery)->first();
+        if (!$existingRow) {
+            return back()->with('error', 'That service is not part of this booking.');
+        }
+
+        if ($completing) {
+            if ($existingRow->status !== 'approved') {
+                return back()->with('error', 'Only an approved service can be marked completed.');
+            }
+            $rowQuery->update(['status' => 'completed', 'rejection_reason' => null, 'was_resubmitted' => false]);
+            $doneName = \App\Models\Service::find($validated['service_id'])?->name ?? 'Service';
+
+            // If this was the last open part (the guide already completed theirs),
+            // the whole tour becomes Completed now.
+            (new \App\Http\Controllers\Api\CustomBookingController())->syncCustomStatus($booking);
+            return back()->with('success', $booking->status === 'completed'
+                ? "{$doneName} marked completed — the whole tour is now complete."
+                : "{$doneName} marked completed.");
+        }
+
+        $approved = $validated['status'] === 'approved';
+        $rowQuery->update([
+            'status'           => $validated['status'],
+            'rejection_reason' => $approved ? null : $validated['reason'],
+            'was_resubmitted'  => false,
+        ]);
+
+        // Rejecting the last part still standing makes the whole tour Rejected.
+        (new \App\Http\Controllers\Api\CustomBookingController())->syncCustomStatus($booking);
+
+        $service = \App\Models\Service::find($validated['service_id']);
+        $name    = $service?->name ?? 'A service';
+
+        $notify = function (?string $userId, string $title, string $message) use ($booking) {
+            if (!$userId) return;
+            DB::table('notifications')->insert([
+                'id'           => Str::uuid(),
+                'user_id'      => $userId,
+                'title'        => $title,
+                'message'      => $message,
+                'type'         => 'booking',
+                'related_type' => 'booking',
+                'related_id'   => $booking->id,
+                'is_read'      => false,
+                'created_at'   => now(),
+                'updated_at'   => now(),
+            ]);
+        };
+
+        $notify(
+            $booking->tourist_id,
+            $approved ? '✅ Service approved' : '❌ Service declined',
+            $approved
+                ? "{$name} was approved."
+                : "{$name} was declined: {$validated['reason']}. Open your booking to edit and resubmit it, or remove it."
+        );
+
+        if ($approved && $booking->status === 'accepted'
+            && !BookingServiceStatus::where('booking_id', $booking->id)->where('status', '!=', 'approved')->exists()) {
+            $notify($booking->tourist_id, '💳 Ready to pay', 'Your guide and every provider have approved your custom tour. You can now pay the 20% downpayment.');
+        }
+
+        // The provider hears about it too, so their request doesn't just vanish from Needs Action.
+        $notify(
+            $service?->provider_id,
+            $approved ? '✅ Approved by admin' : '❌ Declined by admin',
+            $approved ? "An admin approved the request for {$name}." : "An admin declined the request for {$name}: {$validated['reason']}."
+        );
+
+        return back()->with('success', $approved ? "{$name} approved." : "{$name} rejected.");
     }
 
     // ── GET /admin/tour-guide-bookings/blocked-guides ─────────
@@ -269,31 +480,71 @@ class TourGuideBookingController extends Controller
             return back()->with('error', 'Only declined or paid bookings can be reassigned.');
         }
 
+        // Reassigning is for PAID bookings. An unpaid custom tour whose guide
+        // said no is not reassigned by the admin — the tourist picks another
+        // guide themselves, and the tour stays Pending while other parts are
+        // still pending or approved.
+        if ($booking->booking_type === 'custom' && $booking->status !== 'paid') {
+            return back()->with('error', 'Only a paid custom tour can be reassigned. Before payment, the tourist chooses another guide themselves.');
+        }
+
         $newGuide = User::where('role', 'tour_guide')
             ->where('is_active', true)
             ->findOrFail($validated['tour_guide_id']);
 
-        if (!Availability::isAvailable($newGuide->id, $booking->booking_date)) {
-            return back()->with('error', "{$newGuide->full_name} is not available on {$booking->booking_date}.");
+        // Written for PACKAGES (paid up front, single date). A custom tour
+        // reaches here only once it is PAID, and it spans several days, so its
+        // whole date range is checked and the guide's blocked days move from
+        // the old guide to the new one.
+        $isCustom   = $booking->booking_type === 'custom';
+        $wasPaid    = $booking->status === 'paid';
+        $newStatus  = ($isCustom && !$wasPaid) ? 'pending' : 'paid';
+        $rangeStart = \Carbon\Carbon::parse($booking->booking_date)->startOfDay();
+        $rangeEnd   = $isCustom
+            ? \Carbon\Carbon::parse($booking->end_date ?? $booking->booking_date)->startOfDay()
+            : $rangeStart->copy();
+
+        if ($isCustom && $newGuide->id === $booking->tour_guide_id) {
+            return back()->with('error', 'That guide is already assigned to this tour.');
         }
 
-        // Unblock old guide
-        if ($booking->tour_guide_id) {
+        $taken = [];
+        for ($d = $rangeStart->copy(); $d->lte($rangeEnd); $d->addDay()) {
+            if (!Availability::isAvailable($newGuide->id, $d->toDateString())) {
+                $taken[] = $d->toDateString();
+            }
+        }
+        if (!empty($taken)) {
+            return back()->with('error', "{$newGuide->full_name} is not available on: " . implode(', ', $taken) . '.');
+        }
+
+        // Unblock the old guide — only if their days were actually blocked:
+        // packages, and custom tours that were already paid. A custom tour
+        // rejected before payment never blocked anything.
+        if ($booking->tour_guide_id && (!$isCustom || $wasPaid)) {
             Availability::where('user_id', $booking->tour_guide_id)
-                ->where('date', $booking->booking_date)
+                ->whereBetween('date', [$rangeStart->toDateString(), $rangeEnd->toDateString()])
                 ->where('status', 'blocked')
                 ->delete();
         }
 
         // Update booking
-        $booking->update([
+        $update = [
             'tour_guide_id'    => $newGuide->id,
-            'status'           => 'paid',
+            'status'           => $newStatus,
             'rejection_reason' => null,
-        ]);
+        ];
+        if ($isCustom) {
+            $update['guide_rate'] = $newGuide->guide_rate ?? 0;
+        }
+        $booking->update($update);
 
-        // Block new guide
-        Availability::block($newGuide->id, $booking->booking_date);
+        // Block the new guide — only for a booking that is actually paid.
+        if ($newStatus === 'paid') {
+            for ($d = $rangeStart->copy(); $d->lte($rangeEnd); $d->addDay()) {
+                Availability::block($newGuide->id, $d->toDateString());
+            }
+        }
 
         $booking->load(['tourist', 'package', 'tourGuide', 'service']);
 
@@ -391,5 +642,31 @@ class TourGuideBookingController extends Controller
         ]);
 
         return back()->with('success', 'Booking restored.');
+    }
+
+    // -- GET /admin/tourguides/custom-tour-rate --------------------
+    // Powers the "Set Daily Rate" button/modal at the top of this
+    // same Tour Guide bookings list - the admin-configurable rate
+    // charged per day for a custom tour's itinerary (guide's time +
+    // attraction-visiting service, as one flat daily charge; see
+    // CustomBookingController's own pricing for why guide_rate/hr
+    // itself is no longer used for this).
+    public function getCustomTourRate()
+    {
+        return response()->json([
+            'rate' => (float) Setting::get('custom_tour_daily_rate', 500),
+        ]);
+    }
+
+    // -- POST /admin/tourguides/custom-tour-rate -------------------
+    public function updateCustomTourRate(Request $request)
+    {
+        $validated = $request->validate([
+            'rate' => 'required|numeric|min:0',
+        ]);
+
+        Setting::set('custom_tour_daily_rate', $validated['rate']);
+
+        return back()->with('success', 'Custom tour daily rate updated.');
     }
 }

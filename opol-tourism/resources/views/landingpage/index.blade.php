@@ -119,6 +119,20 @@ a { color:inherit; text-decoration:none; }
 @media (max-width:900px) {
     .stack-panel { position:static; height:auto; overflow:visible; transform:none !important; filter:none !important; }
     .stack-wrap { height:auto !important; }
+
+    /* FIX: .hero-sticky-media was left untouched here, still
+       position:sticky with a -100vh bottom margin meant only for the
+       desktop parallax/stacking trick. On mobile, .stack-wrap becomes
+       height:auto but this element kept sticking and yanking the
+       following content up by ~100vh via its negative margin, causing
+       sections/backgrounds to overlap. Turning it into a normal
+       in-flow banner fixes the overlap. */
+    .hero-sticky-media {
+        position:relative;
+        top:auto;
+        height:60vh;
+        margin-bottom:0;
+    }
 }
 
 img { max-width:100%; display:block; }

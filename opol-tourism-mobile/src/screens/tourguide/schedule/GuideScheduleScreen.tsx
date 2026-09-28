@@ -47,21 +47,54 @@ const sb = StyleSheet.create({
   txt:  { fontSize: 11, fontWeight: '700' },
 });
 
-// Groups a flat bookings array into SectionList sections keyed by calendar day.
-function groupByDate(bookings: any[]) {
+// ── What belongs on the schedule ─────────────────────
+// Only PAID tours. A package is paid up front, so an 'accepted' package is a
+// paid one too. A CUSTOM tour the guide has only accepted is still waiting for
+// the tourist to pay — it holds no dates, and the guide's calendar isn't blocked
+// until payment — so it is not scheduled yet.
+const isScheduled = (b: any) =>
+  b.status === 'paid' || (b.status === 'accepted' && b.booking_type !== 'custom');
+
+// Every calendar day a booking occupies. A custom tour spans several days; a
+// package is a single day (no end_date).
+function bookingDays(b: any): dayjs.Dayjs[] {
+  if (!b.booking_date) return [];
+  const start = dayjs(b.booking_date).startOf('day');
+  const end   = b.end_date ? dayjs(b.end_date).startOf('day') : start;
+  const days: dayjs.Dayjs[] = [];
+  for (let d = start; !d.isAfter(end, 'day') && days.length < 31; d = d.add(1, 'day')) {
+    days.push(d);
+  }
+  return days;
+}
+
+// One entry per remaining day of each scheduled tour, so a multi-day tour keeps
+// showing on every day it is still running (it used to disappear after day 1).
+function expandScheduled(bookings: any[], today: dayjs.Dayjs = dayjs().startOf('day')) {
+  const out: any[] = [];
+  bookings.filter(isScheduled).forEach(b => {
+    const days = bookingDays(b);
+    days.forEach((d, i) => {
+      if (d.isBefore(today, 'day')) return;
+      out.push({ ...b, __dayISO: d.format('YYYY-MM-DD'), __dayNumber: i + 1, __totalDays: days.length });
+    });
+  });
+  return out;
+}
+
+// Groups the per-day entries into SectionList sections keyed by calendar day.
+function groupByDate(entries: any[]) {
   const map = new Map<string, any[]>();
 
-  bookings.forEach(b => {
-    if (!b.booking_date) return;
-    const dateKey = new Date(b.booking_date).toDateString();
-    if (!map.has(dateKey)) map.set(dateKey, []);
-    map.get(dateKey)!.push(b);
+  entries.forEach(e => {
+    if (!map.has(e.__dayISO)) map.set(e.__dayISO, []);
+    map.get(e.__dayISO)!.push(e);
   });
 
   const sections = Array.from(map.entries())
-    .map(([dateKey, items]) => ({
-      dateKey,
-      dateObj: new Date(dateKey),
+    .map(([dayISO, items]) => ({
+      dateKey: dayISO,
+      dateObj: dayjs(dayISO).toDate(),
       data: items.sort((a, b) => (a.start_time ?? '').localeCompare(b.start_time ?? '')),
     }))
     .sort((a, b) => a.dateObj.getTime() - b.dateObj.getTime());
@@ -313,27 +346,24 @@ export default function GuideScheduleScreen() {
 
   useEffect(() => { load(); }, [load]);
 
-  // Only upcoming, still-actionable tours belong on the schedule —
-  // completed/rejected bookings don't need a slot on the calendar.
-  const upcoming = useMemo(() => {
-    const today = new Date(); today.setHours(0, 0, 0, 0);
-    return bookings.filter(b => {
-      if (!['paid', 'accepted'].includes(b.status)) return false;
-      if (!b.booking_date) return false;
-      const d = new Date(b.booking_date); d.setHours(0, 0, 0, 0);
-      return d.getTime() >= today.getTime();
-    });
-  }, [bookings]);
+  // Only PAID tours that still have a day to go belong on the schedule (see
+  // isScheduled) — one entry per remaining day, so a multi-day tour stays on the
+  // schedule until its last day. Completed / rejected / unpaid don't need a slot.
+  const upcoming = useMemo(() => expandScheduled(bookings), [bookings]);
 
   const sections = useMemo(() => groupByDate(upcoming), [upcoming]);
 
-  // All booked dates (any active status), used to block the calendar
-  // from letting the guide mark an already-booked day unavailable.
+  // How many distinct tours are coming up (a multi-day tour counts once).
+  const upcomingCount = useMemo(() => new Set(upcoming.map(e => e.id)).size, [upcoming]);
+
+  // All booked dates, used to block the calendar from letting the guide mark an
+  // already-booked day unavailable. EVERY day of a multi-day tour counts — a paid
+  // custom tour blocks the guide's whole date range, not just its first day.
   const bookedDates = useMemo(() => {
     const set = new Set<string>();
     bookings.forEach(b => {
-      if (['paid', 'accepted', 'completed'].includes(b.status) && b.booking_date) {
-        set.add(dayjs(b.booking_date).format('YYYY-MM-DD'));
+      if (isScheduled(b) || b.status === 'completed') {
+        bookingDays(b).forEach(d => set.add(d.format('YYYY-MM-DD')));
       }
     });
     return set;
@@ -370,9 +400,12 @@ export default function GuideScheduleScreen() {
   };
 
   const openDetail = (booking: any) => {
+    // Hand the detail screen the real booking, without the per-day fields the
+    // schedule adds for display.
+    const { __dayISO, __dayNumber, __totalDays, ...original } = booking;
     router.push({
-      pathname: `/(guide)/bookings/${booking.id}` as any,
-      params: { booking: JSON.stringify(booking) },
+      pathname: `/(guide)/bookings/${original.id}` as any,
+      params: { booking: JSON.stringify(original) },
     });
   };
 
@@ -397,7 +430,7 @@ export default function GuideScheduleScreen() {
           </TouchableOpacity>
         </View>
         <Text style={s.headerSub}>
-          {upcoming.length} upcoming {upcoming.length === 1 ? 'tour' : 'tours'}
+          {upcomingCount} upcoming {upcomingCount === 1 ? 'tour' : 'tours'}
         </Text>
       </LinearGradient>
 
@@ -410,7 +443,8 @@ export default function GuideScheduleScreen() {
 
       <SectionList
         sections={sections}
-        keyExtractor={item => item.id}
+        // A multi-day tour appears once per day, so the id alone isn't unique.
+        keyExtractor={item => `${item.id}_${item.__dayISO}`}
         contentContainerStyle={s.list}
         refreshControl={
           <RefreshControl
@@ -432,7 +466,7 @@ export default function GuideScheduleScreen() {
             <Ionicons name="calendar-outline" size={48} color={T.ink3} />
             <Text style={s.emptyTitle}>Nothing scheduled</Text>
             <Text style={s.emptySub}>
-              Your upcoming tours will show up here, grouped by day.
+              Your paid tours will show up here, grouped by day.
             </Text>
           </View>
         }
@@ -458,6 +492,7 @@ export default function GuideScheduleScreen() {
                 {booking.booking_type === 'package' ? '📦 Package'
                   : booking.booking_type === 'custom' ? '🗺️ Custom Tour'
                   : '🔧 Service'}
+                {booking.__totalDays > 1 ? `  ·  Day ${booking.__dayNumber} of ${booking.__totalDays}` : ''}
               </Text>
 
               <View style={s.cardDetailRow}>
@@ -523,4 +558,4 @@ const s = StyleSheet.create({
   cardType:         { fontSize: 11, color: T.ink3, marginBottom: 2 },
   cardDetailRow:    { flexDirection: 'row', alignItems: 'center', gap: 6 },
   cardDetailTxt:    { fontSize: 12, color: T.ink2, flex: 1 },
-});
+}); 

@@ -267,6 +267,56 @@
                                 : $booking->meeting_point;
                         }
 
+                        // Custom tour (read-only monitor view): the per-day itinerary and
+                        // each add-on service's status and schedule — no prices, no actions.
+                        $itinB64 = '';
+                        $svcB64  = '';
+                        if ($booking->booking_type === 'custom') {
+                            // Decoded here because, if the model doesn't cast 'itinerary'
+                            // to an array, it arrives as raw JSON text.
+                            $bItinRaw = $booking->itinerary;
+                            if (is_string($bItinRaw)) $bItinRaw = json_decode($bItinRaw, true);
+                            if (!empty($bItinRaw)) {
+                                $bSpotIds   = collect($bItinRaw)->pluck('spot_ids')->flatten()->unique()->values()->all();
+                                $bSpotNames = \App\Models\TouristAttraction::whereIn('id', $bSpotIds)->pluck('name', 'id');
+                                $bDays = collect($bItinRaw)->map(fn($day) => [
+                                    'date'  => $day['date'] ?? null,
+                                    'spots' => collect($day['spot_ids'] ?? [])->map(fn($sid) => $bSpotNames->get($sid, 'Unknown Spot'))->values(),
+                                ])->values();
+                                $itinB64 = base64_encode(json_encode(['days' => $bDays]));
+                            }
+                            if (!empty($booking->services)) {
+                                $bSvcModels = \App\Models\Service::whereIn('id', $booking->services)->get()->keyBy('id');
+                                $bSvc = \App\Models\BookingServiceStatus::where('booking_id', $booking->id)->get()->map(function ($row) use ($bSvcModels) {
+                                    $svc = $bSvcModels->get($row->service_id);
+                                    if (!$svc) return null;
+                                    $isTransport = $svc->base_fare !== null || $svc->price_per_km !== null;
+                                    $isAcc = (int) $svc->category_id === 23;
+                                    if ($isAcc) {
+                                        $when = $row->service_check_in
+                                            ? \Carbon\Carbon::parse($row->service_check_in)->format('M d, Y') . ($row->service_check_out ? ' → ' . \Carbon\Carbon::parse($row->service_check_out)->format('M d, Y') : '')
+                                            : '—';
+                                    } else {
+                                        $when = $row->service_date ? \Carbon\Carbon::parse($row->service_date)->format('M d, Y') : '—';
+                                        if ($isTransport && $row->service_time) {
+                                            $when .= ' · ' . \Carbon\Carbon::createFromFormat('H:i', substr($row->service_time, 0, 5))->format('g:i A');
+                                        }
+                                        if ($isTransport && $row->service_distance_km !== null) {
+                                            $when .= ' · ' . number_format((float) $row->service_distance_km, 1) . ' km';
+                                        }
+                                    }
+                                    return [
+                                        'name'   => $svc->name,
+                                        'kind'   => $isTransport ? 'transport' : ($isAcc ? 'stay' : 'other'),
+                                        'status' => $row->status,
+                                        'reason' => $row->rejection_reason,
+                                        'when'   => $when,
+                                    ];
+                                })->filter()->values();
+                                $svcB64 = base64_encode(json_encode(['services' => $bSvc]));
+                            }
+                        }
+
                         $badgeClass = match($booking->status) {
                             'paid'                 => 'badge-paid',
                             'partially_paid'       => 'badge-paid',
@@ -351,18 +401,23 @@
                                     '{{ addslashes($meetingDisplay ?? '') }}',
                                     '{{ addslashes($booking->tourGuide?->full_name ?? '') }}',
                                     '{{ addslashes($booking->tourGuide?->email ?? '') }}',
-                                    '{{ \Carbon\Carbon::parse($booking->booking_date)->format('M d, Y') }}',
+                                    '{{ ($booking->booking_type === 'custom' && $booking->end_date && \Carbon\Carbon::parse($booking->end_date)->ne(\Carbon\Carbon::parse($booking->booking_date)))
+                                        ? \Carbon\Carbon::parse($booking->booking_date)->format('M d, Y') . ' – ' . \Carbon\Carbon::parse($booking->end_date)->format('M d, Y')
+                                        : \Carbon\Carbon::parse($booking->booking_date)->format('M d, Y') }}',
                                     '{{ \Carbon\Carbon::parse($booking->created_at)->format('M d, Y') }}',
                                     '{{ $booking->group_size }}',
                                     '{{ number_format($booking->total_price, 2) }}',
                                     '{{ addslashes($badgeLabel) }}',
                                     '{{ $badgeClass }}',
-                                    '{{ addslashes($booking->rejection_reason ?? '') }}',
+                                    '{{ (in_array($booking->status, ['rejected', 'cancelled']) || ($booking->booking_type === 'custom' && ($booking->guide_status ?? '') === 'rejected')) ? addslashes($booking->rejection_reason ?? '') : '' }}',
                                     '{{ addslashes($booking->notes ?? '') }}',
                                     '{{ $booking->id }}',
                                     '{{ addslashes($paymentRef ?? '') }}',
                                     '{{ $booking->booking_type }}',
-                                    '{{ ($booking->booking_type === 'service_only' && $booking->status === 'pending') ? \Carbon\Carbon::parse($booking->created_at)->addHours(12)->toIso8601String() : '' }}'
+                                    '{{ ($booking->booking_type === 'service_only' && $booking->status === 'pending') ? \Carbon\Carbon::parse($booking->created_at)->addHours(12)->toIso8601String() : '' }}',
+                                    '{{ $svcB64 }}',
+                                    '{{ $itinB64 }}',
+                                    '{{ ($booking->booking_type === 'custom' && in_array($booking->status, ['pending', 'accepted', 'rejected'])) ? ($booking->guide_status ?? 'pending') : (($booking->booking_type === 'custom' && $booking->status === 'paid' && ($booking->guide_status ?? '') === 'completed') ? 'completed' : $booking->status) }}'
                                 )"
                             ><i class="bi bi-eye"></i></button>
                         </td>
@@ -414,6 +469,17 @@
                     <div class="view-value"><span id="viewTypeLabel"></span> · <span id="viewPackageName"></span></div>
                     <div class="view-sub" id="viewMeetingPoint" style="display:none;"><i class="bi bi-geo-alt me-1"></i><span></span></div>
                 </div>
+            </div>
+
+            {{-- Custom tour (read-only): the guide and each add-on service in ONE list, each with
+                 its own status, then the day-by-day itinerary. --}}
+            <div id="viewServicesSection" class="view-section" style="display:none;">
+                <div class="view-label">Approvals</div>
+                <div id="viewServicesList"></div>
+            </div>
+            <div id="viewItinerarySection" class="view-section" style="display:none;">
+                <div class="view-label">Itinerary</div>
+                <div id="viewItineraryList"></div>
             </div>
 
             <div class="view-row" id="viewGuideRow">
@@ -471,7 +537,7 @@
 </div>
 
 <script>
-function openView(touristName, touristEmail, typeLabel, packageName, meetingPoint, guideName, guideEmail, tourDate, submitted, pax, total, statusLabel, statusClass, rejectionReason, notes, bookingRef, paymentRef, bookingType, autoCancelDeadline) {
+function openView(touristName, touristEmail, typeLabel, packageName, meetingPoint, guideName, guideEmail, tourDate, submitted, pax, total, statusLabel, statusClass, rejectionReason, notes, bookingRef, paymentRef, bookingType, autoCancelDeadline, serviceDetailsB64, itineraryB64, guideKey) {
     document.getElementById('viewSubtitle').textContent = `${touristName} · ${packageName} · ${tourDate}`;
     document.getElementById('viewTouristName').textContent = touristName || '—';
     document.getElementById('viewTouristEmail').textContent = touristEmail || '';
@@ -516,7 +582,7 @@ function openView(touristName, touristEmail, typeLabel, packageName, meetingPoin
     badge.className = 'badge ' + (statusClass || 'badge-cancelled');
 
     const rejectionBox = document.getElementById('viewRejectionBox');
-    if (rejectionReason) {
+    if (rejectionReason && bookingType !== 'custom') {
         rejectionBox.style.display = 'block';
         document.getElementById('viewRejectionTxt').textContent = rejectionReason;
     } else {
@@ -539,6 +605,78 @@ function openView(touristName, touristEmail, typeLabel, packageName, meetingPoin
         document.getElementById('viewPaymentRefTxt').textContent = paymentRef;
     } else {
         paymentRefBox.style.display = 'none';
+    }
+
+    // Custom tour: itinerary + add-on services (read-only)
+    const esc = (s) => { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; };
+
+    const itinSection = document.getElementById('viewItinerarySection');
+    const itinList = document.getElementById('viewItineraryList');
+    itinList.innerHTML = '';
+    itinSection.style.display = 'none';
+    if (itineraryB64) {
+        try {
+            const days = JSON.parse(atob(itineraryB64)).days ?? [];
+            days.forEach((day, i) => {
+                const row = document.createElement('div');
+                row.style.cssText = i > 0 ? 'padding-top:8px;margin-top:6px;border-top:1px solid var(--border);' : '';
+                const dateLabel = day.date ? new Date(day.date).toLocaleDateString('en-PH', { weekday: 'short', month: 'short', day: 'numeric' }) : '—';
+                const spotsHtml = (day.spots ?? []).map(name => `<div style="font-size:.78rem;color:var(--ink);margin-top:2px;">📍 ${esc(name)}</div>`).join('');
+                row.innerHTML = `<div style="font-size:.8rem;font-weight:700;color:var(--ink);">Day ${i + 1} · ${dateLabel}</div>${spotsHtml}`;
+                itinList.appendChild(row);
+            });
+            if (days.length > 0) itinSection.style.display = '';
+        } catch { /* leave hidden */ }
+    }
+
+    const svcSection = document.getElementById('viewServicesSection');
+    const svcList = document.getElementById('viewServicesList');
+    svcList.innerHTML = '';
+    svcSection.style.display = 'none';
+    if (serviceDetailsB64) {
+        try {
+            const services = JSON.parse(atob(serviceDetailsB64)).services ?? [];
+            const colors = { approved: '#15803d', rejected: '#b91c1c', pending: '#b45309', completed: '#7c3aed' };
+            const icons = { transport: '🚗', stay: '🏨', other: '🛎️' };
+            services.forEach((svc, i) => {
+                const row = document.createElement('div');
+                row.style.cssText = 'padding:6px 0;' + (i > 0 ? 'border-top:1px solid var(--border);' : '');
+                row.innerHTML = `
+                    <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;">
+                        <span style="font-weight:700;font-size:.8rem;">${icons[svc.kind] || '🛎️'} ${esc(svc.name)}</span>
+                        <span style="font-size:.72rem;font-weight:700;color:${colors[svc.status] || '#6b7280'};text-transform:capitalize;">${esc(svc.status)}</span>
+                    </div>
+                    <div style="font-size:.75rem;color:var(--ink-3);margin-top:2px;">${esc(svc.when)}</div>
+                    ${svc.reason ? `<div style="font-size:.72rem;color:#b91c1c;font-style:italic;margin-top:2px;">"${esc(svc.reason)}"</div>` : ''}
+                `;
+                svcList.appendChild(row);
+            });
+            if (services.length > 0) svcSection.style.display = '';
+        } catch { /* leave hidden */ }
+    }
+
+    // Custom tour: the guide is one of the parts, so it is the FIRST row of the same
+    // list as the services — same layout, its own status (and reason, if it was
+    // declined) — instead of a separate block. Read-only: no buttons here.
+    const guideSectionBlock = document.getElementById('viewGuideSection');
+    if (bookingType === 'custom') {
+        const gColors = { pending: '#b45309', accepted: '#15803d', paid: '#1d4ed8', completed: '#7c3aed', rejected: '#b91c1c', cancelled: '#6b7280' };
+        const key = guideKey || 'pending';
+        const gRow = document.createElement('div');
+        gRow.style.cssText = 'padding:6px 0;' + (svcList.children.length ? 'border-bottom:1px solid var(--border);' : '');
+        gRow.innerHTML = `
+            <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;">
+                <span style="font-weight:700;font-size:.8rem;">🧭 ${esc(guideName || 'No guide assigned')}</span>
+                <span style="font-size:.72rem;font-weight:700;color:${gColors[key] || '#6b7280'};text-transform:capitalize;">${esc(key)}</span>
+            </div>
+            <div style="font-size:.75rem;color:var(--ink-3);margin-top:2px;">Tour guide${guideEmail ? ' · ' + esc(guideEmail) : ''}${tourDate ? ' · ' + esc(tourDate) : ''}</div>
+            ${(key === 'rejected' && rejectionReason) ? `<div style="font-size:.72rem;color:#b91c1c;font-style:italic;margin-top:2px;">"${esc(rejectionReason)}"</div>` : ''}
+        `;
+        svcList.prepend(gRow);
+        svcSection.style.display = '';
+        if (guideSectionBlock) guideSectionBlock.style.display = 'none';
+    } else if (guideSectionBlock) {
+        guideSectionBlock.style.display = '';
     }
 
     document.getElementById('viewModal').classList.add('open');

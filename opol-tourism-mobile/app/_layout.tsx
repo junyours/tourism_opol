@@ -3,10 +3,17 @@ import { Slot, useRouter, useSegments } from 'expo-router';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { View, ActivityIndicator } from 'react-native';
+import { View, ActivityIndicator, LogBox } from 'react-native';
 import Toast from 'react-native-toast-message';
 import { useAuthStore } from '../src/stores/authStore';
 import { COLORS } from '../src/constants/theme';
+
+// Development-only noise: React Native logs this when a finger lifts without a
+// matching touch-down it recorded (two fingers at once, a touch that begins in a
+// modal or outside the window, a fast swipe over a horizontal tab bar). It is
+// harmless, doesn't appear in release builds, and isn't tied to any screen's own
+// code. This hides the on-screen banner; Metro may still print it in the terminal.
+LogBox.ignoreLogs(['Cannot record touch end without a touch start']);
 
 function AuthGuard() {
   const { isAuthenticated, user, loadStoredAuth } = useAuthStore();

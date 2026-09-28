@@ -42,6 +42,9 @@ const STATUS_CONFIG = {
   // status looking almost identical to a negative one was genuinely
   // confusing. Green matches what "approved" conventionally means.
   approved:       { color: T.success, bg: T.successBg, label: 'Approved',     icon: 'checkmark-circle-outline' },
+  // A custom tour after its GUIDE accepts (services' providers and
+  // payment still to come) — previously fell through to 'pending'.
+  accepted:       { color: T.success, bg: T.successBg, label: 'Accepted',     icon: 'checkmark-circle-outline' },
   rejected:       { color: T.red,     bg: T.redBg,     label: 'Rejected',     icon: 'close-circle-outline' },
   completed:      { color: T.purple,  bg: T.purpleBg,  label: 'Completed',    icon: 'ribbon-outline' },
   paid:           { color: T.blue,    bg: T.blueBg,    label: 'Paid',         icon: 'card-outline' },
@@ -100,6 +103,12 @@ function isCancelled(item: any) {
 // never actually fired for a rated service-only booking, so it kept
 // showing up under New indefinitely instead of dropping off once rated.
 function isRated(item: any): boolean {
+  // A completed booking that has been rated is done with — it drops out of New.
+  // For a CUSTOM tour the rating that counts is the GUIDE's (`rating`), the same
+  // as a package. Rating its services is an optional extra, still offered from
+  // the booking's own screen ("Rate Your Services"), but it doesn't keep a tour
+  // in New once the guide has been rated (it briefly did, which left rated tours
+  // sitting in New).
   return Boolean(
     item.rating ??
     item.guide_rating ??
@@ -120,6 +129,21 @@ const TYPE_ROUTES: Record<string, string> = {
   custom:       '/(tourist)/bookings/CustomBookingScreen',
   service_only: '/(tourist)/bookings/ServiceBookingScreen',
 };
+
+// Custom tour: the SOONEST deadline among the parts still waiting for an answer —
+// the guide's and each pending service's (each auto-REJECTED after 12 hours).
+function earliestRespondBy(item: any): string | null {
+  if (item.booking_type !== 'custom' || !['pending', 'accepted'].includes(item.status)) return null;
+  const times = [item.guide_respond_by, ...(item.services ?? []).map((x: any) => x?.respond_by)]
+    .filter(Boolean)
+    .map((t: string) => new Date(t).getTime());
+  return times.length ? new Date(Math.min(...times)).toISOString() : null;
+}
+
+// When a booking last had activity: the later of when it was created and when it
+// last changed. "New" lists the most recent first.
+const lastActivityMs = (b: any) =>
+  Math.max(b.created_at ? new Date(b.created_at).getTime() : 0, b.updated_at ? new Date(b.updated_at).getTime() : 0);
 
 const NEW_WINDOW_MS = 24 * 60 * 60 * 1000;
 function isRecentlyUpdated(item: any): boolean {
@@ -262,8 +286,15 @@ function BookingCard({ item, onPress }: { item: any; onPress: (item: any) => voi
   const tp = TYPE_CONFIG[item.booking_type as keyof typeof TYPE_CONFIG] || TYPE_CONFIG.custom;
   const isNew = isRecentlyUpdated(item);
   const isReassigningPackage = isReassigning(item);
+  // service_only: 12h from creation (auto-CANCELLED). Custom tour: the soonest
+  // deadline among its waiting parts (auto-REJECTED).
+  const nextRespondBy = earliestRespondBy(item);
   const countdown = useCountdown(
-    item.booking_type === 'service_only' && item.status === 'pending' ? item.created_at : null
+    item.booking_type === 'service_only' && item.status === 'pending'
+      ? item.created_at
+      : nextRespondBy
+        ? new Date(new Date(nextRespondBy).getTime() - 12 * 60 * 60 * 1000).toISOString()
+        : null
   );
 
   return (
@@ -295,7 +326,7 @@ function BookingCard({ item, onPress }: { item: any; onPress: (item: any) => voi
         <View style={[c.timerRow, countdown.urgent && c.timerRowUrgent]}>
           <Ionicons name="hourglass-outline" size={11} color={countdown.urgent ? T.red : '#b45309'} />
           <Text style={[c.timerTxt, { color: countdown.urgent ? T.red : '#b45309' }]}>
-            Auto-cancels in {countdown.label}
+            {item.booking_type === 'custom' ? 'Auto-rejects' : 'Auto-cancels'} in {countdown.label}
           </Text>
         </View>
       )}
@@ -307,7 +338,17 @@ function BookingCard({ item, onPress }: { item: any; onPress: (item: any) => voi
           <Ionicons name="calendar-outline" size={12} color={T.ink3} />
           <Text style={c.cardMetaTxt} numberOfLines={1}>
             {item.booking_date
-              ? new Date(item.booking_date).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })
+              ? (() => {
+                  const startLabel = new Date(item.booking_date).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
+                  // A multi-day custom booking has its own end_date —
+                  // same fix already applied to the guide's own list
+                  // card and detail screen, previously missing here.
+                  if (item.end_date && item.end_date !== item.booking_date) {
+                    const endLabel = new Date(item.end_date).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
+                    return `${startLabel} – ${endLabel}`;
+                  }
+                  return startLabel;
+                })()
               : '—'}
           </Text>
         </View>
@@ -322,17 +363,14 @@ function BookingCard({ item, onPress }: { item: any; onPress: (item: any) => voi
         </View>
       </View>
 
-      {item.status === 'rejected' && item.rejection_reason && (
-        <View style={[c.rejectionBox, isReassigningPackage && c.reassignBox]}>
-          <Ionicons
-            name={isReassigningPackage ? 'sync-outline' : 'alert-circle-outline'}
-            size={13}
-            color={isReassigningPackage ? T.amber : T.red}
-          />
-          <Text style={[c.rejectionTxt, isReassigningPackage && { color: '#92610a' }]} numberOfLines={3}>
-            {isReassigningPackage
-              ? `We're finding you a new guide — no action needed. Previous guide's note: ${item.rejection_reason}`
-              : item.rejection_reason}
+      {/* The rejection REASON is deliberately not shown on the list card — it's on
+          the booking's own screen. A package being reassigned still gets its one-line
+          status here, because that is a status ("no action needed"), not a reason. */}
+      {item.status === 'rejected' && isReassigningPackage && (
+        <View style={[c.rejectionBox, c.reassignBox]}>
+          <Ionicons name="sync-outline" size={13} color={T.amber} />
+          <Text style={[c.rejectionTxt, { color: '#92610a' }]} numberOfLines={3}>
+            We're finding you a new guide — no action needed.
           </Text>
         </View>
       )}
@@ -374,7 +412,10 @@ function BookingCard({ item, onPress }: { item: any; onPress: (item: any) => voi
             <Text style={[c.actionTxt, { color: '#b45309' }]}>Resubmit</Text>
           </TouchableOpacity>
         )}
-        {item.status === 'approved' && (
+        {(item.status === 'approved'
+          // Custom: only once the guide accepted AND every service's provider approved
+          || (item.booking_type === 'custom' && item.status === 'accepted'
+              && (item.service_statuses ?? []).every((ss: any) => ss.status === 'approved'))) && (
           <TouchableOpacity
             style={[c.actionBtn, { backgroundColor: T.coral, borderColor: T.coral, flex: 1 }]}
             onPress={() => onPress(item)}
@@ -478,19 +519,46 @@ export default function TouristBookingScreen() {
     }, [load])
   );
 
-  const filtered = bookings.filter(b => {
-    const typeMatch = typeFilter === 'all' || b.booking_type === typeFilter;
-    const statusMatch =
-      statusFilter === 'all'         ? true :
-      statusFilter === 'new'         ? isRecentlyUpdated(b) :
-      statusFilter === 'reassigning' ? isReassigning(b) :
-      statusFilter === 'rejected'    ? isPlainRejected(b) :
-      b.status === statusFilter;
-    return typeMatch && statusMatch;
-  });
+  // ONE definition of "does this booking belong under this pill", used by the
+  // list AND by every pill's count, so a count can never disagree with what
+  // tapping it shows.
+  const matchesType = (b: any, key: string) => key === 'all' || b.booking_type === key;
+  const matchesStatus = (b: any, key: string) =>
+    key === 'all'         ? true :
+    key === 'new'         ? isRecentlyUpdated(b) :
+    key === 'reassigning' ? isReassigning(b) :
+    key === 'rejected'    ? isPlainRejected(b) :
+    // A guide-accepted custom tour ('accepted') is an approved one
+    key === 'approved'    ? (b.status === 'approved' || b.status === 'accepted') :
+    b.status === key;
+
+  const filtered = bookings
+    .filter(b => matchesType(b, typeFilter) && matchesStatus(b, statusFilter))
+    // "New" is a feed: whatever changed most recently goes on top (last in, first out).
+    .sort((a, b) => statusFilter === 'new' ? lastActivityMs(b) - lastActivityMs(a) : 0);
+
+  // Development aid: prints what "New" is putting on top. If a newly booked tour is
+  // NOT first here, or updated=MISSING appears, the phone is running an older screen
+  // or API than the latest one — the order otherwise comes from the server (tour date).
+  const newTopKey = filtered.slice(0, 3).map(b => b.id).join(',');
+  useEffect(() => {
+    if (__DEV__ && statusFilter === 'new') {
+      console.log('[tourist New] top 3:', filtered.slice(0, 3).map(b =>
+        `${String(b.id).slice(0, 8)} ${b.status} created=${b.created_at ?? '-'} updated=${b.updated_at ?? 'MISSING'}`));
+    }
+  }, [newTopKey, statusFilter]);
+
+  // The pills follow each other: the STATUS pills count within the selected
+  // booking type, and the TYPE pills count within the selected status (the
+  // admin page works the same way). They used to count every booking, so
+  // switching the booking type never changed the status counts.
+  const inType      = bookings.filter(b => matchesType(b, typeFilter));
+  const inStatus    = bookings.filter(b => matchesStatus(b, statusFilter));
+  const statusCount = (key: string) => inType.filter(b => matchesStatus(b, key)).length;
+  const typeCount   = (key: string) => inStatus.filter(b => matchesType(b, key)).length;
 
   const pendingCount  = bookings.filter(b => b.status === 'pending').length;
-  const approvedCount = bookings.filter(b => b.status === 'approved').length;
+  const approvedCount = bookings.filter(b => b.status === 'approved' || b.status === 'accepted').length;
   const totalCount    = bookings.length;
 
   const packageCount     = bookings.filter(b => b.booking_type === 'package').length;
@@ -504,22 +572,22 @@ export default function TouristBookingScreen() {
   const paidCount        = bookings.filter(b => b.status === 'paid').length;
 
   const TYPE_FILTERS = [
-    { key: 'all',          label: 'All Types', count: totalCount,    color: T.ink,       icon: 'grid-outline'       },
-    { key: 'package',      label: 'Package',   count: packageCount,  color: T.coral,     icon: 'map-outline'        },
-    { key: 'custom',       label: 'Custom',    count: customCount,   color: T.coralDark, icon: 'create-outline'     },
-    { key: 'service_only', label: 'Service',   count: serviceCount,  color: T.amber,     icon: 'construct-outline'  },
+    { key: 'all',          label: 'All Types', count: typeCount('all'),          color: T.ink,       icon: 'grid-outline'       },
+    { key: 'package',      label: 'Package',   count: typeCount('package'),      color: T.coral,     icon: 'map-outline'        },
+    { key: 'custom',       label: 'Custom',    count: typeCount('custom'),       color: T.coralDark, icon: 'create-outline'     },
+    { key: 'service_only', label: 'Service',   count: typeCount('service_only'), color: T.amber,     icon: 'construct-outline'  },
   ];
 
   const STATUS_FILTERS = [
-    { key: 'new',         label: 'New',         count: newCount,         color: T.amber,  icon: 'flash-outline'       },
-    { key: 'all',         label: 'All Status',  count: totalCount,       color: T.ink,    icon: 'list-outline'        },
-    { key: 'pending',     label: 'Pending',     count: pendingCount,     color: T.amber,  icon: 'time-outline'        },
-    { key: 'approved',    label: 'Approved',    count: approvedCount,    color: T.coral,  icon: 'checkmark-circle-outline' },
-    { key: 'reassigning', label: 'Reassigning', count: reassigningCount, color: T.amber,  icon: 'sync-outline'        },
-    { key: 'rejected',    label: 'Rejected',    count: rejectedCount,    color: T.red,    icon: 'close-circle-outline'},
-    { key: 'cancelled',   label: 'Cancelled',   count: cancelledCount,   color: T.ink3,   icon: 'ban-outline'         },
-    { key: 'completed',   label: 'Completed',   count: completedCount,   color: T.purple, icon: 'ribbon-outline'      },
-    { key: 'paid',        label: 'Paid',        count: paidCount,        color: T.blue,   icon: 'card-outline'        },
+    { key: 'new',         label: 'New',         count: statusCount('new'),         color: T.amber,  icon: 'flash-outline'       },
+    { key: 'all',         label: 'All Status',  count: statusCount('all'),         color: T.ink,    icon: 'list-outline'        },
+    { key: 'pending',     label: 'Pending',     count: statusCount('pending'),     color: T.amber,  icon: 'time-outline'        },
+    { key: 'approved',    label: 'Approved',    count: statusCount('approved'),    color: T.coral,  icon: 'checkmark-circle-outline' },
+    { key: 'reassigning', label: 'Reassigning', count: statusCount('reassigning'), color: T.amber,  icon: 'sync-outline'        },
+    { key: 'rejected',    label: 'Rejected',    count: statusCount('rejected'),    color: T.red,    icon: 'close-circle-outline'},
+    { key: 'cancelled',   label: 'Cancelled',   count: statusCount('cancelled'),   color: T.ink3,   icon: 'ban-outline'         },
+    { key: 'completed',   label: 'Completed',   count: statusCount('completed'),   color: T.purple, icon: 'ribbon-outline'      },
+    { key: 'paid',        label: 'Paid',        count: statusCount('paid'),        color: T.blue,   icon: 'card-outline'        },
   ];
 
   return (
