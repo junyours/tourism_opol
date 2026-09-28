@@ -221,6 +221,11 @@ export const bookingApi = {
   resubmitCustomService: (id: string, serviceId: string, details: Record<string, any> = {}) =>
     api.post(`/bookings/custom/${id}/resubmit-service`, { service_id: serviceId, ...details }),
 
+  // Rates the add-on services of a completed custom tour (the guide is rated
+  // separately with rate()). Same payload as rateService().
+  rateCustomServices: (id: string, data: any) =>
+    api.post(`/bookings/custom/${id}/rate-services`, data),
+
   // A rejected (or auto-rejected) custom tour handed to a DIFFERENT guide.
   changeCustomGuide: (id: string, guideId: string) =>
     api.post(`/bookings/custom/${id}/change-guide`, { tour_guide_id: guideId }),

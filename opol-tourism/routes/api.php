@@ -150,6 +150,7 @@ Route::middleware(['auth:sanctum', 'api.role:tourist'])->group(function () {
     Route::post('/bookings/custom/{id}/resubmit-service', [CustomBookingController::class, 'resubmitService']);
     Route::post('/bookings/custom/{id}/change-guide',     [CustomBookingController::class, 'changeGuide']);
     Route::post('/bookings/custom/{id}/add-service',      [CustomBookingController::class, 'addService']);
+    Route::post('/bookings/custom/{id}/rate-services',    [CustomBookingController::class, 'rateServices']);
     Route::post('/bookings/custom/{id}/payment-link',  [CustomBookingController::class, 'createPaymentLink']);
     Route::post('/bookings/custom/{id}/check-payment', [CustomBookingController::class, 'checkPaymentStatus']);
 

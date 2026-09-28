@@ -19,8 +19,7 @@ import { T, displayDate } from './bookingShared';
 // every service in one sitting would be redundant friction.
 export default function RateServiceBookingScreen() {
   const insets = useSafeAreaInsets();
-  const { id, returnTo } = useLocalSearchParams<{ id: string; returnTo?: string }>();
-
+  const { id, returnTo, kind } = useLocalSearchParams<{ id: string; returnTo?: string; kind?: string }>();
   const goBack = () => {
     if (returnTo) router.replace(returnTo as any);
     else router.back();
@@ -31,6 +30,14 @@ export default function RateServiceBookingScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [alreadyRated, setAlreadyRated] = useState(false);
 
+  // A CUSTOM tour's services are rated here too (the guide is rated on its own
+  // screen). Some may already be rated — only the unrated ones are listed.
+  // Decided from the BOOKING itself, not only from the `kind` this screen was opened
+  // with: any other way in (a notification, an older screen) leaves `kind` out, and a
+  // custom tour then went to the service-only endpoint, which answered "No query
+  // results for model [TourGuideBooking]".
+  const isCustom = kind === 'custom' || booking?.booking_type === 'custom';
+
   // Keyed by service id — each service gets its own independent rating
   // and comment, rather than one shared value for the whole booking.
   const [ratings,  setRatings]  = useState<Record<string, number>>({});
@@ -40,7 +47,8 @@ export default function RateServiceBookingScreen() {
   const [anonymousName, setAnonymousName] = useState('');
   const [shuffling, setShuffling]         = useState(false);
 
-  const services: any[] = booking?.services ?? [];
+  const ratedIds = new Set<string>((booking?.my_service_ratings ?? []).map((r: any) => r.service_id));
+  const services: any[] = (booking?.services ?? []).filter((svc: any) => !isCustom || !ratedIds.has(svc.id));
   const allRated = services.length > 0 && services.every(svc => (ratings[svc.id] ?? 0) > 0);
 
   const load = useCallback(async () => {
@@ -49,12 +57,16 @@ export default function RateServiceBookingScreen() {
       const all = res.data?.data ?? [];
       const found = all.find((b: any) => b.id === id);
       setBooking(found ?? null);
+      const custom = kind === 'custom' || found?.booking_type === 'custom';
 
       // Mirrors RateBookingScreen.tsx's same up-front already-rated
       // check — the tourist should never see a form for something
       // they've already reviewed, rather than finding out only after
       // filling it all out and hitting Submit.
-      if (found?.already_rated) {
+      const remainingCustom = custom
+        ? (found?.services ?? []).filter((svc: any) => !(found?.my_service_ratings ?? []).some((r: any) => r.service_id === svc.id))
+        : [];
+      if (custom ? (!!found && remainingCustom.length === 0) : found?.already_rated) {
         setAlreadyRated(true);
         Alert.alert(
           'Already Rated',
@@ -67,7 +79,7 @@ export default function RateServiceBookingScreen() {
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, kind]);
 
   useFocusEffect(
     useCallback(() => {
@@ -100,7 +112,7 @@ export default function RateServiceBookingScreen() {
     }
     setSubmitting(true);
     try {
-      await bookingApi.rateService(id!, {
+      await (isCustom ? bookingApi.rateCustomServices : bookingApi.rateService)(id!, {
         ratings: services.map(svc => ({
           service_id: svc.id,
           rating:     ratings[svc.id],
@@ -155,7 +167,7 @@ export default function RateServiceBookingScreen() {
           <TouchableOpacity onPress={() => router.back()} style={s.backBtn}>
             <Ionicons name="arrow-back" size={22} color={T.white} />
           </TouchableOpacity>
-          <Text style={s.headerTitle}>Rate These Services</Text>
+          <Text style={s.headerTitle}>{isCustom ? 'Rate Your Services' : 'Rate These Services'}</Text>
           <View style={{ width: 36 }} />
         </LinearGradient>
 

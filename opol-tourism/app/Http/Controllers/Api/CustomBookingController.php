@@ -1375,8 +1375,15 @@ class CustomBookingController extends Controller
         $booking = TourGuideBooking::where('id', $id)
             ->where('tourist_id', $request->user()->id)
             ->where('booking_type', 'custom')
-            ->where('status', 'completed')
-            ->firstOrFail();
+            ->first();
+
+        // Say what is actually wrong, not "No query results for model …".
+        if (!$booking) {
+            return response()->json(['message' => 'Custom tour not found.'], 404);
+        }
+        if ($booking->status !== 'completed') {
+            return response()->json(['message' => 'You can rate the services once the whole tour is completed.'], 422);
+        }
 
         $validated = $request->validate([
             'ratings'              => 'required|array|min:1',
