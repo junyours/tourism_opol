@@ -495,24 +495,41 @@ class SpotApiController extends Controller
         }
 
         // ── Single broadcast for the whole check-in transaction ─
+        // Wrapped in try/catch: the check-in itself (the database writes
+        // above) is already done and must not be lost just because the
+        // REAL-TIME notification couldn't be delivered. Without this, a
+        // broadcasting failure (Reverb not running, or the host blocking
+        // long-lived background services — common on shared/student
+        // hosting) throws an uncaught exception here, which fails the
+        // WHOLE request with a 500 — even though the visit, companions,
+        // and visit count were already saved. The tourist would then see
+        // "Server error" on a check-in that, in fact, went through.
         if ($mainCheckedIn || !empty($broadcastCompanions)) {
             $broadcastName = $mainCheckedIn
                 ? ($tourist->full_name ?? 'Anonymous')
                 : (($tourist->full_name ?? 'Scanner') . ' (scanner)');
 
-            broadcast(new CheckInRecorded(
-                touristName: $broadcastName,
-                spotName:    $spot->name,
-                spotId:      (string) $spot->id,
-                barangay:    $spot->barangay?->name,
-                barangayId:  (string) $spot->barangay_id,
-                origin:      $mainCheckedIn ? ($tourist->origin ?? null) : null,
-                visitedAt:   $now->toIso8601String(),
-                sex:         $mainCheckedIn ? ($tourist->sex ?? null) : null,
-                visitType:   $visitType,
-                totalPeople: $totalPeople,
-                companions:  $broadcastCompanions,
-            ))->toOthers();
+            try {
+                broadcast(new CheckInRecorded(
+                    touristName: $broadcastName,
+                    spotName:    $spot->name,
+                    spotId:      (string) $spot->id,
+                    barangay:    $spot->barangay?->name,
+                    barangayId:  (string) $spot->barangay_id,
+                    origin:      $mainCheckedIn ? ($tourist->origin ?? null) : null,
+                    visitedAt:   $now->toIso8601String(),
+                    sex:         $mainCheckedIn ? ($tourist->sex ?? null) : null,
+                    visitType:   $visitType,
+                    totalPeople: $totalPeople,
+                    companions:  $broadcastCompanions,
+                ))->toOthers();
+            } catch (\Throwable $e) {
+                // Log it so a broken Reverb setup is still visible to fix,
+                // but never let it take down a check-in that already succeeded.
+                \Illuminate\Support\Facades\Log::warning(
+                    'CheckInRecorded broadcast failed (check-in itself still succeeded): ' . $e->getMessage()
+                );
+            }
         }
 
         // ── Increment visits ──────────────────────────────────

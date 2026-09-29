@@ -6,7 +6,8 @@ import * as SecureStore from 'expo-secure-store';
 // export const BASE_URL = 'http://10.74.92.74:8000/api'; // ←
 // export const BASE_URL = 'http://192.168.254.107:8000/api'; // ← wifi
 // export const BASE_URL = 'http://10.216.129.74:8000/api'; //
-export const BASE_URL = 'https://refining-cringing-purebred.ngrok-free.dev/api'; // ← ngrok (live payment testing)
+// export const BASE_URL = 'https://refining-cringing-purebred.ngrok-free.dev/api'; // ← ngrok (live payment testing)
+export const BASE_URL = process.env.EXPO_PUBLIC_API_URL ?? 'https://refining-cringing-purebred.ngrok-free.dev/api';
 const api = axios.create({
   baseURL: BASE_URL,
   headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
