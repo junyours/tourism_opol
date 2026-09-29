@@ -20,7 +20,7 @@
             'spots'        => 'Spot Performance Report',
             'demographics' => 'Demographics Report',
             'bookings'     => 'Bookings Report',
-            'salary'       => 'Salary Report',
+            'salary'       => 'Salary/Earnings Report',
             default        => 'Report',
         };
     @endphp
@@ -200,30 +200,57 @@
             <tfoot><tr><td colspan="4">Total Revenue</td><td class="text-right">₱{{ number_format($totalRevenue, 2) }}</td><td></td></tr></tfoot>
         </table>
 
-    {{-- ══════════════════ SALARY ══════════════════ --}}
+    {{-- ══════════════════ SALARY/EARNINGS — Tour Guides ══════════════════ --}}
     @elseif($type === 'salary')
         <div class="summary">
             <div class="stat"><div class="num">{{ number_format($totalGuides) }}</div><div class="lbl">Guides Paid</div></div>
             <div class="stat"><div class="num">{{ number_format($totalTours) }}</div><div class="lbl">Tours Completed</div></div>
-            <div class="stat"><div class="num">₱{{ number_format($totalEarnings, 2) }}</div><div class="lbl">Total Earnings</div></div>
+            <div class="stat"><div class="num">₱{{ number_format($totalEarnings, 2) }}</div><div class="lbl">Total Salary/Earnings</div></div>
         </div>
 
-        <div class="section-title">Tour Guide Earnings</div>
+        <div class="section-title">Tour Guides</div>
         <table>
-            <thead><tr><th>#</th><th>Tour Guide</th><th class="text-right">Tours Completed</th><th class="text-right">Earnings</th><th class="text-right">Rating</th></tr></thead>
+            <thead><tr><th>#</th><th>Tour Guide</th><th class="text-right">Tours Completed</th><th class="text-right">Salary (Packages)</th><th class="text-right">Earning (Custom)</th><th class="text-right">Total</th><th class="text-right">Rating</th></tr></thead>
             <tbody>
                 @forelse($guideEarnings as $i => $g)
                 <tr>
                     <td>{{ $i + 1 }}</td><td>{{ $g->full_name }}</td>
                     <td class="text-right">{{ number_format($g->tours_completed) }}</td>
+                    <td class="text-right">₱{{ number_format($g->salary, 2) }}</td>
+                    <td class="text-right">₱{{ number_format($g->earning, 2) }}</td>
                     <td class="text-right">₱{{ number_format($g->total_earnings, 2) }}</td>
                     <td class="text-right">{{ $g->avg_rating > 0 ? number_format($g->avg_rating, 1) : '—' }}</td>
                 </tr>
                 @empty
-                <tr><td colspan="5" style="text-align:center;color:#6b7280;">No completed tours for this period.</td></tr>
+                <tr><td colspan="7" style="text-align:center;color:#6b7280;">No completed tours for this period.</td></tr>
                 @endforelse
             </tbody>
-            <tfoot><tr><td colspan="2">Total</td><td class="text-right">{{ number_format($totalTours) }}</td><td class="text-right">₱{{ number_format($totalEarnings, 2) }}</td><td></td></tr></tfoot>
+            <tfoot><tr><td colspan="2">Total</td><td class="text-right">{{ number_format($totalTours) }}</td><td colspan="2" class="text-right">—</td><td class="text-right">₱{{ number_format($totalEarnings, 2) }}</td><td></td></tr></tfoot>
+        </table>
+
+        {{-- ══════════════════ SALARY/EARNINGS — Local Providers ══════════════════ --}}
+        <div class="summary">
+            <div class="stat"><div class="num">{{ number_format($totalProviders ?? 0) }}</div><div class="lbl">Providers Paid</div></div>
+            <div class="stat"><div class="num">{{ number_format($totalServices ?? 0) }}</div><div class="lbl">Services Completed</div></div>
+            <div class="stat"><div class="num">₱{{ number_format($totalProviderEarning ?? 0, 2) }}</div><div class="lbl">Total Earning</div></div>
+        </div>
+
+        <div class="section-title">Local Providers</div>
+        <table>
+            <thead><tr><th>#</th><th>Provider</th><th class="text-right">Services Completed</th><th class="text-right">Earning</th><th class="text-right">Rating</th></tr></thead>
+            <tbody>
+                @forelse(($providerEarnings ?? []) as $i => $pr)
+                <tr>
+                    <td>{{ $i + 1 }}</td><td>{{ $pr->full_name }}</td>
+                    <td class="text-right">{{ number_format($pr->services_completed) }}</td>
+                    <td class="text-right">₱{{ number_format($pr->earning_total, 2) }}</td>
+                    <td class="text-right">{{ $pr->avg_rating > 0 ? number_format($pr->avg_rating, 1) : '—' }}</td>
+                </tr>
+                @empty
+                <tr><td colspan="5" style="text-align:center;color:#6b7280;">No completed services for this period.</td></tr>
+                @endforelse
+            </tbody>
+            <tfoot><tr><td colspan="2">Total</td><td class="text-right">{{ number_format($totalServices ?? 0) }}</td><td class="text-right">₱{{ number_format($totalProviderEarning ?? 0, 2) }}</td><td></td></tr></tfoot>
         </table>
 
         <div class="sig-section">

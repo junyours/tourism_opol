@@ -820,6 +820,7 @@ export default function ProviderProfileScreen() {
               { icon: 'person-outline',   label: 'Edit Profile',    action: () => setEditModal(true) },
               { icon: 'key-outline',      label: 'Change Password', action: () => setCpModal(true) },
               { icon: 'calendar-outline', label: 'Availability',    action: () => router.push('/(provider)/availability' as any) },
+              { icon: 'wallet-outline',   label: 'Earnings',        action: () => router.push('/(provider)/earnings' as any) },
             ].map((item, i, arr) => (
               <TouchableOpacity
                 key={item.label}

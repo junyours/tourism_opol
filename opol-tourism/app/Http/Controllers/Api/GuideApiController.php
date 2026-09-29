@@ -92,6 +92,120 @@ class GuideApiController extends Controller
 
     // ── Bookings ──────────────────────────────────────────────
 
+    // ── GET /api/guide/earnings ────────────────────────────────
+    // Two separate figures, never merged into one:
+    //   - SALARY: this guide's fixed 20% commission on every PACKAGE
+    //     booking. A package is paid in FULL through the app, so the
+    //     whole 20% cut already passed through the system — no on-hand
+    //     split for salary.
+    //   - EARNING: this guide's own share of every CUSTOM tour, which is
+    //     the itinerary charge (per-day rate × days) — never the add-on
+    //     services, which belong to the providers who ran them. Custom
+    //     tours are only ever 20% paid through the app (the downpayment)
+    //     with the remaining 80% collected by the guide in person, so
+    //     earning is split the same way: 20% "in system" / 80% "on hand".
+    // Both are grouped by the month the booking was PAID, since that's
+    // when the money actually became real, not when the tour ran.
+    public function earnings(Request $request)
+    {
+        $guideId = $request->user()->id;
+
+        $bookings = TourGuideBooking::where('tour_guide_id', $guideId)
+            ->whereNotNull('paid_at')
+            ->whereIn('status', ['paid', 'completed'])
+            ->whereIn('booking_type', ['package', 'custom'])
+            ->get();
+
+        $months = [];
+        $totals = ['salary' => 0.0, 'earning_in_system' => 0.0, 'earning_on_hand' => 0.0, 'earning_total' => 0.0];
+
+        foreach ($bookings as $b) {
+            $monthKey = \Carbon\Carbon::parse($b->paid_at)->format('Y-m');
+            $months[$monthKey] ??= [
+                'month'              => $monthKey,
+                'salary'             => 0.0,
+                'earning_in_system'  => 0.0,
+                'earning_on_hand'    => 0.0,
+                'earning_total'      => 0.0,
+            ];
+
+            if ($b->booking_type === 'package') {
+                $salary = round((float) $b->total_price * 0.20, 2);
+                $months[$monthKey]['salary'] += $salary;
+                $totals['salary'] += $salary;
+                continue;
+            }
+
+            // Custom: back the itinerary charge out of the stored total by
+            // subtracting the services — same derivation TouristBookingApiController
+            // already uses, so this figure always matches what the tourist sees.
+            $servicesTotal  = (float) \App\Models\BookingServiceStatus::where('booking_id', $b->id)
+                ->whereIn('status', ['approved', 'completed'])
+                ->get()
+                ->sum(function ($row) {
+                    $service = \App\Models\Service::find($row->service_id);
+                    return $service ? $this->guideEarningsServiceCost($service, $row) : 0.0;
+                });
+            $itineraryTotal = max(0, round((float) $b->total_price - $servicesTotal, 2));
+
+            $inSystem = round($itineraryTotal * 0.20, 2);
+            $onHand   = round($itineraryTotal - $inSystem, 2);
+
+            $months[$monthKey]['earning_in_system'] += $inSystem;
+            $months[$monthKey]['earning_on_hand']   += $onHand;
+            $months[$monthKey]['earning_total']      += $itineraryTotal;
+            $totals['earning_in_system'] += $inSystem;
+            $totals['earning_on_hand']   += $onHand;
+            $totals['earning_total']     += $itineraryTotal;
+        }
+
+        $monthsList = collect($months)->values()->sortByDesc('month')->values()->map(fn($m) => [
+            'month'             => $m['month'],
+            'month_label'       => \Carbon\Carbon::parse($m['month'] . '-01')->format('F Y'),
+            'salary'            => round($m['salary'], 2),
+            'earning_in_system' => round($m['earning_in_system'], 2),
+            'earning_on_hand'   => round($m['earning_on_hand'], 2),
+            'earning_total'     => round($m['earning_total'], 2),
+            'sub_total'         => round($m['salary'] + $m['earning_total'], 2),
+        ]);
+
+        return response()->json([
+            'months' => $monthsList,
+            'totals' => [
+                'salary'            => round($totals['salary'], 2),
+                'earning_in_system' => round($totals['earning_in_system'], 2),
+                'earning_on_hand'   => round($totals['earning_on_hand'], 2),
+                'earning_total'     => round($totals['earning_total'], 2),
+                'whole'             => round($totals['salary'] + $totals['earning_total'], 2),
+            ],
+        ]);
+    }
+
+    // Same per-service cost formula CustomBookingController::serviceCostFromRow()
+    // uses — kept local (rather than a shared trait) since this controller has no
+    // other reason to depend on that one; a stay's own nights, a ride's own
+    // distance, or a flat rate otherwise.
+    private function guideEarningsServiceCost($service, $row): float
+    {
+        // FIX: was checking $row->is_transport — booking_service_statuses has no
+        // such column at all, so this always evaluated falsy and every transport
+        // service (base_fare/price_per_km set, price usually null) silently fell
+        // through to `return (float) $service->price`, undercounting it (often
+        // to 0). is_transport is never stored on the row — every other place in
+        // this codebase (ProviderApiController, CustomBookingController) derives
+        // it from the SERVICE's own fields, exactly like this.
+        $isTransport = $service->base_fare !== null || $service->price_per_km !== null;
+        if ($isTransport) {
+            $distance = (float) ($row->service_distance_km ?? 0);
+            return (float) ($service->base_fare ?? 0) + (float) ($service->price_per_km ?? 0) * $distance;
+        }
+        if ($row->service_check_in && $row->service_check_out) {
+            $nights = max(1, \Carbon\Carbon::parse($row->service_check_in)->diffInDays(\Carbon\Carbon::parse($row->service_check_out)));
+            return (float) $service->price * $nights;
+        }
+        return (float) $service->price;
+    }
+
     public function bookings(Request $request)
     {
         $guideId  = Auth::id();

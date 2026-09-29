@@ -684,7 +684,8 @@ class CustomBookingController extends Controller
 
         try {
             $paymongo = new PayMongoService();
-            $status   = $paymongo->getLinkStatus($booking->paymongo_link_id);
+            $details  = $paymongo->getLinkDetails($booking->paymongo_link_id);
+            $status   = $details['status'];
 
             if ($status === 'paid') {
                 // Nothing is blocked before this point — neither the
@@ -699,6 +700,7 @@ class CustomBookingController extends Controller
                 $booking->update([
                     'status'            => 'paid',
                     'payment_reference' => $booking->paymongo_reference,
+                    'payment_method'    => $details['method'] ?? null,
                     'paid_at'           => now(),
                 ]);
 

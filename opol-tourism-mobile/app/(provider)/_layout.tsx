@@ -80,6 +80,10 @@ export default function ProviderLayout() {
           index/[serviceId] as its own internal children with real
           back-history between them. */}
       <Tabs.Screen name="availability" options={{ href: null }} />
+      {/* Reachable only from the profile's "Earnings" menu button
+          (router.push), same pattern as availability/spots above —
+          hidden from the tab bar so it doesn't appear as a stray 6th tab. */}
+      <Tabs.Screen name="earnings" options={{ href: null }} />
       {/* Not a tab — a modal component imported directly by
           bookings.tsx (import ViewRouteModal from './ViewRouteModal').
           Registered here with href:null so it's excluded from the tab

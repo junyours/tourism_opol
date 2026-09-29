@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet,
   Alert, ActivityIndicator, RefreshControl, Modal,
@@ -678,9 +678,6 @@ export default function GuideProfileScreen() {
       { text: 'Logout', style: 'destructive', onPress: logout },
     ]);
 
-  const currentMonth = MONTH_NAMES[(summary?.month ?? new Date().getMonth() + 1) - 1];
-  const currentYear  = summary?.year ?? new Date().getFullYear();
-
   return (
     <>
       <ScrollView
@@ -729,10 +726,9 @@ export default function GuideProfileScreen() {
           <View style={s.statsBar}>
             {[
               { label: 'Bookings', value: summary?.completed_bookings ?? 0 },
-              { label: 'Earnings', value: `₱${Number(summary?.total_earnings ?? 0).toLocaleString()}` },
               { label: 'Ratings',  value: ratingsData?.total ?? 0 },
-            ].map((st, i) => (
-              <View key={st.label} style={[s.statPill, i < 2 && s.statPillBorder]}>
+            ].map((st, i, arr) => (
+              <View key={st.label} style={[s.statPill, i < arr.length - 1 && s.statPillBorder]}>
                 <Text style={s.statValue} numberOfLines={1}>{st.value}</Text>
                 <Text style={s.statLabel}>{st.label}</Text>
               </View>
@@ -741,24 +737,6 @@ export default function GuideProfileScreen() {
         </LinearGradient>
 
         <View style={s.body}>
-
-          {/* ── Earnings ── */}
-          <View style={s.card}>
-            <Text style={s.sectionTitle}>💰 {currentMonth} {currentYear} Earnings</Text>
-            {loading ? <ActivityIndicator color={T.teal} style={{ marginVertical: 16 }} /> : (
-              <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
-                {[
-                  { label: 'Bookings Completed', value: `${summary?.completed_bookings ?? 0}/${summary?.total_bookings ?? 0}`, color: T.teal },
-                  { label: 'Total Earnings',      value: `₱${Number(summary?.total_earnings ?? 0).toLocaleString()}`, color: T.success },
-                ].map(st => (
-                  <View key={st.label} style={s.statCard}>
-                    <Text style={[s.statCardValue, { color: st.color }]} numberOfLines={1}>{st.value}</Text>
-                    <Text style={s.statCardLabel}>{st.label}</Text>
-                  </View>
-                ))}
-              </View>
-            )}
-          </View>
 
           {/* ── Ratings ── */}
           <View style={s.card}>
@@ -847,6 +825,7 @@ export default function GuideProfileScreen() {
             {[
               { icon: 'person-outline', label: 'Edit Profile',    action: () => setEditModal(true) },
               { icon: 'key-outline',    label: 'Change Password', action: () => setCpModal(true) },
+              { icon: 'wallet-outline', label: 'Salary & Earnings', action: () => router.push('/(guide)/earnings' as any) },
             ].map((item, i, arr) => (
               <TouchableOpacity
                 key={item.label}

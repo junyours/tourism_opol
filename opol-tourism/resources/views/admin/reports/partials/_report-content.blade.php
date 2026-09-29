@@ -14,7 +14,7 @@
                 </div>
             @endif
 
-            @php $typeLabels = ['visitors' => 'Visitors', 'spots' => 'Attractions', 'demographics' => 'Demographics', 'bookings' => 'Bookings', 'salary' => 'Salary']; @endphp
+            @php $typeLabels = ['visitors' => 'Visitors', 'spots' => 'Attractions', 'demographics' => 'Demographics', 'bookings' => 'Bookings', 'salary' => 'Salary/Earnings']; @endphp
 
             @foreach($reports as $rtype => $data)
             <div class="card border-0 shadow-sm mb-3 report-section" data-report-section id="report-section-{{ $rtype }}">
@@ -119,22 +119,25 @@
                     </div>
                     <div class="no-print">{{ $data['bookings']->links() }}</div>
 
-                {{-- ══ SALARY ══ --}}
+                {{-- ══ SALARY/EARNINGS — Tour Guides ══ --}}
                 @elseif($rtype === 'salary')
                     <div class="row g-2 mb-3">
                         <div class="col-6 col-md-4"><div class="mini-stat"><div class="num text-danger">{{ number_format($data['totalGuides']) }}</div><div class="lbl">Guides Paid</div></div></div>
                         <div class="col-6 col-md-4"><div class="mini-stat"><div class="num text-primary">{{ number_format($data['totalTours']) }}</div><div class="lbl">Tours Completed</div></div></div>
-                        <div class="col-6 col-md-4"><div class="mini-stat"><div class="num text-success">₱{{ number_format($data['totalEarnings'], 2) }}</div><div class="lbl">Total Earnings</div></div></div>
+                        <div class="col-6 col-md-4"><div class="mini-stat"><div class="num text-success">₱{{ number_format($data['totalEarnings'], 2) }}</div><div class="lbl">Total Salary/Earnings</div></div></div>
                     </div>
-                    <div class="table-responsive">
+                    <div class="mb-1 fw-semibold small text-muted">TOUR GUIDES</div>
+                    <div class="table-responsive mb-4">
                         <table class="table table-sm mb-0">
-                            <thead class="table-light"><tr><th>#</th><th>Tour Guide</th><th class="text-end">Tours Completed</th><th class="text-end">Earnings</th><th class="text-end">Rating</th></tr></thead>
+                            <thead class="table-light"><tr><th>#</th><th>Tour Guide</th><th class="text-end">Tours Completed</th><th class="text-end">Salary (Packages)</th><th class="text-end">Earning (Custom)</th><th class="text-end">Total</th><th class="text-end">Rating</th></tr></thead>
                             <tbody>
                                 @forelse($data['guideEarnings'] as $i => $g)
                                 <tr>
                                     <td>{{ $i + 1 }}</td>
                                     <td><div class="fw-semibold">{{ $g->full_name }}</div><small class="text-muted">{{ $g->phone ?? '' }}</small></td>
                                     <td class="text-end">{{ number_format($g->tours_completed) }}</td>
+                                    <td class="text-end">₱{{ number_format($g->salary, 2) }}</td>
+                                    <td class="text-end">₱{{ number_format($g->earning, 2) }}</td>
                                     <td class="text-end fw-bold text-success">₱{{ number_format($g->total_earnings, 2) }}</td>
                                     <td class="text-end">
                                         @if($g->avg_rating > 0)
@@ -143,7 +146,43 @@
                                     </td>
                                 </tr>
                                 @empty
-                                <tr><td colspan="5" class="text-center text-muted py-3">No completed tours for this period.</td></tr>
+                                <tr><td colspan="7" class="text-center text-muted py-3">No completed tours for this period.</td></tr>
+                                @endforelse
+                            </tbody>
+                        </table>
+                    </div>
+
+                    {{-- ══ SALARY/EARNINGS — Local Providers ══
+                         Same period, same report — every local provider's own
+                         earning from their approved/completed services within
+                         completed custom tours or service-only bookings this
+                         period, using the exact same per-service cost formula
+                         ProviderApiController itself uses (see
+                         ReportController::computeProviderEarnings()). --}}
+                    <div class="row g-2 mb-3">
+                        <div class="col-6 col-md-4"><div class="mini-stat"><div class="num text-danger">{{ number_format($data['totalProviders'] ?? 0) }}</div><div class="lbl">Providers Paid</div></div></div>
+                        <div class="col-6 col-md-4"><div class="mini-stat"><div class="num text-primary">{{ number_format($data['totalServices'] ?? 0) }}</div><div class="lbl">Services Completed</div></div></div>
+                        <div class="col-6 col-md-4"><div class="mini-stat"><div class="num text-success">₱{{ number_format($data['totalProviderEarning'] ?? 0, 2) }}</div><div class="lbl">Total Earning</div></div></div>
+                    </div>
+                    <div class="mb-1 fw-semibold small text-muted">LOCAL PROVIDERS</div>
+                    <div class="table-responsive">
+                        <table class="table table-sm mb-0">
+                            <thead class="table-light"><tr><th>#</th><th>Provider</th><th class="text-end">Services Completed</th><th class="text-end">Earning</th><th class="text-end">Rating</th></tr></thead>
+                            <tbody>
+                                @forelse(($data['providerEarnings'] ?? []) as $i => $pr)
+                                <tr>
+                                    <td>{{ $i + 1 }}</td>
+                                    <td><div class="fw-semibold">{{ $pr->full_name }}</div><small class="text-muted">{{ $pr->phone ?? '' }}</small></td>
+                                    <td class="text-end">{{ number_format($pr->services_completed) }}</td>
+                                    <td class="text-end fw-bold text-success">₱{{ number_format($pr->earning_total, 2) }}</td>
+                                    <td class="text-end">
+                                        @if($pr->avg_rating > 0)
+                                            <span class="text-warning">★</span> {{ number_format($pr->avg_rating, 1) }}
+                                        @else — @endif
+                                    </td>
+                                </tr>
+                                @empty
+                                <tr><td colspan="5" class="text-center text-muted py-3">No completed services for this period.</td></tr>
                                 @endforelse
                             </tbody>
                         </table>

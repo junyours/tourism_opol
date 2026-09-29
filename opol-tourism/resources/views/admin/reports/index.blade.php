@@ -490,7 +490,7 @@ applyBarangayRestriction(); // correct initial state on page load
 // ═══════════════════════════════════════════════════════════════
 // Export modal — combined export (whatever's currently displayed)
 // ═══════════════════════════════════════════════════════════════
-const typeLabels = { visitors: 'Visitors', spots: 'Attractions', demographics: 'Demographics', bookings: 'Bookings', salary: 'Salary' };
+const typeLabels = { visitors: 'Visitors', spots: 'Attractions', demographics: 'Demographics', bookings: 'Bookings', salary: 'Salary/Earnings' };
 const typeIcons  = { visitors: 'bi-people', spots: 'bi-geo-alt', demographics: 'bi-bar-chart', bookings: 'bi-calendar-check', salary: 'bi-cash-stack' };
 const monthNames = ['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const combinedExportUrl = '{{ route("admin.reports.export-combined") }}';

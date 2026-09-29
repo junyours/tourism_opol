@@ -1068,6 +1068,103 @@ class ProviderApiController extends Controller
         return array_merge($result, $customBooking);
     }
 
+    // ── GET /api/provider/earnings ─────────────────────────────
+    // This provider's own earning across every booking their service was
+    // ever part of (custom-tour add-on OR a plain service_only booking) —
+    // both use the same 20% downpayment / 80% on-hand payment model, so
+    // the same split applies to both alike. Grouped by the month the
+    // booking was PAID, matching the guide's own earnings endpoint.
+    public function earnings(Request $request)
+    {
+        $user = Auth::user();
+        $myServiceIds = $this->myServiceIds($user);
+
+        if (empty($myServiceIds)) {
+            return response()->json(['months' => [], 'totals' => [
+                'earning_in_system' => 0, 'earning_on_hand' => 0, 'earning_total' => 0,
+            ]]);
+        }
+
+        // This provider's own rows across every booking, approved/completed
+        // only (a still-pending or rejected row was never actually earned).
+        // Matches every other place in this controller, which queries
+        // BookingServiceStatus directly rather than through a model relation.
+        $myRows = BookingServiceStatus::whereIn('service_id', $myServiceIds)
+            ->whereIn('status', ['approved', 'completed'])
+            ->get()
+            ->groupBy('booking_id');
+
+        if ($myRows->isEmpty()) {
+            return response()->json(['months' => [], 'totals' => [
+                'earning_in_system' => 0, 'earning_on_hand' => 0, 'earning_total' => 0,
+            ]]);
+        }
+
+        $bookings = \App\Models\TourGuideBooking::whereIn('id', $myRows->keys())
+            ->whereIn('booking_type', ['custom', 'service_only'])
+            ->whereNotNull('paid_at')
+            ->whereIn('status', ['paid', 'completed'])
+            ->get();
+
+        $months = [];
+        $totals = ['earning_in_system' => 0.0, 'earning_on_hand' => 0.0, 'earning_total' => 0.0];
+
+        foreach ($bookings as $b) {
+            // This provider's own slice of the booking. 'amount' is never a real
+            // column on booking_service_statuses — it only ever existed as a
+            // computed value inside formatProviderBooking()'s own response array.
+            // The earlier version of this method called ->sum('amount') directly
+            // on the raw rows, which silently summed to 0 every time (Eloquent
+            // returns null for an attribute that was never selected/set, and
+            // sum() treats null as 0 — no error, just always-zero earnings).
+            // Reusing the SAME per-service cost formula formatProviderBooking()
+            // already uses (customServiceInfo() for custom tours,
+            // computeServiceOnlyAmounts() for service-only) guarantees this
+            // figure can never drift from what the provider sees on their own
+            // booking detail screen.
+            $amountsById = $b->booking_type === 'custom'
+                ? $this->customServiceInfo($b)
+                : $this->computeServiceOnlyAmounts($b);
+
+            $myAmount = 0.0;
+            foreach ($myRows->get($b->id, collect()) as $row) {
+                $myAmount += (float) ($amountsById[$row->service_id]['amount'] ?? 0);
+            }
+
+            if ($myAmount <= 0) continue;
+
+            $monthKey = \Carbon\Carbon::parse($b->paid_at)->format('Y-m');
+            $months[$monthKey] ??= ['month' => $monthKey, 'earning_in_system' => 0.0, 'earning_on_hand' => 0.0, 'earning_total' => 0.0];
+
+            $inSystem = round($myAmount * 0.20, 2);
+            $onHand   = round($myAmount - $inSystem, 2);
+
+            $months[$monthKey]['earning_in_system'] += $inSystem;
+            $months[$monthKey]['earning_on_hand']   += $onHand;
+            $months[$monthKey]['earning_total']      += $myAmount;
+            $totals['earning_in_system'] += $inSystem;
+            $totals['earning_on_hand']   += $onHand;
+            $totals['earning_total']     += $myAmount;
+        }
+
+        $monthsList = collect($months)->values()->sortByDesc('month')->values()->map(fn($m) => [
+            'month'             => $m['month'],
+            'month_label'       => \Carbon\Carbon::parse($m['month'] . '-01')->format('F Y'),
+            'earning_in_system' => round($m['earning_in_system'], 2),
+            'earning_on_hand'   => round($m['earning_on_hand'], 2),
+            'earning_total'     => round($m['earning_total'], 2),
+        ]);
+
+        return response()->json([
+            'months' => $monthsList,
+            'totals' => [
+                'earning_in_system' => round($totals['earning_in_system'], 2),
+                'earning_on_hand'   => round($totals['earning_on_hand'], 2),
+                'earning_total'     => round($totals['earning_total'], 2),
+            ],
+        ]);
+    }
+
     public function myBookings()
     {
         $user = Auth::user();

@@ -601,18 +601,28 @@ class TourGuideBookingController extends Controller
         }
 
         // Broadcast real-time to new guide mobile
-        broadcast(new BookingPaid(
-            bookingId:    $booking->id,
-            guideId:      $newGuide->id,
-            touristName:  $booking->tourist?->full_name ?? 'A tourist',
-            packageName:  $label,
-            bookingDate:  $booking->booking_date,
-            totalPrice:   (float) $booking->total_price,
-            groupSize:    (int)   $booking->group_size,
-            meetingPoint: $booking->meeting_point ?? null,
-            notes:        $booking->notes ?? null,
-            paidAt:       now()->toIso8601String(),
-        ));
+        // Wrapped in try/catch: the payment itself is already confirmed and saved
+        // by this point — a broadcasting failure (Reverb not running, or the host
+        // blocking long-lived background services) must never turn a SUCCESSFUL
+        // payment into an error response. Without this, the exact same bug hit
+        // check-in: the real work was done, but an unguarded broadcast() call
+        // crashed the whole request afterward.
+        try {
+            broadcast(new BookingPaid(
+                bookingId:    $booking->id,
+                guideId:      $newGuide->id,
+                touristName:  $booking->tourist?->full_name ?? 'A tourist',
+                packageName:  $label,
+                bookingDate:  $booking->booking_date,
+                totalPrice:   (float) $booking->total_price,
+                groupSize:    (int)   $booking->group_size,
+                meetingPoint: $booking->meeting_point ?? null,
+                notes:        $booking->notes ?? null,
+                paidAt:       now()->toIso8601String(),
+            ));
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('BookingPaid broadcast failed (reassignment itself still succeeded): ' . $e->getMessage());
+        }
 
         return back()->with('success', "Booking reassigned to {$newGuide->full_name} successfully!");
     }

@@ -32,6 +32,12 @@ export const providerApi = {
     return axios.get(`${BASE_URL}/provider/stats`, { headers });
   },
 
+  // ── Earnings summary (monthly, 20% in-system / 80% on-hand split) ───────
+  getEarnings: async () => {
+    const headers = await getAuthHeader();
+    return axios.get(`${BASE_URL}/provider/earnings`, { headers });
+  },
+
   // ── Barangays (public) ────────────────────────────────────────────────────
   getBarangays: async () => {
     const headers = await getAuthHeader();

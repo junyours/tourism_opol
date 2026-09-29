@@ -6,8 +6,7 @@ import * as SecureStore from 'expo-secure-store';
 // export const BASE_URL = 'http://10.74.92.74:8000/api'; // ←
 // export const BASE_URL = 'http://192.168.254.107:8000/api'; // ← wifi
 // export const BASE_URL = 'http://10.216.129.74:8000/api'; //
-// export const BASE_URL = 'https://refining-cringing-purebred.ngrok-free.dev/api'; // ← ngrok (live payment testing)
-export const BASE_URL = process.env.EXPO_PUBLIC_API_URL ?? 'https://refining-cringing-purebred.ngrok-free.dev/api';
+export const BASE_URL = 'https://refining-cringing-purebred.ngrok-free.dev/api'; // ← ngrok (live payment testing)
 const api = axios.create({
   baseURL: BASE_URL,
   headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -221,6 +220,9 @@ export const bookingApi = {
   // new date/time/route (anything left out keeps its old value).
   resubmitCustomService: (id: string, serviceId: string, details: Record<string, any> = {}) =>
     api.post(`/bookings/custom/${id}/resubmit-service`, { service_id: serviceId, ...details }),
+
+  // Every booking this tourist has actually PAID for — feeds Payment History.
+  paymentHistory: () => api.get('/bookings/payment-history'),
 
   // Rates the add-on services of a completed custom tour (the guide is rated
   // separately with rate()). Same payload as rateService().

@@ -267,6 +267,69 @@ class TouristBookingApiController extends Controller
         ], 201);
     }
 
+    // ── GET /api/bookings/payment-history ──────────────────────
+    // Every booking this tourist has actually PAID for (package/custom/
+    // service_only alike), newest first — the source for the Payment
+    // History list and its receipt detail view. A booking only ever
+    // appears here once it has a paid_at timestamp; a pending or rejected
+    // booking was never charged, so it has nothing to show here.
+    public function paymentHistory(Request $request)
+    {
+        $bookings = TourGuideBooking::where('tourist_id', $request->user()->id)
+            ->whereNotNull('paid_at')
+            ->with(['tourGuide', 'package'])
+            ->orderByDesc('paid_at')
+            ->get();
+
+        return response()->json([
+            'data' => $bookings->map(fn($b) => $this->formatPaymentHistoryRow($b)),
+        ]);
+    }
+
+    // Shared by the list row and the receipt detail — same numbers, same
+    // labels, so the two views can never disagree with each other.
+    private function formatPaymentHistoryRow(TourGuideBooking $b): array
+    {
+        $typeLabel = match ($b->booking_type) {
+            'package'      => 'Package Tour',
+            'custom'       => 'Custom Booking',
+            'service_only' => 'Service Booking',
+            default        => ucfirst($b->booking_type),
+        };
+
+        $title = match ($b->booking_type) {
+            'package'      => $b->package?->name ?? 'Package Tour',
+            'custom'       => 'Custom Tour',
+            'service_only' => 'Service Booking',
+            default        => 'Booking',
+        };
+
+        // What was actually charged through the app: full price for a
+        // package, the 20% downpayment for custom/service_only.
+        $amountCharged = $b->booking_type === 'package'
+            ? (float) $b->total_price
+            : round((float) $b->total_price * 0.20, 2);
+
+        return [
+            'id'              => $b->id,
+            'booking_type'    => $b->booking_type,
+            'type_label'      => $typeLabel,
+            'title'           => $title,
+            'amount'          => $amountCharged,
+            'total_price'     => (float) $b->total_price,
+            'status'          => $b->status,
+            'payment_method'  => $b->payment_method,
+            'payment_reference' => $b->payment_reference,
+            'paid_at'         => $b->paid_at,
+            'booking_date'    => $b->booking_date,
+            'end_date'        => $b->end_date,
+            'group_size'      => $b->group_size,
+            'meeting_point'   => $b->meeting_point,
+            'guide_name'      => $b->tourGuide?->full_name,
+            'guide_rating'    => $b->tourGuide?->average_rating ?? null,
+        ];
+    }
+
     // ── POST /api/bookings/package/payment-link ───────────────
     public function createPackagePaymentLink(Request $request)
     {
@@ -366,7 +429,8 @@ class TouristBookingApiController extends Controller
 
         try {
             $paymongo = new PayMongoService();
-            $status   = $paymongo->getLinkStatus($validated['link_id']);
+            $details  = $paymongo->getLinkDetails($validated['link_id']);
+            $status   = $details['status'];
 
             if ($status !== 'paid') {
                 return response()->json([
@@ -406,6 +470,7 @@ class TouristBookingApiController extends Controller
                 'status'            => 'paid',
                 'paymongo_link_id'  => $validated['link_id'],
                 'payment_reference' => $validated['link_id'],
+                'payment_method'    => $details['method'] ?? null,
                 'paid_at'           => now(),
             ]);
 
@@ -498,12 +563,14 @@ class TouristBookingApiController extends Controller
 
         try {
             $paymongo = new PayMongoService();
-            $status   = $paymongo->getLinkStatus($booking->paymongo_link_id);
+            $details  = $paymongo->getLinkDetails($booking->paymongo_link_id);
+            $status   = $details['status'];
 
             if ($status === 'paid') {
                 $booking->update([
                     'status'            => 'paid',
                     'payment_reference' => $booking->paymongo_reference,
+                    'payment_method'    => $details['method'] ?? null,
                     'paid_at'           => now(),
                 ]);
 
@@ -1016,18 +1083,28 @@ class TouristBookingApiController extends Controller
             ));
         }
 
-        broadcast(new BookingPaid(
-            bookingId:    $booking->id,
-            guideId:      $booking->tour_guide_id,
-            touristName:  $booking->tourist?->full_name ?? 'A tourist',
-            packageName:  $label,
-            bookingDate:  $booking->booking_date,
-            totalPrice:   (float) $booking->total_price,
-            groupSize:    (int)   $booking->group_size,
-            meetingPoint: $booking->meeting_point ?? null,
-            notes:        $booking->notes ?? null,
-            paidAt:       now()->toIso8601String(),
-        ))->toOthers();
+        // Wrapped in try/catch: the payment itself is already confirmed and saved
+        // by this point — a broadcasting failure (Reverb not running, or the host
+        // blocking long-lived background services) must never turn a SUCCESSFUL
+        // payment into an error response. Without this, the exact same bug hit
+        // check-in: the real work was done, but an unguarded broadcast() call
+        // crashed the whole request afterward.
+        try {
+            broadcast(new BookingPaid(
+                bookingId:    $booking->id,
+                guideId:      $booking->tour_guide_id,
+                touristName:  $booking->tourist?->full_name ?? 'A tourist',
+                packageName:  $label,
+                bookingDate:  $booking->booking_date,
+                totalPrice:   (float) $booking->total_price,
+                groupSize:    (int)   $booking->group_size,
+                meetingPoint: $booking->meeting_point ?? null,
+                notes:        $booking->notes ?? null,
+                paidAt:       now()->toIso8601String(),
+            ))->toOthers();
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('BookingPaid broadcast failed (payment itself still succeeded): ' . $e->getMessage());
+        }
     }
 
     // ── Format helpers ────────────────────────────────────────

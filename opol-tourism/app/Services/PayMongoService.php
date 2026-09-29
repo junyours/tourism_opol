@@ -78,6 +78,23 @@ class PayMongoService
      */
     public function getLinkStatus(string $sessionId): string
     {
+        return $this->getLinkDetails($sessionId)['status'];
+    }
+
+    /**
+     * Same lookup as getLinkStatus(), but also returns which payment method was
+     * actually used (GCash, card, PayMaya, or QR Ph) — for the tourist's Payment
+     * History receipt, which shows this alongside the amount and date.
+     *
+     * BEST EFFORT: PayMongo's checkout_sessions response includes a `payments`
+     * array once paid, each entry carrying `attributes.source.type`. This is
+     * based on PayMongo's documented checkout session shape, not verified
+     * against this project's own live response — if a real paid session ever
+     * comes back with 'method' => null despite paying successfully, check
+     * `attributes.payments` in the raw response and adjust the path below.
+     */
+    public function getLinkDetails(string $sessionId): array
+    {
         $response = Http::withBasicAuth($this->secretKey, '')
             ->get("{$this->baseUrl}/checkout_sessions/{$sessionId}");
 
@@ -88,17 +105,21 @@ class PayMongoService
         $attrs = $response->json()['data']['attributes'];
 
         // ── Session-level status (catches 'expired') ──────────────
-        // PayMongo sets attributes.status = 'expired' when the session
-        // times out — this is distinct from the payment intent status
-        // which stays as 'awaiting_payment_method'.
         $sessionStatus = $attrs['status'] ?? null;
         if ($sessionStatus === 'expired') {
-            return 'expired';
+            return ['status' => 'expired', 'method' => null];
         }
 
         // ── Payment intent status (catches 'succeeded' / paid) ────
         $piStatus = $attrs['payment_intent']['attributes']['status'] ?? null;
-        return $piStatus === 'succeeded' ? 'paid' : ($piStatus ?? 'pending');
+        $status   = $piStatus === 'succeeded' ? 'paid' : ($piStatus ?? 'pending');
+
+        // ── Which method actually paid (best effort — see docblock) ──
+        $method = $attrs['payments'][0]['attributes']['source']['type']
+            ?? $attrs['payment_intent']['attributes']['payments'][0]['attributes']['source']['type']
+            ?? null;
+
+        return ['status' => $status, 'method' => $method];
     }
 
     /**

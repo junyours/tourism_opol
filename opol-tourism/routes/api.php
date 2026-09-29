@@ -129,6 +129,7 @@ Route::middleware(['auth:sanctum', 'api.role:tourist'])->group(function () {
     Route::get('/reviews/random-anonymous-name', [ReviewApiController::class, 'randomAnonymousName']);
 
     Route::get ('/bookings/mine',                 [TouristBookingApiController::class, 'mine']);
+    Route::get ('/bookings/payment-history',      [TouristBookingApiController::class, 'paymentHistory']);
      // ── Package draft payment (no booking until paid) ──
     Route::post('/bookings/package/payment-link',  [TouristBookingApiController::class, 'createPackagePaymentLink']);
     Route::post('/bookings/package/confirm-draft', [TouristBookingApiController::class, 'confirmPackageDraft']);
@@ -186,6 +187,7 @@ Route::middleware(['auth:sanctum', 'api.role:tour_guide'])->group(function () {
     Route::put('/guide/profile',              [GuideApiController::class, 'updateProfile']);
     Route::post('/guide/avatar',              [GuideApiController::class, 'uploadAvatar']);
     Route::get('/guide/bookings',             [GuideApiController::class, 'bookings']);
+    Route::get('/guide/earnings',             [GuideApiController::class, 'earnings']);
     Route::put('/guide/bookings/{id}/status', [GuideApiController::class, 'updateBookingStatus']);
     Route::get('/guide/earnings/summary',     [GuideApiController::class, 'earningsSummary']);
     Route::get('/guide/earnings/history',     [GuideApiController::class, 'earningsHistory']);
@@ -199,6 +201,7 @@ Route::middleware(['auth:sanctum', 'api.role:local_provider'])->prefix('provider
     Route::put ('/profile',        [ProviderApiController::class, 'updateProfile']);
     Route::post('/profile/avatar', [ProviderApiController::class, 'uploadAvatar']);
     Route::get('/stats',           [ProviderApiController::class, 'stats']);
+    Route::get('/earnings',        [ProviderApiController::class, 'earnings']);
     Route::get('/categories',      [ProviderApiController::class, 'categories']);
 
     Route::get   ('/services',                       [ProviderApiController::class, 'myServices']);

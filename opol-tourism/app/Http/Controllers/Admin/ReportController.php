@@ -51,7 +51,7 @@ class ReportController extends Controller
             'total_guides'      => User::where('role', 'tour_guide')->where('is_active', true)->count(),
             'total_bookings'    => DB::table('tour_guide_bookings')->where('status', 'completed')->count(),
             'this_month_visits' => DB::table('visit_history')->whereMonth('visited_at', now()->month)->whereYear('visited_at', now()->year)->count(),
-            'this_month_salary' => DB::table('tour_guide_bookings')->where('status', 'completed')->whereMonth('booking_date', now()->month)->whereYear('booking_date', now()->year)->sum('total_price'),
+            'this_month_salary' => $this->computeGuideSalaryEarnings(now()->month, now()->year)->sum('total_earnings'),
         ];
 
         $allTypes = ['visitors', 'spots', 'demographics', 'bookings', 'salary'];
@@ -108,7 +108,7 @@ class ReportController extends Controller
             'spots'        => ['icon' => 'bi-geo-alt',        'label' => 'Attractions',  'color' => '#198754'],
             'demographics' => ['icon' => 'bi-bar-chart',      'label' => 'Demographics', 'color' => '#0dcaf0'],
             'bookings'     => ['icon' => 'bi-calendar-check', 'label' => 'Bookings',     'color' => '#fd7e14'],
-            'salary'       => ['icon' => 'bi-cash-stack',     'label' => 'Salary',       'color' => '#dc3545'],
+            'salary'       => ['icon' => 'bi-cash-stack',     'label' => 'Salary/Earnings', 'color' => '#dc3545'],
         ];
 
         // AJAX requests (live filter updates, matching the dashboard's
@@ -122,6 +122,235 @@ class ReportController extends Controller
         }
 
         return view('admin.reports.index', compact('summary', 'types', 'allTypes', 'month', 'year', 'reports', 'typeMeta', 'barangays', 'barangayId'));
+    }
+
+    // ── Salary/Earnings — shared calculation ────────────────────
+    // Matches the mobile app's guide "Salary & Earnings" screen exactly,
+    // so this report can never show a different number than what a guide
+    // sees for themselves:
+    //   - Salary: 20% of a PACKAGE's price (paid in full through the app).
+    //   - Earning: a CUSTOM tour's itinerary charge (per-day rate × days,
+    //     found by subtracting the add-on services' own cost from the
+    //     booking's stored total — the services belong to their
+    //     providers, not the guide).
+    // Both are combined into one 'total_earnings' figure per guide here,
+    // since this report shows one number per guide rather than the app's
+    // own two-line Salary/Earning breakdown — but each guide's 'salary'
+    // and 'earning' are also returned separately for anyone who wants
+    // the split (e.g. a future column, or the Excel export).
+    private function computeGuideSalaryEarnings(int $month, int $year): \Illuminate\Support\Collection
+    {
+        $bookings = DB::table('tour_guide_bookings')
+            ->where('status', 'completed')
+            ->whereIn('booking_type', ['package', 'custom'])
+            ->when($month > 0, fn($q) => $q->whereMonth('booking_date', $month))
+            ->when($year > 0, fn($q) => $q->whereYear('booking_date', $year))
+            ->get();
+
+        $byGuide = [];
+
+        foreach ($bookings as $b) {
+            $guideId = $b->tour_guide_id;
+            $byGuide[$guideId] ??= ['tours_completed' => 0, 'salary' => 0.0, 'earning' => 0.0];
+            $byGuide[$guideId]['tours_completed']++;
+
+            if ($b->booking_type === 'package') {
+                $byGuide[$guideId]['salary'] += round((float) $b->total_price * 0.20, 2);
+                continue;
+            }
+
+            // Custom: same itinerary-by-subtraction + per-service cost
+            // formula as GuideApiController::earnings() — kept in sync
+            // deliberately, since both answer the same question.
+            $servicesTotal = (float) \App\Models\BookingServiceStatus::where('booking_id', $b->id)
+                ->whereIn('status', ['approved', 'completed'])
+                ->get()
+                ->sum(function ($row) {
+                    $service = \App\Models\Service::find($row->service_id);
+                    return $service ? $this->reportGuideServiceCost($service, $row) : 0.0;
+                });
+            $itineraryTotal = max(0, round((float) $b->total_price - $servicesTotal, 2));
+            $byGuide[$guideId]['earning'] += $itineraryTotal;
+        }
+
+        if (empty($byGuide)) {
+            return collect();
+        }
+
+        $profiles = DB::table('profiles')->whereIn('id', array_keys($byGuide))->get()->keyBy('id');
+
+        return collect($byGuide)->map(function ($data, $guideId) use ($profiles) {
+            $p = $profiles->get($guideId);
+            $avgRating = TourGuideRating::whereHas('booking', fn($q) => $q->where('tour_guide_id', $guideId))->avg('rating') ?? 0;
+            return (object) [
+                'id'              => $guideId,
+                'full_name'       => $p->full_name ?? 'Unknown Guide',
+                'phone'           => $p->phone ?? null,
+                'tours_completed' => $data['tours_completed'],
+                'salary'          => round($data['salary'], 2),
+                'earning'         => round($data['earning'], 2),
+                'total_earnings'  => round($data['salary'] + $data['earning'], 2),
+                'avg_rating'      => $avgRating,
+            ];
+        })->sortByDesc('total_earnings')->values();
+    }
+
+    // Same per-service cost formula as GuideApiController::
+    // guideEarningsServiceCost() — is_transport is derived from the
+    // SERVICE's own base_fare/price_per_km, never read off the row
+    // itself (booking_service_statuses has no such column; an earlier
+    // version of the app-side helper this mirrors read $row->is_transport
+    // directly, which silently undercounted every transport service).
+    private function reportGuideServiceCost($service, $row): float
+    {
+        $isTransport = $service->base_fare !== null || $service->price_per_km !== null;
+        if ($isTransport) {
+            $distance = (float) ($row->service_distance_km ?? 0);
+            return (float) ($service->base_fare ?? 0) + (float) ($service->price_per_km ?? 0) * $distance;
+        }
+        if ($row->service_check_in && $row->service_check_out) {
+            $nights = max(1, \Carbon\Carbon::parse($row->service_check_in)->diffInDays(\Carbon\Carbon::parse($row->service_check_out)));
+            return (float) $service->price * $nights;
+        }
+        return (float) $service->price;
+    }
+
+
+    // ── Local Provider earnings (same table, under the guide table) ──
+    // Mirrors ProviderApiController's own per-service cost formulas
+    // BYTE-FOR-BYTE (customServiceInfo() / computeServiceOnlyAmounts()) so
+    // a provider's admin-reported earning can never disagree with what
+    // their own app screen shows. Duplicated here rather than made
+    // public/shared, since ReportController has no other reason to
+    // depend on ProviderApiController.
+    // FIX: type-hinted \App\Models\TourGuideBooking, but every caller passes a
+    // plain stdClass row from DB::table('tour_guide_bookings')->get() — never a
+    // real Eloquent model — which threw a TypeError the moment this report ran.
+    private function reportCustomServiceInfo($b): array
+    {
+        $rows     = \App\Models\BookingServiceStatus::where('booking_id', $b->id)->get();
+        $services = \App\Models\Service::whereIn('id', $rows->pluck('service_id'))->get()->keyBy('id');
+        $toDate   = fn($v) => $v ? \Carbon\Carbon::parse($v)->toDateString() : null;
+
+        $out = [];
+        foreach ($rows as $row) {
+            $s = $services->get($row->service_id);
+            if (!$s) continue;
+
+            $isTransport = $s->base_fare !== null || $s->price_per_km !== null;
+            $isAcc       = (int) $s->category_id === 23;
+            $checkIn     = $toDate($row->service_check_in);
+            $checkOut    = $toDate($row->service_check_out);
+            $nights      = ($isAcc && $checkIn && $checkOut)
+                ? max(1, \Carbon\Carbon::parse($checkIn)->diffInDays(\Carbon\Carbon::parse($checkOut)))
+                : null;
+            $distanceKm  = $row->service_distance_km !== null ? (float) $row->service_distance_km : 0.0;
+
+            $amount = $isTransport
+                ? ($s->computeTransportFare($distanceKm) ?? 0)
+                : ($isAcc ? (float) ($s->price ?? 0) * ($nights ?? 1) : (float) ($s->price ?? 0));
+
+            $out[$s->id] = ['amount' => round((float) $amount, 2), 'provider_id' => $s->provider_id];
+        }
+        return $out;
+    }
+
+    // Same fix as reportCustomServiceInfo() above — plain stdClass, not a model.
+    private function reportServiceOnlyAmounts($b)
+    {
+        // Eloquent normally decodes this JSON column via $casts automatically —
+        // a raw DB::table() row doesn't get that, so it arrives as text here.
+        $serviceIds = is_string($b->services) ? (json_decode($b->services, true) ?? []) : ($b->services ?? []);
+        $services = \App\Models\Service::whereIn('id', $serviceIds)
+            ->get(['id', 'name', 'price', 'base_fare', 'price_per_km', 'category_id', 'provider_id']);
+
+        $nights = 1;
+        if ($b->end_date) {
+            $nights = max(1, \Carbon\Carbon::parse($b->booking_date)->diffInDays(\Carbon\Carbon::parse($b->end_date)));
+        }
+
+        $nonTransportTotal = $services
+            ->filter(fn($s) => $s->base_fare === null && $s->price_per_km === null)
+            ->sum(function ($s) use ($nights) {
+                $isAccommodation = (int) $s->category_id === 23;
+                return $isAccommodation ? (float) ($s->price ?? 0) * $nights : (float) ($s->price ?? 0);
+            });
+
+        return $services->map(function ($s) use ($nonTransportTotal, $nights, $b) {
+            $isTransport = $s->base_fare !== null || $s->price_per_km !== null;
+            $isAccommodation = (int) $s->category_id === 23;
+
+            if ($isTransport) {
+                $amount = (float) $b->total_price - $nonTransportTotal;
+            } elseif ($isAccommodation) {
+                $amount = (float) ($s->price ?? 0) * $nights;
+            } else {
+                $amount = (float) ($s->price ?? 0);
+            }
+
+            // FIX: keyBy('id') needs an 'id' field INSIDE each mapped item to key by —
+            // this was missing, so every item resolved to the same empty key and
+            // silently overwrote the one before it, collapsing 2 services into 1
+            // and dropping the other's earning entirely.
+            return ['id' => $s->id, 'amount' => round($amount, 2), 'provider_id' => $s->provider_id];
+        })->keyBy('id');
+    }
+
+    // Every local provider's own earning within the period — same period
+    // filtering convention as the guide table above (completed + booking_date),
+    // so both tables in this one report answer "what happened in this period"
+    // the same way.
+    private function computeProviderEarnings(int $month, int $year): \Illuminate\Support\Collection
+    {
+        $bookings = DB::table('tour_guide_bookings')
+            ->where('status', 'completed')
+            ->whereIn('booking_type', ['custom', 'service_only'])
+            ->when($month > 0, fn($q) => $q->whereMonth('booking_date', $month))
+            ->when($year > 0, fn($q) => $q->whereYear('booking_date', $year))
+            ->get();
+
+        $byProvider = [];
+
+        foreach ($bookings as $b) {
+            $rows = \App\Models\BookingServiceStatus::where('booking_id', $b->id)
+                ->whereIn('status', ['approved', 'completed'])
+                ->get();
+            if ($rows->isEmpty()) continue;
+
+            $amountsById = $b->booking_type === 'custom'
+                ? $this->reportCustomServiceInfo($b)
+                : $this->reportServiceOnlyAmounts($b);
+
+            foreach ($rows as $row) {
+                $info = $amountsById[$row->service_id] ?? null;
+                if (!$info || ($info['amount'] ?? 0) <= 0 || !($info['provider_id'] ?? null)) continue;
+
+                $providerId = $info['provider_id'];
+                $byProvider[$providerId] ??= ['services_completed' => 0, 'earning_total' => 0.0];
+                $byProvider[$providerId]['services_completed']++;
+                $byProvider[$providerId]['earning_total'] += $info['amount'];
+            }
+        }
+
+        if (empty($byProvider)) {
+            return collect();
+        }
+
+        $profiles = DB::table('profiles')->whereIn('id', array_keys($byProvider))->get()->keyBy('id');
+
+        return collect($byProvider)->map(function ($data, $providerId) use ($profiles) {
+            $p = $profiles->get($providerId);
+            $serviceIds = \App\Models\Service::where('provider_id', $providerId)->pluck('id');
+            $avgRating  = \App\Models\ServiceRating::whereIn('service_id', $serviceIds)->avg('rating') ?? 0;
+            return (object) [
+                'id'                  => $providerId,
+                'full_name'           => $p->full_name ?? 'Unknown Provider',
+                'phone'               => $p->phone ?? null,
+                'services_completed'  => $data['services_completed'],
+                'earning_total'       => round($data['earning_total'], 2),
+                'avg_rating'          => $avgRating,
+            ];
+        })->sortByDesc('earning_total')->values();
     }
 
     // Fetches everything a single report type's content needs — extracted
@@ -197,32 +426,23 @@ class ReportController extends Controller
                 return compact('bookings', 'byStatus', 'topGuides', 'totalRevenue', 'totalBookings');
 
             case 'salary':
-                // Replaces the old draft/submitted/received/paid workflow
-                // entirely — this is now a LIVE calculation for the
-                // selected period, matching how the other 4 types work:
-                // every tour guide with at least one completed booking in
-                // this period, their tours completed, total earnings, and
-                // their overall rating (not period-scoped — ratings are
-                // reviews of the guide generally, not tied to one period).
-                $guideEarnings = DB::table('tour_guide_bookings')
-                    ->join('profiles', 'tour_guide_bookings.tour_guide_id', '=', 'profiles.id')
-                    ->where('tour_guide_bookings.status', 'completed')
-                    ->when($month > 0, fn($q) => $q->whereMonth('tour_guide_bookings.booking_date', $month))
-                    ->when($year > 0, fn($q) => $q->whereYear('tour_guide_bookings.booking_date', $year))
-                    ->selectRaw('profiles.id, profiles.full_name, profiles.phone, COUNT(*) as tours_completed, SUM(tour_guide_bookings.total_price) as total_earnings')
-                    ->groupBy('profiles.id', 'profiles.full_name', 'profiles.phone')
-                    ->orderByDesc('total_earnings')
-                    ->get()
-                    ->map(function ($g) {
-                        $g->avg_rating = TourGuideRating::whereHas('booking', fn($q) => $q->where('tour_guide_id', $g->id))->avg('rating') ?? 0;
-                        return $g;
-                    });
+                // Replaces the raw SUM(total_price) calculation with the
+                // same 20%-package / custom-itinerary formula the guide's
+                // own app screen uses — see computeGuideSalaryEarnings().
+                $guideEarnings = $this->computeGuideSalaryEarnings($month, $year);
 
                 $totalGuides   = $guideEarnings->count();
                 $totalEarnings = $guideEarnings->sum('total_earnings');
                 $totalTours    = $guideEarnings->sum('tours_completed');
 
-                return compact('guideEarnings', 'totalGuides', 'totalEarnings', 'totalTours');
+                // Local providers, in the same report, same period — see
+                // computeProviderEarnings().
+                $providerEarnings     = $this->computeProviderEarnings($month, $year);
+                $totalProviders       = $providerEarnings->count();
+                $totalProviderEarning = $providerEarnings->sum('earning_total');
+                $totalServices        = $providerEarnings->sum('services_completed');
+
+                return compact('guideEarnings', 'totalGuides', 'totalEarnings', 'totalTours', 'providerEarnings', 'totalProviders', 'totalProviderEarning', 'totalServices');
 
             default:
                 return [];
@@ -310,29 +530,43 @@ class ReportController extends Controller
                 ];
 
             case 'salary':
-                $guideEarnings = DB::table('tour_guide_bookings')
-                    ->join('profiles', 'tour_guide_bookings.tour_guide_id', '=', 'profiles.id')
-                    ->where('tour_guide_bookings.status', 'completed')
-                    ->when($month > 0, fn($q) => $q->whereMonth('tour_guide_bookings.booking_date', $month))
-                    ->when($year > 0, fn($q) => $q->whereYear('tour_guide_bookings.booking_date', $year))
-                    ->selectRaw('profiles.id, profiles.full_name, profiles.phone, COUNT(*) as tours_completed, SUM(tour_guide_bookings.total_price) as total_earnings')
-                    ->groupBy('profiles.id', 'profiles.full_name', 'profiles.phone')
-                    ->orderByDesc('total_earnings')
-                    ->get()
-                    ->map(function ($g) {
-                        $g->avg_rating = TourGuideRating::whereHas('booking', fn($q) => $q->where('tour_guide_id', $g->id))->avg('rating') ?? 0;
-                        return $g;
-                    });
+                // Same corrected calculation as getReportTypeData()'s own
+                // 'salary' case — export and on-screen display must never
+                // be allowed to disagree.
+                $guideEarnings = $this->computeGuideSalaryEarnings($month, $year);
+                $providerEarnings = $this->computeProviderEarnings($month, $year);
 
                 $totalGuides   = $guideEarnings->count();
                 $totalEarnings = $guideEarnings->sum('total_earnings');
                 $totalTours    = $guideEarnings->sum('tours_completed');
+                $totalProviders       = $providerEarnings->count();
+                $totalProviderEarning = $providerEarnings->sum('earning_total');
+                $totalServices        = $providerEarnings->sum('services_completed');
+
+                // Excel: guides first, a blank separator row, then local
+                // providers — one sheet, two stacked tables (matches how
+                // generateCombinedExcel() already stacks sections elsewhere
+                // in this controller).
+                $excelRows = $guideEarnings->map(fn($g) => [
+                    $g->full_name, $g->phone ?? 'N/A', $g->tours_completed,
+                    '₱' . number_format($g->salary, 2), '₱' . number_format($g->earning, 2),
+                    '₱' . number_format($g->total_earnings, 2), number_format($g->avg_rating, 1),
+                ])->toArray();
+                $excelRows[] = ['', '', '', '', '', '', ''];
+                $excelRows[] = ['LOCAL PROVIDERS', '', '', '', '', '', ''];
+                $excelRows[] = ['Provider', 'Phone', 'Services Completed', '', '', 'Total Earning', 'Rating'];
+                foreach ($providerEarnings as $pr) {
+                    $excelRows[] = [
+                        $pr->full_name, $pr->phone ?? 'N/A', $pr->services_completed, '', '',
+                        '₱' . number_format($pr->earning_total, 2), number_format($pr->avg_rating, 1),
+                    ];
+                }
 
                 return [
-                    'pdfData' => compact('guideEarnings', 'totalGuides', 'totalEarnings', 'totalTours', 'month', 'year') + ['type' => 'salary'],
-                    'excelHeadings' => ['Tour Guide', 'Phone', 'Tours Completed', 'Total Earnings', 'Rating'],
-                    'excelRows' => $guideEarnings->map(fn($g) => [$g->full_name, $g->phone ?? 'N/A', $g->tours_completed, '₱' . number_format($g->total_earnings, 2), number_format($g->avg_rating, 1)])->toArray(),
-                    'sheetTitle' => 'Salary',
+                    'pdfData' => compact('guideEarnings', 'totalGuides', 'totalEarnings', 'totalTours', 'providerEarnings', 'totalProviders', 'totalProviderEarning', 'totalServices', 'month', 'year') + ['type' => 'salary'],
+                    'excelHeadings' => ['Tour Guide', 'Phone', 'Tours/Services Completed', 'Salary (Packages)', 'Earning (Custom)', 'Total Salary/Earnings', 'Rating'],
+                    'excelRows' => $excelRows,
+                    'sheetTitle' => 'Salary/Earnings',
                 ];
 
             default:
@@ -778,7 +1012,7 @@ class ReportController extends Controller
             'spots'        => ['icon' => 'bi-geo-alt',        'label' => 'Attractions',  'color' => '#057a55'],
             'demographics' => ['icon' => 'bi-bar-chart',      'label' => 'Demographics', 'color' => '#0e9f6e'],
             'bookings'     => ['icon' => 'bi-calendar-check', 'label' => 'Bookings',     'color' => '#d97706'],
-            'salary'       => ['icon' => 'bi-cash-stack',     'label' => 'Salary',       'color' => '#dc2626'],
+            'salary'       => ['icon' => 'bi-cash-stack',     'label' => 'Salary/Earnings', 'color' => '#dc2626'],
         ];
 
         $pdf = Pdf::loadView('admin.reports.pdf.combined-report', [
@@ -835,7 +1069,7 @@ class ReportController extends Controller
 
     private function generateCombinedExcel(Request $request, string $title, string $safeFileName, array $sections, string $mode, array $types, int $month, int $year)
     {
-        $typeLabels = ['visitors' => 'Visitors', 'spots' => 'Attractions', 'demographics' => 'Demographics', 'bookings' => 'Bookings', 'salary' => 'Salary'];
+        $typeLabels = ['visitors' => 'Visitors', 'spots' => 'Attractions', 'demographics' => 'Demographics', 'bookings' => 'Bookings', 'salary' => 'Salary/Earnings'];
 
         // Excel preview: render each type's data as its own labeled HTML
         // table section (same technique as the single-type preview),
