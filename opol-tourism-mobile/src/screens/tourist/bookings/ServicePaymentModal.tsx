@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, Modal,
   ActivityIndicator, Alert,
@@ -9,6 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { bookingApi } from '../../../services/api';
 import { T, formatPeso } from './bookingShared';
+import PaymentCelebration from '../../../../components/PaymentCelebration'; // adjust path
 
 interface Props {
   visible: boolean;
@@ -36,6 +37,19 @@ export default function ServicePaymentModal({ visible, bookingId, onClose, onSuc
   const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
   const [checkingPay, setCheckingPay] = useState(false);
   const [downpayment, setDownpayment] = useState<number | null>(null);
+  const [paid, setPaid]               = useState(false);
+  const doneTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Payment confirmed: show a short success moment (chime + confetti)
+  // INSIDE the modal, then hand over to the parent. Calling onSuccess()
+  // straight away would close the modal before anything could play.
+  const finishPaid = useCallback(() => {
+    setPaid(true);
+    if (doneTimer.current) clearTimeout(doneTimer.current);
+    doneTimer.current = setTimeout(() => onSuccess(), 2200);
+  }, [onSuccess]);
+
+  React.useEffect(() => () => { if (doneTimer.current) clearTimeout(doneTimer.current); }, []);
 
   // Fires once the modal becomes visible with a real booking id —
   // immediately requests a fresh payment link rather than waiting for
@@ -58,7 +72,7 @@ export default function ServicePaymentModal({ visible, bookingId, onClose, onSuc
 
   React.useEffect(() => {
     if (visible && bookingId) startPayment();
-    if (!visible) { setCheckoutUrl(null); setDownpayment(null); }
+    if (!visible) { setCheckoutUrl(null); setDownpayment(null); setPaid(false); }
   }, [visible, bookingId, startPayment]);
 
   // ── X button / Android back while WebView is open ──────────
@@ -72,7 +86,7 @@ export default function ServicePaymentModal({ visible, bookingId, onClose, onSuc
     try {
       await bookingApi.confirmServicePayment(bookingId);
       setCheckingPay(false);
-      onSuccess();
+      finishPaid();
     } catch (e: any) {
       setCheckingPay(false);
       const msg = (e?.response?.data?.message ?? '').toLowerCase();
@@ -109,7 +123,7 @@ export default function ServicePaymentModal({ visible, bookingId, onClose, onSuc
       try {
         await bookingApi.confirmServicePayment(bookingId);
         setCheckingPay(false);
-        onSuccess();
+        finishPaid();
         return;
       } catch (e: any) {
         const msg = (e?.response?.data?.message ?? '').toLowerCase();
@@ -155,14 +169,22 @@ export default function ServicePaymentModal({ visible, bookingId, onClose, onSuc
           <View style={{ width: 36 }} />
         </LinearGradient>
 
-        {(loading || checkingPay) && (
+        {paid && (
+          <View style={s.center}>
+            <View style={s.paidCircle}><Ionicons name="checkmark" size={40} color={T.white} /></View>
+            <Text style={s.paidTitle}>Payment Successful</Text>
+            {downpayment != null && <Text style={s.paidAmt}>{formatPeso(downpayment)}</Text>}
+          </View>
+        )}
+
+        {!paid && (loading || checkingPay) && (
           <View style={s.center}>
             <ActivityIndicator size="large" color={T.coral} />
             <Text style={s.loadingTxt}>{checkingPay ? 'Verifying your payment…' : 'Preparing payment…'}</Text>
           </View>
         )}
 
-        {!loading && !checkingPay && checkoutUrl && (
+        {!paid && !loading && !checkingPay && checkoutUrl && (
           <>
             {downpayment != null && (
               <View style={s.amountBar}>
@@ -197,6 +219,8 @@ export default function ServicePaymentModal({ visible, bookingId, onClose, onSuc
             />
           </>
         )}
+
+        {paid && <PaymentCelebration />}
       </View>
     </Modal>
   );
@@ -207,6 +231,9 @@ const s = StyleSheet.create({
   headerTitle: { color: T.white, fontWeight: '800', fontSize: 17 },
   backBtn:     { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.15)', justifyContent: 'center', alignItems: 'center' },
   center:      { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 12 },
+  paidCircle:  { width: 72, height: 72, borderRadius: 36, backgroundColor: T.teal, justifyContent: 'center', alignItems: 'center' },
+  paidTitle:   { fontSize: 15, fontWeight: '600', color: T.ink3 },
+  paidAmt:     { fontSize: 32, fontWeight: '800', color: T.ink },
   loadingTxt:  { fontSize: 13, color: T.ink3, fontWeight: '600' },
   amountBar:   { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: T.teal + '12', paddingHorizontal: 16, paddingVertical: 12 },
   amountLabel: { fontSize: 13, color: T.teal, fontWeight: '700' },

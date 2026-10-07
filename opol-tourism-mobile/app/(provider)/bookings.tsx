@@ -6,7 +6,7 @@ import {
   TextInput, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import ViewRouteModal from './ViewRouteModal';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -43,6 +43,9 @@ const STATUS_META: Record<string, { label: string; color: string; bg: string; ca
   // gray, not red.
   cancelled:      { label: 'Cancelled',  color: '#6b7280', bg: 'rgba(107,114,128,0.1)', cardBg: '#f3f4f6' },
 };
+
+// The retired name of 'paid' — an old row may still carry it.
+STATUS_META.partially_paid = STATUS_META.paid;
 
 function formatPeso(n: number) {
   // FIX: same issue as bookingShared.ts's own formatPeso — without an
@@ -189,7 +192,7 @@ export default function ProviderBookingsScreen() {
   const [bookings,   setBookings]   = useState<any[]>([]);
   const [loading,    setLoading]    = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<string | null>(null); // null = All
+  const [statusFilter, setStatusFilter] = useState<string | null>('needs_action'); // opens on "New"; null = All
   const [filterOpen, setFilterOpen] = useState(false);
   const [typeFilter, setTypeFilter] = useState<'transportation' | 'accommodation' | null>(null); // null = All Types
   const [typeFilterOpen, setTypeFilterOpen] = useState(false);
@@ -207,7 +210,9 @@ export default function ProviderBookingsScreen() {
   const load = useCallback(async () => {
     try {
       const res = await providerApi.getMyBookings();
-      setBookings(res.data?.data ?? res.data ?? []);
+      const list = res.data?.data ?? res.data ?? [];
+      // an old 'partially_paid' row is a 'paid' booking (the 20% downpayment IS the complete online payment)
+      setBookings(Array.isArray(list) ? list.map((b: any) => ({ ...b, status: b.status === 'partially_paid' ? 'paid' : b.status })) : []);
     } catch {
       Alert.alert('Error', 'Failed to load bookings.');
     } finally {
@@ -218,13 +223,20 @@ export default function ProviderBookingsScreen() {
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
+  // Opened from the Home banner or its "Bookings" tile: jump to the New filter, even if another
+  // filter was chosen before (`t` is fresh every time, so it works on every visit).
+  const params = useLocalSearchParams<{ filter?: string; t?: string }>();
+  useEffect(() => {
+    if (params.filter === 'new') { setStatusFilter('needs_action'); setTypeFilter(null); setFilterOpen(false); setTypeFilterOpen(false); }
+  }, [params.filter, params.t]);
+
   // Same "ready to complete" rule used in the detail sheet
   // (canComplete) — replicated here so the list-level filter matches
   // exactly, not an approximation of it.
   const needsAction = useCallback((b: any) => {
     // A finished booking never needs the provider's action — this also stops a
     // stale "resubmitted" flag on an old service row from keeping a completed
-    // (or cancelled / rejected) booking in Needs Action forever.
+    // (or cancelled / rejected) booking in New forever.
     if (['completed', 'cancelled', 'rejected'].includes(b.status)) return false;
     if (b.booking_type === 'custom') {
       return (['pending', 'accepted'].includes(b.status)
@@ -232,7 +244,12 @@ export default function ProviderBookingsScreen() {
         // a paid tour with a service of theirs that can now be marked completed
         || (b.my_service_statuses ?? []).some((s: any) => s.can_complete);
     }
-    if (b.status === 'pending') return true;
+    if (b.status === 'pending') {
+      // Pending can also mean "waiting on a DIFFERENT provider's service" — then I have already
+      // answered and there is nothing for me to do (the same rule the custom tours use above).
+      const mine = b.my_service_statuses ?? [];
+      return mine.length === 0 || mine.some((s: any) => s.status === 'pending');
+    }
     if (b.status === 'paid') {
       const serviceDateStr = b.end_date ?? b.booking_date;
       const started = serviceDateStr ? new Date(serviceDateStr) <= new Date() : true;
@@ -251,6 +268,8 @@ export default function ProviderBookingsScreen() {
       .filter(b => {
         if (!statusFilter) return true;
         if (statusFilter === 'needs_action') return needsAction(b);
+        // 'Paid' also covers the older 'partially_paid' rows.
+        if (statusFilter === 'paid') return b.status === 'paid' || b.status === 'partially_paid';
         return b.status === statusFilter;
       })
       .filter(b => {
@@ -266,11 +285,14 @@ export default function ProviderBookingsScreen() {
           ? myServices.some((s: any) => s.is_transport)
           : myServices.some((s: any) => !s.is_transport);
       })
-      // "Needs Action" is the provider's feed (their New): latest activity on top.
+      // "New" is the provider's feed (their New): latest activity on top.
       .sort((a, b) => statusFilter === 'needs_action' ? activityMs(b) - activityMs(a) : 0),
     [bookings, statusFilter, typeFilter, needsAction]
   );
-  const pendingCount = bookings.filter(b => b.status === 'pending').length;
+  // The number in the header is exactly what the "New" filter lists (the same function).
+  const needsActionCount = bookings.filter(needsAction).length;
+  const filtersActive = statusFilter !== null || typeFilter !== null;
+  const clearFilters = () => { setStatusFilter(null); setTypeFilter(null); setFilterOpen(false); setTypeFilterOpen(false); };
 
   const openDetail = useCallback((item: any) => {
     setDetailItem(item);
@@ -764,9 +786,10 @@ export default function ProviderBookingsScreen() {
     // brand-new never-reviewed bookings, ones ready to mark complete,
     // and ones with a resubmitted service needing a fresh look. See
     // filteredBookings below for the actual logic.
-    { key: 'needs_action',   label: 'Needs Action' },
+    { key: 'needs_action',   label: 'New' },
     { key: 'pending',        label: 'Pending' },
     { key: 'approved',       label: 'Approved' },
+    { key: 'accepted',       label: 'Guide Accepted' },   // a custom tour the guide accepted
     { key: 'paid',           label: 'Paid' },
     { key: 'completed',      label: 'Completed' },
     { key: 'rejected',       label: 'Rejected' },
@@ -787,13 +810,13 @@ export default function ProviderBookingsScreen() {
         <Text style={s.headerTitle}>My Bookings</Text>
         <Text style={s.headerSub}>
           {bookings.length} booking{bookings.length !== 1 ? 's' : ''}
-          {pendingCount > 0 ? ` · ${pendingCount} awaiting your response` : ''}
+          {needsActionCount > 0 ? ` · ${needsActionCount} need your action` : ''}
         </Text>
       </LinearGradient>
 
-      <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: SPACING.md, paddingVertical: 10 }}>
+      <View style={{ flexDirection: 'row', gap: 6, paddingHorizontal: SPACING.md, paddingVertical: 6 }}>
         <View style={{ flex: 1, zIndex: 10 }}>
-          <TouchableOpacity style={s.filterBtn} onPress={() => setFilterOpen(v => !v)} activeOpacity={0.85}>
+          <TouchableOpacity style={s.filterBtn} onPress={() => { setTypeFilterOpen(false); setFilterOpen(v => !v); }} activeOpacity={0.85}>
             <Ionicons name="filter-outline" size={16} color={COLORS.primary} />
             <Text style={s.filterBtnTxt} numberOfLines={1}>{filterOptions.find(o => o.key === statusFilter)?.label ?? 'All'}</Text>
             <Ionicons name={filterOpen ? 'chevron-up' : 'chevron-down'} size={14} color={COLORS.textMuted} />
@@ -832,7 +855,7 @@ export default function ProviderBookingsScreen() {
         </View>
 
         <View style={{ flex: 1, zIndex: 9 }}>
-          <TouchableOpacity style={s.filterBtn} onPress={() => setTypeFilterOpen(v => !v)} activeOpacity={0.85}>
+          <TouchableOpacity style={s.filterBtn} onPress={() => { setFilterOpen(false); setTypeFilterOpen(v => !v); }} activeOpacity={0.85}>
             <Ionicons name="options-outline" size={16} color={COLORS.primary} />
             <Text style={s.filterBtnTxt} numberOfLines={1}>{typeFilterOptions.find(o => o.key === typeFilter)?.label ?? 'All Types'}</Text>
             <Ionicons name={typeFilterOpen ? 'chevron-up' : 'chevron-down'} size={14} color={COLORS.textMuted} />
@@ -889,13 +912,27 @@ export default function ProviderBookingsScreen() {
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={COLORS.primary} />
           }
-          ListEmptyComponent={
-            <View style={s.empty}>
-              <Ionicons name="calendar-outline" size={52} color={COLORS.textMuted} />
-              <Text style={s.emptyTitle}>No bookings yet</Text>
-              <Text style={s.emptySub}>Bookings for your services will show up here once tourists start booking.</Text>
-            </View>
-          }
+          ListEmptyComponent={(() => {
+            const none     = bookings.length === 0;
+            const caughtUp = !none && statusFilter === 'needs_action' && typeFilter === null;
+            const noMatch  = !none && !caughtUp && filtersActive;
+            return (
+              <View style={s.empty}>
+                <Ionicons name={(none ? 'calendar-outline' : caughtUp ? 'checkmark-done-outline' : 'funnel-outline') as any} size={52} color={COLORS.textMuted} />
+                <Text style={s.emptyTitle}>{none ? 'No bookings yet' : caughtUp ? "You're all caught up" : 'No bookings match'}</Text>
+                <Text style={s.emptySub}>
+                  {none ? 'Bookings for your services will show up here once tourists start booking.'
+                    : caughtUp ? 'No requests to answer and nothing waiting to be marked completed.'
+                    : `You have ${bookings.length} booking${bookings.length !== 1 ? 's' : ''}, but none fit the filters you chose.`}
+                </Text>
+                {(caughtUp || noMatch) ? (
+                  <TouchableOpacity style={s.clearBtn} onPress={clearFilters} activeOpacity={0.85}>
+                    <Text style={s.clearBtnTxt}>{caughtUp ? 'Show all bookings' : 'Clear filters'}</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            );
+          })()}
         />
       )}
 
@@ -976,13 +1013,15 @@ const s = StyleSheet.create({
   headerTitle: { color: '#fff', fontSize: 22, fontWeight: '800' },
   headerSub:   { color: 'rgba(255,255,255,0.7)', fontSize: 12, marginTop: 2 },
 
-  filterBtn:    { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start', backgroundColor: '#fff', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, borderWidth: 1.5, borderColor: COLORS.border },
-  filterBtnTxt: { fontSize: 13, fontWeight: '700', color: COLORS.text },
+  // Each button fills its own half of the row (alignSelf 'stretch'), so two buttons can never overlap; a long
+  // label shrinks and ends in "…" instead of pushing into its neighbour (flex: 1 on the text).
+  filterBtn:    { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'stretch', backgroundColor: '#fff', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 8, borderWidth: 1.5, borderColor: COLORS.border },
+  filterBtnTxt: { flex: 1, fontSize: 12.5, fontWeight: '700', color: COLORS.text },
   // Covers the whole rest of the screen below the button, invisible,
   // just to catch a tap anywhere outside the dropdown and close it.
   dropdownCatcher: { position: 'absolute', top: -1000, left: -1000, right: -1000, bottom: -1000, zIndex: 1 },
   dropdownPanel: { position: 'absolute', top: '100%', left: 0, marginTop: 4, minWidth: 180, backgroundColor: '#fff', borderRadius: 14, paddingVertical: 6, zIndex: 2, ...SHADOW },
-  dropdownOption: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12 },
+  dropdownOption: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 10 },
   dropdownOptionActive: { backgroundColor: COLORS.primary + '12' },
   dropdownOptionTxt: { fontSize: 14, fontWeight: '600', color: COLORS.text },
   dropdownOptionTxtActive: { color: COLORS.primary, fontWeight: '800' },
@@ -1003,6 +1042,8 @@ const s = StyleSheet.create({
   empty:      { alignItems: 'center', paddingTop: 70, paddingHorizontal: 24, gap: 8 },
   emptyTitle: { fontSize: 18, fontWeight: '700', color: COLORS.text, marginTop: 8 },
   emptySub:   { fontSize: 13, color: COLORS.textMuted, textAlign: 'center', lineHeight: 20 },
+  clearBtn:    { marginTop: 10, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 99, borderWidth: 1.5, borderColor: COLORS.primary },
+  clearBtnTxt: { fontSize: 13, fontWeight: '700', color: COLORS.primary },
 });
 
 const d = StyleSheet.create({

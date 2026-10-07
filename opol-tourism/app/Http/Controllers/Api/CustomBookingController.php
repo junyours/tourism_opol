@@ -12,6 +12,8 @@ use App\Models\Availability;
 use App\Models\Setting;
 use App\Models\User;
 use App\Models\TourGuideRating;
+use App\Support\AttractionRules;
+use App\Support\BookingBlockers;
 use App\Models\ServiceRating;
 use App\Services\PayMongoService;
 use Illuminate\Http\Request;
@@ -55,7 +57,7 @@ class CustomBookingController extends Controller
             // differently-named table, so hard-coding 'users' here
             // threw "Table 'users' doesn't exist" on every submit.
             'tour_guide_id'          => 'required|exists:' . User::class . ',id',
-            'booking_date'           => 'required|date|after_or_equal:tomorrow',
+            'booking_date'           => 'required|date|after_or_equal:' . now()->addDays(3)->toDateString(),
             'end_date'               => 'required|date|after_or_equal:booking_date',
             'days'                   => 'required|array|min:1',
             'days.*.date'            => 'required|date',
@@ -136,6 +138,17 @@ class CustomBookingController extends Controller
         // already exposes and Package::isAvailableOnDate() already uses
         // for the same purpose. A day's itinerary is only valid if
         // every attraction in it is actually open that day.
+        // First: every attraction in the whole itinerary must be usable at
+        // all (approved, active, not archived, not deleted). A missing or
+        // closed attraction is REJECTED — it used to be skipped silently.
+        $everySpot = collect($validated['days'])->pluck('spot_ids')->flatten()->unique()->values()->all();
+        $problems  = AttractionRules::problemsFor($everySpot);
+        if ($problems) {
+            return response()->json([
+                'message' => AttractionRules::summary($problems) . ' Please remove it from your itinerary and pick another attraction.',
+            ], 422);
+        }
+
         foreach ($validated['days'] as $day) {
             $dayDate = Carbon::parse($day['date']);
             foreach ($day['spot_ids'] as $spotId) {
@@ -180,6 +193,11 @@ class CustomBookingController extends Controller
         $serviceModels = [];
         foreach ($services as $svc) {
             $service = Service::findOrFail($svc['service_id']);
+            if ($service->status !== 'approved' || !$service->is_active || $service->is_archived) {
+                return response()->json([
+                    'message' => "\"{$service->name}\" is not available for booking right now.",
+                ], 422);
+            }
             $serviceModels[] = $service;
 
             $isTransport = $service->base_fare !== null || $service->price_per_km !== null;
@@ -491,6 +509,7 @@ class CustomBookingController extends Controller
         $end   = Carbon::parse($validated['end_date'])->toDateString();
 
         $services = Service::where('is_active', true)
+            ->where('status', 'approved')   // pending/rejected transport can't be booked
             ->where('is_archived', false)
             ->get(['id', 'base_fare', 'price_per_km']);
 
@@ -583,6 +602,43 @@ class CustomBookingController extends Controller
         return response()->json(['data' => $guides]);
     }
 
+    // Run right before a payment link is created: every attached service must
+    // still be switched on and still free on its own booked date/time. Reads the
+    // dates saved on each service row. Returns plain-language problems; empty
+    // means safe to pay.
+    private function servicePaymentBlockers(TourGuideBooking $booking): array
+    {
+        $problems = [];
+        $rows = BookingServiceStatus::where('booking_id', $booking->id)->get();
+
+        foreach ($rows as $row) {
+            $service = Service::find($row->service_id);
+            if (!$service || !$service->is_active || $service->status !== 'approved' || $service->is_archived) {
+                $problems[] = ($service?->name ?? 'A service') . ' is no longer available.';
+                continue;
+            }
+
+            if ($row->service_check_in && $row->service_check_out) {
+                $night = Carbon::parse($row->service_check_in)->startOfDay();
+                $end   = Carbon::parse($row->service_check_out)->startOfDay();
+                while ($night->lt($end)) {
+                    if (!ServiceAvailability::isAvailable($service->id, $night->toDateString())) {
+                        $problems[] = "{$service->name} is no longer available on {$night->toDateString()}.";
+                        break;
+                    }
+                    $night->addDay();
+                }
+            } elseif ($row->service_date) {
+                $date = Carbon::parse($row->service_date)->toDateString();
+                if (!ServiceAvailability::isAvailable($service->id, $date, $this->derivePeriod($service, $row->service_time))) {
+                    $problems[] = "{$service->name} is no longer available on {$date}.";
+                }
+            }
+        }
+
+        return $problems;
+    }
+
     // ── POST /api/bookings/custom/{id}/payment-link ────────────
     // Dedicated to custom bookings, deliberately separate from the
     // shared TouristBookingApiController::createPaymentLink() — that
@@ -615,10 +671,27 @@ class CustomBookingController extends Controller
             ], 422);
         }
 
+        // An approved service can still be switched off, or have its date
+        // blocked, before the tourist pays. Check again BEFORE taking money.
+        $svcProblems = $this->servicePaymentBlockers($booking);
+        if (!empty($svcProblems)) {
+            return response()->json([
+                'message' => implode(' ', $svcProblems) . ' You have not been charged. Please contact the admin so it can be replaced before you pay.',
+            ], 422);
+        }
+
         // First to pay keeps the guide: nothing is blocked until someone
         // pays, so several tourists can hold an accepted request for the
         // same days. Check the guide is still free on every day of the
         // tour BEFORE taking any money.
+        // A guide who has since been switched off or archived can't be paid either.
+        $guideRow = User::find($booking->tour_guide_id);
+        if (!$guideRow || !$guideRow->is_active || ($guideRow->is_archived ?? false)) {
+            return response()->json([
+                'message' => 'Your guide is no longer available. You have not been charged. Please choose another guide before you pay.',
+            ], 422);
+        }
+
         $gStart = Carbon::parse($booking->booking_date)->startOfDay();
         $gEnd   = Carbon::parse($booking->end_date ?? $booking->booking_date)->startOfDay();
         $taken  = [];
@@ -808,10 +881,17 @@ class CustomBookingController extends Controller
             ->where('service_id', $validated['service_id'])
             ->firstOrFail();
 
+        // An approved service is normally locked in — unless it has since become
+        // unavailable (archived, switched off or blocked), when the tourist must
+        // be able to drop it rather than be stuck with an unpayable booking.
         if ($row->status === 'approved') {
-            return response()->json([
-                'message' => 'This service was already approved by its provider, so it can\'t be removed now.',
-            ], 422);
+            $gone = collect(BookingBlockers::forBooking($booking))
+                ->contains(fn($i) => $i['kind'] === 'service' && $i['id'] === $row->service_id);
+            if (!$gone) {
+                return response()->json([
+                    'message' => 'This service was already approved by its provider, so it can\'t be removed now.',
+                ], 422);
+            }
         }
 
         $service   = Service::find($row->service_id);
@@ -1176,9 +1256,14 @@ class CustomBookingController extends Controller
         $booking = TourGuideBooking::where('id', $id)
             ->where('tourist_id', $request->user()->id)
             ->where('booking_type', 'custom')
-            ->whereIn('status', ['pending', 'rejected'])
-            ->where('guide_status', 'rejected')
+            ->whereIn('status', ['pending', 'accepted', 'rejected'])
             ->firstOrFail();
+
+        // Normally only for a guide who rejected. Also allowed when the guide
+        // accepted but has since become unavailable (taken by another tourist).
+        if (($booking->guide_status ?? '') !== 'rejected' && !BookingBlockers::guideItem($booking)) {
+            return response()->json(['message' => 'Your guide is still available for this tour.'], 422);
+        }
 
         if ($validated['tour_guide_id'] === $booking->tour_guide_id) {
             return response()->json([
@@ -1217,6 +1302,31 @@ class CustomBookingController extends Controller
             'message' => "Sent to {$guide->full_name}.",
             'data'    => ['id' => $booking->id],
         ]);
+    }
+
+    // ── POST /api/bookings/custom/{id}/cancel ───────────────────
+    // The tourist gives up on the whole custom tour. Only BEFORE payment:
+    // nothing is blocked on anyone's calendar yet, so there is nothing to
+    // release, and a paid tour has no refund path in the app.
+    public function cancel(Request $request, string $id)
+    {
+        $booking = TourGuideBooking::where('id', $id)
+            ->where('tourist_id', $request->user()->id)
+            ->where('booking_type', 'custom')
+            ->firstOrFail();
+
+        if (!in_array($booking->status, ['pending', 'accepted', 'rejected'], true)) {
+            return response()->json([
+                'message' => $booking->status === 'cancelled'
+                    ? 'This booking is already cancelled.'
+                    : 'A booking that has been paid can no longer be cancelled.',
+            ], 422);
+        }
+
+        $booking->update(['status' => 'cancelled']);
+        BookingServiceStatus::where('booking_id', $booking->id)->delete();
+
+        return response()->json(['message' => 'Booking cancelled.', 'data' => ['id' => $booking->id]]);
     }
 
     // ── POST /api/bookings/custom/{id}/add-service ──────────────

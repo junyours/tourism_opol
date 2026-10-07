@@ -95,6 +95,8 @@ Route::middleware(['auth', 'role:admin'])
 
     Route::get('/dashboard',        [AdminDashboardController::class, 'adminDashboard'])->name('dashboard');
     Route::get('/dashboard/filter', [AdminDashboardController::class, 'filterData'])->name('dashboard.filter');
+    // "View all" modal on the dashboard's Recent Visits (paginated + searchable + filterable)
+    Route::get('/dashboard/visits', [AdminDashboardController::class, 'visitsList'])->name('dashboard.visits');
     Route::get('/settings',         [AdminDashboardController::class, 'settings'])->name('settings');
     Route::put('/settings',         [AdminDashboardController::class, 'updateSettings'])->name('settings.update');
     Route::get('/logs',             [AdminDashboardController::class, 'activityLogs'])->name('logs');
@@ -114,6 +116,9 @@ Route::middleware(['auth', 'role:admin'])
     Route::prefix('tour-guide-bookings')->name('tour-guide-bookings.')->group(function () {
         Route::get   ('/',               [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'index'])        ->name('index');
         Route::get   ('/blocked-guides', [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'blockedGuidesForDate']) ->name('blocked-guides');
+        // Payment Issues: paid packages that could not become a booking (guide taken)
+        Route::post  ('/payment-issues/{id}/reassign', [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'reassignPaymentIssue']) ->name('payment-issues.reassign');
+        Route::post  ('/payment-issues/{id}/resolve',  [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'resolvePaymentIssue'])  ->name('payment-issues.resolve');
         Route::post  ('/{id}/status',    [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'updateStatus']) ->name('status');
         // Approve/reject ONE add-on service of a custom tour on its provider's behalf
         Route::post  ('/{id}/service-status', [\App\Http\Controllers\Admin\TourGuideBookingController::class, 'updateServiceStatus']) ->name('service-status');
@@ -300,6 +305,8 @@ Route::middleware(['auth', 'role:barangay_staff'])
 
     Route::get('/dashboard', [BarangayDashboardController::class, 'index'])->name('dashboard');
     Route::get('/dashboard/filter', [BarangayDashboardController::class, 'filterData'])->name('dashboard.filter');
+    // "View all" modal on the dashboard's Recent Visits (this barangay only)
+    Route::get('/dashboard/visits', [BarangayDashboardController::class, 'visitsList'])->name('dashboard.visits');
     Route::get('/map',       [BarangayMapController::class, 'index'])->name('map.index');
 
     // ── Bookings Monitor (read-only) ───────────────────────────

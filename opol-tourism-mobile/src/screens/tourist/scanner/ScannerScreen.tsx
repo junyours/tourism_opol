@@ -14,6 +14,7 @@ import {
   CheckInSetupModal, ReviewModal,
   Companion, VisitType, ScanState, ReceiptEntry,
 } from './CheckInComponents';
+import PaymentCelebration from '../../../../components/PaymentCelebration'; // adjust path
 
 // ── Main Scanner Screen ───────────────────────────────────────
 export default function ScannerScreen() {
@@ -28,6 +29,7 @@ export default function ScannerScreen() {
   const [visitId, setVisitId]           = useState('');
   const [showReview, setShowReview]     = useState(false);
   const [reviewDone, setReviewDone]     = useState(false);
+  const [reviewCelebrate, setReviewCelebrate] = useState(false);   // gentle chime + confetti after the review is sent
   const [showSetup, setShowSetup]       = useState(true);
   const [visitType, setVisitType]       = useState<VisitType>('solo');
   const [companions, setCompanions]     = useState<Companion[]>([]);
@@ -76,6 +78,7 @@ export default function ScannerScreen() {
     setSpotId('');
     setVisitId('');
     setReviewDone(false);
+    setReviewCelebrate(false);
     setVisitType('solo');
     setCompanions([]);
     setSelectedPersonIds([]);
@@ -188,7 +191,11 @@ export default function ScannerScreen() {
         }
       }
 
-      Vibration.vibrate([0, 80, 60, 80]);
+      // Success buzz only when someone was actually checked in. A repeat
+      // (everyone already visited) gets its own warning buzz instead.
+      if ((res.data.receipt ?? []).some((r: any) => r.status === 'checked_in')) {
+        Vibration.vibrate([0, 80, 60, 80]);
+      }
       showResult();
     } catch (err: any) {
       setScanState('error');
@@ -455,6 +462,12 @@ export default function ScannerScreen() {
         onClose={() => router.back()}
       />
 
+      {/* New check-in: short ding only (the scan already vibrates above, so no second haptic). */}
+      {scanState === 'success' && newCount > 0 && <PaymentCelebration variant="scan" haptic={false} />}
+      {/* Repeat scan: nobody new was checked in, so a low "bloop" and a warning buzz. */}
+      {scanState === 'success' && newCount === 0 && dupCount > 0 && <PaymentCelebration variant="repeat" />}
+      {reviewCelebrate && <PaymentCelebration variant="review" onDone={() => setReviewCelebrate(false)} />}
+
       {showReview && (
         <ReviewModal
           visible={showReview}
@@ -462,7 +475,7 @@ export default function ScannerScreen() {
           spotName={spotName}
           visitId={visitId}
           onClose={() => setShowReview(false)}
-          onSubmit={() => { setShowReview(false); setReviewDone(true); }}
+          onSubmit={() => { setShowReview(false); setReviewDone(true); setReviewCelebrate(true); }}
         />
       )}
     </View>

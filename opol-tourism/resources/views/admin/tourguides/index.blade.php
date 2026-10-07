@@ -51,6 +51,12 @@
 .stat-icon.acc  { background:rgba(37,99,235,.1); color:var(--blue); }
 .stat-icon.done { background:rgba(124,58,237,.1); color:var(--purple); }
 .stat-icon.arch { background:var(--off-white); color:var(--ink-2); }
+.type-tab.issue-tab { border-color:#fecaca; color:var(--red); background:var(--red-light); }
+.type-tab.issue-tab:hover { border-color:var(--red); background:#fee2e2; color:var(--red); }
+.type-tab.issue-tab.active { background:var(--red); border-color:var(--red); color:#fff; }
+.issue-badge { background:#dc2626; color:#fff; border-radius:999px; min-width:18px; height:18px; padding:0 6px; display:inline-flex; align-items:center; justify-content:center; font-size:.65rem; font-weight:800; line-height:1; }
+.type-tab.issue-tab.active .issue-badge { background:#fff; color:var(--red); }
+.issue-why { max-width:260px; white-space:normal; font-size:.74rem; color:var(--ink-2); }
 .type-tab.reassign-tab { border-color:var(--amber-border); color:var(--amber); background:var(--amber-light); }
 .type-tab.reassign-tab:hover { border-color:var(--amber); background:#fef3c7; color:var(--amber); }
 .type-tab.reassign-tab.active { background:var(--amber); border-color:var(--amber); color:#fff; }
@@ -297,8 +303,18 @@
                class="type-tab {{ $type==='service_only' ?'active':'' }}">
                 <i class="bi bi-tools"></i> Service Only
             </a>
+            {{-- Packages that were paid but could not become a booking. The red
+                 number is how many still need an admin; it disappears at 0. --}}
+            <a href="{{ request()->fullUrlWithQuery(['type'=>'payment_issues','status'=>'all']) }}"
+               class="type-tab issue-tab {{ $type==='payment_issues' ?'active':'' }}">
+                <i class="bi bi-exclamation-triangle"></i> Payment Issues
+                @if(($issueCount ?? 0) > 0)
+                <span class="issue-badge">{{ $issueCount }}</span>
+                @endif
+            </a>
         </div>
 
+        @if($type !== 'payment_issues')
         {{-- Secondary status filter — filters by status only, type is preserved --}}
         <div class="filter-group-label"><i class="bi bi-funnel"></i> Status</div>
         <div class="type-tabs status-tabs">
@@ -863,6 +879,70 @@
             @endif
         </div>
 
+        @else
+        {{-- ── Payment Issues — paid packages that could not be booked ── --}}
+        <div class="reason-box" style="margin-bottom:14px;">
+            <strong><i class="bi bi-info-circle me-1"></i>What this is</strong>
+            These tourists paid, but the guide they picked was booked by someone else first, so no booking was made.
+            Assign a free guide to give them their tour, or mark it resolved if you handled it outside the system.
+        </div>
+        <div class="table-card">
+            <div class="table-scroll">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Tourist</th>
+                        <th>Package</th>
+                        <th>Guide (taken)</th>
+                        <th>Tour Date</th>
+                        <th>Pax</th>
+                        <th>Paid</th>
+                        <th>Why</th>
+                        <th>Payment Ref #</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse($issues as $issue)
+                    <tr class="reassign-row">
+                        <td>
+                            <div style="font-weight:700;">{{ $issue->tourist_name }}</div>
+                            <div style="font-size:.7rem;color:var(--ink-3);">{{ $issue->tourist_email }}</div>
+                        </td>
+                        <td>{{ $issue->package_name }}</td>
+                        <td>{{ $issue->guide_name }}</td>
+                        <td>{{ $issue->booking_date ? \Carbon\Carbon::parse($issue->booking_date)->format('M d, Y') : '—' }}</td>
+                        <td>{{ $issue->group_size }}</td>
+                        <td>₱{{ number_format($issue->amount, 2) }}</td>
+                        <td class="issue-why">{{ $issue->reason ?? '—' }}</td>
+                        <td style="font-size:.7rem;color:var(--ink-3);">{{ $issue->link_id }}</td>
+                        <td>
+                            <div style="display:flex;gap:6px;">
+                                <button type="button" class="btn-icon icon-approve" title="Assign another guide"
+                                    onclick="openIssueReassign(@js($issue->id), @js($issue->tourist_name), @js($issue->package_name), @js($issue->booking_date), @js($issue->reason), @js($issue->guide_id))">
+                                    <i class="bi bi-person-check"></i>
+                                </button>
+                                <button type="button" class="btn-icon icon-view" title="Mark as resolved"
+                                    onclick="resolveIssue(@js($issue->id))">
+                                    <i class="bi bi-check2-all"></i>
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                    @empty
+                    <tr>
+                        <td colspan="9" style="text-align:center;color:var(--ink-3);padding:32px;">
+                            <i class="bi bi-check-circle" style="font-size:2rem;display:block;margin-bottom:8px;"></i>
+                            No payment issues. Every payment became a booking.
+                        </td>
+                    </tr>
+                    @endforelse
+                </tbody>
+            </table>
+            </div>
+        </div>
+        @endif
+
     </div>
 </div>
 
@@ -1100,6 +1180,12 @@
     @csrf
     <input type="hidden" name="status" value="rejected">
     <input type="hidden" name="rejection_reason" value="">
+</form>
+
+{{-- Payment Issues: mark one as resolved (note filled in by resolveIssue()) --}}
+<form id="issueResolveForm" method="POST" style="display:none;">
+    @csrf
+    <input type="hidden" name="resolution_note" value="">
 </form>
 
 {{-- Custom tour: approve/reject ONE add-on service on its provider's behalf --}}
@@ -1917,6 +2003,28 @@ async function openReassign(bookingId, touristName, packageName, bookingDate, re
     } finally {
         noteEl.style.display = 'none';
     }
+}
+// Payment Issues: reuse the Reassign modal, but post to the payment-issue route.
+// openReassign() sets the form action synchronously before its first await,
+// so overriding it right after the call is safe.
+function openIssueReassign(issueId, touristName, packageName, bookingDate, reason, takenGuideId) {
+    openReassign(issueId, touristName, packageName, bookingDate, reason, takenGuideId);
+    document.getElementById('reassignForm').action =
+        `/admin/tour-guide-bookings/payment-issues/${issueId}/reassign`;
+}
+async function resolveIssue(issueId) {
+    const note = await openReason({
+        title: 'Mark as resolved?',
+        message: 'Use this when you handled it outside the system. The payment leaves this list.',
+        placeholder: 'e.g. Handled with the tourist directly on Oct 7',
+        confirmLabel: 'Mark Resolved',
+        requiredMessage: 'Please add a short note.'
+    });
+    if (note === null) return;
+    const form = document.getElementById('issueResolveForm');
+    form.action = `/admin/tour-guide-bookings/payment-issues/${issueId}/resolve`;
+    form.querySelector('input[name=resolution_note]').value = note;
+    form.submit();
 }
 function closeReassign() {
     document.getElementById('reassignModal').classList.remove('open');

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, Modal,
 } from 'react-native';
@@ -13,6 +13,11 @@ const T = {
   white:   '#ffffff',
   gold:    '#f59e0b',
 };
+
+// The server sends each review's booking type ('package' / 'custom'); show it as words, not the raw value.
+const tourLabel = (t?: string | null) =>
+  t === 'custom' ? 'Custom tour' : t === 'package' ? 'Package tour' : t === 'service_only' ? 'Service' : '';
+
 
 // ── Expandable review comment ──
 // Same real truncation-detection technique (onTextLayout, actual
@@ -66,22 +71,33 @@ export default function GuideOwnReviewsModal({
   const [reviewsPage, setReviewsPage]   = useState(1);
   const [reviewsMeta, setReviewsMeta]   = useState<{ current_page: number; last_page: number; total: number } | null>(null);
   const [pageLoading, setPageLoading]   = useState(false);
+  const [loadFailed, setLoadFailed]   = useState(false);
+  const reqId     = useRef(0);                         // only the NEWEST request may update the screen
+  const scrollRef = useRef<ScrollView>(null);
 
   const loadReviews = useCallback((page: number, isInitial: boolean) => {
+    const mine = ++reqId.current;
+    setLoadFailed(false);
     if (isInitial) setReviewsLoading(true); else setPageLoading(true);
-    // NOTE: assumes guideApi.getMyRatings(page) accepts a page argument —
-    // matching the backend's GuideApiController::ratings(), which is
-    // already properly paginated (reviews_meta.current_page/last_page).
-    // If your actual guideApi.ts client doesn't yet forward a page param
-    // here, that's a one-line addition needed to match.
+    // guideApi.getMyRatings(page) forwards the page number (see guideApi.ts); the server paginates 10 per page.
     guideApi.getMyRatings(page)
       .then((res: any) => {
+        if (mine !== reqId.current) return;           // an older, slower reply — ignore it
         setReviews(res.data?.reviews ?? []);
         setReviewsMeta(res.data?.reviews_meta ?? null);
+        scrollRef.current?.scrollTo?.({ y: 0, animated: false });   // a new page starts at its top
       })
-      .catch(() => { setReviews([]); setReviewsMeta(null); })
-      .finally(() => { setReviewsLoading(false); setPageLoading(false); });
+      .catch(() => {
+        if (mine !== reqId.current) return;
+        if (isInitial) { setReviews([]); setReviewsMeta(null); }
+        setLoadFailed(true);                          // say so, instead of pretending there are no reviews
+      })
+      .finally(() => {
+        if (mine !== reqId.current) return;
+        setReviewsLoading(false); setPageLoading(false);
+      });
   }, []);
+
 
   useEffect(() => {
     if (visible) {
@@ -91,6 +107,7 @@ export default function GuideOwnReviewsModal({
   }, [visible, loadReviews]);
 
   const goToPage = (page: number) => {
+    if (pageLoading || reviewsLoading) return;   // one page at a time
     if (page < 1 || (reviewsMeta && page > reviewsMeta.last_page)) return;
     setReviewsPage(page);
     loadReviews(page, false);
@@ -112,9 +129,14 @@ export default function GuideOwnReviewsModal({
             <Text style={m.title}>⭐ All Reviews {reviewsMeta && reviewsMeta.total > 0 ? `(${reviewsMeta.total})` : ''}</Text>
           </View>
 
-          <ScrollView showsVerticalScrollIndicator={false} style={{ paddingHorizontal: 20 }}>
+          <ScrollView ref={scrollRef} showsVerticalScrollIndicator={false} style={{ paddingHorizontal: 20 }}>
             {reviewsLoading ? (
               <ActivityIndicator size="small" color={T.coral} style={{ marginVertical: 24 }} />
+            ) : loadFailed ? (
+              <TouchableOpacity style={m.errorBox} onPress={() => loadReviews(reviewsPage, reviews.length === 0)} activeOpacity={0.8}>
+                <Ionicons name="cloud-offline-outline" size={22} color={T.ink3} />
+                <Text style={m.errorTxt}>Couldn’t load the reviews. Tap to retry.</Text>
+              </TouchableOpacity>
             ) : reviews.length === 0 ? (
               <Text style={m.emptyTxt}>No reviews yet.</Text>
             ) : (
@@ -132,7 +154,7 @@ export default function GuideOwnReviewsModal({
                         </View>
                         <View style={{ flex: 1 }}>
                           <Text style={m.name}>{r.tourist_name ?? 'Tourist'}</Text>
-                          {r.booking_type && <Text style={m.pkg}>{r.booking_type}</Text>}
+                          {!!tourLabel(r.booking_type) && <Text style={m.pkg}>{tourLabel(r.booking_type)}</Text>}
                         </View>
                         <View style={{ alignItems: 'flex-end' }}>
                           <View style={{ flexDirection: 'row', gap: 1 }}>
@@ -143,7 +165,7 @@ export default function GuideOwnReviewsModal({
                           {!!date && <Text style={m.date}>{date}</Text>}
                         </View>
                       </View>
-                      {r.comment && <ExpandableComment text={r.comment} />}
+                      {!!r.comment && <ExpandableComment text={r.comment} />}
                     </View>
                   );
                 })}
@@ -154,7 +176,7 @@ export default function GuideOwnReviewsModal({
             {reviewsMeta && reviewsMeta.last_page > 1 && (
               <View style={m.pagerRow}>
                 <TouchableOpacity
-                  disabled={reviewsPage <= 1}
+                  disabled={reviewsPage <= 1 || pageLoading}
                   onPress={() => goToPage(reviewsPage - 1)}
                   style={[m.pagerBtn, reviewsPage <= 1 && m.pagerBtnDisabled]}
                 >
@@ -162,7 +184,7 @@ export default function GuideOwnReviewsModal({
                 </TouchableOpacity>
                 <Text style={m.pagerLabel}>Page {reviewsMeta.current_page} of {reviewsMeta.last_page}</Text>
                 <TouchableOpacity
-                  disabled={reviewsPage >= reviewsMeta.last_page}
+                  disabled={reviewsPage >= reviewsMeta.last_page || pageLoading}
                   onPress={() => goToPage(reviewsPage + 1)}
                   style={[m.pagerBtn, reviewsPage >= reviewsMeta.last_page && m.pagerBtnDisabled]}
                 >
@@ -202,4 +224,6 @@ const m = StyleSheet.create({
   pagerBtn:   { width: 30, height: 30, borderRadius: 15, backgroundColor: '#f8fafc', borderWidth: 1, borderColor: T.border, justifyContent: 'center', alignItems: 'center' },
   pagerBtnDisabled: { opacity: 0.4 },
   pagerLabel: { fontSize: 11.5, color: T.ink3, fontWeight: '600' },
+  errorBox:   { alignItems: 'center', gap: 8, paddingVertical: 28 },
+  errorTxt:   { fontSize: 13, color: T.ink3, textAlign: 'center' },
 });

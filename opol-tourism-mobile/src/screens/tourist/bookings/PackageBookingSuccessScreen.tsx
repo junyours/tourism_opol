@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { T, displayDate, formatPeso } from './bookingShared';
+import PaymentCelebration from '../../../../components/PaymentCelebration'; // adjust path
 
 export default function PackageBookingSuccessScreen() {
   const insets = useSafeAreaInsets();
@@ -114,6 +115,9 @@ export default function PackageBookingSuccessScreen() {
 
         </Animated.View>
       </ScrollView>
+
+      {/* Paid: chime + haptic + confetti */}
+      <PaymentCelebration />
     </View>
   );
 }

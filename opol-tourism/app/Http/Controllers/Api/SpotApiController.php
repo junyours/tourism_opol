@@ -17,6 +17,7 @@ class SpotApiController extends Controller
     {
         $query = TouristAttraction::where('status', 'approved')
             ->where('is_active', true)
+            ->where('is_archived', false)
             ->whereNull('deleted_at')
             ->with(['category', 'barangay']);
 
@@ -30,7 +31,7 @@ class SpotApiController extends Controller
         if ($request->category_id) $query->where('category_id', $request->category_id);
         if ($request->barangay_id) $query->where('barangay_id', $request->barangay_id);
 
-        $spots = $query->orderByDesc('average_rating')->orderBy('name')->paginate(20);
+        $spots = $query->orderByDesc('average_rating')->orderBy('name')->paginate(max(1, min((int) ($request->per_page ?: 20), 100)));
 
         return response()->json([
             'data' => $spots->map(fn($s) => $this->format($s)),

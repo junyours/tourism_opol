@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { bookingApi, reviewsApi } from '../../../services/api';
 import { T, displayDate } from './bookingShared';
+import PaymentCelebration from '../../../../components/PaymentCelebration'; // adjust path
 
 // Same overall structure as RateBookingScreen.tsx (single guide rating),
 // but a service_only booking can have multiple services in one booking
@@ -29,6 +30,7 @@ export default function RateServiceBookingScreen() {
   const [loading,    setLoading]    = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [alreadyRated, setAlreadyRated] = useState(false);
+  const [celebrate, setCelebrate] = useState(false);   // soft chime + gentle confetti after submitting
 
   // A CUSTOM tour's services are rated here too (the guide is rated on its own
   // screen). Some may already be rated — only the unrated ones are listed.
@@ -121,9 +123,13 @@ export default function RateServiceBookingScreen() {
         is_anonymous:   isAnonymous,
         anonymous_name: isAnonymous ? anonymousName : null,
       });
-      Alert.alert('Thank You! 🌟', 'Your ratings have been submitted.', [
-        { text: 'OK', onPress: () => goBack() },
-      ]);
+      setCelebrate(true);
+      // Let the chime and confetti play before the dialog covers the screen.
+      setTimeout(() => {
+        Alert.alert('Thank You! 🌟', 'Your ratings have been submitted.', [
+          { text: 'OK', onPress: () => goBack() },
+        ]);
+      }, 1500);
     } catch (e: any) {
       Alert.alert('Submission Failed', e?.response?.data?.message ?? 'Could not submit your ratings. Please try again.');
     } finally {
@@ -163,6 +169,7 @@ export default function RateServiceBookingScreen() {
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={s.root}>
+        {celebrate && <PaymentCelebration variant="review" onDone={() => setCelebrate(false)} />}
         <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={[s.header, { paddingTop: insets.top + 12 }]}>
           <TouchableOpacity onPress={() => router.back()} style={s.backBtn}>
             <Ionicons name="arrow-back" size={22} color={T.white} />

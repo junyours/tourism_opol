@@ -31,6 +31,12 @@ import { Stack } from 'expo-router';
 // the persistent "Too many screens... extraneous" / "No route named...
 // exists" warnings the whole time. Registering it here with its correct
 // full name, in the layout where its folder actually lives, resolves it.
+//
+// FIX: 'payment-history' moved here from (tabs)/bookings/. Inside the
+// Bookings tab, opening it from Profile switched to the Bookings tab, so
+// "back" had no Profile to return to and fell through to Home. As a
+// root-level Stack screen it stacks on top of whichever tab opened it,
+// so "back" returns to that tab (Profile).
 export default function TouristRootLayout() {
   return (
     <Stack screenOptions={{ headerShown: false }}>
@@ -39,6 +45,7 @@ export default function TouristRootLayout() {
       <Stack.Screen name="products" options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="services" options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="packages/[id]" options={{ animation: 'slide_from_right' }} />
+      <Stack.Screen name="payment-history" options={{ animation: 'slide_from_right' }} />
     </Stack>
   );
 }

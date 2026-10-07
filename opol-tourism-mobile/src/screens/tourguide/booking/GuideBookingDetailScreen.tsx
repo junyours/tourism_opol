@@ -38,10 +38,12 @@ function StatusBadge({ status }: { status: string }) {
     accepted:    { color: T.success, bg: '#dcfce7', icon: 'checkmark-circle' },
     completed:   { color: T.purple,  bg: '#f3e8ff', icon: 'trophy-outline' },
     rejected:    { color: T.coral,   bg: '#fef2f2', icon: 'close-circle' },
+    pending:     { color: T.warning, bg: '#fef9c3', icon: 'time-outline' },
+    cancelled:   { color: T.ink3,    bg: '#f4f4f5', icon: 'ban-outline' },
     reassigning: { color: T.warning, bg: '#fef3c7', icon: 'sync-outline' },
   };
   const c = cfg[status] ?? { color: T.ink3, bg: '#f4f4f5', icon: 'help-circle-outline' };
-  const label = status === 'reassigning' ? 'Reassigning' : status.charAt(0).toUpperCase() + status.slice(1);
+  const label = status === 'reassigning' ? 'Reassigning' : status === 'rejected' ? 'Declined' : status.charAt(0).toUpperCase() + status.slice(1);
   return (
     <View style={[sb.wrap, { backgroundColor: c.bg }]}>
       <Ionicons name={c.icon as any} size={13} color={c.color} />
@@ -53,6 +55,10 @@ const sb = StyleSheet.create({
   wrap: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 11, paddingVertical: 5, borderRadius: 999, alignSelf: 'flex-start' },
   txt:  { fontSize: 12, fontWeight: '700' },
 });
+
+const peso = (n: number) =>
+  `₱${Number(n ?? 0).toLocaleString('en-PH', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
+
 
 function DetailRow({ icon, label, value }: { icon: string; label: string; value: string }) {
   return (
@@ -247,6 +253,50 @@ export default function GuideBookingDetailScreen() {
   const [accepting, setAccepting]       = useState(false);
   const [rejectModal, setRejectModal]   = useState(false);
   const [rejecting, setRejecting]       = useState(false);
+  // The server's current version of this booking is what is shown. The copy handed over by the list can be
+  // out of date (a request may have been auto-rejected meanwhile), and opening a booking from a notification
+  // hands over NO copy at all — then it is looked up by its id.
+  const [lookedUp, setLookedUp] = useState(false);
+  // What THIS guide earns from this booking — the very same per-booking figures as the Earnings screen
+  // (a package: salary = 20% of its price; a custom tour: the itinerary earning, split 20% in the app / 80% collected in
+  // person). Only a paid or completed booking has one.
+  const [share, setShare] = useState<any>(null);
+  const shareId = booking?.id ?? params.id;
+  useEffect(() => {
+    if (!booking || (booking.status !== 'paid' && booking.status !== 'completed')) { setShare(null); return; }
+    let alive = true;
+    (async () => {
+      try {
+        const res = await guideApi.getEarnings();
+        let found: any = null;
+        (res.data?.months ?? []).forEach((m: any) => (m.bookings ?? []).forEach((b: any) => { if (String(b.id) === String(shareId)) found = b; }));
+        if (alive) setShare(found);
+      } catch { if (alive) setShare(null); }
+    })();
+    return () => { alive = false; };
+  }, [shareId, booking?.status]);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const res   = await guideApi.getBookings();
+        const list  = res.data?.data ?? res.data ?? [];
+        const id    = params.id ?? initialBooking?.id;
+        const found = Array.isArray(list) ? list.find((b: any) => String(b.id) === String(id)) : null;
+        if (alive && found) setBooking(found);
+      } catch {}
+      if (alive) setLookedUp(true);
+    })();
+    return () => { alive = false; };
+  }, [params.id]);
+
+  if (!booking && !lookedUp) {
+    return (
+      <View style={s.center}>
+        <ActivityIndicator size="large" color={T.coral} />
+      </View>
+    );
+  }
 
   if (!booking) {
     return (
@@ -276,8 +326,9 @@ export default function GuideBookingDetailScreen() {
   // same amber "Reassigning" framing as the tourist sees, not a red
   // "Declined" one. Custom/service bookings keep the plain Declined look.
   const isReassigningPackage = isDeclined && isPackage;
-  // Real values (per guideApi.ts / admin panel) are 'paid' and 'accepted'.
-  const canComplete = isPaid || isAccepted;
+  // The server only lets a tour be completed once it has been PAID — a custom tour the guide has merely
+  // ACCEPTED is still waiting for the tourist to pay ("A custom tour can only be completed after it has been paid").
+  const canComplete = isPaid;
 
   // Receipt-style layout applies to any booking that's actually confirmed
   // in some way — paid, accepted, or completed. Pending/declined bookings
@@ -288,7 +339,10 @@ export default function GuideBookingDetailScreen() {
   // ── Date-block check ────────────────────────────────────────
   // Mirrors the backend restriction: guide cannot mark a tour
   // complete before its scheduled date has arrived.
-  const bookingDateObj = booking.booking_date ? new Date(booking.booking_date) : null;
+  // The server lets a tour be completed only on or after its LAST day: a multi-day custom tour runs until
+  // its end_date (a package has no end_date, so that is its single day).
+  const lastDay = booking.end_date ?? booking.booking_date;
+  const bookingDateObj = lastDay ? new Date(lastDay) : null;
   const todayObj = new Date();
   todayObj.setHours(0, 0, 0, 0);
   if (bookingDateObj) bookingDateObj.setHours(0, 0, 0, 0);
@@ -405,7 +459,7 @@ export default function GuideBookingDetailScreen() {
     }
     Alert.alert(
       'Mark Tour as Complete?',
-      'This confirms the tour has been conducted. The tourist will be notified and can rate you afterward. This cannot be undone.',
+      isCustom ? 'This confirms YOUR part of the tour has been done. This cannot be undone.' : 'This confirms the tour has been conducted. The tourist will be notified and can rate you afterward. This cannot be undone.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Mark Complete', style: 'default', onPress: doMarkComplete },
@@ -418,7 +472,7 @@ export default function GuideBookingDetailScreen() {
     try {
       await guideApi.updateBookingStatus(booking.id, 'completed');
       setBooking((prev: any) => ({ ...prev, status: 'completed' }));
-      Alert.alert('Tour Completed!', 'The tourist has been notified and can now rate you.', [
+      Alert.alert('Tour Completed!', isCustom ? 'Your part of this tour is marked completed.' : 'The tourist has been notified and can now rate you.', [
         { text: 'OK' },
       ]);
     } catch (err: any) {
@@ -515,9 +569,47 @@ export default function GuideBookingDetailScreen() {
             <View style={s.dashedDivider} />
 
             <View style={s.totalLineRow}>
-              <Text style={s.totalLineLabel}>TOTAL {isPaid ? 'PAID' : 'PRICE'}</Text>
-              <Text style={s.totalLineVal}>₱{totalPrice.toLocaleString()}</Text>
+              <Text style={s.totalLineLabel}>{isPaid || isCompleted ? 'TOURIST PAID' : 'PRICE'}</Text>
+              <Text style={s.totalLineVal}>{peso(totalPrice)}</Text>
             </View>
+
+            {/* What the GUIDE earns from this booking (not the full price above) */}
+            {!!share && (
+              <>
+                <View style={s.dashedDivider} />
+                <Text style={s.shareTitle}>YOUR SHARE</Text>
+                {share.booking_type === 'package' ? (
+                  <>
+                    <View style={s.lineRow}>
+                      <Text style={s.lineLabel}>Your salary (20%)</Text>
+                      <Text style={[s.lineVal, s.shareVal]}>{peso(share.salary)}</Text>
+                    </View>
+                    <Text style={s.shareNote}>The other 80% of the package price is not part of your pay.</Text>
+                  </>
+                ) : (
+                  <>
+                    {Number(share.services_total) > 0 && (
+                      <View style={s.lineRow}>
+                        <Text style={s.lineLabel}>Provider services</Text>
+                        <Text style={s.lineVal}>− {peso(share.services_total)}</Text>
+                      </View>
+                    )}
+                    <View style={s.lineRow}>
+                      <Text style={s.lineLabel}>Your earning</Text>
+                      <Text style={[s.lineVal, s.shareVal]}>{peso(share.earning)}</Text>
+                    </View>
+                    <View style={s.lineRow}>
+                      <Text style={s.lineLabel}>Paid through the app (20%)</Text>
+                      <Text style={s.lineVal}>{peso(share.in_system)}</Text>
+                    </View>
+                    <View style={s.lineRow}>
+                      <Text style={s.lineLabel}>Collect in person (80%)</Text>
+                      <Text style={s.lineVal}>{peso(share.on_hand)}</Text>
+                    </View>
+                  </>
+                )}
+              </>
+            )}
 
             <View style={s.dashedDivider} />
 
@@ -611,7 +703,7 @@ export default function GuideBookingDetailScreen() {
           <View style={[s.card, s.noticeCard]}>
             <Ionicons name="time-outline" size={18} color={T.warning} />
             <Text style={s.noticeTxt}>
-              You can mark this tour complete starting {formattedTourDate}.
+              You can mark this tour complete on or after {formattedTourDate}{booking.end_date && booking.end_date !== booking.booking_date ? ' (the last day of the tour)' : ''}.
             </Text>
           </View>
         )}
@@ -789,6 +881,9 @@ const s = StyleSheet.create({
   totalLineRow:   { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4 },
   totalLineLabel: { fontSize: 13, fontWeight: '800', color: T.ink, letterSpacing: 0.3 },
   totalLineVal:   { fontSize: 22, fontWeight: '800', color: T.coral },
+  shareTitle:   { fontSize: 11, fontWeight: '800', color: T.success, letterSpacing: 0.6, marginBottom: 4 },
+  shareVal:     { color: T.success, fontWeight: '800' },
+  shareNote:    { fontSize: 11, color: T.ink3, fontStyle: 'italic', marginTop: 2, lineHeight: 16 },
   refRow:         { gap: 2 },
   refLabel:       { fontSize: 10, fontWeight: '700', color: T.ink3, textTransform: 'uppercase', letterSpacing: 0.4 },
   refVal:         { fontSize: 11, color: T.ink3, fontWeight: '600', fontFamily: 'monospace' },

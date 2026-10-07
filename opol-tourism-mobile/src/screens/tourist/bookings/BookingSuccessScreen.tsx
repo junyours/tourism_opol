@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { T } from './bookingShared';
+import PaymentCelebration from '../../../../components/PaymentCelebration'; // adjust path
 
 export default function BookingSuccessScreen() {
   const insets  = useSafeAreaInsets();
@@ -81,6 +82,9 @@ export default function BookingSuccessScreen() {
         </View>
 
       </Animated.View>
+
+      {/* Submitted, not paid: confetti only, no payment chime or success haptic */}
+      <PaymentCelebration sound={false} haptic={false} />
     </LinearGradient>
   );
 }

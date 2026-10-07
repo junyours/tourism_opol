@@ -9,7 +9,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuthStore } from '../../../stores/authStore';
 import { guideApi } from '../../../services/guideApi';
@@ -46,10 +46,34 @@ const MONTH_NAMES = [
   'July','August','September','October','November','December',
 ];
 
+// The server sends each review's booking type ('package' / 'custom'), no longer a package name.
+const tourLabel = (t?: string | null) =>
+  t === 'custom' ? 'Custom tour' : t === 'package' ? 'Package tour' : t === 'service_only' ? 'Service' : '';
+
+// One row per month (by tour date) for tours that really happened or are paid and coming up — NOT every
+// booking ever made (rejected / cancelled / unanswered ones never took place). The money is what the guide
+// actually earns from those tours: the very same per-booking figures as the Earnings screen
+// (a package's salary = 20%, a custom tour's earning), not the full price the tourist paid.
+function monthlyHistory(bookings: any[], earned: Map<string, number>) {
+  const rows = new Map<string, any>();
+  bookings
+    .filter(b => (b.status === 'paid' || b.status === 'completed') && b.booking_date)
+    .forEach(b => {
+      const key = String(b.booking_date).slice(0, 7);                    // YYYY-MM
+      const r = rows.get(key) ?? { year: Number(key.slice(0, 4)), month: Number(key.slice(5, 7)), completed_bookings: 0, total_bookings: 0, total_earnings: 0 };
+      r.total_bookings += 1;
+      if (b.status === 'completed') r.completed_bookings += 1;
+      r.total_earnings += earned.get(String(b.id)) ?? 0;
+      rows.set(key, r);
+    });
+  return [...rows.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([, r]) => r);
+}
+
+
 type Review = {
   id: string; rating: number; comment: string | null;
   created_at: string; tourist_name: string;
-  tourist_avatar: string | null; package_name: string;
+  tourist_avatar: string | null; booking_type?: string | null;
 };
 
 type RatingsData = {
@@ -118,7 +142,7 @@ function ReviewCard({ item }: { item: Review }) {
         </View>
         <View style={{ flex: 1 }}>
           <Text style={rv.name}>{item.tourist_name}</Text>
-          <Text style={rv.pkg}>{item.package_name}</Text>
+          <Text style={rv.pkg}>{tourLabel(item.booking_type)}</Text>
         </View>
         <View style={{ alignItems: 'flex-end' }}>
           <View style={{ flexDirection: 'row', gap: 1 }}>
@@ -624,7 +648,7 @@ export default function GuideProfileScreen() {
   const router = useRouter();
   const { user, logout, updateUser } = useAuthStore();
 
-  const [summary,      setSummary]      = useState<any>(null);
+  const [completedTotal, setCompletedTotal] = useState<number>(0);   // every tour this guide has completed
   const [history,      setHistory]      = useState<any[]>([]);
   const [ratingsData,  setRatingsData]  = useState<RatingsData | null>(null);
   const [loading,      setLoading]      = useState(true);
@@ -640,19 +664,30 @@ export default function GuideProfileScreen() {
 
   const load = useCallback(async () => {
     try {
-      const [sumRes, histRes, ratRes] = await Promise.all([
-        guideApi.getEarningsSummary(),
-        guideApi.getEarningsHistory(),
+      const [bkRes, earnRes, ratRes] = await Promise.allSettled([
+        guideApi.getBookings(),
+        guideApi.getEarnings(),      // the same endpoint (and numbers) as the Earnings screen
         guideApi.getMyRatings(),
       ]);
-      setSummary(sumRes.data);
-      setHistory(histRes.data ?? []);
-      setRatingsData(ratRes.data ?? null);
+      if (bkRes.status === 'fulfilled') {
+        const list     = bkRes.value.data?.data ?? bkRes.value.data ?? [];
+        const bookings = Array.isArray(list) ? list : [];
+        // what the guide earns from each booking: a package's salary, or a custom tour's earning
+        const earned = new Map<string, number>();
+        if (earnRes.status === 'fulfilled') {
+          (earnRes.value.data?.months ?? []).forEach((m: any) =>
+            (m.bookings ?? []).forEach((b: any) => earned.set(String(b.id), Number(b.salary ?? b.earning ?? 0))));
+        }
+        setCompletedTotal(bookings.filter(b => b.status === 'completed').length);
+        setHistory(monthlyHistory(bookings, earned));
+      }
+      if (ratRes.status === 'fulfilled') setRatingsData(ratRes.value.data ?? null);
     } catch {}
     finally { setLoading(false); setRefreshing(false); }
   }, []);
 
-  useEffect(() => { load(); }, []);
+  // Reload every time the screen comes back into view, so the numbers reflect tours you just completed.
+  useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const handleProfileSaved = (updatedUser: any) => {
     updateUser(updatedUser);
@@ -725,7 +760,7 @@ export default function GuideProfileScreen() {
 
           <View style={s.statsBar}>
             {[
-              { label: 'Bookings', value: summary?.completed_bookings ?? 0 },
+              { label: 'Completed', value: completedTotal },
               { label: 'Ratings',  value: ratingsData?.total ?? 0 },
             ].map((st, i, arr) => (
               <View key={st.label} style={[s.statPill, i < arr.length - 1 && s.statPillBorder]}>
@@ -812,7 +847,7 @@ export default function GuideProfileScreen() {
                     <Text style={s.histSub}>{item.completed_bookings}/{item.total_bookings} completed</Text>
                   </View>
                   <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                    <Text style={s.histEarnings}>₱{Number(item.total_earnings ?? 0).toLocaleString()}</Text>
+                    <Text style={s.histEarnings}>₱{Number(item.total_earnings ?? 0).toLocaleString('en-PH', { minimumFractionDigits: item.total_earnings % 1 ? 2 : 0, maximumFractionDigits: 2 })}</Text>
                   </View>
                 </TouchableOpacity>
               ))

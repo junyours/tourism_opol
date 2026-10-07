@@ -114,71 +114,183 @@ class GuideApiController extends Controller
             ->whereNotNull('paid_at')
             ->whereIn('status', ['paid', 'completed'])
             ->whereIn('booking_type', ['package', 'custom'])
+            ->with('package')
+            ->orderBy('booking_date')
             ->get();
 
+        // What each custom booking actually IS (its places) — one lookup for all.
+        $placeInfo = $this->customBookingPlaces($bookings);
+
+        $blank = fn() => [
+            'salary' => 0.0, 'package_sales' => 0.0, 'salary_remaining' => 0.0, 'package_count' => 0,
+            'earning' => 0.0, 'earning_in_system' => 0.0, 'earning_on_hand' => 0.0, 'services_total' => 0.0, 'custom_count' => 0,
+        ];
+        $add = function (array &$acc, array $d) {
+            if ($d['booking_type'] === 'package') {
+                $acc['package_count']++;
+                $acc['salary']           += $d['salary'];
+                $acc['package_sales']    += $d['total_price'];
+                $acc['salary_remaining'] += $d['remaining'];
+            } else {
+                $acc['custom_count']++;
+                $acc['earning']           += $d['earning'];
+                $acc['earning_in_system'] += $d['in_system'];
+                $acc['earning_on_hand']   += $d['on_hand'];
+                $acc['services_total']    += $d['services_total'];
+            }
+        };
+
         $months = [];
-        $totals = ['salary' => 0.0, 'earning_in_system' => 0.0, 'earning_on_hand' => 0.0, 'earning_total' => 0.0];
+        $totals = $blank();
 
         foreach ($bookings as $b) {
-            $monthKey = \Carbon\Carbon::parse($b->paid_at)->format('Y-m');
-            $months[$monthKey] ??= [
-                'month'              => $monthKey,
-                'salary'             => 0.0,
-                'earning_in_system'  => 0.0,
-                'earning_on_hand'    => 0.0,
-                'earning_total'      => 0.0,
-            ];
+            $monthKey = Carbon::parse($b->paid_at)->format('Y-m');
+            $months[$monthKey] ??= ['month' => $monthKey, 'bookings' => []] + $blank();
 
-            if ($b->booking_type === 'package') {
-                $salary = round((float) $b->total_price * 0.20, 2);
-                $months[$monthKey]['salary'] += $salary;
-                $totals['salary'] += $salary;
-                continue;
-            }
-
-            // Custom: back the itinerary charge out of the stored total by
-            // subtracting the services — same derivation TouristBookingApiController
-            // already uses, so this figure always matches what the tourist sees.
-            $servicesTotal  = (float) \App\Models\BookingServiceStatus::where('booking_id', $b->id)
-                ->whereIn('status', ['approved', 'completed'])
-                ->get()
-                ->sum(function ($row) {
-                    $service = \App\Models\Service::find($row->service_id);
-                    return $service ? $this->guideEarningsServiceCost($service, $row) : 0.0;
-                });
-            $itineraryTotal = max(0, round((float) $b->total_price - $servicesTotal, 2));
-
-            $inSystem = round($itineraryTotal * 0.20, 2);
-            $onHand   = round($itineraryTotal - $inSystem, 2);
-
-            $months[$monthKey]['earning_in_system'] += $inSystem;
-            $months[$monthKey]['earning_on_hand']   += $onHand;
-            $months[$monthKey]['earning_total']      += $itineraryTotal;
-            $totals['earning_in_system'] += $inSystem;
-            $totals['earning_on_hand']   += $onHand;
-            $totals['earning_total']     += $itineraryTotal;
+            // One calculation per booking — the month and overall figures are just
+            // these added up, so the totals and the detail rows can never disagree.
+            $d = $this->guideBookingBreakdown($b, $placeInfo[$b->id] ?? null);
+            $add($months[$monthKey], $d);
+            $add($totals, $d);
+            $months[$monthKey]['bookings'][] = $d;
         }
 
-        $monthsList = collect($months)->values()->sortByDesc('month')->values()->map(fn($m) => [
-            'month'             => $m['month'],
-            'month_label'       => \Carbon\Carbon::parse($m['month'] . '-01')->format('F Y'),
-            'salary'            => round($m['salary'], 2),
-            'earning_in_system' => round($m['earning_in_system'], 2),
-            'earning_on_hand'   => round($m['earning_on_hand'], 2),
-            'earning_total'     => round($m['earning_total'], 2),
-            'sub_total'         => round($m['salary'] + $m['earning_total'], 2),
-        ]);
+        $list = array_values($months);
+        usort($list, fn($x, $y) => strcmp($y['month'], $x['month']));
 
         return response()->json([
-            'months' => $monthsList,
-            'totals' => [
-                'salary'            => round($totals['salary'], 2),
-                'earning_in_system' => round($totals['earning_in_system'], 2),
-                'earning_on_hand'   => round($totals['earning_on_hand'], 2),
-                'earning_total'     => round($totals['earning_total'], 2),
-                'whole'             => round($totals['salary'] + $totals['earning_total'], 2),
-            ],
+            'months' => array_map(fn($m) => [
+                'month'       => $m['month'],
+                'month_label' => Carbon::parse($m['month'] . '-01')->format('F Y'),
+                'bookings'    => $m['bookings'],
+            ] + $this->earningsBlock($m), $list),
+            'totals' => $this->earningsBlock($totals) + ['whole' => round($totals['salary'] + $totals['earning'], 2)],
         ]);
+    }
+
+    // The figures shown for one month or for everything — same keys either way.
+    private function earningsBlock(array $a): array
+    {
+        return [
+            'salary'            => round($a['salary'], 2),
+            'package_sales'     => round($a['package_sales'], 2),
+            'salary_remaining'  => round($a['salary_remaining'], 2),
+            'package_count'     => $a['package_count'],
+            'earning_total'     => round($a['earning'], 2),
+            'earning_in_system' => round($a['earning_in_system'], 2),
+            'earning_on_hand'   => round($a['earning_on_hand'], 2),
+            'services_total'    => round($a['services_total'], 2),
+            'custom_count'      => $a['custom_count'],
+            'sub_total'         => round($a['salary'] + $a['earning'], 2),
+        ];
+    }
+
+    // ONE booking's real numbers:
+    //   - Package: Salary = 20% of the package price; the other 80% is not the
+    //     guide's pay ("remaining").
+    //   - Custom Booking: Earning = the itinerary charge (booking total minus its
+    //     approved/completed add-on services, which belong to providers). Custom
+    //     bookings are only 20% paid through the app, so that Earning splits 20%
+    //     In-System / 80% On-Hand (collected in person).
+    private function guideBookingBreakdown($b, ?array $placeInfo = null): array
+    {
+        $total = (float) $b->total_price;
+        $d = [
+            'id'           => $b->id,
+            'booking_type' => $b->booking_type,
+            'booking_date' => $b->booking_date ? Carbon::parse($b->booking_date)->format('M d, Y') : null,
+            'end_date'     => $b->end_date ? Carbon::parse($b->end_date)->format('M d, Y') : null,
+            'total_price'  => round($total, 2),
+        ];
+
+        if ($b->booking_type === 'package') {
+            $salary = round($total * 0.20, 2);
+            return $d + [
+                'label'     => $b->package->name ?? 'Package Booking',
+                'salary'    => $salary,
+                'remaining' => round($total - $salary, 2),
+            ];
+        }
+
+        $servicesRaw = 0.0;
+        $rows = \App\Models\BookingServiceStatus::where('booking_id', $b->id)
+            ->whereIn('status', ['approved', 'completed'])
+            ->get();
+        foreach ($rows as $row) {
+            $service = \App\Models\Service::find($row->service_id);
+            if ($service) $servicesRaw += $this->guideEarningsServiceCost($service, $row);
+        }
+
+        $earning  = max(0, round($total - $servicesRaw, 2));
+        $inSystem = round($earning * 0.20, 2);
+        $onHand   = round($earning - $inSystem, 2);
+
+        $days = 1;
+        if ($b->end_date) {
+            $days = (int) abs(Carbon::parse($b->booking_date)->startOfDay()->diffInDays(Carbon::parse($b->end_date)->startOfDay())) + 1;
+        }
+
+        return $d + [
+            'label'          => 'Custom Booking',
+            'earning'        => $earning,
+            'services_total' => round($servicesRaw, 2),
+            'days'           => $days,
+            'rate_per_day'   => round($earning / $days, 2),
+            'in_system'      => $inSystem,
+            'on_hand'        => $onHand,
+            'places'         => $placeInfo['places'] ?? [],
+        ];
+    }
+
+    // A custom booking has no package name, so on its own it can only say
+    // "Custom Booking". This turns its saved itinerary (which stores only
+    // attraction IDs) into place names so the screen can show WHAT it is.
+    // One query covers every booking passed in. Returns [bookingId => ['places' => [names]]].
+    private function customBookingPlaces($bookings): array
+    {
+        $custom = [];
+        foreach ($bookings as $b) {
+            if ($b->booking_type === 'custom') $custom[] = $b;
+        }
+        if (!$custom) return [];
+
+        $ids = [];
+        foreach ($custom as $b) {
+            foreach ($this->decodeJsonList($b->itinerary) as $day) {
+                if (!is_array($day)) continue;
+                foreach ($this->decodeJsonList($day['spot_ids'] ?? []) as $id) $ids[$id] = true;
+            }
+            foreach ($this->decodeJsonList($b->spot_ids) as $id) $ids[$id] = true;
+        }
+        $names = $ids
+            ? \App\Models\TouristAttraction::whereIn('id', array_keys($ids))->pluck('name', 'id')->all()
+            : [];
+        $nameOf = fn($id) => $names[$id] ?? 'Unknown Spot';
+
+        $out = [];
+        foreach ($custom as $b) {
+            $days = array_values(array_filter($this->decodeJsonList($b->itinerary), 'is_array'));
+            usort($days, fn($x, $y) => strcmp((string) ($x['date'] ?? ''), (string) ($y['date'] ?? '')));
+
+            $places = [];
+            foreach ($days as $day) {
+                foreach ($this->decodeJsonList($day['spot_ids'] ?? []) as $id) $places[$nameOf($id)] = true;
+            }
+            // Older custom bookings saved a flat list of places, not per-day.
+            if (!$places) {
+                foreach ($this->decodeJsonList($b->spot_ids) as $id) $places[$nameOf($id)] = true;
+            }
+            $out[$b->id] = ['places' => array_keys($places)];
+        }
+        return $out;
+    }
+
+    // These columns are JSON — an Eloquent model may already hand back an array,
+    // or the raw JSON text. Either way, give back a plain array.
+    private function decodeJsonList($value): array
+    {
+        if (is_string($value)) $value = json_decode($value, true);
+        return is_array($value) ? $value : [];
     }
 
     // Same per-service cost formula CustomBookingController::serviceCostFromRow()
@@ -419,6 +531,22 @@ class GuideApiController extends Controller
 
     // ── Availability ──────────────────────────────────────────
 
+    // Which of $dates (YYYY-MM-DD) fall inside any [start, end] range in $ranges (inclusive, YYYY-MM-DD strings).
+    // ISO dates compare correctly as plain strings. Returned sorted and without duplicates.
+    private static function datesInsideRanges(array $dates, array $ranges): array
+    {
+        $hit = [];
+        foreach ($dates as $d) {
+            $d = substr((string) $d, 0, 10);
+            foreach ($ranges as [$start, $end]) {
+                if ($d >= $start && $d <= $end) { $hit[$d] = true; break; }
+            }
+        }
+        $out = array_keys($hit);
+        sort($out);
+        return $out;
+    }
+
     public function availability()
     {
         $guideId = Auth::id();
@@ -443,6 +571,27 @@ class GuideApiController extends Controller
         ]);
 
         $guideId = Auth::id();
+
+        // A day that already has a PAID tour on it can't be handed back as "available": the tourist has paid for
+        // this guide on that day, and freeing it would let a second tourist pay for the same guide. (Blocking such
+        // a day is harmless — it is already blocked — so only freeing is refused.)
+        if ($request->status === 'available') {
+            $ranges = TourGuideBooking::where('tour_guide_id', $guideId)
+                ->where('status', 'paid')
+                ->get(['booking_date', 'end_date'])
+                ->map(fn($b) => [
+                    Carbon::parse($b->booking_date)->toDateString(),
+                    Carbon::parse($b->end_date ?? $b->booking_date)->toDateString(),
+                ])->all();
+
+            $taken = self::datesInsideRanges($request->dates, $ranges);
+            if ($taken) {
+                return response()->json([
+                    'message'      => 'You already have a paid tour on ' . implode(', ', array_map(fn($d) => Carbon::parse($d)->format('M j'), $taken)) . '. Those days can\'t be changed.',
+                    'booked_dates' => $taken,
+                ], 422);
+            }
+        }
 
         foreach ($request->dates as $date) {
             Availability::updateOrCreate(

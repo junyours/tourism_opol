@@ -39,11 +39,21 @@
             "backgroundColor": "#000000"
           }
         }
-      ]
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Opol Tourism to access your photos so you can upload images.",
+          "cameraPermission": "Allow Opol Tourism to use your camera to take photos."
+        }
+      ],
+      "expo-audio",
+      "expo-asset",
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true,
-      "reactCompiler": true
+      "reactCompiler": false
     },
     "extra": {
       "router": {},

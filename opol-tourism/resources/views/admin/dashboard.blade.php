@@ -198,6 +198,94 @@
 .m-btn:hover { background:var(--red-dark); color:#fff; }
 @media(max-width:1080px){ .main-cards-row{grid-template-columns:1fr 1fr} .main-cards-row .origins-c{grid-column:1/-1} .sub-cards-row{grid-template-columns:repeat(2,1fr)} .spots-grid{grid-template-columns:repeat(2,1fr)} }
 @media(max-width:700px){ .main-cards-row{grid-template-columns:1fr} .charts-row{grid-template-columns:1fr} .sub-cards-row{grid-template-columns:repeat(2,1fr)} .spots-grid{grid-template-columns:1fr} }
+/* ── Check-in history modal (Recent Visits → View all) ───────────
+   Deliberately quiet: neutral greys, one dark accent for the selected
+   state, soft tints for tags. Scoped to .rv-* so nothing else changes. */
+.sec-lnk-btn { background:none; border:0; padding:0; cursor:pointer; font-family:inherit; }
+.rv-bd { position:fixed; inset:0; background:rgba(24,24,27,.42); z-index:9998; display:none; align-items:center; justify-content:center; padding:20px; }
+.rv-bd.open { display:flex; }
+.rv-modal { --rv-ink:#1f2328; --rv-mute:#6b7280; --rv-faint:#9aa1ab; --rv-line:#e7e8ea; --rv-soft:#f6f7f8; --rv-hover:#fafafb; --rv-dark:#2b2f36;
+    background:#fff; width:100%; max-width:1060px; height:min(86vh,780px); border-radius:16px; display:flex; flex-direction:column; overflow:hidden;
+    box-shadow:0 20px 60px rgba(0,0,0,.2); animation:mIn .2s cubic-bezier(.4,0,.2,1); color:var(--rv-ink); }
+.rv-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; padding:16px 20px 12px; border-bottom:1px solid var(--rv-line); flex-shrink:0; }
+.rv-title { font-size:1rem; font-weight:800; letter-spacing:-.1px; }
+.rv-sub { font-size:.72rem; color:var(--rv-mute); margin-top:2px; min-height:1em; }
+.rv-x { border:0; background:var(--rv-soft); width:30px; height:30px; border-radius:8px; color:var(--rv-mute); cursor:pointer; display:flex; align-items:center; justify-content:center; font-size:.8rem; flex-shrink:0; }
+.rv-x:hover { background:#eceef0; color:var(--rv-ink); }
+.rv-view { display:flex; flex-direction:column; flex:1; min-height:0; }
+.rv-view[hidden] { display:none; }
+.rv-tools { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:12px 20px; border-bottom:1px solid var(--rv-line); flex-shrink:0; }
+.rv-search { position:relative; flex:1 1 220px; min-width:180px; }
+.rv-search i { position:absolute; left:11px; top:50%; transform:translateY(-50%); color:var(--rv-faint); font-size:.78rem; pointer-events:none; }
+.rv-search input { width:100%; border:1px solid var(--rv-line); border-radius:9px; padding:7px 10px 7px 31px; font-size:.78rem; font-family:inherit; color:var(--rv-ink); background:#fff; outline:none; }
+.rv-search input:focus, .rv-sel:focus, .rv-date:focus { border-color:#b8bdc4; box-shadow:0 0 0 3px rgba(31,35,40,.06); }
+.rv-seg { display:inline-flex; background:var(--rv-soft); border-radius:9px; padding:2px; }
+.rv-seg button { border:0; background:none; font-family:inherit; font-size:.72rem; font-weight:600; color:var(--rv-mute); padding:5px 11px; border-radius:7px; cursor:pointer; white-space:nowrap; }
+.rv-seg button:hover { color:var(--rv-ink); }
+.rv-seg button.on { background:var(--rv-dark); color:#fff; }
+.rv-sel, .rv-date { border:1px solid var(--rv-line); border-radius:9px; padding:6px 9px; font-size:.74rem; font-family:inherit; color:var(--rv-ink); background:#fff; outline:none; }
+.rv-lbl { font-size:.62rem; font-weight:700; color:var(--rv-faint); text-transform:uppercase; letter-spacing:.4px; display:flex; align-items:center; gap:5px; }
+.rv-reset { border:0; background:none; color:var(--rv-mute); font-size:.72rem; font-weight:600; font-family:inherit; cursor:pointer; text-decoration:underline; text-underline-offset:2px; padding:4px 2px; }
+.rv-reset:hover { color:var(--rv-ink); }
+.rv-reset[hidden] { display:none; }
+.rv-tablewrap { flex:1; overflow:auto; min-height:0; transition:opacity .15s; }
+.rv-tablewrap.loading { opacity:.45; pointer-events:none; }
+.rv-table { width:100%; border-collapse:collapse; font-size:.78rem; }
+.rv-table th { position:sticky; top:0; background:#fff; z-index:1; text-align:left; font-size:.62rem; font-weight:700; text-transform:uppercase; letter-spacing:.5px; color:var(--rv-faint); padding:9px 12px; border-bottom:1px solid var(--rv-line); white-space:nowrap; }
+.rv-table th:first-child, .rv-table td:first-child { padding-left:20px; }
+.rv-table th:last-child,  .rv-table td:last-child  { padding-right:20px; }
+.rv-table td { padding:10px 12px; border-bottom:1px solid #f0f1f2; vertical-align:middle; }
+.rv-table tbody tr { cursor:pointer; transition:background .1s; }
+.rv-table tbody tr:hover, .rv-table tbody tr:focus-visible { background:var(--rv-hover); outline:none; }
+.rv-who { display:flex; align-items:center; gap:10px; min-width:0; }
+.rv-av { width:30px; height:30px; border-radius:50%; background:var(--rv-soft); color:var(--rv-mute); border:1px solid var(--rv-line); display:flex; align-items:center; justify-content:center; font-size:.7rem; font-weight:700; flex-shrink:0; }
+.rv-nm { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:210px; }
+.rv-mt { font-size:.68rem; color:var(--rv-mute); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:210px; }
+.rv-tag { display:inline-flex; align-items:center; gap:5px; font-size:.66rem; font-weight:600; padding:2px 9px; border-radius:999px; white-space:nowrap; }
+.rv-tag::before { content:''; width:5px; height:5px; border-radius:50%; background:currentColor; opacity:.6; }
+.rv-tag.solo   { background:#eef2f0; color:#3f5a4c; }
+.rv-tag.group  { background:#f4efe8; color:#6b5a45; }
+.rv-tag.guests { background:#eceef3; color:#4a5568; }
+.rv-num { font-variant-numeric:tabular-nums; }
+.rv-dash { color:var(--rv-faint); }
+.rv-empty { text-align:center; color:var(--rv-mute); padding:56px 20px; font-size:.8rem; }
+.rv-empty i { display:block; font-size:1.5rem; color:var(--rv-faint); margin-bottom:8px; }
+.rv-empty button { margin-top:10px; }
+.rv-foot { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; padding:10px 20px; border-top:1px solid var(--rv-line); flex-shrink:0; font-size:.72rem; color:var(--rv-mute); }
+.rv-foot-r { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.rv-pager { display:flex; align-items:center; gap:3px; }
+.rv-pager button { min-width:28px; height:28px; border:1px solid transparent; background:none; border-radius:7px; font-family:inherit; font-size:.72rem; font-weight:600; color:var(--rv-mute); cursor:pointer; padding:0 7px; }
+.rv-pager button:hover:not(:disabled):not(.on) { background:var(--rv-soft); color:var(--rv-ink); }
+.rv-pager button.on { background:var(--rv-dark); color:#fff; }
+.rv-pager button:disabled { opacity:.35; cursor:default; }
+.rv-pager .gap { color:var(--rv-faint); padding:0 3px; }
+/* detail view */
+.rv-dbar { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 20px; border-bottom:1px solid var(--rv-line); flex-shrink:0; }
+.rv-back { border:0; background:none; font-family:inherit; font-size:.76rem; font-weight:600; color:var(--rv-mute); cursor:pointer; display:flex; align-items:center; gap:6px; padding:4px 0; }
+.rv-back:hover { color:var(--rv-ink); }
+.rv-step { display:flex; align-items:center; gap:6px; font-size:.7rem; color:var(--rv-mute); }
+.rv-step button { width:26px; height:26px; border:1px solid var(--rv-line); background:#fff; border-radius:7px; cursor:pointer; color:var(--rv-mute); font-size:.7rem; }
+.rv-step button:hover:not(:disabled) { background:var(--rv-soft); color:var(--rv-ink); }
+.rv-step button:disabled { opacity:.35; cursor:default; }
+.rv-dbody { flex:1; overflow:auto; padding:18px 20px 22px; min-height:0; }
+.rv-id { display:flex; align-items:center; gap:14px; margin-bottom:18px; }
+.rv-id .rv-av { width:48px; height:48px; font-size:1.05rem; }
+.rv-id-nm { font-size:1.05rem; font-weight:800; letter-spacing:-.1px; display:flex; align-items:center; gap:9px; flex-wrap:wrap; }
+.rv-facts { display:grid; grid-template-columns:repeat(3,1fr); gap:1px; background:var(--rv-line); border:1px solid var(--rv-line); border-radius:12px; overflow:hidden; margin-bottom:20px; }
+.rv-fact { background:#fff; padding:12px 14px; min-width:0; }
+.rv-fact dt { font-size:.6rem; font-weight:700; text-transform:uppercase; letter-spacing:.5px; color:var(--rv-faint); margin:0 0 3px; }
+.rv-fact dd { margin:0; font-size:.82rem; font-weight:600; overflow-wrap:anywhere; }
+.rv-sech { font-size:.72rem; font-weight:700; color:var(--rv-ink); margin:0 0 8px; display:flex; align-items:center; gap:8px; }
+.rv-sech span { font-weight:600; color:var(--rv-faint); }
+.rv-comp { width:100%; border-collapse:collapse; font-size:.78rem; border:1px solid var(--rv-line); border-radius:12px; overflow:hidden; }
+.rv-comp th { text-align:left; font-size:.6rem; font-weight:700; text-transform:uppercase; letter-spacing:.5px; color:var(--rv-faint); background:var(--rv-soft); padding:8px 12px; }
+.rv-comp td { padding:9px 12px; border-top:1px solid #f0f1f2; }
+.rv-note { font-size:.74rem; color:var(--rv-mute); background:var(--rv-soft); border-radius:10px; padding:10px 12px; margin-bottom:16px; }
+.rv-actions { display:flex; gap:8px; margin-top:20px; }
+.rv-btn { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--rv-line); background:#fff; color:var(--rv-ink); font-family:inherit; font-size:.76rem; font-weight:600; padding:8px 14px; border-radius:9px; text-decoration:none; cursor:pointer; }
+.rv-btn:hover { background:var(--rv-soft); color:var(--rv-ink); }
+@media(max-width:820px){ .rv-hide-sm{display:none;} .rv-facts{grid-template-columns:repeat(2,1fr);} }
+@media(max-width:560px){ .rv-bd{padding:0;} .rv-modal{height:100vh;max-width:none;border-radius:0;} .rv-seg{order:3;} .rv-facts{grid-template-columns:1fr 1fr;} }
 </style>
 @endpush
 
@@ -518,7 +606,7 @@
 
         <div class="sec-hd">
             <div class="sec-ttl"><i class="bi bi-clock-history"></i> Recent Visits</div>
-            <a href="{{ route('admin.reports.visitors') }}" class="sec-lnk">View all <i class="bi bi-arrow-right"></i></a>
+            <button type="button" class="sec-lnk sec-lnk-btn" id="rvOpenBtn" onclick="openVisitsModal()">View all <i class="bi bi-arrow-right"></i></button>
         </div>
         <div class="visits-panel" id="recentVisitsPanel">
             @php $typeConfig = [
@@ -558,6 +646,90 @@
             @endforelse
         </div>
 
+    </div>
+</div>
+
+{{-- ── Check-in history modal (Recent Visits → View all) ── --}}
+<div class="rv-bd" id="rvBd" onclick="rvBackdrop(event)">
+    <div class="rv-modal" role="dialog" aria-modal="true" aria-labelledby="rvTitle">
+        <div class="rv-head">
+            <div>
+                <div class="rv-title" id="rvTitle">Check-in history</div>
+                <div class="rv-sub" id="rvSub">&nbsp;</div>
+            </div>
+            <button type="button" class="rv-x" onclick="closeVisitsModal()" aria-label="Close"><i class="bi bi-x-lg"></i></button>
+        </div>
+
+        {{-- List view --}}
+        <div class="rv-view" id="rvListView">
+            <div class="rv-tools">
+                <div class="rv-search">
+                    <i class="bi bi-search"></i>
+                    <input type="search" id="rvSearch" placeholder="Search visitor, companion, attraction, barangay…" autocomplete="off">
+                </div>
+                <div class="rv-seg" id="rvType" role="group" aria-label="Visit type">
+                    <button type="button" data-v="" class="on">All</button>
+                    <button type="button" data-v="solo">Solo</button>
+                    <button type="button" data-v="me_and_companions">Group</button>
+                    <button type="button" data-v="others_only">Guests</button>
+                </div>
+                <select class="rv-sel" id="rvBrgy" aria-label="Barangay">
+                    <option value="">All barangays</option>
+                    @foreach($barangays as $b)
+                        <option value="{{ $b }}">{{ $b }}</option>
+                    @endforeach
+                </select>
+                <label class="rv-lbl">From <input type="date" class="rv-date" id="rvFrom"></label>
+                <label class="rv-lbl">To <input type="date" class="rv-date" id="rvTo"></label>
+                <select class="rv-sel" id="rvSort" aria-label="Sort">
+                    <option value="newest">Newest first</option>
+                    <option value="oldest">Oldest first</option>
+                </select>
+                <button type="button" class="rv-reset" id="rvReset" hidden onclick="rvResetFilters()">Clear filters</button>
+            </div>
+
+            <div class="rv-tablewrap" id="rvWrap">
+                <table class="rv-table">
+                    <thead>
+                        <tr>
+                            <th>Visitor</th>
+                            <th>Attraction</th>
+                            <th>Type</th>
+                            <th>People</th>
+                            <th class="rv-hide-sm">Origin</th>
+                            <th>When</th>
+                        </tr>
+                    </thead>
+                    <tbody id="rvBody"></tbody>
+                </table>
+                <div class="rv-empty" id="rvEmpty" hidden></div>
+            </div>
+
+            <div class="rv-foot">
+                <div id="rvInfo">&nbsp;</div>
+                <div class="rv-foot-r">
+                    <label>Rows
+                        <select class="rv-sel" id="rvPer" style="padding:3px 6px;">
+                            <option>10</option><option>25</option><option>50</option>
+                        </select>
+                    </label>
+                    <div class="rv-pager" id="rvPager"></div>
+                </div>
+            </div>
+        </div>
+
+        {{-- Detail view --}}
+        <div class="rv-view" id="rvDetailView" hidden>
+            <div class="rv-dbar">
+                <button type="button" class="rv-back" onclick="rvBackToList()"><i class="bi bi-arrow-left"></i> All check-ins</button>
+                <div class="rv-step">
+                    <span id="rvStepTxt"></span>
+                    <button type="button" id="rvPrev" aria-label="Previous" onclick="rvStep(-1)"><i class="bi bi-chevron-left"></i></button>
+                    <button type="button" id="rvNext" aria-label="Next" onclick="rvStep(1)"><i class="bi bi-chevron-right"></i></button>
+                </div>
+            </div>
+            <div class="rv-dbody" id="rvDetail"></div>
+        </div>
     </div>
 </div>
 
@@ -799,6 +971,235 @@ async function loadData() {
 }
 
 switchPeriod('overall');
+</script>
+
+<script>
+/* Check-in history modal — Recent Visits → View all */
+(function () {
+    const URL_LIST  = "{{ route('admin.dashboard.visits') }}";
+    const URL_SPOT  = "/admin/spots/";
+    const $ = id => document.getElementById(id);
+    const st = { page: 1, per: 10, search: '', type: '', barangay: '', from: '', to: '', sort: 'newest',
+                 rows: [], meta: null, open: -1, loaded: false };
+    let ctrl = null, timer = null, opener = null;
+
+    const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    const tagCls = { solo:'solo', me_and_companions:'group', others_only:'guests' };
+    const tag = r => `<span class="rv-tag ${tagCls[r.visit_type] || 'solo'}">${esc(r.type_label)}</span>`;
+
+    function filtersActive() { return !!(st.search || st.type || st.barangay || st.from || st.to || st.sort !== 'newest'); }
+
+    function originCell(r) {
+        if (r.origin) return esc(r.origin);
+        const set = [...new Set((r.companions || []).map(c => c.origin).filter(Boolean))];
+        if (set.length === 1) return esc(set[0]);
+        return set.length > 1 ? `${set.length} origins` : '<span class="rv-dash">—</span>';
+    }
+
+    async function load() {
+        if (ctrl) ctrl.abort();
+        ctrl = new AbortController();
+        $('rvWrap').classList.add('loading');
+        const q = new URLSearchParams({ page: st.page, per_page: st.per, sort: st.sort });
+        if (st.search)   q.set('search', st.search);
+        if (st.type)     q.set('type', st.type);
+        if (st.barangay) q.set('barangay', st.barangay);
+        if (st.from)     q.set('date_from', st.from);
+        if (st.to)       q.set('date_to', st.to);
+        try {
+            const res = await fetch(`${URL_LIST}?${q}`, { signal: ctrl.signal,
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const json = await res.json();
+            st.rows = json.data || [];
+            st.meta = json.meta;
+            st.loaded = true;
+            // A page that no longer exists (filters narrowed the list) → go to the last real one.
+            if (st.rows.length === 0 && st.meta.total > 0 && st.page > st.meta.last_page) {
+                st.page = st.meta.last_page; return load();
+            }
+            render();
+        } catch (e) {
+            if (e.name === 'AbortError') return;
+            renderError();
+        } finally {
+            if (ctrl && !ctrl.signal.aborted) $('rvWrap').classList.remove('loading');
+        }
+    }
+
+    function render() {
+        const m = st.meta;
+        const body = $('rvBody'), empty = $('rvEmpty');
+        $('rvSub').textContent = m.total.toLocaleString() + (m.total === 1 ? ' check-in' : ' check-ins') + (filtersActive() ? ' match your filters' : ' recorded');
+        $('rvReset').hidden = !filtersActive();
+
+        if (st.rows.length === 0) {
+            body.innerHTML = '';
+            empty.hidden = false;
+            empty.innerHTML = filtersActive()
+                ? '<i class="bi bi-search"></i>No check-ins match these filters.<br><button type="button" class="rv-btn" onclick="rvResetFilters()">Clear filters</button>'
+                : '<i class="bi bi-clock-history"></i>No check-ins recorded yet.';
+        } else {
+            empty.hidden = true;
+            body.innerHTML = st.rows.map((r, i) => `
+                <tr tabindex="0" data-i="${i}">
+                    <td><div class="rv-who"><div class="rv-av">${esc((r.name || '?').charAt(0).toUpperCase())}</div>
+                        <div style="min-width:0"><div class="rv-nm">${esc(r.name)}</div>
+                        <div class="rv-mt">${r.kind === 'guests' ? 'Scanner · guests only' : esc(r.email || '')}</div></div></div></td>
+                    <td><div class="rv-nm">${esc(r.spot_name)}</div><div class="rv-mt">${esc(r.barangay || '')}</div></td>
+                    <td>${tag(r)}</td>
+                    <td class="rv-num">${r.party_size}</td>
+                    <td class="rv-hide-sm">${originCell(r)}</td>
+                    <td><div style="white-space:nowrap">${esc(r.date_label || '—')}</div><div class="rv-mt">${esc(r.time_label || '')}</div></td>
+                </tr>`).join('');
+        }
+
+        $('rvInfo').textContent = m.total ? `Showing ${m.from}–${m.to} of ${m.total.toLocaleString()}` : '';
+        renderPager();
+    }
+
+    function renderError() {
+        $('rvBody').innerHTML = '';
+        const empty = $('rvEmpty'); empty.hidden = false;
+        empty.innerHTML = '<i class="bi bi-exclamation-circle"></i>Could not load the check-ins.<br><button type="button" class="rv-btn" onclick="rvReload()">Try again</button>';
+        $('rvInfo').textContent = ''; $('rvPager').innerHTML = '';
+        $('rvWrap').classList.remove('loading');
+    }
+
+    function pageList(cur, last) {
+        if (last <= 7) return Array.from({ length: last }, (_, i) => i + 1);
+        const s = new Set([1, last, cur, cur - 1, cur + 1]);
+        if (cur <= 3) { s.add(2); s.add(3); }
+        if (cur >= last - 2) { s.add(last - 1); s.add(last - 2); }
+        const arr = [...s].filter(n => n >= 1 && n <= last).sort((a, b) => a - b), out = [];
+        arr.forEach((n, i) => { if (i && n - arr[i - 1] > 1) out.push('…'); out.push(n); });
+        return out;
+    }
+
+    function renderPager() {
+        const m = st.meta, el = $('rvPager');
+        if (!m || m.last_page <= 1) { el.innerHTML = ''; return; }
+        el.innerHTML =
+            `<button type="button" data-p="${m.current_page - 1}" ${m.current_page === 1 ? 'disabled' : ''} aria-label="Previous page"><i class="bi bi-chevron-left"></i></button>` +
+            pageList(m.current_page, m.last_page).map(n => n === '…'
+                ? '<span class="gap">…</span>'
+                : `<button type="button" data-p="${n}" class="${n === m.current_page ? 'on' : ''}">${n}</button>`).join('') +
+            `<button type="button" data-p="${m.current_page + 1}" ${m.current_page === m.last_page ? 'disabled' : ''} aria-label="Next page"><i class="bi bi-chevron-right"></i></button>`;
+    }
+
+    /* ── detail ─────────────────────────────────────────── */
+    function showDetail(i) {
+        const r = st.rows[i]; if (!r) return;
+        st.open = i;
+        const guests = r.kind === 'guests';
+        const fact = (k, v) => `<div class="rv-fact"><dt>${k}</dt><dd>${v || '<span class="rv-dash">—</span>'}</dd></div>`;
+        const comps = r.companions || [];
+        $('rvDetail').innerHTML = `
+            <div class="rv-id">
+                <div class="rv-av">${esc((r.name || '?').charAt(0).toUpperCase())}</div>
+                <div>
+                    <div class="rv-id-nm">${esc(r.name)} ${tag(r)}</div>
+                    <div class="rv-mt" style="max-width:none">${[r.email, r.phone].filter(Boolean).map(esc).join(' · ') || '&nbsp;'}</div>
+                </div>
+            </div>
+            ${guests ? '<div class="rv-note">This visit was scanned by the person above, who did not check in themselves. Only their guests are counted.</div>' : ''}
+            <dl class="rv-facts" style="margin-bottom:20px">
+                ${fact('Attraction', esc(r.spot_name))}
+                ${fact('Barangay', esc(r.barangay))}
+                ${fact('People counted', r.party_size)}
+                ${fact('Date', esc(r.date_label))}
+                ${fact('Time', esc(r.time_label) + (r.ago ? ` <span class="rv-mt" style="display:inline">· ${esc(r.ago)}</span>` : ''))}
+                ${fact('Check-in method', esc(r.method))}
+                ${guests ? '' : fact('Visitor origin', esc(r.origin))}
+                ${guests ? '' : fact('Visitor sex', esc(r.sex))}
+                ${fact('Record', '<span class="rv-mt" style="max-width:none">' + esc(String(r.id).slice(0, 8)) + '</span>')}
+            </dl>
+            <div class="rv-sech">${guests ? 'Guests' : 'Companions'} <span>${comps.length}</span></div>
+            ${comps.length ? `
+                <table class="rv-comp"><thead><tr><th>Name</th><th>Sex</th><th>Origin</th></tr></thead><tbody>
+                    ${comps.map(c => `<tr><td>${esc(c.name)}</td><td>${esc(c.sex ? String(c.sex).charAt(0).toUpperCase() + String(c.sex).slice(1).toLowerCase() : '')}</td><td>${esc(c.origin || '')}</td></tr>`).join('')}
+                </tbody></table>` : '<div class="rv-note" style="margin:0">No companions on this check-in.</div>'}
+            <div class="rv-actions">
+                ${r.spot_id ? `<a class="rv-btn" href="${URL_SPOT}${encodeURIComponent(r.spot_id)}"><i class="bi bi-geo-alt"></i> Open attraction</a>` : ''}
+            </div>`;
+        $('rvStepTxt').textContent = `${i + 1} of ${st.rows.length} on this page`;
+        $('rvPrev').disabled = i === 0;
+        $('rvNext').disabled = i === st.rows.length - 1;
+        $('rvListView').hidden = true;
+        $('rvDetailView').hidden = false;
+        // Pad the last row of the facts grid with blank cells so no grey shows through.
+        const grid = $('rvDetail').querySelector('.rv-facts');
+        if (grid) {
+            const cols = (getComputedStyle(grid).gridTemplateColumns || '').split(' ').filter(Boolean).length || 1;
+            const rem = grid.children.length % cols;
+            if (rem) for (let k = 0; k < cols - rem; k++) grid.insertAdjacentHTML('beforeend', '<div class="rv-fact"></div>');
+        }
+        $('rvDetail').scrollTop = 0;
+    }
+
+    /* ── public handlers (used by inline onclick) ─────────── */
+    window.openVisitsModal = function () {
+        opener = document.activeElement;
+        $('rvBd').classList.add('open');
+        document.body.style.overflow = 'hidden';
+        rvBackToList();
+        load();
+        setTimeout(() => $('rvSearch').focus(), 50);
+    };
+    window.closeVisitsModal = function () {
+        $('rvBd').classList.remove('open');
+        document.body.style.overflow = '';
+        if (ctrl) ctrl.abort();
+        if (opener && opener.focus) opener.focus();
+    };
+    window.rvBackdrop = e => { if (e.target === $('rvBd')) closeVisitsModal(); };
+    window.rvBackToList = function () { st.open = -1; $('rvDetailView').hidden = true; $('rvListView').hidden = false; };
+    window.rvStep = d => { const n = st.open + d; if (n >= 0 && n < st.rows.length) showDetail(n); };
+    window.rvReload = () => load();
+    window.rvResetFilters = function () {
+        Object.assign(st, { page: 1, search: '', type: '', barangay: '', from: '', to: '', sort: 'newest' });
+        $('rvSearch').value = ''; $('rvBrgy').value = ''; $('rvFrom').value = ''; $('rvTo').value = ''; $('rvSort').value = 'newest';
+        $('rvFrom').max = ''; $('rvTo').min = '';
+        $('rvType').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === ''));
+        load();
+    };
+
+    /* ── wiring ───────────────────────────────────────────── */
+    function wire() {
+        $('rvSearch').addEventListener('input', e => {
+            clearTimeout(timer);
+            timer = setTimeout(() => { st.search = e.target.value.trim(); st.page = 1; load(); }, 300);
+        });
+        $('rvType').addEventListener('click', e => {
+            const b = e.target.closest('button'); if (!b) return;
+            st.type = b.dataset.v; st.page = 1;
+            $('rvType').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+            load();
+        });
+        $('rvBrgy').addEventListener('change', e => { st.barangay = e.target.value; st.page = 1; load(); });
+        $('rvFrom').addEventListener('change', e => { st.from = e.target.value; $('rvTo').min = st.from; st.page = 1; load(); });
+        $('rvTo').addEventListener('change',   e => { st.to   = e.target.value; $('rvFrom').max = st.to; st.page = 1; load(); });
+        $('rvSort').addEventListener('change', e => { st.sort = e.target.value; st.page = 1; load(); });
+        $('rvPer').addEventListener('change',  e => { st.per = +e.target.value; st.page = 1; load(); });
+        $('rvPager').addEventListener('click', e => {
+            const b = e.target.closest('button[data-p]'); if (!b || b.disabled) return;
+            st.page = +b.dataset.p; load();
+            $('rvWrap').scrollTop = 0;
+        });
+        $('rvBody').addEventListener('click', e => { const tr = e.target.closest('tr[data-i]'); if (tr) showDetail(+tr.dataset.i); });
+        $('rvBody').addEventListener('keydown', e => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            const tr = e.target.closest('tr[data-i]'); if (tr) { e.preventDefault(); showDetail(+tr.dataset.i); }
+        });
+        document.addEventListener('keydown', e => {
+            if (!$('rvBd').classList.contains('open')) return;
+            if (e.key === 'Escape') { $('rvDetailView').hidden ? closeVisitsModal() : rvBackToList(); }
+            else if (!$('rvDetailView').hidden && e.key === 'ArrowLeft')  rvStep(-1);
+            else if (!$('rvDetailView').hidden && e.key === 'ArrowRight') rvStep(1);
+        });
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire); else wire();
+})();
 </script>
 
 {{-- ── Reverb real-time check-in listener ── --}}

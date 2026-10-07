@@ -6,9 +6,10 @@ import * as SecureStore from 'expo-secure-store';
 // export const BASE_URL = 'http://10.74.92.74:8000/api'; // ←
 // export const BASE_URL = 'http://192.168.254.107:8000/api'; // ← wifi
 // export const BASE_URL = 'http://10.216.129.74:8000/api'; //
-// export const BASE_URL = 'https://crust-divisible-savior.ngrok-free.dev/api'; // ← ngrok (live payment testing)
-  export const BASE_URL =
-    process.env.EXPO_PUBLIC_API_URL ?? 'https://suroy-opol.classtrackapp.io/api';
+export const BASE_URL = 'https://crust-divisible-savior.ngrok-free.dev/api'; // ← ngrok (live payment testing)
+  // export const BASE_URL =
+  //   process.env.EXPO_PUBLIC_API_URL ?? 'https://suroy-opol.classtrackapp.io/api';
+    console.log('BASE_URL', BASE_URL);
 const api = axios.create({
   baseURL: BASE_URL,
   headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -224,12 +225,18 @@ export const bookingApi = {
     api.post(`/bookings/custom/${id}/resubmit-service`, { service_id: serviceId, ...details }),
 
   // Every booking this tourist has actually PAID for — feeds Payment History.
-  paymentHistory: () => api.get('/bookings/payment-history'),
+  // 10 per page; the optional params narrow it on the server, across ALL pages:
+  //   page, search, year, month, day  (year/month/day = the date the payment was made)
+  paymentHistory: (params?: { page?: number; search?: string; year?: number; month?: number; day?: number }) =>
+    api.get('/bookings/payment-history', { params }),
 
   // Rates the add-on services of a completed custom tour (the guide is rated
   // separately with rate()). Same payload as rateService().
   rateCustomServices: (id: string, data: any) =>
     api.post(`/bookings/custom/${id}/rate-services`, data),
+
+  // Gives up on a whole custom tour (only before it is paid).
+  cancelCustom: (id: string) => api.post(`/bookings/custom/${id}/cancel`),
 
   // A rejected (or auto-rejected) custom tour handed to a DIFFERENT guide.
   changeCustomGuide: (id: string, guideId: string) =>
@@ -330,6 +337,7 @@ checkPayment:      (id: string) => api.post(`/bookings/${id}/check-payment`),
 // ── Package draft payment (booking created only after payment) ──
 createPackagePaymentLink: (data: any) => api.post('/bookings/package/payment-link', data),
 confirmPackageDraft:      (linkId: string) => api.post('/bookings/package/confirm-draft', { link_id: linkId }),
+recoverPendingPackagePayments: () => api.get('/bookings/package/recover-pending'),
 };
 
 export default api;

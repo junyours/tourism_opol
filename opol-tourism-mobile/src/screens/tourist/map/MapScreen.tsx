@@ -315,6 +315,14 @@ function generateMapHtml(
         setMapStyle(newStyle);
       } else if (data.type === 'updateVisibility') {
         updateMarkerVisibility(data.visibleTypes);
+      } else if (data.type === 'fitAll') {
+        // Zoom out just enough to show every pin that is currently visible — a pin far
+        // from the town is otherwise off-screen and looks "missing".
+        const vis = pinsData.filter(shouldShow);
+        if (vis.length > 0) {
+          const b = vis.reduce((bb, p) => bb.extend([p.lng, p.lat]), new mapboxgl.LngLatBounds([vis[0].lng, vis[0].lat], [vis[0].lng, vis[0].lat]));
+          map.fitBounds(b, { padding: 70, maxZoom: 16, duration: 800 });
+        }
       } else if (data.type === 'centerToUser') {
         if (data.lat && data.lng) map.flyTo({ center: [data.lng, data.lat], zoom: 15, duration: 800 });
       } else if (data.type === 'routeFromUser') {
@@ -426,6 +434,7 @@ const MapboxWebView = forwardRef(({
       inject({ type: 'routeFromUser', userLat: uLat, userLng: uLng, destLat: dLat, destLng: dLng, mode });
     },
     clearRoute: () => inject({ type: 'clearRoute' }),
+    fitAll: () => inject({ type: 'fitAll' }),
     centerToUser: (lat: number, lng: number) => inject({ type: 'centerToUser', lat, lng }),
     toggleSatellite: (isSatellite: boolean) => inject({ type: 'toggleStyle', isSatellite }),
     updateVisibleTypes: (vt: { spot: boolean; service: boolean; product: boolean }) => {
@@ -771,6 +780,11 @@ export default function MapScreen() {
   );
 
   const barangayLabel = barangayFilter === 'all' ? 'All Barangays' : barangayFilter;
+  // Only items with coordinates get a pin, so count those — otherwise "9 results" can
+  // show 8 pins. Items without a location stay in the list, tagged "No location".
+  const hasCoords   = (i: MapItem) => !!(i.latitude && i.longitude);
+  const pinnedCount = filtered.filter(hasCoords).length;
+  const noPinCount  = filtered.length - pinnedCount;
 
   return (
     <View style={s.root}>
@@ -782,7 +796,7 @@ export default function MapScreen() {
           <View>
             <Text style={s.hTitle}>🗺️ Opol Map</Text>
             <Text style={s.hSub}>
-              {`${allItems.filter(i => i.type === 'spot').length} attractions · ${allItems.filter(i => i.type === 'service').length} services · ${allItems.filter(i => i.type === 'product').length} products`}
+              {`${allItems.filter(i => i.type === 'spot' && !!(i.latitude && i.longitude)).length} attractions · ${allItems.filter(i => i.type === 'service' && !!(i.latitude && i.longitude)).length} services · ${allItems.filter(i => i.type === 'product' && !!(i.latitude && i.longitude)).length} products`}
             </Text>
           </View>
           <TouchableOpacity style={s.navFab} onPress={() => router.push('/(tourist)/spots' as any)} activeOpacity={0.85}>
@@ -855,8 +869,8 @@ export default function MapScreen() {
           <View style={s.activeBar}>
             <Text style={s.activeTxt}>
               {`Showing `}
-              <Text style={s.activeCount}>{filtered.length}</Text>
-              {`${filtered.length !== 1 ? ' results' : ' result'}${barangayFilter !== 'all' ? ` in ${barangayFilter}` : ''}${typeFilter !== 'all' ? ` · ${PIN_CFG[typeFilter].label}` : ''}`}
+              <Text style={s.activeCount}>{pinnedCount}</Text>
+              {`${pinnedCount !== 1 ? ' results' : ' result'} on the map${barangayFilter !== 'all' ? ` in ${barangayFilter}` : ''}${typeFilter !== 'all' ? ` · ${PIN_CFG[typeFilter].label}` : ''}${noPinCount > 0 ? ` · ${noPinCount} without a location (see list)` : ''}`}
             </Text>
             <TouchableOpacity onPress={resetFilters} style={s.resetBtn}>
               <Ionicons name="close" size={11} color="#fff" />
@@ -959,6 +973,9 @@ export default function MapScreen() {
                 </View>
 
                 {/* Navigate */}
+                {!item.latitude || !item.longitude ? (
+                  <Text style={[s.listMeta, { color: '#ef4444', fontWeight: '700' }]}>No location</Text>
+                ) : null}
                 {item.latitude ? (
                   <TouchableOpacity
                     style={[s.navBtn, { borderColor: cfg.color + '60' }]}
@@ -999,6 +1016,10 @@ export default function MapScreen() {
               activeOpacity={0.85}
             >
               <Ionicons name={isSatellite ? 'map' : 'globe-outline'} size={20} color={isSatellite ? '#fff' : COLORS.primary} />
+            </TouchableOpacity>
+
+            <TouchableOpacity style={s.ctrlBtn} onPress={() => mapWebViewRef.current?.fitAll()} activeOpacity={0.85}>
+              <Ionicons name="scan-outline" size={20} color={COLORS.primary} />
             </TouchableOpacity>
 
             {userLat && userLng ? (

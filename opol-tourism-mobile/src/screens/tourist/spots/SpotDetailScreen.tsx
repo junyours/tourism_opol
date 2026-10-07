@@ -11,6 +11,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { spotsApi, reviewsApi } from '../../../services/api';
 import { useAuthStore } from '../../../stores/authStore';
+import PaymentCelebration from '../../../../components/PaymentCelebration'; // adjust path
 
 const { width: SW, height: SH } = Dimensions.get('window');
 const HERO_H = SH * 0.52;
@@ -422,6 +423,7 @@ export default function SpotDetailScreen() {
   const [reviewRating, setReviewRating]         = useState(0);
   const [reviewComment, setReviewComment]       = useState('');
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
+  const [celebrateReview, setCelebrateReview]   = useState(false);   // gentle chime + confetti for a NEW review
   const [reviewError, setReviewError]           = useState('');
   const [showActionSheet, setShowActionSheet]   = useState(false);
   const [isAnonymous, setIsAnonymous]           = useState(false);
@@ -684,6 +686,7 @@ export default function SpotDetailScreen() {
           is_anonymous: isAnonymous,
           anonymous_name: isAnonymous ? anonymousName : null,
         });
+        setCelebrateReview(true);   // only a brand-new review celebrates, not an edit
       }
       // FIX: without clearing this, selectedVisitId kept pointing at the
       // visit that was JUST reviewed. The next "Write a Review" tap would
@@ -760,6 +763,7 @@ export default function SpotDetailScreen() {
   return (
     <View style={s.root}>
       <StatusBar barStyle="light-content" />
+      {celebrateReview && <PaymentCelebration variant="review" onDone={() => setCelebrateReview(false)} />}
 
       {/* Sticky Header */}
       <Animated.View style={[s.stickyHeader, { paddingTop: insets.top, opacity: headerOpacity }]}>

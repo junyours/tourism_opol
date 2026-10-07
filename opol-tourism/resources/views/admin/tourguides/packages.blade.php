@@ -79,6 +79,66 @@
                     opacity: .5;
                     transform: none;
                 }
+                /* ── Guide earnings: summary card, month rows, booking rows ── */
+                .g-sum-card { background:#fff; border:1px solid #f0e4dc; border-radius:16px; padding:16px 18px; box-shadow:0 2px 12px rgba(45,31,28,.05); }
+                .g-sum-head { display:flex; justify-content:space-between; align-items:flex-end; gap:12px; flex-wrap:wrap; }
+                .g-sum-title { font-family:'Playfair Display',serif; font-weight:700; color:#2d1f1c; font-size:1.05rem; line-height:1.1; }
+                .g-sum-sub { font-size:.72rem; color:#9b7b6e; margin-top:2px; }
+                .g-total { text-align:right; }
+                .g-total-label { font-size:.64rem; letter-spacing:.07em; text-transform:uppercase; color:#9b7b6e; }
+                .g-total-value { font-size:1.5rem; font-weight:800; color:#0d9488; line-height:1.05; }
+                .g-sum-note { font-size:.68rem; color:#9b7b6e; margin-top:10px; }
+
+                .g-bar { display:flex; height:8px; border-radius:999px; overflow:hidden; background:#f3ece6; margin:12px 0; }
+                .g-bar.sm { height:5px; margin:2px 0 6px; }
+                .g-bar span { display:block; height:100%; }
+                .g-bar .seg-pkg { background:linear-gradient(90deg,#8b5cf6,#7c3aed); }
+                .g-bar .seg-cus { background:linear-gradient(90deg,#22a6b8,#0e7490); }
+
+                .g-tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px; }
+                .g-tile { border-radius:12px; padding:10px 12px; border:1px solid; }
+                .g-tile.pkg { background:rgba(124,58,237,.045); border-color:rgba(124,58,237,.2); }
+                .g-tile.cus { background:rgba(14,116,144,.045); border-color:rgba(14,116,144,.2); }
+                .g-tile-head { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:6px; }
+                .g-tile-title { display:flex; align-items:center; gap:6px; font-weight:700; font-size:.78rem; }
+                .g-tile.pkg .g-tile-title { color:#7c3aed; }
+                .g-tile.cus .g-tile-title { color:#0e7490; }
+                .g-tile-count { font-size:.64rem; font-weight:700; padding:0 7px; border-radius:999px; background:#fff; border:1px solid currentColor; line-height:1.5; }
+                .g-line { display:flex; justify-content:space-between; align-items:baseline; gap:8px; font-size:.74rem; padding:2px 0; color:#5c4038; }
+                .g-line .v { font-weight:700; white-space:nowrap; }
+                .g-line.main { border-bottom:1px dashed rgba(45,31,28,.14); padding-bottom:5px; margin-bottom:3px; font-weight:600; }
+                .g-line.main .v { font-size:.84rem; color:#2d1f1c; }
+                .g-pct { display:inline-block; min-width:32px; font-weight:800; }
+
+                .g-month { border-bottom:1px solid #f0e4dc; }
+                .g-month:last-child { border-bottom:0; }
+                .g-month-head { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:11px 14px 6px; cursor:pointer; transition:background .15s ease; }
+                .g-month-head:hover { background:#fefcf8; }
+                .g-chev { width:22px; height:22px; flex-shrink:0; border-radius:50%; background:#f5ede7; color:#9b7b6e; display:inline-flex; align-items:center; justify-content:center; font-size:.62rem; transition:transform .15s ease, background .15s ease, color .15s ease; }
+                .g-month-head:not(.collapsed) .g-chev { transform:rotate(90deg); background:#0d9488; color:#fff; }
+                .g-month-name { font-weight:700; color:#2d1f1c; font-size:.9rem; line-height:1.15; }
+                .g-month-sub { font-size:.68rem; color:#9b7b6e; }
+                .g-month-total { font-weight:800; color:#0d9488; font-size:.95rem; line-height:1.1; margin-bottom:3px; }
+                .g-pill { display:inline-flex; align-items:center; gap:5px; font-size:.64rem; font-weight:700; padding:2px 9px; border-radius:999px; }
+                .g-pill::before { content:''; width:6px; height:6px; border-radius:50%; background:currentColor; }
+                .g-pill.paid { background:rgba(13,148,136,.1); color:#0d9488; }
+                .g-pill.pending { background:rgba(232,161,61,.15); color:#b8860b; }
+                .g-month-mid { padding:0 14px 0 46px; }
+                .g-month-legend { display:flex; flex-wrap:wrap; gap:4px 14px; padding:2px 14px 10px 46px; font-size:.7rem; color:#7a5f54; }
+                .g-month-legend b { font-weight:700; color:#2d1f1c; }
+                .g-dot { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:5px; }
+
+                .g-month-body { padding:4px 14px 14px; background:linear-gradient(#fefcf8,#fff); border-top:1px dashed #f0e4dc; }
+                .g-sumtotal { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px; padding:7px 12px; border-radius:10px; background:rgba(13,148,136,.08); border:1px solid rgba(13,148,136,.2); font-size:.76rem; font-weight:600; color:#0d9488; }
+                .g-sec { font-size:.64rem; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:#9b7b6e; margin-top:12px; }
+                .g-book { border-left:3px solid; border-radius:8px; background:#fff; padding:6px 10px; margin-top:6px; box-shadow:0 1px 3px rgba(45,31,28,.05); }
+                .g-book.pkg { border-color:#7c3aed; }
+                .g-book.cus { border-color:#0e7490; }
+                .g-book-top { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+                .g-book-name { font-weight:700; font-size:.78rem; color:#2d1f1c; }
+                .g-book.cus .g-book-name { color:#0e7490; }
+                .g-book-date { font-size:.68rem; color:#9b7b6e; white-space:nowrap; }
+                .g-book-formula { font-size:.72rem; color:#5c4038; line-height:1.4; }
             </style>
             <div class="row g-2 mb-4">
                 @php
@@ -626,9 +686,10 @@
                     <p class="mt-2 mb-0 small" style="color:#9b7b6e;">Loading guide details...</p>
                 </div>
                 <div id="guideDetailContent" style="display:none">
-                    <div class="row g-2 mb-4" id="guideDetailStats"></div>
+                    <div class="row g-2 mb-3" id="guideDetailStats"></div>
+                    <div id="guideEarningsSummary" class="mb-4"></div>
                     <div class="row g-4">
-                        <div class="col-md-4">
+                        <div class="col-md-5">
                             <div class="card" style="border-radius:14px;border:1px solid #f0e4dc;">
                                 <div class="card-header bg-white border-0 py-3" style="border-radius:14px 14px 0 0;">
                                     <h6 class="fw-bold mb-0" style="color:#2d1f1c;"><i class="bi bi-bar-chart me-2" style="color:#0d9488"></i>Monthly Earnings</h6>
@@ -636,7 +697,7 @@
                                 <div class="card-body p-0" id="guideMonthlyStats"></div>
                             </div>
                         </div>
-                        <div class="col-md-8">
+                        <div class="col-md-7">
                             <div class="card mb-3" style="border-radius:14px;border:1px solid #f0e4dc;">
                                 <div class="card-header bg-white border-0 py-2" style="border-radius:14px 14px 0 0;">
                                     <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap">
@@ -665,7 +726,7 @@
                                         <table class="table align-middle mb-0" style="font-size:.8rem;">
                                             <thead style="background:#fefcf8;">
                                                 <tr>
-                                                    <th class="ps-4 py-2">Tourist</th><th class="py-2">Package</th><th class="py-2">Date</th>
+                                                    <th class="ps-4 py-2">Tourist</th><th class="py-2">Booking Type</th><th class="py-2">Date</th>
                                                     <th class="py-2">Group</th><th class="py-2">Amount</th><th class="pe-4 py-2">Status</th>
                                                 </tr>
                                             </thead>
@@ -1169,25 +1230,16 @@ function loadGuideDetail(id) {
                         <span class="fw-bold" style="color:${color};font-size:.95rem;">${value}</span>
                     </div>
                 </div>`;
+            // Rating, bookings and rate stay as quick pills. All the money lives in the
+            // Earnings Summary card below (package / custom, 20% / 80%, total) and in the
+            // expandable months, so the three never disagree on how a total is made up.
             document.getElementById('guideDetailStats').innerHTML =
                 pill('Average Rating', data.avg_rating, 'star-fill', '#e8a13d', 'rgba(232,161,61,.08)', 'rgba(232,161,61,.28)')
               + pill('Total Bookings', data.total_bookings, 'calendar-check', '#5c4038', 'rgba(92,64,56,.06)', 'rgba(92,64,56,.2)')
-              + pill('Total Earnings', '₱' + Number(data.total_earnings).toLocaleString('en-PH',{minimumFractionDigits:2}), 'cash-coin', '#0d9488', 'rgba(13,148,136,.07)', 'rgba(13,148,136,.25)')
               + pill('Exceeding Rate / hr', '₱' + Number(g.guide_rate ?? 50).toLocaleString('en-PH',{minimumFractionDigits:2}), 'cash-stack', '#e85d4f', 'rgba(232,93,79,.07)', 'rgba(232,93,79,.25)');
+            document.getElementById('guideEarningsSummary').innerHTML = data.all_time ? gSummaryCard(data.all_time) : '';
             document.getElementById('guideMonthlyStats').innerHTML = data.monthly_stats.length
-                ? data.monthly_stats.map(s => `
-                    <div class="d-flex justify-content-between align-items-center px-3 py-2" style="border-bottom:1px solid #f0e4dc;">
-                        <div>
-                            <div class="fw-semibold" style="color:#2d1f1c;">${s.month_name}</div>
-                            <small style="color:#9b7b6e;">${s.total_bookings} tour${s.total_bookings!=1?'s':''}</small>
-                        </div>
-                        <div class="text-end">
-                            <div class="fw-bold" style="color:#0d9488;">₱${Number(s.total_earnings).toLocaleString('en-PH',{minimumFractionDigits:2})}</div>
-                            ${s.is_paid
-                                ? '<span class="badge rounded-pill" style="background:rgba(13,148,136,.1);color:#0d9488;">Paid</span>'
-                                : '<span class="badge rounded-pill" style="background:rgba(232,161,61,.12);color:#b8860b;">Pending</span>'}
-                        </div>
-                    </div>`).join('')
+                ? data.monthly_stats.map(gMonthRow).join('')
                 : '<div class="text-center py-4" style="color:#9b7b6e;">No completed tours yet.</div>';
             document.getElementById('guideDetailLoading').style.display = 'none';
             document.getElementById('guideDetailContent').style.display = '';
@@ -1199,6 +1251,167 @@ function loadGuideDetail(id) {
         .catch(() => {
             document.getElementById('guideDetailLoading').innerHTML = '<p class="py-4 text-center" style="color:#dc3545;">Couldn\'t load guide details. Go back and try again.</p>';
         });
+}
+
+// ── Guide earnings: summary card, expandable months, booking rows ────
+const gFmt = (n) => '₱' + Number(n ?? 0).toLocaleString('en-PH', { minimumFractionDigits: 2 });
+const gEsc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// What a custom booking IS, in a few words — its places, e.g.
+// "Hinulugang Taktak, Mat-i Falls +1 more". (A custom booking has no package name.)
+const gPlacesShort = (places) => {
+    const p = places ?? [];
+    if (!p.length) return 'No places saved';
+    return p.slice(0, 2).map(gEsc).join(', ') + (p.length > 2 ? ' +' + (p.length - 2) + ' more' : '');
+};
+
+// The all-time figures and a single month's figures use slightly different field
+// names — bring both to one shape so the same tiles can draw either.
+function gNorm(o) {
+    return {
+        pkgCount: o.package_count ?? 0, pkgSales: o.package_sales ?? 0, salary: o.salary ?? 0, remaining: o.salary_remaining ?? 0,
+        cusCount: o.custom_count ?? 0,  earning: o.earning ?? 0, inSystem: o.earning_in_system ?? 0, onHand: o.earning_on_hand ?? 0,
+        services: o.services_total ?? 0, total: o.total ?? o.total_earnings ?? 0,
+    };
+}
+
+// Purple = package, cyan = custom booking: how big each share of the total is.
+function gBar(pkg, custom, small = false) {
+    const t = (pkg ?? 0) + (custom ?? 0);
+    if (t <= 0) return '';
+    const p = Math.round((pkg / t) * 1000) / 10, c = Math.round((100 - p) * 10) / 10;
+    return `<div class="g-bar${small ? ' sm' : ''}" title="Package ${p}% · Custom Booking ${c}%">`
+         + (pkg > 0 ? `<span class="seg-pkg" style="width:${p}%"></span>` : '')
+         + (custom > 0 ? `<span class="seg-cus" style="width:${c}%"></span>` : '')
+         + `</div>`;
+}
+
+// The two boxes: Package (total package, 20% salary, 80% remaining) and
+// Custom Booking (full earning, 20% in-system, 80% on-hand). Only the kinds that exist show.
+function gTiles(n) {
+    const tiles = [];
+    if (n.pkgCount > 0) {
+        tiles.push(`
+        <div class="g-tile pkg">
+            <div class="g-tile-head"><span class="g-tile-title"><i class="bi bi-box-seam"></i>Package Booking</span><span class="g-tile-count">${n.pkgCount}</span></div>
+            <div class="g-line main"><span>Total package</span><span class="v">${gFmt(n.pkgSales)}</span></div>
+            <div class="g-line"><span><span class="g-pct" style="color:#7c3aed;">20%</span>Salary</span><span class="v" style="color:#7c3aed;">${gFmt(n.salary)}</span></div>
+            <div class="g-line"><span><span class="g-pct" style="color:#9b7b6e;">80%</span>Remaining</span><span class="v" style="color:#9b7b6e;">${gFmt(n.remaining)}</span></div>
+        </div>`);
+    }
+    if (n.cusCount > 0) {
+        const tip = n.services ? ` title="${gEsc('Services paid to providers: ' + gFmt(n.services) + ' (not part of the guide earning)')}"` : '';
+        tiles.push(`
+        <div class="g-tile cus"${tip}>
+            <div class="g-tile-head"><span class="g-tile-title"><i class="bi bi-map"></i>Custom Booking</span><span class="g-tile-count">${n.cusCount}</span></div>
+            <div class="g-line main"><span>Full earning</span><span class="v">${gFmt(n.earning)}</span></div>
+            <div class="g-line"><span><span class="g-pct" style="color:#0d9488;">20%</span>In-System</span><span class="v" style="color:#0d9488;">${gFmt(n.inSystem)}</span></div>
+            <div class="g-line"><span><span class="g-pct" style="color:#b45309;">80%</span>On-Hand</span><span class="v" style="color:#b45309;">${gFmt(n.onHand)}</span></div>
+        </div>`);
+    }
+    return tiles.length ? `<div class="g-tiles">${tiles.join('')}</div>` : '';
+}
+
+// All-time card, above the monthly list.
+function gSummaryCard(a) {
+    const n = gNorm(a);
+    if (!n.pkgCount && !n.cusCount) {
+        return `<div class="g-sum-card"><div class="g-sum-title">Earnings Summary</div><div class="g-sum-sub">No completed bookings yet.</div></div>`;
+    }
+    const cnt = n.pkgCount + n.cusCount;
+    return `
+    <div class="g-sum-card">
+        <div class="g-sum-head">
+            <div>
+                <div class="g-sum-title">Earnings Summary</div>
+                <div class="g-sum-sub">All time · ${cnt} completed booking${cnt != 1 ? 's' : ''}</div>
+            </div>
+            <div class="g-total">
+                <div class="g-total-label">Total Salary/Earnings</div>
+                <div class="g-total-value">${gFmt(n.total)}</div>
+            </div>
+        </div>
+        ${gBar(n.salary, n.earning)}
+        ${gTiles(n)}
+        <div class="g-sum-note">Salary is 20% of package sales · a Custom Booking's earning is split 20% in-system / 80% on-hand</div>
+    </div>`;
+}
+
+// One short row per booking, written as a formula:
+//   Custom Booking   Sep 10 – Sep 12
+//   3 days × ₱500 = ₱1,500 · 20% = ₱300 · 80% = ₱1,200
+//   Island Hop       Sep 05
+//   ₱2,000 × 20% = ₱400 · 80% = ₱1,600
+// Places visited, services paid to providers and the tourist are in the hover tooltip.
+function gBookingCard(bk) {
+    const isCustom = bk.booking_type === 'custom';
+    const when = bk.end_date && bk.end_date !== bk.booking_date
+        ? gEsc(bk.booking_date) + ' – ' + gEsc(bk.end_date)
+        : gEsc(bk.booking_date ?? '—');
+    const name = isCustom ? 'Custom Booking' : gEsc(bk.label);
+
+    const formula = isCustom
+        ? `${bk.days} day${bk.days != 1 ? 's' : ''} × ${gFmt(bk.rate_per_day)} = <strong style="color:#0e7490;">${gFmt(bk.earning)}</strong>`
+          + ` · <span style="color:#0d9488;">20% = ${gFmt(bk.in_system)}</span>`
+          + ` · <span style="color:#b45309;">80% = ${gFmt(bk.on_hand)}</span>`
+        : `${gFmt(bk.total_price)} × 20% = <strong style="color:#7c3aed;">${gFmt(bk.salary)}</strong>`
+          + ` · <span style="color:#9b7b6e;">80% = ${gFmt(bk.remaining)}</span>`;
+
+    const tipParts = [];
+    if (isCustom && (bk.places ?? []).length) tipParts.push('Places: ' + bk.places.join(', '));
+    if (isCustom && bk.services_total)        tipParts.push('Services paid to providers: ' + gFmt(bk.services_total));
+    if (bk.tourist_name)                      tipParts.push('Tourist: ' + bk.tourist_name);
+    const tip = tipParts.length ? ` title="${gEsc(tipParts.join(' | '))}"` : '';
+
+    return `
+    <div class="g-book ${isCustom ? 'cus' : 'pkg'}"${tip}>
+        <div class="g-book-top"><span class="g-book-name">${name}</span><span class="g-book-date">${when}</span></div>
+        <div class="g-book-formula">${formula}</div>
+    </div>`;
+}
+
+// What opens when a month is clicked: the same two boxes for that month, the
+// month total as a sum, then each booking.
+function gMonthDetail(s) {
+    const n = gNorm(s);
+    const sum = (n.pkgCount && n.cusCount)
+        ? `<span style="color:#7c3aed;">${gFmt(n.salary)}</span> + <span style="color:#0e7490;">${gFmt(n.earning)}</span> = <strong>${gFmt(n.total)}</strong>`
+        : `<strong>${gFmt(n.total)}</strong>`;
+    return `
+    <div class="g-month-body">
+        ${gTiles(n)}
+        <div class="g-sumtotal"><span>Total Salary/Earnings</span><span>${sum}</span></div>
+        <div class="g-sec">Bookings</div>
+        ${(s.bookings ?? []).map(gBookingCard).join('')}
+    </div>`;
+}
+
+// One month in the Monthly Earnings list (click to expand).
+function gMonthRow(s) {
+    const cid = 'guideMonth_' + s.year + '_' + s.month;
+    const paid = !!s.is_paid;
+    return `
+    <div class="g-month">
+        <div class="g-month-head collapsed" role="button" data-bs-toggle="collapse" data-bs-target="#${cid}" aria-expanded="false" aria-controls="${cid}">
+            <div class="d-flex align-items-center gap-2">
+                <span class="g-chev"><i class="bi bi-chevron-right"></i></span>
+                <div>
+                    <div class="g-month-name">${gEsc(s.month_name)}</div>
+                    <div class="g-month-sub">${s.total_bookings} tour${s.total_bookings != 1 ? 's' : ''}</div>
+                </div>
+            </div>
+            <div class="text-end">
+                <div class="g-month-total">${gFmt(s.total_earnings)}</div>
+                <span class="g-pill ${paid ? 'paid' : 'pending'}">${paid ? 'Paid' : 'Pending'}</span>
+            </div>
+        </div>
+        <div class="g-month-mid">${gBar(s.salary, s.earning, true)}</div>
+        <div class="g-month-legend">
+            <span><i class="g-dot" style="background:#7c3aed;"></i>Salary <b>${gFmt(s.salary)}</b></span>
+            <span><i class="g-dot" style="background:#0e7490;"></i>Earning <b>${gFmt(s.earning)}</b></span>
+        </div>
+        <div class="collapse" id="${cid}">${gMonthDetail(s)}</div>
+    </div>`;
 }
 
 // ── Compact pagination control builder — shared by ratings/bookings ──
@@ -1362,7 +1575,10 @@ function loadGuideBookings(page, search) {
                     return `
                     <tr>
                         <td class="ps-4 py-2" style="color:#2d1f1c;">${b.tourist_name}</td>
-                        <td class="py-2" style="color:#5c4038;">${b.package_name}</td>
+                        <td class="py-2" style="color:#5c4038;">${b.booking_type === 'custom'
+                            ? '<span class="badge rounded-pill" style="background:rgba(14,116,144,.1);color:#0e7490;font-size:.68rem;">Custom Booking</span>'
+                              + '<div style="font-size:.68rem;color:#9b7b6e;margin-top:2px;">' + gPlacesShort(b.places) + '</div>'
+                            : b.booking_label}</td>
                         <td class="py-2" style="color:#5c4038;">${b.booking_date??'—'}</td>
                         <td class="py-2" style="color:#5c4038;">${b.group_size} pax</td>
                         <td class="py-2 fw-semibold" style="color:#e85d4f;">₱${Number(b.total_price).toLocaleString('en-PH',{minimumFractionDigits:2})}</td>

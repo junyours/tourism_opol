@@ -7,7 +7,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { guideApi } from '../../../services/guideApi';
 
 const T = {
@@ -58,14 +58,25 @@ function RespondBy({ iso }: { iso: string }) {
   );
 }
 
-// "New" = what needs the guide's attention: a booking that has just been paid,
-// or a custom tour REQUEST still waiting for their answer. The screen opens on
-// this tab, and a new request is 'pending' (it only becomes paid after the
-// guide accepts AND the tourist pays), so New used to miss it entirely — the
-// guide landed on a tab where the request they'd just been notified about
-// wasn't shown.
+// "New" — what THIS guide has to do next. Same name and same logic as the
+// tourist's and the provider's "New" filter (each one lists what THAT user must do):
+//   • answer   — a custom tour REQUEST still waiting for the guide's yes / no
+//   • complete — a PAID tour whose last day has arrived (or passed) and isn't marked completed
+// (A booking that was simply paid and is still in the future needs nothing yet — it is under "Paid".)
+// The tab's key stays 'paid', so links written for the old "New" tab (?tab=paid) still land here.
+// The server only lets a tour be completed once it has been PAID and its LAST day has arrived
+// (a multi-day custom tour runs until its end_date; a package has no end_date) — so that is the rule here.
+const isDueToComplete = (b: any) => {
+  if (b.status !== 'paid') return false;
+  const last = b.end_date ?? b.booking_date;
+  if (!last) return false;
+  const day = new Date(last); day.setHours(0, 0, 0, 0);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  return day <= today;
+};
 const isNewBooking = (b: any) =>
-  b.status === 'paid' || (b.booking_type === 'custom' && b.status === 'pending');
+  (b.booking_type === 'custom' && b.status === 'pending') || isDueToComplete(b);
+
 
 const STATUS_TABS = [
   { key: 'all',          label: 'All',           icon: 'apps-outline' },
@@ -262,7 +273,7 @@ const VALID_TAB_KEYS = STATUS_TABS.map(t => t.key);
 export default function GuideBookingsScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const params = useLocalSearchParams<{ tab?: string }>();
+  const params = useLocalSearchParams<{ tab?: string; t?: string }>();
 
   const [bookings, setBookings]         = useState<any[]>([]);
   const [loading, setLoading]           = useState(true);
@@ -277,7 +288,7 @@ export default function GuideBookingsScreen() {
     if (params.tab && VALID_TAB_KEYS.includes(params.tab)) {
       setActiveTab(params.tab);
     }
-  }, [params.tab]);
+  }, [params.tab, params.t]);   // `t` changes every time the Home asks for a tab, so it jumps there even if the tab hasn't changed
 
   const load = useCallback(async () => {
     try {
@@ -291,7 +302,9 @@ export default function GuideBookingsScreen() {
     setRefreshing(false);
   }, []);
 
-  useEffect(() => { load(); }, []);
+  // Reload every time the list comes back into view, so what you just did in a booking's details
+  // (accepted, declined, completed) is reflected here at once.
+  useFocusEffect(useCallback(() => { load(); }, [load]));
 
   // FIX: previously the filtered list used whatever order the API
   // happened to return (effectively random/insertion order from the
@@ -306,15 +319,7 @@ export default function GuideBookingsScreen() {
   // A paid/accepted booking whose tour date has arrived or already
   // passed, but the guide hasn't marked it completed yet — these need
   // attention distinct from a genuinely upcoming "New" booking.
-  const isOverdueForCompletion = (b: any) => {
-    if (b.status !== 'paid' && b.status !== 'accepted') return false;
-    if (!b.booking_date) return false;
-    const bookingDay = new Date(b.booking_date);
-    bookingDay.setHours(0, 0, 0, 0);
-    const todayDay = new Date();
-    todayDay.setHours(0, 0, 0, 0);
-    return bookingDay <= todayDay;
-  };
+  const isOverdueForCompletion = (b: any) => isDueToComplete(b);   // one definition, so New and "To Complete" can't disagree
 
   const filtered = (
     activeTab === 'all'          ? bookings :
@@ -325,8 +330,8 @@ export default function GuideBookingsScreen() {
     // 'Paid' — genuinely upcoming paid bookings only (tour date hasn't
     // arrived yet). A separate tab from 'New', which is unchanged below.
     activeTab === 'paid_upcoming'? bookings.filter(b => b.status === 'paid' && !isOverdueForCompletion(b)) :
-    // 'New' (key: 'paid') — every paid booking regardless of date, plus custom
-    // tour requests still waiting for the guide's answer (see isNewBooking).
+    // 'New' (key: 'paid') — custom tour requests waiting for the guide's answer, plus
+    // tours that are due to be marked completed (see isNewBooking).
     activeTab === 'paid'         ? bookings.filter(isNewBooking) :
     bookings.filter(b => b.status === activeTab)
   ).slice().sort((a, b) => {
@@ -336,8 +341,7 @@ export default function GuideBookingsScreen() {
       return new Date(a.booking_date ?? 0).getTime() - new Date(b.booking_date ?? 0).getTime();
     }
 
-    // 'New' is a feed: the most recently updated booking (or newly arrived request)
-    // goes on top — last in, first out.
+    // 'New' lists the most recently active booking first (the same on every screen).
     if (activeTab === 'paid') {
       const t = (x: any) => Math.max(new Date(x.created_at ?? 0).getTime(), new Date(x.updated_at ?? 0).getTime());
       return t(b) - t(a);
@@ -388,7 +392,7 @@ export default function GuideBookingsScreen() {
     }
   };
 
-  const newCount       = bookings.filter(b => b.status === 'paid').length;
+  const newCount       = bookings.filter(isNewBooking).length;   // = the "New" tab's number
   const acceptedCount  = bookings.filter(b => b.status === 'accepted').length;
   const completedCount = bookings.filter(b => b.status === 'completed').length;
   const totalCount     = bookings.length;
@@ -433,7 +437,7 @@ export default function GuideBookingsScreen() {
           <View style={s.newAlert}>
             <Ionicons name="notifications" size={14} color={T.coral} />
             <Text style={s.newAlertTxt}>
-              {newCount} new {newCount === 1 ? 'booking' : 'bookings'} waiting for your response
+              {newCount} {newCount === 1 ? 'booking needs' : 'bookings need'} your action
             </Text>
           </View>
         )}
@@ -512,13 +516,13 @@ export default function GuideBookingsScreen() {
         ListEmptyComponent={
           <View style={s.empty}>
             <Ionicons name="calendar-outline" size={48} color={T.ink3} />
-            <Text style={s.emptyTitle}>No bookings yet</Text>
+            <Text style={s.emptyTitle}>{activeTab === 'paid' && bookings.length > 0 ? "You're all caught up" : 'No bookings yet'}</Text>
             <Text style={s.emptySub}>
               {activeTab === 'all' ? 'Your bookings will appear here once tourists book you.'
                 : activeTab === 'reassigning'   ? 'No bookings being reassigned.'
                 : activeTab === 'rejected'      ? 'No reassigned bookings.'
                 : activeTab === 'to_complete'   ? "No bookings waiting to be marked complete — you're all caught up!"
-                : activeTab === 'paid'          ? 'No new bookings waiting right now.'
+                : activeTab === 'paid'          ? "Nothing needs your action — you're all caught up!"
                 : activeTab === 'paid_upcoming' ? 'No upcoming paid bookings right now.'
                 : `No ${activeTab} bookings.`}
             </Text>

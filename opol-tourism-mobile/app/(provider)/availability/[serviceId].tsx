@@ -46,11 +46,12 @@ type PeriodState = { morning: boolean; afternoon: boolean }; // true = blocked
 
 // ── Day Detail Sheet — transportation only, morning/afternoon toggles ──
 function DayDetailSheet({
-  visible, dateStr, state, onClose, onToggle, saving,
-}: {
+  visible, dateStr, state, booked, onClose, onToggle, saving,
+  }: {
   visible: boolean;
   dateStr: string | null;
   state: PeriodState;
+  booked: PeriodState;   // true = a tourist has PAID for this half-day (can't be freed)
   onClose: () => void;
   onToggle: (period: 'morning' | 'afternoon') => void;
   saving: 'morning' | 'afternoon' | null;
@@ -75,6 +76,7 @@ function DayDetailSheet({
             { key: 'afternoon' as const, label: 'Afternoon', icon: 'partly-sunny-outline' },
           ]).map(p => {
             const isBlocked = state[p.key];
+            const isBooked  = booked[p.key];
             const isSaving  = saving === p.key;
             return (
               <View key={p.key} style={ds.row}>
@@ -84,16 +86,17 @@ function DayDetailSheet({
                   </View>
                   <View>
                     <Text style={ds.rowLabel}>{p.label}</Text>
-                    <Text style={[ds.rowStatus, { color: isBlocked ? T.ink3 : T.success }]}>
-                      {isBlocked ? 'Unavailable' : 'Available'}
+                    <Text style={[ds.rowStatus, { color: isBooked ? T.coral : isBlocked ? T.ink3 : T.success }]}>
+                      {isBooked ? 'Booked by a tourist' : isBlocked ? 'Unavailable' : 'Available'}
                     </Text>
                   </View>
                 </View>
                 {isSaving
                   ? <ActivityIndicator size="small" color={T.coral} style={{ width: 51 }} />
                   : <Switch
-                      value={!isBlocked}
-                      onValueChange={() => onToggle(p.key)}
+                  value={!isBlocked}
+                  disabled={isBooked}
+                  onValueChange={() => onToggle(p.key)}
                       trackColor={{ false: T.border, true: T.success + '60' }}
                       thumbColor={isBlocked ? T.ink3 : T.success}
                       ios_backgroundColor={T.border}
@@ -124,11 +127,12 @@ const ds = StyleSheet.create({
 
 // ── Month Calendar ──────────────────────────────────
 function MonthCalendar({
-  monthAnchor, setMonthAnchor, dayStates, onDayPress, isTransport,
-}: {
+  monthAnchor, setMonthAnchor, dayStates, bookedDays, onDayPress, isTransport,
+  }: {
   monthAnchor: dayjs.Dayjs;
   setMonthAnchor: (fn: (m: dayjs.Dayjs) => dayjs.Dayjs) => void;
   dayStates: Map<string, PeriodState>;
+  bookedDays: Map<string, PeriodState>;   // days (or half-days) a tourist has already PAID for
   onDayPress: (dateStr: string) => void;
   isTransport: boolean;
 }) {
@@ -174,9 +178,10 @@ function MonthCalendar({
             let cellStyle: StyleProp<ViewStyle>[] = [cal.cell, cal.dayCell];
             let txtStyle: any = cal.dayTxt;
             if (isPast) { cellStyle.push(cal.dayPast); txtStyle = cal.dayTxtPast; }
-            if (fullyBlocked)          { cellStyle.push(cal.dayFullyBlocked); txtStyle = cal.dayTxtOnColor; }
+            if (bookedDays.has(dateStr)) { cellStyle.push(cal.dayBooked); txtStyle = cal.dayTxtOnColor; }   // a paid booking beats a plain block
+            else if (fullyBlocked)     { cellStyle.push(cal.dayFullyBlocked); txtStyle = cal.dayTxtOnColor; }
             else if (partiallyBlocked) { cellStyle.push(cal.dayPartial); txtStyle = cal.dayTxtOnColor; }
-            if (isToday && !fullyBlocked && !partiallyBlocked) cellStyle.push(cal.dayToday);
+            if (isToday && !fullyBlocked && !partiallyBlocked && !bookedDays.has(dateStr)) cellStyle.push(cal.dayToday);
 
             return (
               <TouchableOpacity
@@ -208,6 +213,10 @@ function MonthCalendar({
           <View style={[cal.legendDot, { backgroundColor: T.ink3 }]} />
           <Text style={cal.legendTxt}>{isTransport ? 'Fully Blocked' : 'Blocked'}</Text>
         </View>
+        <View style={cal.legendItem}>
+          <View style={[cal.legendDot, { backgroundColor: T.coral }]} />
+          <Text style={cal.legendTxt}>Booked</Text>
+        </View>
       </View>
     </View>
   );
@@ -228,6 +237,7 @@ const cal = StyleSheet.create({
   dayPast:       { backgroundColor: T.sand },
   dayFullyBlocked: { backgroundColor: T.ink3 },
   dayPartial:      { backgroundColor: T.warning },
+  dayBooked:       { backgroundColor: T.coral },
   dayToday:      { borderWidth: 1.5, borderColor: T.coral },
   legend:        { flexDirection: 'row', justifyContent: 'center', gap: 16, marginTop: 16, marginBottom: 8, flexWrap: 'wrap' },
   legendItem:    { flexDirection: 'row', alignItems: 'center', gap: 6 },
@@ -248,7 +258,7 @@ export default function ServiceAvailabilityCalendarScreen() {
   const [loading, setLoading]         = useState(true);
   const [refreshing, setRefreshing]   = useState(false);
   const [monthAnchor, setMonthAnchor] = useState(() => dayjs().startOf('month'));
-  const [rawRows, setRawRows]         = useState<{ date: string; period: string | null }[]>([]);
+  const [rawRows, setRawRows]         = useState<{ date: string; period: string | null; booked?: boolean }[]>([]);
   const [detailDate, setDetailDate]   = useState<string | null>(null);
   const [saving, setSaving]           = useState<'morning' | 'afternoon' | null>(null);
 
@@ -278,6 +288,24 @@ export default function ServiceAvailabilityCalendarScreen() {
     return map;
   }, [rawRows]);
 
+  // Days (and half-days) a tourist has already PAID for. The server marks them `booked`; they are not the
+  // provider's own blocks, so they can't be freed (the server refuses it too).
+  const bookedDays = useMemo(() => {
+    const map = new Map<string, PeriodState>();
+    rawRows.filter(r => r.booked).forEach(r => {
+      const e = map.get(r.date) ?? { morning: false, afternoon: false };
+      if (r.period === 'morning') e.morning = true;
+      else if (r.period === 'afternoon') e.afternoon = true;
+      else { e.morning = true; e.afternoon = true; }
+      map.set(r.date, e);
+    });
+    return map;
+  }, [rawRows]);
+
+  const tellBooked = (dateStr: string) =>
+    Alert.alert('Already booked', `A tourist has already paid for ${serviceName} on ${dayjs(dateStr).format('dddd, MMMM D, YYYY')}. That day can't be changed.`);
+
+
   const detailState = detailDate
     ? (dayStates.get(detailDate) ?? { morning: false, afternoon: false })
     : { morning: false, afternoon: false };
@@ -285,6 +313,7 @@ export default function ServiceAvailabilityCalendarScreen() {
   // Transportation: toggle just one half via the detail sheet.
   const handleTogglePeriod = async (period: 'morning' | 'afternoon') => {
     if (!detailDate || !serviceId) return;
+    if (bookedDays.get(detailDate)?.[period]) { tellBooked(detailDate); return; }
     const isCurrentlyBlocked = detailState[period];
     const newStatus: 'available' | 'blocked' = isCurrentlyBlocked ? 'available' : 'blocked';
 
@@ -309,7 +338,8 @@ export default function ServiceAvailabilityCalendarScreen() {
   // calendar pattern — no morning/afternoon distinction, since that
   // has no logical meaning for a room.
   const handleToggleWholeDay = (dateStr: string) => {
-    const state = dayStates.get(dateStr) ?? { morning: false, afternoon: false };
+  if (bookedDays.has(dateStr)) { tellBooked(dateStr); return; }
+  const state = dayStates.get(dateStr) ?? { morning: false, afternoon: false };
     const isCurrentlyBlocked = state.morning || state.afternoon;
     const friendly = dayjs(dateStr).format('dddd, MMMM D, YYYY');
 
@@ -393,6 +423,7 @@ export default function ServiceAvailabilityCalendarScreen() {
           monthAnchor={monthAnchor}
           setMonthAnchor={setMonthAnchor}
           dayStates={dayStates}
+          bookedDays={bookedDays}
           onDayPress={handleDayPress}
           isTransport={isTransport}
         />
@@ -403,6 +434,7 @@ export default function ServiceAvailabilityCalendarScreen() {
           visible={!!detailDate}
           dateStr={detailDate}
           state={detailState}
+          booked={detailDate ? (bookedDays.get(detailDate) ?? { morning: false, afternoon: false }) : { morning: false, afternoon: false }}
           onClose={() => setDetailDate(null)}
           onToggle={handleTogglePeriod}
           saving={saving}

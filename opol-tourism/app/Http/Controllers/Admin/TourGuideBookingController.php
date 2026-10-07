@@ -8,6 +8,8 @@ use App\Models\BookingServiceStatus;
 use App\Models\User;
 use App\Models\Availability;
 use App\Models\Setting;
+use App\Models\PendingPayment;
+use Illuminate\Support\Facades\Log;
 use App\Events\BookingPaid;
 use App\Mail\BookingPaidMail;
 use Illuminate\Http\Request;
@@ -97,7 +99,10 @@ class TourGuideBookingController extends Controller
                   ->where('status', $status);
         }
 
-        if ($type !== 'all') {
+        if ($type === 'payment_issues') {
+            // The Payment Issues pill shows its own list instead of bookings.
+            $query->whereRaw('1 = 0');
+        } elseif ($type !== 'all') {
             $query->where('booking_type', $type);
         }
 
@@ -155,8 +160,15 @@ class TourGuideBookingController extends Controller
 
         $customTourRate = (float) Setting::get('custom_tour_daily_rate', 500);
 
+        // Package payments that were paid but could not become a booking
+        // (the guide was taken in the meantime). The red number on the
+        // "Payment Issues" pill is this count; it drops as they are handled.
+        $issueCount = PendingPayment::where('status', 'needs_review')->count();
+        $issues     = $type === 'payment_issues' ? $this->loadPaymentIssues() : collect();
+
         return view('admin.tourguides.index', compact(
-            'bookings', 'counts', 'typeCounts', 'guides', 'status', 'type', 'search', 'customTourRate'
+            'bookings', 'counts', 'typeCounts', 'guides', 'status', 'type', 'search', 'customTourRate',
+            'issues', 'issueCount'
         ));
     }
 
@@ -625,6 +637,162 @@ class TourGuideBookingController extends Controller
         }
 
         return back()->with('success', "Booking reassigned to {$newGuide->full_name} successfully!");
+    }
+
+    // ── Payment Issues ────────────────────────────────────────
+    // A package is only booked AFTER it is paid. If two tourists pay for the
+    // same guide and date at nearly the same time, the second payment is real
+    // but cannot become a booking (that would double-book the guide). Those
+    // payments are kept as pending_payments rows with status 'needs_review'
+    // and listed here for the admin to handle.
+    private function loadPaymentIssues()
+    {
+        $rows = PendingPayment::where('status', 'needs_review')->orderBy('updated_at')->get();
+
+        $tourists = User::whereIn('id', $rows->pluck('payload.tourist_id')->filter()->unique()->all())
+            ->get(['id', 'full_name', 'email'])->keyBy('id');
+        $guideRows = User::whereIn('id', $rows->pluck('payload.tour_guide_id')->filter()->unique()->all())
+            ->get(['id', 'full_name'])->keyBy('id');
+        $packages = \App\Models\Package::whereIn('id', $rows->pluck('payload.package_id')->filter()->unique()->all())
+            ->pluck('name', 'id');
+
+        return $rows->map(function ($r) use ($tourists, $guideRows, $packages) {
+            $p = $r->payload ?? [];
+            return (object) [
+                'id'           => $r->id,
+                'tourist_name' => $tourists[$p['tourist_id'] ?? null]->full_name ?? 'Unknown tourist',
+                'tourist_email'=> $tourists[$p['tourist_id'] ?? null]->email ?? '',
+                'package_name' => $packages[$p['package_id'] ?? null] ?? 'Package Tour',
+                'guide_id'     => $p['tour_guide_id'] ?? '',
+                'guide_name'   => $guideRows[$p['tour_guide_id'] ?? null]->full_name ?? 'Unknown guide',
+                'booking_date' => substr((string) ($p['booking_date'] ?? ''), 0, 10),
+                'group_size'   => $p['group_size'] ?? 1,
+                'amount'       => (float) $r->amount,
+                'reason'       => $r->failure_reason,
+                'link_id'      => $r->paymongo_link_id,
+                'since'        => $r->updated_at,
+            ];
+        });
+    }
+
+    // ── POST /admin/tour-guide-bookings/payment-issues/{id}/reassign ──
+    // Gives a paid-but-unbooked payment to a different, free guide. Creates
+    // the booking exactly the way a normal payment does, from the saved draft.
+    public function reassignPaymentIssue(Request $request, $id)
+    {
+        $validated = $request->validate([
+            'tour_guide_id' => 'required|uuid|exists:profiles,id',
+        ]);
+
+        $result = DB::transaction(function () use ($id, $validated) {
+            // Lock the row so two admins (or a double click) cannot book it twice.
+            $row = PendingPayment::lockForUpdate()->find($id);
+            if (!$row || $row->status !== 'needs_review') {
+                return ['error' => 'This payment was already handled.'];
+            }
+
+            $draft = $row->payload;
+
+            $newGuide = User::where('role', 'tour_guide')
+                ->where('is_active', true)
+                ->where('is_archived', false)
+                ->find($validated['tour_guide_id']);
+            if (!$newGuide) {
+                return ['error' => 'That guide is not available to be assigned.'];
+            }
+
+            if (!Availability::isAvailable($newGuide->id, $draft['booking_date'])) {
+                return ['error' => "{$newGuide->full_name} is not available on " . substr($draft['booking_date'], 0, 10) . '.'];
+            }
+
+            if (TourGuideBooking::where('paymongo_link_id', $row->paymongo_link_id)->exists()) {
+                return ['error' => 'A booking already exists for this payment.'];
+            }
+
+            $booking = TourGuideBooking::create([
+                'id'                => Str::uuid(),
+                'tourist_id'        => $draft['tourist_id'],
+                'tour_guide_id'     => $newGuide->id,
+                'booking_type'      => $draft['booking_type'] ?? 'package',
+                'package_id'        => $draft['package_id'],
+                'booking_date'      => $draft['booking_date'],
+                'group_size'        => $draft['group_size'],
+                'meeting_point'     => $draft['meeting_point'] ?? null,
+                'notes'             => $draft['notes'] ?? null,
+                'total_price'       => $draft['total_price'],
+                'status'            => 'paid',
+                'paymongo_link_id'  => $row->paymongo_link_id,
+                'payment_reference' => $row->paymongo_link_id,
+                'paid_at'           => now(),
+            ]);
+
+            Availability::block($newGuide->id, $draft['booking_date']);
+
+            $row->update([
+                'status'          => 'confirmed',
+                'booking_id'      => $booking->id,
+                'resolved_at'     => now(),
+                'resolution_note' => "Reassigned to {$newGuide->full_name} by admin",
+            ]);
+
+            return ['booking' => $booking, 'guide' => $newGuide];
+        });
+
+        if (isset($result['error'])) {
+            return back()->with('error', $result['error']);
+        }
+
+        $booking  = $result['booking']->load(['tourGuide', 'package', 'tourist']);
+        $newGuide = $result['guide'];
+        $label    = $booking->package?->name ?? 'Package Tour';
+
+        // Same "payment received" notifications, guide email and live alert a
+        // normal paid booking sends. The booking is already saved, so a failure
+        // here must never undo or hide the reassignment.
+        try {
+            app(\App\Http\Controllers\Api\TouristBookingApiController::class)->notifyBookingPaid($booking);
+        } catch (\Throwable $e) {
+            Log::warning('Payment issue reassigned, but notifying failed: ' . $e->getMessage());
+        }
+
+        // Tell the tourist plainly why their guide is not the one they picked.
+        DB::table('notifications')->insert([
+            'id'           => Str::uuid(),
+            'user_id'      => $booking->tourist_id,
+            'title'        => '🔄 A different guide was assigned',
+            'message'      => "Your first guide was no longer available for {$label} on " . substr((string) $booking->booking_date, 0, 10) . ". {$newGuide->full_name} will be your guide. Your payment is confirmed.",
+            'type'         => 'booking',
+            'related_type' => 'booking',
+            'related_id'   => $booking->id,
+            'is_read'      => false,
+            'created_at'   => now(),
+            'updated_at'   => now(),
+        ]);
+
+        return back()->with('success', "Booked with {$newGuide->full_name}. The tourist has been notified.");
+    }
+
+    // ── POST /admin/tour-guide-bookings/payment-issues/{id}/resolve ──
+    // For payments the admin dealt with outside the system (for example a
+    // refund made directly in PayMongo). Leaves a note and clears it from the list.
+    public function resolvePaymentIssue(Request $request, $id)
+    {
+        $validated = $request->validate([
+            'resolution_note' => 'required|string|max:500',
+        ]);
+
+        $row = PendingPayment::where('status', 'needs_review')->find($id);
+        if (!$row) {
+            return back()->with('error', 'This payment was already handled.');
+        }
+
+        $row->update([
+            'status'          => 'resolved',
+            'resolved_at'     => now(),
+            'resolution_note' => $validated['resolution_note'],
+        ]);
+
+        return back()->with('success', 'Marked as resolved.');
     }
 
     // ── POST /admin/tour-guide-bookings/{id}/archive ──────────

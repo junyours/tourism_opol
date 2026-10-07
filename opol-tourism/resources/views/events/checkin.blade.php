@@ -492,6 +492,42 @@ function showFormError(message) {
 // Start with exactly one person block (the scanner themselves) already present.
 if (document.getElementById('peopleWrap')) addPerson();
 
+@if(session('checked_in') && session('checkin_new_count', 0) > 0)
+// ── Check-in confirmed: short "ding" + a small vibration ─────────────
+// Best effort: browsers only allow sound after the person has touched the
+// page, and only Android Chrome can vibrate. If either is blocked, the page
+// simply stays silent — nothing else is affected.
+(function () {
+    try { if (navigator.vibrate) navigator.vibrate([0, 80, 60, 80]); } catch (e) {}
+
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    let ctx; try { ctx = new AC(); } catch (e) { return; }
+    let played = false;
+
+    function ding() {
+        if (played || ctx.state !== 'running') return;
+        played = true;
+        const now = ctx.currentTime;
+        [[1318.5, 0.00, 0.30, 0.9], [1975.5, 0.07, 0.24, 0.5]].forEach(([freq, delay, dur, vol]) => {
+            const osc = ctx.createOscillator(), gain = ctx.createGain();
+            osc.type = 'sine'; osc.frequency.value = freq;
+            gain.gain.setValueAtTime(0.0001, now + delay);
+            gain.gain.exponentialRampToValueAtTime(vol * 0.35, now + delay + 0.01);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + delay + dur);
+            osc.connect(gain); gain.connect(ctx.destination);
+            osc.start(now + delay); osc.stop(now + delay + dur + 0.05);
+        });
+    }
+
+    ctx.resume().then(ding).catch(() => {});
+    // If the browser kept it suspended, play on the first touch instead.
+    ['pointerdown', 'touchstart', 'click'].forEach(ev =>
+        document.addEventListener(ev, () => ctx.resume().then(ding).catch(() => {}), { once: true, passive: true })
+    );
+})();
+@endif
+
 // ── Auto-close after success (15s) ──────────────────────────
 // window.close() only works on tabs a script itself opened — a tab
 // opened by scanning a QR code (or typing a URL, or tapping a link)

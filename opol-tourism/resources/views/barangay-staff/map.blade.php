@@ -190,6 +190,9 @@
                         <button class="floating-opol-btn" onclick="centerToOpol()">
                             <i class="bi bi-house-heart-fill"></i><span>Return to Opol</span>
                         </button>
+                        <button class="floating-opol-btn" style="right:190px;" onclick="fitAllPins()" title="Zoom out to show every pin">
+                            <i class="bi bi-arrows-fullscreen"></i><span>Show all pins</span>
+                        </button>
                     </div>
                 </div>
 
@@ -365,7 +368,7 @@ function renderList() {
             }
             <div class="item-info">
                 <div class="item-name">${item.name}</div>
-                <div class="item-sub">${item.barangay || ''}</div>
+                <div class="item-sub">${item.barangay || ''}${(!item.latitude || !item.longitude) ? ' <span style="color:#e74c3c;font-weight:600;">· No location</span>' : ''}</div>
             </div>
             <i class="bi bi-chevron-right item-arrow"></i>
         </div>`;
@@ -375,7 +378,7 @@ function renderList() {
             <div class="section-label">
                 <span class="dot" style="background:${dot};"></span>
                 ${title}
-                <span class="badge ${badgeClass} ms-auto">${items.length}</span>
+                <span class="badge ${badgeClass} ms-auto" title="${items.filter(i => i.latitude && i.longitude).length} on the map">${items.filter(i => i.latitude && i.longitude).length}${items.some(i => !i.latitude || !i.longitude) ? ' / ' + items.length : ''}</span>
             </div>
             ${items.length
                 ? items.map(i => makeItem(i, type, icon, color)).join('')
@@ -505,6 +508,13 @@ function selectItem(item, type) {
     if (item.barangay)      meta += `<div class="small mb-1"><i class="bi bi-geo-alt me-2 text-muted"></i>${item.barangay}</div>`;
     if (item.contact_phone) meta += `<div class="small mb-1"><i class="bi bi-telephone me-2 text-muted"></i>${item.contact_phone}</div>`;
     if (item.contact_email) meta += `<div class="small mb-1"><i class="bi bi-envelope me-2 text-muted"></i>${item.contact_email}</div>`;
+    // Transportation is priced by base fare + per km, not a single price.
+    if (item.base_fare != null || item.price_per_km != null) {
+        const parts = [];
+        if (parseFloat(item.base_fare) > 0)    parts.push('₱' + parseFloat(item.base_fare).toLocaleString() + ' base');
+        if (parseFloat(item.price_per_km) > 0) parts.push('₱' + parseFloat(item.price_per_km).toLocaleString() + '/km');
+        if (parts.length) meta += `<div class="small mb-1"><i class="bi bi-tag me-2 text-success"></i>${parts.join(' + ')}</div>`;
+    }
     if (item.price)         meta += `<div class="small mb-1"><i class="bi bi-tag me-2 text-success"></i>₱${parseFloat(item.price).toLocaleString()}</div>`;
     if (item.entrance_fee)  meta += `<div class="small mb-1"><i class="bi bi-ticket me-2 text-warning"></i>₱${parseFloat(item.entrance_fee).toLocaleString()} entrance</div>`;
     if (item.price_min)     meta += `<div class="small mb-1"><i class="bi bi-tag me-2 text-success"></i>₱${parseFloat(item.price_min).toLocaleString()} – ₱${parseFloat(item.price_max||0).toLocaleString()}</div>`;
@@ -554,6 +564,19 @@ function toggleMapStyle() {
     map.setStyle(isSatellite ? 'mapbox://styles/mapbox/satellite-v9' : 'mapbox://styles/mapbox/streets-v12');
     btn.innerHTML = isSatellite ? '<i class="bi bi-map"></i> Streets' : '<i class="bi bi-satellite"></i> Satellite';
     map.once('style.load', addMarkers);
+}
+
+// Zoom out just enough to show every pin that is currently shown — a pin far from the
+// rest (e.g. 20 km away) is otherwise off-screen and looks "missing".
+function fitAllPins() {
+    if (!map) return;
+    const b = new mapboxgl.LngLatBounds();
+    let n = 0;
+    ['spots', 'services', 'products'].forEach(t => {
+        if (!filters[t]) return;
+        markers[t].forEach(m => { b.extend(m.getLngLat()); n++; });
+    });
+    if (n > 0) map.fitBounds(b, { padding: 70, maxZoom: 16, duration: 800 });
 }
 
 function centerToOpol() {

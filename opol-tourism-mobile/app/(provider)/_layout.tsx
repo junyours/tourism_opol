@@ -18,6 +18,10 @@ export default function ProviderLayout() {
 
   return (
     <Tabs
+      // Back goes to the tab you were just on. Without this a tab bar's back button
+      // always jumps to the FIRST tab (Home) — so Profile -> Earnings -> back landed
+      // on Home instead of returning to Profile.
+      backBehavior="history"
       screenOptions={({ route }: { route: { name: string } }) => {
         const icons: Record<string, [string, string]> = {
           index:    ['home',    'home-outline'   ],

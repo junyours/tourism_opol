@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 use Carbon\Carbon;
+use App\Support\AttractionRules;
 
 class Package extends Model
 {
@@ -98,13 +99,22 @@ class Package extends Model
             return ['available' => false, 'reason' => 'This package is currently unavailable.'];
         }
 
-        foreach ($this->spots() as $spot) {
-            if (!$spot->is_active) {
-                return [
-                    'available' => false,
-                    'reason'    => "{$spot->name} is currently unavailable" . ($spot->inactive_reason ? ": {$spot->inactive_reason}" : '.'),
-                ];
-            }
+        if ($this->is_archived) {
+            return ['available' => false, 'reason' => 'This package is no longer offered.'];
+        }
+
+        // A package with no attractions can never be visited.
+        if (empty($this->spot_ids)) {
+            return ['available' => false, 'reason' => 'This package has no attractions yet.'];
+        }
+
+        // Same rule used everywhere else: every attraction must be approved,
+        // active, not archived and not deleted. A deleted or archived
+        // attraction used to slip through here because spots() skips ids
+        // that no longer exist.
+        $problems = AttractionRules::problemsFor($this->spot_ids);
+        if ($problems) {
+            return ['available' => false, 'reason' => AttractionRules::summary($problems)];
         }
 
         return ['available' => true, 'reason' => null];

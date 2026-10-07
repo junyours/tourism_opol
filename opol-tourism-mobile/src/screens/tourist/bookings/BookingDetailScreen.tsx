@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, ScrollView,
   ActivityIndicator, Alert,
@@ -15,6 +15,7 @@ import ChangeGuideModal from './ChangeGuideModal';
 import AddCustomServiceModal from './AddCustomServiceModal';
 import TermsModal from '../.././../../src/components/TermsModal';
 import { T, fmtDate, displayDate, formatPeso } from './bookingShared';
+import PaymentCelebration from '../../../../components/PaymentCelebration';
 
 const STATUS_COLORS: Record<string, string> = {
   pending:   '#f59e0b',
@@ -110,6 +111,32 @@ function useCountdown(createdAt: string | null | undefined) {
   return { label, urgent: hours < 2, expired: false };
 }
 
+// Approved and ready to pay: live countdown to the payment deadline (48 h from
+// approval), after which the booking is cancelled automatically.
+function PaymentDueBanner({ dueAt }: { dueAt: string | null | undefined }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!dueAt) return;
+    const i = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(i);
+  }, [dueAt]);
+  if (!dueAt) return null;
+  const diff = new Date(dueAt).getTime() - now;
+  const mins = Math.max(0, Math.floor(diff / 60000));
+  const h = Math.floor(mins / 60), m = mins % 60;
+  const label = diff <= 0 ? 'any moment' : h > 0 ? `${h}h ${m}m` : `${m}m`;
+  const urgent = diff < 6 * 3600000;
+  const color = urgent ? '#dc2626' : '#b45309';
+  return (
+    <View style={[s.timerBanner, urgent && s.timerBannerUrgent]}>
+      <Ionicons name="hourglass-outline" size={15} color={color} />
+      <Text style={[s.timerBannerTxt, { color }]}>
+        Pay within {label} or this booking is cancelled automatically
+      </Text>
+    </View>
+  );
+}
+
 function AutoCancelTimerBanner({ createdAt }: { createdAt: string | null | undefined }) {
   const countdown = useCountdown(createdAt);
   if (!countdown) return null;
@@ -163,6 +190,19 @@ export default function BookingDetailScreen() {
   const [payLoading,   setPayLoading]   = useState(false);
   const [checkoutUrl,  setCheckoutUrl]  = useState<string | null>(null);
   const [checkingPay,  setCheckingPay]  = useState(false);
+  const [celebrate,    setCelebrate]    = useState(false);   // chime + confetti after a confirmed payment
+  // Payment-detection helpers. The webhook can mark the booking paid BEFORE the
+  // tourist returns to the app, so we detect the change ourselves, once.
+  const payStartedRef  = useRef(false);   // true once the tourist tapped Pay on this screen
+  const celebratedRef  = useRef(false);   // guards against celebrating twice
+  const lastStatusRef  = useRef<string | null>(null);
+  const celebratePaid = useCallback(() => {
+    if (celebratedRef.current) return;
+    celebratedRef.current = true;
+    setCelebrate(true);
+    // Let the chime and confetti play before the dialog covers the screen.
+    setTimeout(() => Alert.alert('✅ Payment Confirmed!', 'Your booking is now paid.'), 1800);
+  }, []);
 
   // ── Payment Terms gate ───────────────────────────────────
   // The "Pay 20% Downpayment" / "Proceed to Payment" button below is
@@ -182,10 +222,16 @@ export default function BookingDetailScreen() {
       const res = await bookingApi.mine();
       const all = res.data?.data ?? [];
       const found = all.find((b: any) => b.id === id);
+      const before = lastStatusRef.current;
+      lastStatusRef.current = found?.status ?? null;
       setBooking(found ?? null);
+      // Paid while we were away (webhook beat us) → still celebrate.
+      if (payStartedRef.current && before && before !== 'paid' && found?.status === 'paid') {
+        celebratePaid();
+      }
     } catch (e) { console.warn('BookingDetail load error', e); }
     finally { setLoading(false); }
-  }, [id]);
+  }, [id, celebratePaid]);
 
   // Refetch every time this screen regains focus (e.g. returning from
   // payment, or navigating back into it), not just on first mount.
@@ -195,6 +241,26 @@ export default function BookingDetailScreen() {
       load();
     }, [load])
   );
+
+  // While the PayMongo page is open, quietly watch for the booking turning paid.
+  // A QR payment made in an e-wallet app never redirects the WebView, so without
+  // this the tourist would sit on the checkout page after the webhook has paid.
+  useEffect(() => {
+    if (!checkoutUrl) return;
+    const timer = setInterval(async () => {
+      try {
+        const res = await bookingApi.mine();
+        const found = (res.data?.data ?? []).find((b: any) => b.id === id);
+        if (found && (found.status === 'paid' || found.status === 'partially_paid')) {
+          lastStatusRef.current = found.status;
+          setBooking(found);
+          setCheckoutUrl(null);
+          celebratePaid();
+        }
+      } catch {}
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [checkoutUrl, id, celebratePaid]);
 
   // ── Exit to bookings list — used by the X button ──────────
   const handleClose = () => {
@@ -346,7 +412,8 @@ export default function BookingDetailScreen() {
           onPress: async () => {
             setCancellingBooking(true);
             try {
-              await bookingApi.cancelServiceOnly(id!);
+              if (booking?.booking_type === 'custom') await bookingApi.cancelCustom(id!);
+              else await bookingApi.cancelServiceOnly(id!);
               await load();
             } catch (e: any) {
               Alert.alert('Error', e?.response?.data?.message ?? 'Failed to cancel.');
@@ -374,6 +441,8 @@ export default function BookingDetailScreen() {
   // Package is the only type still on the original shared endpoint,
   // completely unaffected.
   const handleProceedToPayment = async () => {
+    payStartedRef.current = true;
+    celebratedRef.current = false;
     setPayLoading(true);
     try {
       const res = booking.booking_type === 'service_only'
@@ -463,7 +532,7 @@ export default function BookingDetailScreen() {
             : await bookingApi.checkPayment(id!);
         if (res.data.status === 'paid' || res.data.status === 'partially_paid' || res.data.already_paid) {
           await load();
-          Alert.alert('✅ Payment Confirmed!', 'Your booking is now paid.');
+          celebratePaid();
         } else {
           Alert.alert('Processing', 'Payment is being processed. Please check back shortly.');
           await load();
@@ -676,6 +745,13 @@ export default function BookingDetailScreen() {
     ? (booking.services ?? []).filter((x: any) => x && typeof x === 'object'
         && !(booking.my_service_ratings ?? []).some((r: any) => r.service_id === x.id))
     : [];
+  // Parts of this unpaid booking that can no longer be honoured (archived /
+  // switched-off / blocked service, or a guide taken by someone else) — sent by
+  // the server. While any exist the tourist can't pay and must fix or cancel.
+  const blockers: any[] = Array.isArray(booking.unavailable) ? booking.unavailable : [];
+  const hasBlockers = blockers.length > 0
+    && (isServiceOnlyBooking || isCustomBooking)
+    && ['pending', 'approved', 'accepted'].includes(booking.status);
   const customReadyToPay  = isCustomBooking && booking.status === 'accepted'
     && customSvcStatuses.every((ss: any) => ss.status === 'approved');
   // Detects which service types are actually present, so the schedule
@@ -710,6 +786,7 @@ export default function BookingDetailScreen() {
 
   return (
     <View style={s.root}>
+      {celebrate && <PaymentCelebration onDone={() => setCelebrate(false)} />}
       {/* Header */}
       <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={[s.header, { paddingTop: insets.top + 12 }]}>
         <TouchableOpacity onPress={handleClose} style={s.backBtn}>
@@ -735,7 +812,10 @@ export default function BookingDetailScreen() {
             {booking.status === 'rejected' && isReassigningPackage && (
               <Text style={s.statusNote}>We're finding you a new guide — no action needed on your part.</Text>
             )}
-            {isCancelled && (booking.rejection_reason ?? '').startsWith('Auto-cancelled') && (
+            {isCancelled && (booking.rejection_reason ?? '').startsWith('Auto-cancelled') && (booking.rejection_reason ?? '').includes('not paid') && (
+              <Text style={s.statusNote}>This booking was automatically cancelled because it wasn't paid within 48 hours of approval. You were not charged.</Text>
+            )}
+            {isCancelled && (booking.rejection_reason ?? '').startsWith('Auto-cancelled') && !(booking.rejection_reason ?? '').includes('not paid') && (
               <Text style={s.statusNote}>This booking was automatically cancelled because the provider didn't respond in time. No payment was taken.</Text>
             )}
             {isCancelled && !(booking.rejection_reason ?? '').startsWith('Auto-cancelled') && (
@@ -783,6 +863,83 @@ export default function BookingDetailScreen() {
             backend's bookings:auto-cancel-pending command enforces. */}
         {isServiceOnlyBooking && booking.status === 'pending' && (
           <AutoCancelTimerBanner createdAt={booking.created_at} />
+        )}
+
+        {/* Payment deadline — only while the booking is ready to pay */}
+        {(isServiceOnlyBooking || isCustomBooking) && !!booking.payment_due_at
+          && (booking.status === 'approved' || customReadyToPay) && (
+          <PaymentDueBanner dueAt={booking.payment_due_at} />
+        )}
+
+        {/* ── Action needed: something is no longer available ──
+            Sits right under the status banner so it is the first thing seen.
+            Each problem has its own fix button; cancelling is the quiet
+            last resort at the bottom. */}
+        {hasBlockers && (
+          <View style={s.blockCard}>
+            <View style={s.blockHead}>
+              <View style={s.blockIcon}>
+                <Ionicons name="alert" size={20} color="#dc2626" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={s.blockTitle}>Action needed</Text>
+                <Text style={s.blockSub}>Payment is paused. You have not been charged.</Text>
+              </View>
+            </View>
+
+            {blockers.map((bl: any) => (
+              <View key={`${bl.kind}-${bl.id}`} style={s.blockItem}>
+                <View style={s.blockItemTop}>
+                  <Ionicons
+                    name={bl.kind === 'guide' ? 'person-outline' : 'business-outline'}
+                    size={16}
+                    color="#b91c1c"
+                    style={{ marginTop: 1 }}
+                  />
+                  <Text style={s.blockReason}>{bl.reason}</Text>
+                </View>
+                {bl.kind === 'service' ? (
+                  <TouchableOpacity
+                    style={[s.blockFixBtn, actingOnServiceId === bl.id && { opacity: 0.5 }]}
+                    disabled={actingOnServiceId === bl.id}
+                    onPress={() => isCustomBooking ? handleRemoveCustomService(bl.id, bl.name) : handleRemoveService(bl.id, bl.name)}
+                    activeOpacity={0.8}
+                  >
+                    {actingOnServiceId === bl.id
+                      ? <ActivityIndicator size="small" color={T.teal} />
+                      : <>
+                          <Ionicons name="remove-circle-outline" size={16} color={T.teal} />
+                          <Text style={s.blockFixTxt}>Remove this service</Text>
+                        </>}
+                  </TouchableOpacity>
+                ) : (
+                  <TouchableOpacity
+                    style={s.blockFixBtn}
+                    onPress={() => setChangeGuideOpen(true)}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons name="swap-horizontal-outline" size={16} color={T.teal} />
+                    <Text style={s.blockFixTxt}>Choose another guide</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            ))}
+
+            <View style={s.blockDivider} />
+            <TouchableOpacity
+              style={[s.blockCancelBtn, cancellingBooking && { opacity: 0.5 }]}
+              disabled={cancellingBooking}
+              onPress={handleCancelServiceOnly}
+              activeOpacity={0.7}
+            >
+              {cancellingBooking
+                ? <ActivityIndicator size="small" color="#dc2626" />
+                : <>
+                    <Ionicons name="close-circle-outline" size={16} color="#dc2626" />
+                    <Text style={s.blockCancelTxt}>Cancel the whole booking instead</Text>
+                  </>}
+            </TouchableOpacity>
+          </View>
         )}
 
         {/* ── Receipt card — only for paid bookings ──────────────
@@ -1450,14 +1607,22 @@ export default function BookingDetailScreen() {
                   </View>
                 );
               })}
-              <TouchableOpacity
-                style={{ marginTop: 10, alignSelf: 'flex-start', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, borderWidth: 1, borderColor: T.teal + '66', backgroundColor: T.teal + '12' }}
-                onPress={() => { setSwapOutId(null); setSvcPickerOpen(true); }}
-                activeOpacity={0.8}
-              >
-                <Text style={{ fontSize: 12, fontWeight: '700', color: T.teal }}>+ Add a service</Text>
-              </TouchableOpacity>
-              <Text style={[s.svcRateSub, { marginTop: 4 }]}>One ride and one stay at most.</Text>
+              {/* A tour can hold at most one ride and one stay — once both are
+                  there, there is nothing left to add, so the button goes away. */}
+              {customSvcStatuses.some((x: any) => x.is_transport) && customSvcStatuses.some((x: any) => !x.is_transport) ? (
+                <Text style={[s.svcRateSub, { marginTop: 10 }]}>Your tour already has a ride and a stay.</Text>
+              ) : (
+                <>
+                  <TouchableOpacity
+                    style={{ marginTop: 10, alignSelf: 'flex-start', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, borderWidth: 1, borderColor: T.teal + '66', backgroundColor: T.teal + '12' }}
+                    onPress={() => { setSwapOutId(null); setSvcPickerOpen(true); }}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: T.teal }}>+ Add a service</Text>
+                  </TouchableOpacity>
+                  <Text style={[s.svcRateSub, { marginTop: 4 }]}>One ride and one stay at most.</Text>
+                </>
+              )}
             </View>
           )}
 
@@ -1471,7 +1636,7 @@ export default function BookingDetailScreen() {
                   in favor of just the action itself; the tourist has
                   already seen the numbers by the time they scroll down
                   to this button. */}
-              {(booking.status === 'approved' || customReadyToPay) && (
+              {(booking.status === 'approved' || customReadyToPay) && !hasBlockers && (
                 <>
                   {/* ── Payment Terms checkbox ──
                       Gates the actual payment trigger below, same
@@ -1651,6 +1816,21 @@ const s = StyleSheet.create({
   statusBanner:   { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 12, padding: 10, borderWidth: 1.5 },
   statusLabel:    { fontSize: 14, fontWeight: '800' },
   statusNote:     { fontSize: 12, color: T.ink3, marginTop: 2, lineHeight: 17 },
+
+  // ── Action needed card (unavailable service / guide) ──────
+  blockCard:      { backgroundColor: T.white, borderRadius: 14, padding: 14, gap: 10, borderLeftWidth: 4, borderLeftColor: '#dc2626', borderWidth: 1, borderColor: '#fecaca' },
+  blockHead:      { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  blockIcon:      { width: 36, height: 36, borderRadius: 18, backgroundColor: '#fee2e2', alignItems: 'center', justifyContent: 'center' },
+  blockTitle:     { fontSize: 15, fontWeight: '800', color: '#b91c1c' },
+  blockSub:       { fontSize: 12, color: T.ink3, marginTop: 1 },
+  blockItem:      { backgroundColor: '#fef2f2', borderRadius: 10, padding: 10, gap: 8 },
+  blockItemTop:   { flexDirection: 'row', gap: 8, alignItems: 'flex-start' },
+  blockReason:    { flex: 1, fontSize: 13, lineHeight: 18, color: '#7f1d1d', fontWeight: '600' },
+  blockFixBtn:    { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 10, borderRadius: 10, borderWidth: 1, borderColor: T.teal + '66', backgroundColor: T.white },
+  blockFixTxt:    { fontSize: 13, fontWeight: '700', color: T.teal },
+  blockDivider:   { height: 1, backgroundColor: T.border },
+  blockCancelBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 6 },
+  blockCancelTxt: { fontSize: 12.5, fontWeight: '700', color: '#dc2626' },
 
   // ── Receipt card (paid bookings) ───────────────────────────
   receiptCard: {

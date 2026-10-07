@@ -8,7 +8,7 @@ import dayjs from 'dayjs';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { guideApi } from '../../../services/guideApi';
 
 const T = {
@@ -344,7 +344,9 @@ export default function GuideScheduleScreen() {
     setRefreshing(false);
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  // Reload every time the screen comes back into view, so a tour you just completed (or a request you just
+  // answered) is reflected here at once instead of waiting for a pull-to-refresh.
+  useFocusEffect(useCallback(() => { load(); }, [load]));
 
   // Only PAID tours that still have a day to go belong on the schedule (see
   // isScheduled) — one entry per remaining day, so a multi-day tour stays on the
@@ -558,4 +560,4 @@ const s = StyleSheet.create({
   cardType:         { fontSize: 11, color: T.ink3, marginBottom: 2 },
   cardDetailRow:    { flexDirection: 'row', alignItems: 'center', gap: 6 },
   cardDetailTxt:    { fontSize: 12, color: T.ink2, flex: 1 },
-}); 
+});

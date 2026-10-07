@@ -250,28 +250,101 @@ class ProviderApiController extends Controller
         $pending  = Service::where('created_by', $user->id)->where('status', 'pending')->where('is_archived', false)->count();
         $approved = Service::where('created_by', $user->id)->where('status', 'approved')->where('is_archived', false)->count();
 
-        // Same fix as myBookings()/updateBookingStatus() below — this
-        // used to count rows in a table that doesn't exist anywhere in
-        // the actual database, which would have crashed on every call.
-        $myServiceIds  = Service::where('provider_id', $user->id)->pluck('id')->all();
-        $bookingsQuery = empty($myServiceIds)
-            ? null
-            : \App\Models\TourGuideBooking::where('booking_type', 'service_only')
-                ->where(function ($q) use ($myServiceIds) {
-                    foreach ($myServiceIds as $sid) {
-                        $q->orWhereJsonContains('services', $sid);
-                    }
-                });
+        // Bookings are counted EXACTLY the way the Bookings tab lists them (the same
+        // two helpers myBookings() uses), so the dashboard and that tab can't disagree.
+        // This used to look at service-only bookings alone, which left out Custom
+        // Tours whose add-on services need this provider's approval.
+        $myServiceIds  = $this->myServiceIds($user);
+        $bookingsQuery = empty($myServiceIds) ? null : $this->bookingsForProviderQuery($myServiceIds);
         $totalBookings = $bookingsQuery ? (clone $bookingsQuery)->count() : 0;
         $newBookings   = $bookingsQuery ? (clone $bookingsQuery)->whereDate('created_at', today())->count() : 0;
 
+        // The requests that are waiting on THIS provider right now — what the
+        // dashboard's "new booking" notification is built from.
+        [$pendingRequests, $requests] = $this->pendingRequestsFor($myServiceIds);
+
         return response()->json([
-            'services'     => $services,
-            'pending'      => $pending,
-            'approved'     => $approved,
-            'bookings'     => $totalBookings,
-            'new_bookings' => $newBookings,
+            'services'         => $services,
+            'pending'          => $pending,      // services still waiting for admin approval
+            'approved'         => $approved,
+            'bookings'         => $totalBookings,
+            'new_bookings'     => $newBookings,  // bookings created today
+            'pending_requests' => $pendingRequests,
+            'requests'         => $requests,     // newest first, up to 10
         ]);
+    }
+
+    // Booking requests with one of this provider's own services still 'pending' — i.e.
+    // waiting for THEIR yes or no. Same rule as the Bookings tab's "Needs Action":
+    //   - the provider's own row is pending (a booking that's only waiting on ANOTHER
+    //     provider's service doesn't count), and
+    //   - the booking itself is still alive: pending, or (custom tours) accepted by the
+    //     guide — a rejected / cancelled / expired one has nothing left to answer.
+    // Returns [total waiting, the newest 10 as a short list].
+    private function pendingRequestsFor(array $myServiceIds): array
+    {
+        if (empty($myServiceIds)) return [0, []];
+
+        $rowsByBooking = [];
+        $serviceIds    = [];
+        foreach (BookingServiceStatus::whereIn('service_id', $myServiceIds)->where('status', 'pending')->get() as $row) {
+            $rowsByBooking[$row->booking_id][] = $row;
+            $serviceIds[$row->service_id] = true;
+        }
+        if (!$rowsByBooking) return [0, []];
+
+        $names = Service::whereIn('id', array_keys($serviceIds))->pluck('name', 'id')->all();
+
+        $bookings = \App\Models\TourGuideBooking::whereIn('id', array_keys($rowsByBooking))
+            ->whereIn('booking_type', ['service_only', 'custom'])
+            ->whereIn('status', ['pending', 'accepted'])
+            ->with('tourist')
+            ->orderByDesc('created_at')
+            ->get();
+
+        $list = [];
+        foreach ($bookings as $b) {
+            $mine     = $rowsByBooking[$b->id] ?? [];
+            $isCustom = $b->booking_type === 'custom';
+
+            // The same 12-hour clocks the auto-cancel / auto-reject commands run on:
+            // a custom tour's service from its own row's last update, a service-only
+            // booking from when it was made.
+            $respondBy = null;
+            if ($isCustom) {
+                foreach ($mine as $row) {
+                    $t = \Carbon\Carbon::parse($row->updated_at)->addHours(12);
+                    if ($respondBy === null || $t->getTimestamp() < $respondBy->getTimestamp()) $respondBy = $t;
+                }
+            } elseif ($b->created_at) {
+                $respondBy = \Carbon\Carbon::parse($b->created_at)->addHours(12);
+            }
+
+            // The date that matters to THIS provider: for a custom tour, the EARLIEST of
+            // their own pending services' dates (what needs answering first) — not the
+            // whole tour's date range; otherwise the booking's own date.
+            $when = $b->booking_date;
+            if ($isCustom) {
+                $dates = [];
+                foreach ($mine as $row) {
+                    $d = $row->service_check_in ?? $row->service_date;
+                    if ($d) $dates[] = \Carbon\Carbon::parse($d)->toDateString();
+                }
+                if ($dates) { sort($dates); $when = $dates[0]; }
+            }
+
+            $list[] = [
+                'id'            => $b->id,
+                'booking_type'  => $b->booking_type,
+                'tourist_name'  => $b->tourist?->full_name,
+                'service_names' => array_values(array_map(fn($r) => $names[$r->service_id] ?? 'Service', $mine)),
+                'booking_date'  => $when ? \Carbon\Carbon::parse($when)->toDateString() : null,
+                'created_at'    => $b->created_at ? \Carbon\Carbon::parse($b->created_at)->toIso8601String() : null,
+                'respond_by'    => $respondBy?->toIso8601String(),
+            ];
+        }
+
+        return [count($list), array_slice($list, 0, 10)];
     }
 
     // ── Categories ────────────────────────────────────────────────────────────
@@ -1079,90 +1152,117 @@ class ProviderApiController extends Controller
         $user = Auth::user();
         $myServiceIds = $this->myServiceIds($user);
 
-        if (empty($myServiceIds)) {
-            return response()->json(['months' => [], 'totals' => [
-                'earning_in_system' => 0, 'earning_on_hand' => 0, 'earning_total' => 0,
-            ]]);
-        }
+        $blank = fn() => [
+            'custom_count' => 0,  'custom_total' => 0.0,  'custom_in_system' => 0.0,  'custom_on_hand' => 0.0,
+            'service_count' => 0, 'service_total' => 0.0, 'service_in_system' => 0.0, 'service_on_hand' => 0.0,
+        ];
+        $empty = fn() => response()->json(['months' => [], 'totals' => $this->providerEarningsBlock($blank())]);
+
+        if (empty($myServiceIds)) return $empty();
 
         // This provider's own rows across every booking, approved/completed
         // only (a still-pending or rejected row was never actually earned).
-        // Matches every other place in this controller, which queries
-        // BookingServiceStatus directly rather than through a model relation.
-        $myRows = BookingServiceStatus::whereIn('service_id', $myServiceIds)
-            ->whereIn('status', ['approved', 'completed'])
-            ->get()
-            ->groupBy('booking_id');
-
-        if ($myRows->isEmpty()) {
-            return response()->json(['months' => [], 'totals' => [
-                'earning_in_system' => 0, 'earning_on_hand' => 0, 'earning_total' => 0,
-            ]]);
+        $rowsByBooking = [];
+        foreach (BookingServiceStatus::whereIn('service_id', $myServiceIds)
+                     ->whereIn('status', ['approved', 'completed'])->get() as $row) {
+            $rowsByBooking[$row->booking_id][] = $row;
         }
+        if (!$rowsByBooking) return $empty();
 
-        $bookings = \App\Models\TourGuideBooking::whereIn('id', $myRows->keys())
+        $bookings = \App\Models\TourGuideBooking::whereIn('id', array_keys($rowsByBooking))
             ->whereIn('booking_type', ['custom', 'service_only'])
             ->whereNotNull('paid_at')
             ->whereIn('status', ['paid', 'completed'])
+            ->orderBy('booking_date')
             ->get();
 
+        $serviceNames = Service::whereIn('id', $myServiceIds)->pluck('name', 'id')->all();
+
+        $add = function (array &$acc, string $kind, float $amount, float $inSystem, float $onHand) {
+            $acc[$kind . '_count']++;
+            $acc[$kind . '_total']     += $amount;
+            $acc[$kind . '_in_system'] += $inSystem;
+            $acc[$kind . '_on_hand']   += $onHand;
+        };
+
         $months = [];
-        $totals = ['earning_in_system' => 0.0, 'earning_on_hand' => 0.0, 'earning_total' => 0.0];
+        $totals = $blank();
 
         foreach ($bookings as $b) {
             // This provider's own slice of the booking. 'amount' is never a real
             // column on booking_service_statuses — it only ever existed as a
-            // computed value inside formatProviderBooking()'s own response array.
-            // The earlier version of this method called ->sum('amount') directly
-            // on the raw rows, which silently summed to 0 every time (Eloquent
-            // returns null for an attribute that was never selected/set, and
-            // sum() treats null as 0 — no error, just always-zero earnings).
-            // Reusing the SAME per-service cost formula formatProviderBooking()
-            // already uses (customServiceInfo() for custom tours,
-            // computeServiceOnlyAmounts() for service-only) guarantees this
-            // figure can never drift from what the provider sees on their own
-            // booking detail screen.
+            // computed value inside formatProviderBooking()'s own response array,
+            // so it is worked out with the SAME per-service cost formulas that
+            // screen uses (customServiceInfo() for custom tours,
+            // computeServiceOnlyAmounts() for service-only). That keeps this
+            // figure from ever drifting from the provider's own booking detail.
             $amountsById = $b->booking_type === 'custom'
                 ? $this->customServiceInfo($b)
                 : $this->computeServiceOnlyAmounts($b);
 
             $myAmount = 0.0;
-            foreach ($myRows->get($b->id, collect()) as $row) {
-                $myAmount += (float) ($amountsById[$row->service_id]['amount'] ?? 0);
+            $mine = [];
+            foreach ($rowsByBooking[$b->id] ?? [] as $row) {
+                $amt = (float) ($amountsById[$row->service_id]['amount'] ?? 0);
+                $myAmount += $amt;
+                if ($amt > 0) $mine[] = ['name' => $serviceNames[$row->service_id] ?? 'Service', 'amount' => round($amt, 2)];
             }
-
             if ($myAmount <= 0) continue;
-
-            $monthKey = \Carbon\Carbon::parse($b->paid_at)->format('Y-m');
-            $months[$monthKey] ??= ['month' => $monthKey, 'earning_in_system' => 0.0, 'earning_on_hand' => 0.0, 'earning_total' => 0.0];
 
             $inSystem = round($myAmount * 0.20, 2);
             $onHand   = round($myAmount - $inSystem, 2);
+            $kind     = $b->booking_type === 'custom' ? 'custom' : 'service';
 
-            $months[$monthKey]['earning_in_system'] += $inSystem;
-            $months[$monthKey]['earning_on_hand']   += $onHand;
-            $months[$monthKey]['earning_total']      += $myAmount;
-            $totals['earning_in_system'] += $inSystem;
-            $totals['earning_on_hand']   += $onHand;
-            $totals['earning_total']     += $myAmount;
+            $monthKey = \Carbon\Carbon::parse($b->paid_at)->format('Y-m');
+            $months[$monthKey] ??= ['month' => $monthKey, 'bookings' => []] + $blank();
+
+            $add($months[$monthKey], $kind, $myAmount, $inSystem, $onHand);
+            $add($totals, $kind, $myAmount, $inSystem, $onHand);
+
+            $months[$monthKey]['bookings'][] = [
+                'id'           => $b->id,
+                'booking_type' => $b->booking_type,
+                'label'        => $kind === 'custom' ? 'Custom Booking' : 'Service Booking',
+                'booking_date' => $b->booking_date ? \Carbon\Carbon::parse($b->booking_date)->format('M d, Y') : null,
+                'end_date'     => $b->end_date ? \Carbon\Carbon::parse($b->end_date)->format('M d, Y') : null,
+                'services'     => $mine,
+                'amount'       => round($myAmount, 2),
+                'in_system'    => $inSystem,
+                'on_hand'      => $onHand,
+            ];
         }
 
-        $monthsList = collect($months)->values()->sortByDesc('month')->values()->map(fn($m) => [
-            'month'             => $m['month'],
-            'month_label'       => \Carbon\Carbon::parse($m['month'] . '-01')->format('F Y'),
-            'earning_in_system' => round($m['earning_in_system'], 2),
-            'earning_on_hand'   => round($m['earning_on_hand'], 2),
-            'earning_total'     => round($m['earning_total'], 2),
-        ]);
+        $list = array_values($months);
+        usort($list, fn($x, $y) => strcmp($y['month'], $x['month']));
 
         return response()->json([
-            'months' => $monthsList,
-            'totals' => [
-                'earning_in_system' => round($totals['earning_in_system'], 2),
-                'earning_on_hand'   => round($totals['earning_on_hand'], 2),
-                'earning_total'     => round($totals['earning_total'], 2),
-            ],
+            'months' => array_map(fn($m) => [
+                'month'       => $m['month'],
+                'month_label' => \Carbon\Carbon::parse($m['month'] . '-01')->format('F Y'),
+                'bookings'    => $m['bookings'],
+            ] + $this->providerEarningsBlock($m), $list),
+            'totals' => $this->providerEarningsBlock($totals),
         ]);
+    }
+
+    // The figures shown for one month or for everything — same keys either way.
+    // The first three are what the screen always showed; the rest split them by
+    // booking type (a service on a Custom Booking vs a plain Service Booking).
+    private function providerEarningsBlock(array $a): array
+    {
+        return [
+            'earning_total'     => round($a['custom_total'] + $a['service_total'], 2),
+            'earning_in_system' => round($a['custom_in_system'] + $a['service_in_system'], 2),
+            'earning_on_hand'   => round($a['custom_on_hand'] + $a['service_on_hand'], 2),
+            'custom_count'      => $a['custom_count'],
+            'custom_total'      => round($a['custom_total'], 2),
+            'custom_in_system'  => round($a['custom_in_system'], 2),
+            'custom_on_hand'    => round($a['custom_on_hand'], 2),
+            'service_count'     => $a['service_count'],
+            'service_total'     => round($a['service_total'], 2),
+            'service_in_system' => round($a['service_in_system'], 2),
+            'service_on_hand'   => round($a['service_on_hand'], 2),
+        ];
     }
 
     public function myBookings()
@@ -1401,14 +1501,18 @@ class ProviderApiController extends Controller
             return response()->json(['message' => 'Service not found.'], 404);
         }
 
-        $rows = ServiceAvailability::where('service_id', $serviceId)
+        $rows   = ServiceAvailability::where('service_id', $serviceId)
             ->where('status', 'blocked')
             ->get(['date', 'period']);
+        $booked = $this->bookedSlotsForService($service);
 
+        // `booked` tells a day a tourist has PAID for apart from a day the provider blocked by hand,
+        // so the calendar can show it as "Booked" and keep it from being freed.
         return response()->json(
             $rows->map(fn($r) => [
                 'date'   => $r->date->toDateString(),
                 'period' => $r->period,
+                'booked' => self::slotTouchesBooking($booked, $r->date->toDateString(), $r->period),
             ])->values()
         );
     }
@@ -1432,6 +1536,28 @@ class ProviderApiController extends Controller
 
         $period = $validated['period'] ?? null;
 
+        // A day (or half-day) that a tourist has already PAID for can't be handed back as available: freeing it
+        // would let a second tourist pay for the same service. (Blocking such a day is harmless, so only freeing
+        // is refused.)
+        if ($validated['status'] === 'available') {
+            $booked = $this->bookedSlotsForService($service);
+            $taken  = [];
+            foreach ($validated['dates'] as $date) {
+                $day = \Carbon\Carbon::parse($date)->toDateString();
+                if (self::slotTouchesBooking($booked, $day, $period)) $taken[] = $day;
+            }
+            if ($taken) {
+                $taken = array_values(array_unique($taken));
+                sort($taken);
+                return response()->json([
+                    'message'      => ($service->name ?? 'This service') . ' is already booked (paid) on '
+                                      . implode(', ', array_map(fn($d) => \Carbon\Carbon::parse($d)->format('M j'), $taken))
+                                      . '. Those days can\'t be changed.',
+                    'booked_dates' => $taken,
+                ], 422);
+            }
+        }
+
         foreach ($validated['dates'] as $date) {
             if ($validated['status'] === 'blocked') {
                 ServiceAvailability::block($serviceId, $date, $period);
@@ -1441,5 +1567,65 @@ class ProviderApiController extends Controller
         }
 
         return response()->json(['message' => 'Availability updated.']);
+    }
+
+    // The days (and half-days) of THIS service that tourists have already PAID for — the very slots the booking
+    // controllers block on payment (ServiceOnlyBookingController::blockProvidersForBooking for a service booking,
+    // CustomBookingController::blockServicesForBooking for an add-on of a custom tour).
+    // Each slot is ['date' => 'YYYY-MM-DD', 'period' => 'morning' | 'afternoon' | null (the whole day)].
+    private function bookedSlotsForService(Service $service): array
+    {
+        $isTransport = $service->base_fare !== null || $service->price_per_km !== null;
+        $isStay      = (int) $service->category_id === 23;
+        $period      = fn($time) => ($isTransport && $time) ? (substr((string) $time, 0, 2) < '12' ? 'morning' : 'afternoon') : null;
+        $nights      = function ($from, $to) {
+            $out = [];
+            for ($d = \Carbon\Carbon::parse($from)->startOfDay(), $end = \Carbon\Carbon::parse($to)->startOfDay(); $d->lt($end); $d->addDay()) {
+                $out[] = ['date' => $d->toDateString(), 'period' => null];
+            }
+            return $out;
+        };
+        $slots = [];
+
+        // Service bookings block the booking's own dates.
+        $rows = DB::table('tour_guide_bookings')
+            ->where('booking_type', 'service_only')
+            ->where('status', 'paid')
+            ->whereRaw('JSON_CONTAINS(services, ?)', [json_encode((string) $service->id)])
+            ->get(['booking_date', 'end_date', 'transport_date', 'start_time']);
+        foreach ($rows as $r) {
+            if ($isStay && $r->end_date) {
+                $slots = array_merge($slots, $nights($r->booking_date, $r->end_date));
+            } else {
+                $slots[] = ['date' => \Carbon\Carbon::parse($r->transport_date ?? $r->booking_date)->toDateString(), 'period' => $period($r->start_time)];
+            }
+        }
+
+        // A custom tour blocks each add-on service from its own saved row.
+        $rows = DB::table('booking_service_statuses as s')
+            ->join('tour_guide_bookings as b', 'b.id', '=', 's.booking_id')
+            ->where('s.service_id', $service->id)
+            ->where('b.booking_type', 'custom')
+            ->where('b.status', 'paid')
+            ->get(['s.service_check_in', 's.service_check_out', 's.service_date', 's.service_time']);
+        foreach ($rows as $r) {
+            if ($r->service_check_in && $r->service_check_out) {
+                $slots = array_merge($slots, $nights($r->service_check_in, $r->service_check_out));
+            } elseif ($r->service_date) {
+                $slots[] = ['date' => \Carbon\Carbon::parse($r->service_date)->toDateString(), 'period' => $period($r->service_time)];
+            }
+        }
+
+        return $slots;
+    }
+
+    // Would changing $date — just one half-day $period, or the whole day when it is null — touch a booked slot?
+    private static function slotTouchesBooking(array $booked, string $date, ?string $period): bool
+    {
+        foreach ($booked as $s) {
+            if ($s['date'] !== $date) continue;
+            if ($period === null || $s['period'] === null || $s['period'] === $period) return true;
+        }
+        return false;
     }
 }

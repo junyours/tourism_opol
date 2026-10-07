@@ -789,7 +789,7 @@ export default function ProfileScreen() {
             {[
               { icon: 'person-outline', label: 'Edit Profile',    action: () => setEditModal(true) },
               { icon: 'key-outline',    label: 'Change Password', action: () => setCpModal(true) },
-              { icon: 'receipt-outline', label: 'Payment History', action: () => router.push('/(tourist)/(tabs)/bookings/payment-history' as any) },
+              { icon: 'receipt-outline', label: 'Payment History', action: () => router.push('/(tourist)/payment-history' as any) },
             ].map((item, i, arr) => (
               <TouchableOpacity
                 key={item.label}

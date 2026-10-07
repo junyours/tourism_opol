@@ -156,6 +156,24 @@ function isRecentlyUpdated(item: any): boolean {
   return Date.now() - mostRecent < NEW_WINDOW_MS;
 }
 
+// ── "New" — what THIS tourist has to do next ────────────────────────────────
+// Same name and same logic as the guide's and the provider's "New" filter
+// (each one lists what THAT user must do). For a tourist that is:
+//   • pay       — an approved booking, or a custom tour the guide accepted and every
+//                 provider approved (the "Proceed to Payment" button)
+//   • resubmit  — a rejected booking (a rejected PACKAGE is handed to a new guide
+//                 automatically: no action needed)
+//   • rate it   — a completed booking that hasn't been rated yet
+function needsAction(item: any): boolean {
+  const s = item.status === 'partially_paid' ? 'paid' : item.status;   // old name of 'paid'
+  if (s === 'approved') return true;
+  if (s === 'accepted' && item.booking_type === 'custom'
+      && (item.service_statuses ?? []).every((ss: any) => ss.status === 'approved')) return true;
+  if (s === 'rejected' && item.booking_type !== 'package') return true;
+  if (s === 'completed' && !isRated(item)) return true;
+  return false;
+}
+
 // ── Auto-cancel countdown ────────────────────────────────────
 // Only meaningful for a service_only booking still in 'pending'
 // (awaiting provider approval, no payment made yet). Mirrors the same
@@ -284,7 +302,7 @@ function BookingTypeSheet({ visible, onClose, onSelectType }: {
 function BookingCard({ item, onPress }: { item: any; onPress: (item: any) => void }) {
   const st = getDisplayStatus(item);
   const tp = TYPE_CONFIG[item.booking_type as keyof typeof TYPE_CONFIG] || TYPE_CONFIG.custom;
-  const isNew = isRecentlyUpdated(item);
+  const isNew = needsAction(item);   // the NEW badge marks exactly the bookings listed under "New"
   const isReassigningPackage = isReassigning(item);
   // service_only: 12h from creation (auto-CANCELLED). Custom tour: the soonest
   // deadline among its waiting parts (auto-REJECTED).
@@ -476,7 +494,7 @@ export default function TouristBookingScreen() {
   const [refreshing,   setRefreshing]   = useState(false);
   const [sheetVisible, setSheetVisible] = useState(false);
   const [typeFilter,   setTypeFilter]   = useState('all');
-  const [statusFilter, setStatusFilter] = useState('new');
+  const [statusFilter, setStatusFilter] = useState('needs_action');   // opens on "New"
 
   // Tracks specifically "the tourist just tapped a booking type and
   // navigated away" — checked on focus to decide whether Back should
@@ -525,7 +543,7 @@ export default function TouristBookingScreen() {
   const matchesType = (b: any, key: string) => key === 'all' || b.booking_type === key;
   const matchesStatus = (b: any, key: string) =>
     key === 'all'         ? true :
-    key === 'new'         ? isRecentlyUpdated(b) :
+    key === 'needs_action' ? needsAction(b) :
     key === 'reassigning' ? isReassigning(b) :
     key === 'rejected'    ? isPlainRejected(b) :
     // A guide-accepted custom tour ('accepted') is an approved one
@@ -534,15 +552,14 @@ export default function TouristBookingScreen() {
 
   const filtered = bookings
     .filter(b => matchesType(b, typeFilter) && matchesStatus(b, statusFilter))
-    // "New" is a feed: whatever changed most recently goes on top (last in, first out).
-    .sort((a, b) => statusFilter === 'new' ? lastActivityMs(b) - lastActivityMs(a) : 0);
+    // "New" lists the most recently active booking first (the same on every screen).
+    .sort((a, b) => statusFilter === 'needs_action' ? lastActivityMs(b) - lastActivityMs(a) : 0);
 
-  // Development aid: prints what "New" is putting on top. If a newly booked tour is
-  // NOT first here, or updated=MISSING appears, the phone is running an older screen
-  // or API than the latest one — the order otherwise comes from the server (tour date).
+  // Development aid: prints what "New" is putting on top. If updated=MISSING
+  // appears, the phone is running an older screen or API than the latest one.
   const newTopKey = filtered.slice(0, 3).map(b => b.id).join(',');
   useEffect(() => {
-    if (__DEV__ && statusFilter === 'new') {
+    if (__DEV__ && statusFilter === 'needs_action') {
       console.log('[tourist New] top 3:', filtered.slice(0, 3).map(b =>
         `${String(b.id).slice(0, 8)} ${b.status} created=${b.created_at ?? '-'} updated=${b.updated_at ?? 'MISSING'}`));
     }
@@ -564,7 +581,6 @@ export default function TouristBookingScreen() {
   const packageCount     = bookings.filter(b => b.booking_type === 'package').length;
   const customCount      = bookings.filter(b => b.booking_type === 'custom').length;
   const serviceCount     = bookings.filter(b => b.booking_type === 'service_only').length;
-  const newCount         = bookings.filter(b => isRecentlyUpdated(b)).length;
   const reassigningCount = bookings.filter(b => isReassigning(b)).length;
   const rejectedCount    = bookings.filter(b => isPlainRejected(b)).length;
   const cancelledCount   = bookings.filter(b => isCancelled(b)).length;
@@ -579,7 +595,7 @@ export default function TouristBookingScreen() {
   ];
 
   const STATUS_FILTERS = [
-    { key: 'new',         label: 'New',         count: statusCount('new'),         color: T.amber,  icon: 'flash-outline'       },
+    { key: 'needs_action', label: 'New',          count: statusCount('needs_action'), color: T.amber, icon: 'flash-outline'      },
     { key: 'all',         label: 'All Status',  count: statusCount('all'),         color: T.ink,    icon: 'list-outline'        },
     { key: 'pending',     label: 'Pending',     count: statusCount('pending'),     color: T.amber,  icon: 'time-outline'        },
     { key: 'approved',    label: 'Approved',    count: statusCount('approved'),    color: T.coral,  icon: 'checkmark-circle-outline' },
@@ -688,19 +704,19 @@ export default function TouristBookingScreen() {
               <Text style={s.emptyTitle}>
                 {totalCount === 0
                   ? 'No bookings yet'
-                  : statusFilter === 'new' ? 'No new activity' : 'No bookings found'}
+                  : statusFilter === 'needs_action' ? "You're all caught up" : 'No bookings found'}
               </Text>
               <Text style={s.emptySub}>
                 {totalCount === 0
                   ? 'Start exploring Opol — book a tour package, a custom trip, or a local service.'
-                  : statusFilter === 'new'
-                    ? 'Bookings you make or that get updated will show up here for 24 hours.'
+                  : statusFilter === 'needs_action'
+                  ? 'Nothing is waiting on you — no payments to make and nothing to resubmit or rate.'
                     : typeFilter !== 'all' || statusFilter !== 'all'
                       ? 'Try changing your filters'
                       : 'Tap Book Now to get started'}
               </Text>
 
-              {(totalCount === 0 || statusFilter === 'new') && (
+              {(totalCount === 0 || statusFilter === 'needs_action') && (
                 <TouchableOpacity
                   style={s.emptyBookNowBtn}
                   onPress={() => setSheetVisible(true)}
@@ -717,7 +733,7 @@ export default function TouristBookingScreen() {
                 </TouchableOpacity>
               )}
 
-              {totalCount > 0 && (typeFilter !== 'all' || (statusFilter !== 'all' && statusFilter !== 'new')) && (
+              {totalCount > 0 && (typeFilter !== 'all' || statusFilter !== 'all') && (
                 <TouchableOpacity style={s.clearBtn} onPress={() => { setTypeFilter('all'); setStatusFilter('all'); }}>
                   <Text style={s.clearBtnTxt}>View All Bookings</Text>
                 </TouchableOpacity>

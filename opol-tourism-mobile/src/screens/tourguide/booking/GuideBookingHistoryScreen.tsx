@@ -6,7 +6,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { guideApi } from '../../../services/guideApi';
 
 const T = {
@@ -42,6 +42,10 @@ function formatTourDate(dateStr?: string | null): string {
   return d.toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+const peso = (n: number) =>
+  `₱${Number(n ?? 0).toLocaleString('en-PH', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
+
+
 // Groups completed bookings into sections keyed by "Month Year" (e.g. "July 2026"),
 // most recent month first, bookings within a month sorted most recent first.
 function groupByMonth(bookings: any[]) {
@@ -72,8 +76,10 @@ function groupByMonth(bookings: any[]) {
     .sort((a, b) => b.sortTime - a.sortTime);
 }
 
+// What the guide actually earns from these tours — each booking's `__share` (a package's salary, a custom
+// tour's earning; the same per-booking figures as the Earnings screen), NOT the full price the tourist paid.
 function sumEarnings(bookings: any[]): number {
-  return bookings.reduce((sum, b) => sum + parseFloat(b.total_price ?? 0), 0);
+  return bookings.reduce((sum, b) => sum + Number(b.__share ?? 0), 0);
 }
 
 // Rolls monthly sections up into years, most recent year first, months within a year most recent first.
@@ -189,25 +195,42 @@ export default function GuideBookingHistoryScreen() {
   const [loading, setLoading]       = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const initialFilter: FilterMode = params.month && params.year
     ? { type: 'month', monthKey: `${MONTH_NAMES[Number(params.month) - 1]} ${params.year}` }
     : { type: 'all' };
   const [filter, setFilter] = useState<FilterMode>(initialFilter);
+  // Opened again from the Profile for a different month while this screen is still around: follow it.
+  useEffect(() => {
+    if (params.month && params.year) setFilter({ type: 'month', monthKey: `${MONTH_NAMES[Number(params.month) - 1]} ${params.year}` });
+  }, [params.month, params.year]);
 
   const load = useCallback(async () => {
-    try {
-      const res  = await guideApi.getBookings('completed');
-      const data = res.data?.data ?? res.data ?? [];
-      setBookings(Array.isArray(data) ? data : []);
-    } catch (err) {
-      console.warn('Failed to load booking history:', err);
+    const [bkRes, earnRes] = await Promise.allSettled([
+      guideApi.getBookings('completed'),
+      guideApi.getEarnings(),          // the same endpoint (and numbers) as the Earnings screen
+    ]);
+    if (bkRes.status === 'fulfilled') {
+      const data = bkRes.value.data?.data ?? bkRes.value.data ?? [];
+      // what the guide earns from each booking: a package's salary, or a custom tour's earning
+      const earned = new Map<string, number>();
+      if (earnRes.status === 'fulfilled') {
+        (earnRes.value.data?.months ?? []).forEach((m: any) =>
+          (m.bookings ?? []).forEach((b: any) => earned.set(String(b.id), Number(b.salary ?? b.earning ?? 0))));
+      }
+      setBookings((Array.isArray(data) ? data : []).map((b: any) => ({ ...b, __share: earned.has(String(b.id)) ? earned.get(String(b.id)) : null })));
+      setLoadFailed(false);
+    } else {
+      setLoadFailed(true);
     }
     setLoading(false);
     setRefreshing(false);
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+
+  // Reload every time the screen comes back into view, so a tour you just completed shows up at once.
+  useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const allSections = useMemo(() => groupByMonth(bookings), [bookings]);
   const years        = useMemo(() => groupYears(allSections), [allSections]);
@@ -258,7 +281,7 @@ export default function GuideBookingHistoryScreen() {
           </View>
           <View style={s.summaryDivider} />
           <View style={s.summaryPill}>
-            <Text style={s.summaryVal}>₱{totalEarnings.toLocaleString()}</Text>
+            <Text style={s.summaryVal}>{peso(totalEarnings)}</Text>
             <Text style={s.summaryLbl}>Total Earned</Text>
           </View>
         </View>
@@ -304,22 +327,31 @@ export default function GuideBookingHistoryScreen() {
                 {section.data.length} {section.data.length === 1 ? 'tour' : 'tours'}
               </Text>
             </View>
-            <Text style={s.sectionHeaderAmt}>₱{sumEarnings(section.data).toLocaleString()}</Text>
+            <Text style={s.sectionHeaderAmt}>{peso(sumEarnings(section.data))}</Text>
           </View>
         ) : undefined}
         ListEmptyComponent={
-          <View style={s.empty}>
-            <Ionicons name="trophy-outline" size={48} color={T.ink3} />
-            <Text style={s.emptyTitle}>
-              {filter.type === 'all' ? 'No completed tours yet' : `No tours in ${filterLabel(filter)}`}
-            </Text>
-            <Text style={s.emptySub}>
-              {filter.type === 'all'
-                ? 'Tours you finish will show up here, grouped by month.'
-                : 'Try a different period, or view All Time.'}
-            </Text>
-          </View>
+          loadFailed ? (
+            <TouchableOpacity style={s.empty} onPress={() => { setLoading(true); load(); }} activeOpacity={0.8}>
+              <Ionicons name="cloud-offline-outline" size={48} color={T.ink3} />
+              <Text style={s.emptyTitle}>Couldn’t load your history</Text>
+              <Text style={s.emptySub}>Check your connection and tap to try again.</Text>
+            </TouchableOpacity>
+          ) : (
+            <View style={s.empty}>
+              <Ionicons name="trophy-outline" size={48} color={T.ink3} />
+              <Text style={s.emptyTitle}>
+                {filter.type === 'all' ? 'No completed tours yet' : `No tours in ${filterLabel(filter)}`}
+              </Text>
+              <Text style={s.emptySub}>
+                {filter.type === 'all'
+                  ? 'Tours you finish will show up here, grouped by month.'
+                  : 'Try a different period, or view All Time.'}
+              </Text>
+            </View>
+          )
         }
+
         renderItem={({ item: booking }) => {
           const type = TYPE_CONFIG[booking.booking_type] ?? TYPE_CONFIG.custom;
           return (
@@ -333,10 +365,11 @@ export default function GuideBookingHistoryScreen() {
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={s.cardLabel} numberOfLines={1}>{booking.label ?? '—'}</Text>
-                <Text style={s.cardDate}>{formatTourDate(booking.booking_date)}</Text>
+                <Text style={s.cardDate}>{formatTourDate(booking.booking_date)}{booking.end_date && booking.end_date !== booking.booking_date ? ` – ${formatTourDate(booking.end_date)}` : ''}</Text>
               </View>
               <View style={s.cardRight}>
-                <Text style={s.cardPrice}>₱{parseFloat(booking.total_price ?? 0).toLocaleString()}</Text>
+                <Text style={s.cardPrice}>{booking.__share != null ? peso(booking.__share) : '—'}</Text>
+                <Text style={s.shareCap}>your share</Text>
                 <View style={s.viewRow}>
                   <Text style={s.viewTxt}>View</Text>
                   <Ionicons name="chevron-forward" size={12} color={T.ink3} />
@@ -387,4 +420,5 @@ const s = StyleSheet.create({
   cardPrice:         { fontSize: 14, fontWeight: '800', color: T.coral },
   viewRow:           { flexDirection: 'row', alignItems: 'center', gap: 2 },
   viewTxt:           { fontSize: 10.5, color: T.ink3, fontWeight: '600' },
+  shareCap:          { fontSize: 9.5, color: T.ink3, fontWeight: '600' },
 });

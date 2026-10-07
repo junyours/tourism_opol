@@ -45,6 +45,20 @@ function formatServicePrice(item: any): string {
   return `₱${item.price ?? '0'}`;
 }
 
+// One rule for the status badge, used by the card AND the detail sheet:
+// a transportation service whose credentials are still pending/rejected is
+// neither "Active" nor "Inactive" — it simply can't take bookings yet, so it
+// says what it's waiting on instead of looking switched off.
+function serviceBadge(item: any, isArchived = false): { label: string; bg: string } {
+  const isTransport = item.base_fare != null || item.price_per_km != null;
+  if (isArchived)                                return { label: 'Archived',       bg: 'rgba(180,100,0,0.85)' };
+  if (isTransport && item.status === 'pending')  return { label: 'Pending review', bg: 'rgba(2,132,199,0.88)' };
+  if (isTransport && item.status === 'rejected') return { label: 'Rejected',       bg: 'rgba(220,38,38,0.88)' };
+  const live = item.is_active;
+  return live ? { label: 'Active',   bg: 'rgba(14,159,110,0.88)' }
+              : { label: 'Inactive', bg: 'rgba(239,68,68,0.88)' };
+}
+
 // ── Facebook-style Service Card ───────────────────────────────
 function ServiceCard({ item, onPress, onToggle, onEdit, onArchive }: {
   item: any;
@@ -65,6 +79,7 @@ function ServiceCard({ item, onPress, onToggle, onEdit, onArchive }: {
   // misleading to badge it green. Non-transport services are always
   // auto-approved, so their badge is unaffected by this check.
   const isActive = isTransportItem ? (item.is_active && item.status === 'approved') : item.is_active;
+  const badge    = serviceBadge(item);
   const imageUri = normalizeImageUrl(item.image_url);
 
   return (
@@ -91,9 +106,9 @@ function ServiceCard({ item, onPress, onToggle, onEdit, onArchive }: {
         />
 
         {/* Status badge top-left */}
-        <View style={[s.statusBadge, { backgroundColor: isActive ? 'rgba(14,159,110,0.88)' : 'rgba(239,68,68,0.88)' }]}>
+        <View style={[s.statusBadge, { backgroundColor: badge.bg }]}>
           <View style={s.statusDot} />
-          <Text style={s.statusBadgeTxt}>{isActive ? 'Active' : 'Inactive'}</Text>
+          <Text style={s.statusBadgeTxt}>{badge.label}</Text>
         </View>
 
         {/* Price badge top-right */}
@@ -121,18 +136,6 @@ function ServiceCard({ item, onPress, onToggle, onEdit, onArchive }: {
               <Text style={s.catPillTxt}>{item.category}</Text>
             </View>
           ) : null}
-          {needsAttention && (
-            <View style={[s.attentionPill, item.status === 'rejected' && s.attentionPillRejected]}>
-              <Ionicons
-                name={item.status === 'rejected' ? 'alert-circle' : 'time-outline'}
-                size={11}
-                color={item.status === 'rejected' ? '#dc2626' : '#d97706'}
-              />
-              <Text style={[s.attentionPillTxt, item.status === 'rejected' && s.attentionPillTxtRejected]}>
-                {item.status === 'rejected' ? 'Rejected' : 'Pending Review'}
-              </Text>
-            </View>
-          )}
           {item.average_rating != null ? (
             <View style={s.ratingPill}>
               <Ionicons name="star" size={11} color="#fbbf24" />
@@ -150,7 +153,7 @@ function ServiceCard({ item, onPress, onToggle, onEdit, onArchive }: {
         ) : null}
 
         {/* Unavailable notice */}
-        {!isActive && item.available_until ? (
+        {!needsAttention && !isActive && item.available_until ? (
           <View style={s.unavailNotice}>
             <Ionicons name="time-outline" size={11} color="#d97706" />
             <Text style={s.unavailTxt}>
@@ -161,6 +164,18 @@ function ServiceCard({ item, onPress, onToggle, onEdit, onArchive }: {
 
         {/* Action row */}
         <View style={s.actionRow}>
+          {needsAttention ? (
+            <View style={[s.toggleBtn, { backgroundColor: item.status === 'rejected' ? 'rgba(220,38,38,0.08)' : 'rgba(2,132,199,0.08)' }]}>
+              <Ionicons
+                name={item.status === 'rejected' ? 'alert-circle-outline' : 'time-outline'}
+                size={14}
+                color={item.status === 'rejected' ? '#dc2626' : '#0284c7'}
+              />
+              <Text style={[s.toggleTxt, { color: item.status === 'rejected' ? '#dc2626' : '#0284c7' }]}>
+                {item.status === 'rejected' ? 'Edit & resubmit' : 'Awaiting approval'}
+              </Text>
+            </View>
+          ) : (
           <TouchableOpacity
             style={[s.toggleBtn, { backgroundColor: isActive ? 'rgba(239,68,68,0.08)' : 'rgba(14,159,110,0.08)' }]}
             onPress={(e) => { e.stopPropagation?.(); onToggle(); }}
@@ -174,6 +189,7 @@ function ServiceCard({ item, onPress, onToggle, onEdit, onArchive }: {
               {isActive ? 'Deactivate' : 'Activate'}
             </Text>
           </TouchableOpacity>
+          )}
           <View style={s.iconBtns}>
             <TouchableOpacity style={s.iconBtn} onPress={(e) => { e.stopPropagation?.(); onEdit(); }}>
               <Ionicons name="pencil-outline" size={15} color={COLORS.primary} />
@@ -360,6 +376,8 @@ export default function ListingsScreen() {
     // is_active=true but still pending/rejected credentials can't
     // actually accept bookings yet, so it shouldn't badge as Active.
     const isActive = isTransport ? (detailItem.is_active && detailItem.status === 'approved') : detailItem.is_active;
+    const needsAttention = isTransport && (detailItem.status === 'pending' || detailItem.status === 'rejected');
+    const badge = serviceBadge(detailItem, isArchived);
 
     return (
       <Modal visible={detailVisible} transparent animationType="none" onRequestClose={() => closeDetail()}>
@@ -390,15 +408,9 @@ export default function ListingsScreen() {
               />
 
               {/* Status + archive badge */}
-              <View style={[d.statusBadge, {
-                backgroundColor: isArchived
-                  ? 'rgba(180,100,0,0.85)'
-                  : isActive ? 'rgba(14,159,110,0.88)' : 'rgba(239,68,68,0.88)',
-              }]}>
+              <View style={[d.statusBadge, { backgroundColor: badge.bg }]}>
                 <View style={d.statusDot} />
-                <Text style={d.statusBadgeTxt}>
-                  {isArchived ? 'Archived' : isActive ? 'Active' : 'Inactive'}
-                </Text>
+                <Text style={d.statusBadgeTxt}>{badge.label}</Text>
               </View>
 
               {/* Explicit close button — previously this sheet only
@@ -452,7 +464,7 @@ export default function ListingsScreen() {
               </View>
 
               {/* Unavailable notice */}
-              {!isActive && detailItem.available_until ? (
+              {!needsAttention && !isActive && detailItem.available_until ? (
                 <View style={d.unavailNotice}>
                   <Ionicons name="time-outline" size={13} color="#d97706" />
                   <Text style={d.unavailTxt}>
@@ -576,6 +588,7 @@ export default function ListingsScreen() {
               </TouchableOpacity>
             ) : (
               <>
+                {!needsAttention && (
                 <TouchableOpacity
                   style={[d.actionBtn, d.actionBtnOutline, {
                     borderColor: isActive ? '#dc2626' + '50' : '#0e9f6e' + '50',
@@ -592,9 +605,10 @@ export default function ListingsScreen() {
                     {isActive ? 'Deactivate' : 'Activate'}
                   </Text>
                 </TouchableOpacity>
+                )}
 
                 <TouchableOpacity
-                  style={[d.actionBtn, d.actionBtnOutline, { flex: 0, paddingHorizontal: 16 }]}
+                  style={[d.actionBtn, d.actionBtnOutline, needsAttention ? {} : { flex: 0, paddingHorizontal: 16 }]}
                   onPress={() => closeDetail(() => router.push({
                     pathname: '/(provider)/listings/edit-service',
                     params: { id: detailItem.id },

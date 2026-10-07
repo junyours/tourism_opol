@@ -76,6 +76,7 @@ class ServiceOnlyBookingController extends Controller
         ]);
 
         $services = Service::where('is_active', true)
+            ->where('status', 'approved')   // pending/rejected transport can't be booked
             ->where('is_archived', false)
             ->whereIn('id', $validated['service_ids'])
             ->get();
@@ -133,6 +134,7 @@ class ServiceOnlyBookingController extends Controller
         ]);
 
         $services = Service::where('is_active', true)
+            ->where('status', 'approved')   // pending/rejected transport can't be booked
             ->where('is_archived', false)
             ->whereIn('id', $validated['service_ids'])
             ->where(function ($q) {
@@ -179,6 +181,7 @@ class ServiceOnlyBookingController extends Controller
         ]);
 
         $services = Service::where('is_active', true)
+            ->where('status', 'approved')   // pending/rejected transport can't be booked
             ->where('is_archived', false)
             ->whereIn('id', $validated['service_ids'])
             ->get();
@@ -292,6 +295,7 @@ class ServiceOnlyBookingController extends Controller
         ]);
 
         $services = Service::where('is_active', true)
+            ->where('status', 'approved')   // pending/rejected transport can't be booked
             ->where('is_archived', false)
             ->whereIn('id', $validated['service_ids'])
             ->get();
@@ -509,6 +513,47 @@ class ServiceOnlyBookingController extends Controller
         ], 201);
     }
 
+    // Run right before a payment link is created, so no money is taken for a
+    // service that has been switched off, or whose booked date/time has since
+    // been blocked by its provider (or taken by a tourist who paid first).
+    // Returns a list of plain-language problems; empty means safe to pay.
+    private function paymentBlockers(TourGuideBooking $booking): array
+    {
+        $problems = [];
+        $ids      = $booking->services ?? [];
+        $services = Service::whereIn('id', $ids)->get()->keyBy('id');
+
+        foreach ($ids as $sid) {
+            $service = $services->get($sid);
+            if (!$service || !$service->is_active || $service->status !== 'approved' || $service->is_archived) {
+                $problems[] = ($service?->name ?? 'A service') . ' is no longer available.';
+                continue;
+            }
+
+            // Accommodation: every night of the stay, same as store() checks.
+            if ((int) $service->category_id === 23 && $booking->end_date) {
+                $night = \Carbon\Carbon::parse($booking->booking_date)->startOfDay();
+                $end   = \Carbon\Carbon::parse($booking->end_date)->startOfDay();
+                while ($night->lt($end)) {
+                    if (!ServiceAvailability::isAvailable($service->id, $night->toDateString())) {
+                        $problems[] = "{$service->name} is no longer available on {$night->toDateString()}.";
+                        break;
+                    }
+                    $night->addDay();
+                }
+                continue;
+            }
+
+            // Everything else: the booked date (transport also checks its morning/afternoon half).
+            $date = \Carbon\Carbon::parse($booking->transport_date ?? $booking->booking_date)->toDateString();
+            if (!ServiceAvailability::isAvailable($service->id, $date, $this->derivePeriod($service, $booking->start_time))) {
+                $problems[] = "{$service->name} is no longer available on {$date}.";
+            }
+        }
+
+        return $problems;
+    }
+
     // ── POST /api/bookings/service-only/{id}/payment-link ──────
     // Distinct route from the shared /bookings/{id}/payment-link used
     // by package/custom — this one is hardcoded to charge only the 20%
@@ -521,6 +566,15 @@ class ServiceOnlyBookingController extends Controller
             ->where('booking_type', 'service_only')
             ->whereIn('status', ['pending', 'approved'])
             ->firstOrFail();
+
+        // Never take money for a service that is switched off or no longer
+        // free on the booked date.
+        $problems = $this->paymentBlockers($booking);
+        if (!empty($problems)) {
+            return response()->json([
+                'message' => implode(' ', $problems) . ' You have not been charged. You can cancel this booking and book again with different services or dates.',
+            ], 422);
+        }
 
         $downpayment = round((float) $booking->total_price * self::DOWNPAYMENT_RATE, 2);
 
@@ -1098,6 +1152,17 @@ class ServiceOnlyBookingController extends Controller
             ->where('tourist_id', $request->user()->id)
             ->where('booking_type', 'service_only')
             ->firstOrFail();
+
+        // Only a booking that has NOT been paid can be cancelled here. A paid one has its dates blocked on the
+        // provider's calendar (and there is no refund path in the app), so cancelling it would leave those dates
+        // blocked for good — the app only offers this button before payment, and the server now agrees.
+        if (!in_array($booking->status, ['pending', 'approved', 'accepted', 'rejected'], true)) {
+            return response()->json([
+                'message' => $booking->status === 'cancelled'
+                    ? 'This booking is already cancelled.'
+                    : 'A booking that has been paid can no longer be cancelled.',
+            ], 422);
+        }
 
         $booking->update(['status' => 'cancelled']);
         BookingServiceStatus::where('booking_id', $booking->id)->delete();

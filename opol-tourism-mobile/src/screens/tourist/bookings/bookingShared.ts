@@ -94,9 +94,12 @@
   };
 
   // ── Helpers ───────────────────────────────────────────────────
+  // Every booking type needs at least 3 days' notice, so the first date offered
+  // is 3 days from today. Still returns `daysAhead` dates.
+  export const MIN_LEAD_DAYS = 3;
   export function getAvailableDates(daysAhead = 30): Date[] {
     const days: Date[] = [];
-    for (let i = 1; i <= daysAhead; i++) {
+    for (let i = MIN_LEAD_DAYS; i < MIN_LEAD_DAYS + daysAhead; i++) {
       const d = new Date();
       d.setDate(d.getDate() + i);
       days.push(d);

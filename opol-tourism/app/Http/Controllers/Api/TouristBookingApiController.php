@@ -12,6 +12,10 @@ use App\Models\ServiceRating;
 use App\Models\User;
 use App\Models\TouristAttraction;
 use App\Models\Availability;
+use App\Models\PendingPayment;
+use App\Support\AttractionRules;
+use App\Support\BookingBlockers;
+use App\Support\PaymentWindow;
 use App\Events\BookingPaid;
 use App\Mail\BookingPaidMail;
 use App\Services\PayMongoService;
@@ -21,10 +25,15 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Log;
 use Carbon\Carbon;
-use CarbonPeriod;
+use Carbon\CarbonPeriod;
 
 class TouristBookingApiController extends Controller
 {
+    // How long a package booking draft (and its PayMongo link lookup) is kept
+    // while the tourist pays. Covers leaving the app to pay in GCash/Maya
+    // and coming back later. The slot is only re-checked at confirmation.
+    private const PAYMENT_DRAFT_TTL_HOURS = 24;
+
     // ── GET /api/guides ───────────────────────────────────────
     public function guides()
     {
@@ -218,13 +227,22 @@ class TouristBookingApiController extends Controller
         $validated = $request->validate([
             'package_id'    => 'required|uuid|exists:packages,id',
             'tour_guide_id' => 'required|uuid|exists:profiles,id',
-            'booking_date'  => 'required|date|after:today',
+            'booking_date'  => 'required|date|after_or_equal:' . now()->addDays(3)->toDateString(),
             'group_size'    => 'required|integer|min:1',
             'meeting_point' => 'nullable|string|max:255',
             'notes'         => 'nullable|string|max:500',
         ]);
 
         $package = Package::findOrFail($validated['package_id']);
+
+        // The package itself must be bookable: not archived, switched on,
+        // has attractions, and EVERY attraction in it is open (approved,
+        // active, not archived). The app greys these out, but this is the
+        // real gate — a stale screen or a direct request must still fail.
+        if ($reason = $this->packageUnavailableReason($package)) {
+            return response()->json(['message' => $reason], 422);
+        }
+
         $guide   = User::where('role', 'tour_guide')
                        ->where('is_active', true)
                        ->findOrFail($validated['tour_guide_id']);
@@ -275,15 +293,88 @@ class TouristBookingApiController extends Controller
     // booking was never charged, so it has nothing to show here.
     public function paymentHistory(Request $request)
     {
-        $bookings = TourGuideBooking::where('tourist_id', $request->user()->id)
+        $userId = $request->user()->id;
+
+        $query = TourGuideBooking::where('tourist_id', $userId)
             ->whereNotNull('paid_at')
-            ->with(['tourGuide', 'package'])
-            ->orderByDesc('paid_at')
-            ->get();
+            ->with(['tourGuide', 'package']);
+
+        // ── Date: the day the payment was MADE. Any combination works — a whole
+        // year, one month, one day of every month, or an exact date.
+        $year  = (int) $request->query('year', 0);
+        $month = (int) $request->query('month', 0);
+        $day   = (int) $request->query('day', 0);
+        if ($year  >= 2000 && $year  <= 2100) $query->whereYear('paid_at', $year);
+        if ($month >= 1    && $month <= 12)   $query->whereMonth('paid_at', $month);
+        if ($day   >= 1    && $day   <= 31)   $query->whereDay('paid_at', $day);
+
+        // ── Search: looked up across EVERY page, not just the one on screen.
+        $term = trim((string) $request->query('search', ''));
+        if ($term !== '') {
+            $this->applyPaymentSearch($query, $term);
+        }
+
+        // 10 a page. The id is a tie-breaker so two payments made in the same second
+        // can never swap places (or repeat) between page 1 and page 2.
+        $page = $query->orderByDesc('paid_at')->orderByDesc('id')->paginate(10);
+
+        // Only the years this tourist actually paid in — what the date picker offers.
+        $years = TourGuideBooking::where('tourist_id', $userId)
+            ->whereNotNull('paid_at')
+            ->selectRaw('YEAR(paid_at) as y')
+            ->distinct()
+            ->orderByDesc('y')
+            ->pluck('y')
+            ->map(fn($y) => (int) $y)
+            ->values();
 
         return response()->json([
-            'data' => $bookings->map(fn($b) => $this->formatPaymentHistoryRow($b)),
+            'data'    => collect($page->items())->map(fn($b) => $this->formatPaymentHistoryRow($b))->values(),
+            'meta'    => [
+                'current_page' => $page->currentPage(),
+                'last_page'    => $page->lastPage(),
+                'per_page'     => $page->perPage(),
+                'total'        => $page->total(),
+                'from'         => $page->firstItem(),
+                'to'           => $page->lastItem(),
+            ],
+            'filters' => ['years' => $years],
         ]);
+    }
+
+    // What a tourist can type into the search bar. It matches what they SEE on the
+    // card and receipt — package name, guide, reference, booking ID ("#1A2B3C4D"),
+    // the payment method and booking type as worded on screen — not just raw codes.
+    private function applyPaymentSearch($query, string $term): void
+    {
+        // A search for "50%" or "a_b" must mean exactly that, not a wildcard.
+        $esc    = fn(string $s) => str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $s);
+        $like   = '%' . $esc($term) . '%';
+        $idLike = '%' . $esc(ltrim($term, '#')) . '%';
+        $lower  = mb_strtolower($term);
+
+        $methods = ['gcash' => 'GCash', 'card' => 'Card', 'paymaya' => 'Maya', 'qrph' => 'QR Ph'];
+        $types   = ['package' => 'package tour', 'custom' => 'custom booking', 'service_only' => 'service booking'];
+
+        $query->where(function ($q) use ($like, $idLike, $lower, $methods, $types) {
+            $q->where('payment_reference', 'like', $like)
+              ->orWhere('id', 'like', $idLike)
+              ->orWhereHas('package',   fn($p) => $p->where('name', 'like', $like))
+              ->orWhereHas('tourGuide', fn($g) => $g->where('full_name', 'like', $like));
+
+            if (mb_strlen($lower) >= 2) {
+                foreach ($methods as $code => $label) {
+                    if (str_contains(mb_strtolower($label), $lower) || str_contains($code, $lower)) {
+                        $q->orWhere('payment_method', $code);
+                    }
+                }
+            }
+            if (mb_strlen($lower) >= 3) {
+                foreach ($types as $type => $label) {
+                    if (str_contains($label, $lower)) $q->orWhere('booking_type', $type);
+                }
+            }
+        });
     }
 
     // Shared by the list row and the receipt detail — same numbers, same
@@ -336,13 +427,22 @@ class TouristBookingApiController extends Controller
         $validated = $request->validate([
             'package_id'    => 'required|uuid|exists:packages,id',
             'tour_guide_id' => 'required|uuid|exists:profiles,id',
-            'booking_date'  => 'required|date|after:today',
+            'booking_date'  => 'required|date|after_or_equal:' . now()->addDays(3)->toDateString(),
             'group_size'    => 'required|integer|min:1',
             'meeting_point' => 'nullable|string|max:255',
             'notes'         => 'nullable|string|max:500',
         ]);
 
         $package = Package::findOrFail($validated['package_id']);
+
+        // The package itself must be bookable: not archived, switched on,
+        // has attractions, and EVERY attraction in it is open (approved,
+        // active, not archived). The app greys these out, but this is the
+        // real gate — a stale screen or a direct request must still fail.
+        if ($reason = $this->packageUnavailableReason($package)) {
+            return response()->json(['message' => $reason], 422);
+        }
+
         $guide   = User::where('role', 'tour_guide')
                        ->where('is_active', true)
                        ->findOrFail($validated['tour_guide_id']);
@@ -362,40 +462,52 @@ class TouristBookingApiController extends Controller
 
         $totalPrice = $package->price * $validated['group_size'];
 
-        $draftId = (string) Str::uuid();
-        cache()->put("booking_draft:{$draftId}", [
-            'tourist_id'    => $request->user()->id,
-            'package_id'    => $package->id,
-            'tour_guide_id' => $guide->id,
-            'booking_date'  => $validated['booking_date'],
-            'group_size'    => $validated['group_size'],
-            'meeting_point' => $validated['meeting_point'] ?? null,
-            'notes'         => $validated['notes'] ?? null,
-            'total_price'   => $totalPrice,
-            'booking_type'  => 'package',
-        ], now()->addHours(2));
+        // Saved in the database BEFORE the payment link exists, so a paid
+        // payment can always be matched to what was booked, even if the app
+        // reloads, the server restarts or the cache is cleared.
+        $pending = PendingPayment::create([
+            'id'         => (string) Str::uuid(),
+            'tourist_id' => $request->user()->id,
+            'kind'       => 'package',
+            'payload'    => [
+                'tourist_id'    => $request->user()->id,
+                'package_id'    => $package->id,
+                'tour_guide_id' => $guide->id,
+                'booking_date'  => $validated['booking_date'],
+                'group_size'    => $validated['group_size'],
+                'meeting_point' => $validated['meeting_point'] ?? null,
+                'notes'         => $validated['notes'] ?? null,
+                'total_price'   => $totalPrice,
+                'booking_type'  => 'package',
+            ],
+            'amount'     => $totalPrice,
+            'status'     => 'pending',
+            'expires_at' => now()->addHours(self::PAYMENT_DRAFT_TTL_HOURS),
+        ]);
 
         try {
             $paymongo = new PayMongoService();
             $link     = $paymongo->createPaymentLink(
-                bookingId:   $draftId,
+                bookingId:   $pending->id,
                 amount:      $totalPrice,
                 description: "Package Booking: {$package->name}",
             );
 
-            cache()->put("booking_link:{$link['link_id']}", $draftId, now()->addHours(2));
+            $pending->update(['paymongo_link_id' => $link['link_id']]);
 
             return response()->json([
                 'checkout_url'   => $link['checkout_url'],
                 'reference'      => $link['reference'],
                 'link_id'        => $link['link_id'],
-                'draft_id'       => $draftId,
+                'draft_id'       => $pending->id,
                 'net_amount'     => $link['net_amount'],
                 'charged_amount' => $link['charged_amount'],
                 'fee_amount'     => $link['fee_amount'],
             ]);
 
         } catch (\Exception $e) {
+            // No link was created, so nothing can be paid against this row.
+            $pending->update(['status' => 'cancelled', 'failure_reason' => 'link creation failed', 'resolved_at' => now()]);
             return response()->json([
                 'message' => 'Failed to create payment link: ' . $e->getMessage(),
             ], 500);
@@ -403,56 +515,116 @@ class TouristBookingApiController extends Controller
     }
 
     // ── POST /api/bookings/package/confirm-draft ──────────────
+    // The app's own confirm call, the webhook, the recovery check and the
+    // cleanup job can all try to turn the same paid payment into a booking at
+    // once. The lock makes them take turns, so one payment never makes two bookings.
     public function confirmPackageDraft(Request $request)
+    {
+        $linkId = (string) $request->input('link_id');
+        if ($linkId === '') {
+            return $this->doConfirmPackageDraft($request);
+        }
+        try {
+            return cache()->lock("confirm_link:{$linkId}", 30)->block(10, fn () => $this->doConfirmPackageDraft($request));
+        } catch (\Illuminate\Contracts\Cache\LockTimeoutException $e) {
+            return response()->json(['message' => 'Payment is still being confirmed. Please check your bookings in a moment.'], 409);
+        }
+    }
+
+    // ── GET /api/bookings/package/recover-pending ─────────────
+    // Called by the app on launch and whenever it returns to the foreground.
+    // If the app was closed or reloaded while the tourist paid, the booking is
+    // created here instead of being lost.
+    public function recoverPendingPackagePayments(Request $request)
+    {
+        $rows = PendingPayment::where('tourist_id', $request->user()->id)
+            ->where('kind', 'package')
+            ->where('status', 'pending')
+            ->whereNotNull('paymongo_link_id')
+            ->where('created_at', '>=', now()->subHours(self::PAYMENT_DRAFT_TTL_HOURS))
+            ->latest()->limit(5)->get();
+
+        $recovered = [];
+        $stillPending = 0;
+
+        foreach ($rows as $row) {
+            $res  = $this->confirmPackageDraft(Request::create('/', 'POST', ['link_id' => $row->paymongo_link_id]));
+            $code = $res->getStatusCode();
+            $body = json_decode($res->getContent(), true) ?: [];
+
+            if ($code === 200) {
+                $recovered[] = $body['data'] ?? null;
+            } elseif ($code === 422 && ($body['status'] ?? '') !== 'expired' && isset($body['status'])) {
+                $stillPending++;
+            } elseif ($code >= 500 || $code === 409) {
+                $stillPending++;
+            }
+        }
+
+        return response()->json([
+            'recovered' => array_values(array_filter($recovered)),
+            'pending'   => $stillPending,
+        ]);
+    }
+
+    private function doConfirmPackageDraft(Request $request)
     {
         $validated = $request->validate([
             'link_id' => 'required|string',
         ]);
+        $linkId = $validated['link_id'];
 
-        $existing = TourGuideBooking::where('paymongo_link_id', $validated['link_id'])->first();
+        $row = PendingPayment::where('paymongo_link_id', $linkId)->first();
+
+        $existing = TourGuideBooking::where('paymongo_link_id', $linkId)->first();
         if ($existing) {
+            if ($row && $row->status !== 'confirmed') {
+                $row->update(['status' => 'confirmed', 'booking_id' => $existing->id, 'resolved_at' => now()]);
+            }
             return response()->json([
                 'message' => 'Payment confirmed and booking created!',
                 'data'    => $this->formatBooking($existing->load(['tourGuide', 'package', 'tourist'])),
             ]);
         }
 
-        $draftId = cache()->get("booking_link:{$validated['link_id']}");
-        if (!$draftId) {
-            return response()->json(['message' => 'Booking draft expired or not found.'], 404);
-        }
-
-        $draft = cache()->get("booking_draft:{$draftId}");
-        if (!$draft) {
+        if (!$row) {
             return response()->json(['message' => 'Booking draft expired or not found.'], 404);
         }
 
         try {
             $paymongo = new PayMongoService();
-            $details  = $paymongo->getLinkDetails($validated['link_id']);
+            $details  = $paymongo->getLinkDetails($linkId);
             $status   = $details['status'];
 
+            // PayMongo is the source of truth. Even if our own row was already
+            // marked expired, a payment that actually went through still gets its booking.
             if ($status !== 'paid') {
+                if ($status === 'expired') {
+                    if ($row->status === 'pending') {
+                        $row->update(['status' => 'expired', 'resolved_at' => now()]);
+                    }
+                    return response()->json([
+                        'status'  => 'expired',
+                        'message' => 'Your payment session has expired. You have not been charged.',
+                    ], 422);
+                }
                 return response()->json([
                     'status'  => $status,
                     'message' => 'Payment not completed yet.',
                 ], 422);
             }
 
-            $existing = TourGuideBooking::where('paymongo_link_id', $validated['link_id'])->first();
-            if ($existing) {
-                cache()->forget("booking_draft:{$draftId}");
-                cache()->forget("booking_link:{$validated['link_id']}");
-
-                return response()->json([
-                    'message' => 'Payment confirmed and booking created!',
-                    'data'    => $this->formatBooking($existing->load(['tourGuide', 'package', 'tourist'])),
-                ]);
-            }
+            $draft = $row->payload;
 
             if (!Availability::isAvailable($draft['tour_guide_id'], $draft['booking_date'])) {
+                // Paid, but the slot was taken meanwhile: keep the record for an admin.
+                $row->update([
+                    'status'         => 'needs_review',
+                    'failure_reason' => 'Paid, but the guide is no longer available on ' . $draft['booking_date'],
+                ]);
+                Log::warning('Paid package payment needs review', ['pending_payment' => $row->id, 'link_id' => $linkId]);
                 return response()->json([
-                    'message' => 'This guide was just booked by someone else. Please choose another date or guide.',
+                    'message' => 'This guide was just booked by someone else. Your payment has been recorded and an admin will assign you another guide.',
                 ], 422);
             }
 
@@ -468,20 +640,18 @@ class TouristBookingApiController extends Controller
                 'notes'             => $draft['notes'] ?? null,
                 'total_price'       => $draft['total_price'],
                 'status'            => 'paid',
-                'paymongo_link_id'  => $validated['link_id'],
-                'payment_reference' => $validated['link_id'],
+                'paymongo_link_id'  => $linkId,
+                'payment_reference' => $linkId,
                 'payment_method'    => $details['method'] ?? null,
                 'paid_at'           => now(),
             ]);
 
             Availability::block($draft['tour_guide_id'], $draft['booking_date']);
 
+            $row->update(['status' => 'confirmed', 'booking_id' => $booking->id, 'resolved_at' => now()]);
+
             $booking->load(['tourGuide', 'package', 'tourist']);
-
             $this->notifyBookingPaid($booking);
-
-            cache()->forget("booking_draft:{$draftId}");
-            cache()->forget("booking_link:{$validated['link_id']}");
 
             return response()->json([
                 'message' => 'Payment confirmed and booking created!',
@@ -631,6 +801,12 @@ class TouristBookingApiController extends Controller
         $signature  = $request->header('Paymongo-Signature');
         $paymongo   = new PayMongoService();
 
+        // Leaves a trace of EVERY call, so it is clear whether PayMongo reaches the server at all.
+        Log::info('PayMongo webhook: received', [
+            'has_signature' => (bool) $signature,
+            'bytes'         => strlen($rawPayload),
+        ]);
+
         if (!$paymongo->verifyWebhookSignature($rawPayload, $signature)) {
             Log::warning('PayMongo webhook: invalid signature');
             return response()->json(['message' => 'Invalid signature'], 400);
@@ -638,6 +814,8 @@ class TouristBookingApiController extends Controller
 
         $event     = json_decode($rawPayload, true);
         $eventType = $event['data']['attributes']['type'] ?? null;
+
+        Log::info('PayMongo webhook: event', ['type' => $eventType]);
 
         if ($eventType !== 'checkout_session.payment.paid') {
             return response()->json(['message' => 'Event ignored'], 200);
@@ -649,46 +827,14 @@ class TouristBookingApiController extends Controller
             return response()->json(['message' => 'No session id found'], 200);
         }
 
-        $draftId = cache()->get("booking_link:{$sessionId}");
-        if ($draftId) {
-            $draft   = cache()->get("booking_draft:{$draftId}");
-            $already = TourGuideBooking::where('paymongo_link_id', $sessionId)->first();
-
-            if ($draft && !$already) {
-                if (!Availability::isAvailable($draft['tour_guide_id'], $draft['booking_date'])) {
-                    Log::warning('PayMongo webhook: guide unavailable, needs manual review', [
-                        'draft_id'  => $draftId,
-                        'guide_id'  => $draft['tour_guide_id'],
-                        'date'      => $draft['booking_date'],
-                    ]);
-                    return response()->json(['message' => 'Guide unavailable, flagged for review'], 200);
-                }
-
-                $booking = TourGuideBooking::create([
-                    'id'                => Str::uuid(),
-                    'tourist_id'        => $draft['tourist_id'],
-                    'tour_guide_id'     => $draft['tour_guide_id'],
-                    'booking_type'      => $draft['booking_type'],
-                    'package_id'        => $draft['package_id'],
-                    'booking_date'      => $draft['booking_date'],
-                    'group_size'        => $draft['group_size'],
-                    'meeting_point'     => $draft['meeting_point'] ?? null,
-                    'notes'             => $draft['notes'] ?? null,
-                    'total_price'       => $draft['total_price'],
-                    'status'            => 'paid',
-                    'paymongo_link_id'  => $sessionId,
-                    'payment_reference' => $sessionId,
-                    'paid_at'           => now(),
-                ]);
-
-                Availability::block($draft['tour_guide_id'], $draft['booking_date']);
-                $booking->load(['tourGuide', 'package', 'tourist']);
-                $this->notifyBookingPaid($booking);
-
-                cache()->forget("booking_draft:{$draftId}");
-                cache()->forget("booking_link:{$sessionId}");
+        // Package payments: matched through the saved pending payment.
+        if (PendingPayment::where('paymongo_link_id', $sessionId)->exists()) {
+            $res  = $this->confirmPackageDraft(Request::create('/', 'POST', ['link_id' => $sessionId]));
+            $code = $res->getStatusCode();
+            // A temporary failure answers with an error so PayMongo retries the webhook.
+            if ($code >= 500 || $code === 409) {
+                return response()->json(['message' => 'Temporary problem, please retry'], 500);
             }
-
             return response()->json(['message' => 'Processed'], 200);
         }
 
@@ -749,6 +895,21 @@ class TouristBookingApiController extends Controller
             'services'       => 'nullable|array',
             'services.*'     => 'uuid|exists:services,id',
         ]);
+
+        // Every chosen attraction must be open: approved, active, not
+        // archived, and not blocked on the booking date.
+        $problems = AttractionRules::problemsFor($validated['spot_ids']);
+        if ($problems) {
+            return response()->json(['message' => AttractionRules::summary($problems)], 422);
+        }
+        $bookingDay = Carbon::parse($validated['booking_date']);
+        foreach (TouristAttraction::whereIn('id', $validated['spot_ids'])->get() as $spot) {
+            if ($block = $spot->isBlockedOn($bookingDay)) {
+                return response()->json([
+                    'message' => "{$spot->name} is closed on {$bookingDay->toDateString()}: {$block['reason']}. Please pick a different attraction.",
+                ], 422);
+            }
+        }
 
         $guide = User::where('role', 'tour_guide')
                      ->where('is_active', true)
@@ -995,7 +1156,8 @@ class TouristBookingApiController extends Controller
         return response()->json(['blocked_dates' => $blocked]);
     }
 
-    private function notifyBookingPaid(TourGuideBooking $booking): void
+    // public: the admin "Payment Issues" page calls this after reassigning a paid payment to a new guide.
+    public function notifyBookingPaid(TourGuideBooking $booking): void
     {
         $serviceOnlyLabel = 'Service';
         if ($booking->booking_type === 'service_only') {
@@ -1379,6 +1541,26 @@ class TouristBookingApiController extends Controller
                         ];
                     })
                 : [],
+            // Parts of an unpaid booking that can no longer be honoured (archived /
+            // switched-off / blocked service, or a guide taken by someone else).
+            // When an approved booking must be paid by, or it is cancelled automatically.
+            'payment_due_at'     => (function () use ($b) {
+                try {
+                    return PaymentWindow::sync($b)?->toIso8601String();
+                } catch (\Throwable $e) {
+                    Log::warning('PaymentWindow failed for booking ' . $b->id . ': ' . $e->getMessage());
+                    return null;
+                }
+            })(),
+            'unavailable'        => (function () use ($b) {
+                // Never let this warning break the whole bookings list.
+                try {
+                    return BookingBlockers::forBooking($b);
+                } catch (\Throwable $e) {
+                    Log::warning('BookingBlockers failed for booking ' . $b->id . ': ' . $e->getMessage());
+                    return [];
+                }
+            })(),
             'total_price'        => (float) $b->total_price,
             'fee_amount'         => $serviceOnlyFee['fee_amount'] ?? (float) $b->fee_amount,
             'charged_amount'     => $serviceOnlyFee['charged_amount'] ?? (float) $b->charged_amount,
@@ -1394,6 +1576,26 @@ class TouristBookingApiController extends Controller
             // latest-updated-first ordering — it was never being sent.
             'updated_at'         => $b->updated_at,
         ];
+    }
+
+    // Why a package cannot be booked right now, or null when it can.
+    // Date-specific attraction closures are handled separately by
+    // Package::isAvailableOnDate(); this covers the "blanket" reasons.
+    private function packageUnavailableReason(Package $p): ?string
+    {
+        if ($p->is_archived) return 'This package is no longer offered.';
+        if (!$p->is_active)  return 'This package is currently unavailable.';
+
+        $ids = $p->spot_ids;
+        if (is_string($ids)) $ids = json_decode($ids, true);
+        $ids = is_array($ids) ? $ids : [];
+
+        if (empty($ids)) return 'This package has no attractions yet, so it cannot be booked.';
+
+        $problems = AttractionRules::problemsFor($ids);
+        return $problems
+            ? 'This package is unavailable. ' . AttractionRules::summary($problems)
+            : null;
     }
 
     private function formatPackage(Package $p): array
@@ -1430,6 +1632,13 @@ class TouristBookingApiController extends Controller
         // only matter once a booking date is actually selected — this is
         // what a package list/browse screen shows before that point.
         $availability = $p->isAvailable();
+
+        // The model's own check is kept, but archived / un-approved
+        // attractions and an empty package are caught here too, with the
+        // same rule the booking endpoints enforce.
+        if ($ownReason = $this->packageUnavailableReason($p)) {
+            $availability = ['available' => false, 'reason' => $ownReason];
+        }
 
         return [
             'id'            => $p->id,

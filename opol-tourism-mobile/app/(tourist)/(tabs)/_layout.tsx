@@ -3,9 +3,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { View, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, FONTS } from '../../../src/constants/theme';
+import { useRecoverPendingPayments } from '../../../src/hooks/useRecoverPendingPayments';
 
 export default function TouristTabsLayout() {
   const insets = useSafeAreaInsets();
+  useRecoverPendingPayments(); // finishes any payment made while the app was closed
 
   return (
     <Tabs

@@ -162,10 +162,18 @@ export default function ProviderServiceDetailScreen() {
   const imageUri  = normalizeImageUrl(service.image_url);
   const isArchived = service.is_archived ?? false;
   const isTransportSvc = service.base_fare != null || service.price_per_km != null;
-  // Same fix as ListingsScreen.tsx: a transportation service with
-  // is_active=true but still pending/rejected credentials can't
-  // actually accept bookings yet, so it shouldn't badge as Active.
-  const isActive = isTransportSvc ? (service.is_active && service.status === 'approved') : service.is_active;
+  // isActive = the provider's own on/off switch (drives Activate/Deactivate).
+  // The badge is separate: a transportation service whose credentials are
+  // still pending/rejected can't take bookings, so it never says "Active".
+  // Same rule as ListingsScreen.tsx.
+  const isActive  = service.is_active;
+  const isPending  = isTransportSvc && service.status === 'pending';
+  const isRejected = isTransportSvc && service.status === 'rejected';
+  const badge = isArchived  ? { label: 'Archived',       bg: 'rgba(180,100,0,0.85)' }
+              : isPending   ? { label: 'Pending review', bg: 'rgba(2,132,199,0.88)' }
+              : isRejected  ? { label: 'Rejected',       bg: 'rgba(220,38,38,0.88)' }
+              : isActive    ? { label: 'Active',         bg: 'rgba(14,159,110,0.88)' }
+              :               { label: 'Inactive',       bg: 'rgba(239,68,68,0.88)' };
 
   return (
     <View style={s.root}>
@@ -220,15 +228,9 @@ export default function ProviderServiceDetailScreen() {
           </TouchableOpacity>
 
           {/* Status badge */}
-          <View style={[s.heroBadge, { top: insets.top + 10 }, {
-            backgroundColor: isArchived
-              ? 'rgba(180,100,0,0.85)'
-              : isActive ? 'rgba(14,159,110,0.88)' : 'rgba(239,68,68,0.88)',
-          }]}>
+          <View style={[s.heroBadge, { top: insets.top + 10 }, { backgroundColor: badge.bg }]}>
             <View style={s.heroBadgeDot} />
-            <Text style={s.heroBadgeTxt}>
-              {isArchived ? 'Archived' : isActive ? 'Active' : 'Inactive'}
-            </Text>
+            <Text style={s.heroBadgeTxt}>{badge.label}</Text>
           </View>
 
           {/* Name + location overlaid */}
@@ -267,7 +269,7 @@ export default function ProviderServiceDetailScreen() {
                 <Text style={[s.pillTxt, { color: '#0284c7' }]}>{service.category}</Text>
               </View>
             ) : null}
-            {!isActive && (
+            {!isActive && !isPending && !isRejected && (
               <View style={[s.pill, { backgroundColor: '#fef3c7' }]}>
                 <Ionicons name="pause-circle-outline" size={12} color="#d97706" />
                 <Text style={[s.pillTxt, { color: '#d97706' }]}>Inactive</Text>
@@ -276,7 +278,7 @@ export default function ProviderServiceDetailScreen() {
           </ScrollView>
 
           {/* Unavailable notice */}
-          {!isActive && service.available_until ? (
+          {!isPending && !isRejected && !isActive && service.available_until ? (
             <View style={s.unavailNotice}>
               <Ionicons name="time-outline" size={13} color="#d97706" />
               <Text style={s.unavailTxt}>
@@ -292,7 +294,7 @@ export default function ProviderServiceDetailScreen() {
               neutral "still being reviewed" notice; rejected surfaces
               the actual reason text so the provider knows specifically
               what to fix before resubmitting via Edit Service. */}
-          {isTransportSvc && service.status === 'pending' ? (
+          {isPending ? (
             <View style={[s.unavailNotice, { backgroundColor: '#e0f2fe' }]}>
               <Ionicons name="time-outline" size={13} color="#0284c7" />
               <Text style={[s.unavailTxt, { color: '#0284c7' }]}>
@@ -300,7 +302,7 @@ export default function ProviderServiceDetailScreen() {
               </Text>
             </View>
           ) : null}
-          {isTransportSvc && service.status === 'rejected' ? (
+          {isRejected ? (
             <View style={[s.unavailNotice, { backgroundColor: '#fee2e2', alignItems: 'flex-start' }]}>
               <Ionicons name="alert-circle-outline" size={13} color="#dc2626" style={{ marginTop: 1 }} />
               <View style={{ flex: 1 }}>
@@ -369,6 +371,7 @@ export default function ProviderServiceDetailScreen() {
           </TouchableOpacity>
         ) : (
           <>
+            {!isPending && !isRejected && (
             <TouchableOpacity
               style={[s.actionBtn, s.actionBtnOutline, {
                 borderColor: isActive ? '#dc2626' + '50' : '#0e9f6e' + '50',
@@ -385,9 +388,10 @@ export default function ProviderServiceDetailScreen() {
                 {isActive ? 'Deactivate' : 'Activate'}
               </Text>
             </TouchableOpacity>
+            )}
 
             <TouchableOpacity
-              style={[s.actionBtn, s.actionBtnOutline, { flex: 0, paddingHorizontal: 16 }]}
+              style={[s.actionBtn, s.actionBtnOutline, (isPending || isRejected) ? {} : { flex: 0, paddingHorizontal: 16 }]}
               onPress={() => router.push({
                 pathname: '/(provider)/listings/edit-service',
                 params: { id: service.id },

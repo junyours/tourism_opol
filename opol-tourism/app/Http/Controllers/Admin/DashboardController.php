@@ -10,6 +10,7 @@ use App\Models\TourGuideBooking;
 use App\Models\TourGuideRating;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Carbon\Carbon;
 
 class DashboardController extends Controller
@@ -247,65 +248,244 @@ class DashboardController extends Controller
     }
 
     // ─────────────────────────────────────────────────────────────
-    //  Helper: build grouped Recent Visits (main visits + others-only,
-    //  each with companions attached), newest first. Global — all
-    //  barangays.
+    //  Check-in events — ONE definition shared by the dashboard's
+    //  Recent Visits panel and the "View all" modal, so the two can
+    //  never disagree.
+    //
+    //  An event is either:
+    //    • a MAIN visit  — a tourist's own check-in (solo, or a group
+    //      they scanned for), or
+    //    • a GUESTS batch — companion rows scanned by someone who did
+    //      not check in themselves (visit_type = others_only), or a
+    //      companion batch whose main row is missing.
+    //  A companion batch that already belongs to a main visit is NOT
+    //  listed again as its own "guests" row (it used to be, which showed
+    //  the same group twice).
+    //
+    //  Returns a builder over the union; callers add filters, ordering
+    //  and limit/paginate. Columns: id, full_name, visitor_email,
+    //  visitor_phone, spot_id, spot_name, barangay_name, visited_at,
+    //  visit_type, origin, sex, check_in_method, scan_key, kind.
+    // ─────────────────────────────────────────────────────────────
+
+    private function visitEventsQuery()
+    {
+        $main = DB::table('visit_history as vh')
+            ->join('profiles as p', 'vh.tourist_id', '=', 'p.id')
+            ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
+            ->leftJoin('barangays as b', 'ta.barangay_id', '=', 'b.id')
+            ->whereNull('vh.companion_name')
+            ->select(
+                'vh.id',
+                'p.full_name',
+                'p.email as visitor_email',
+                'p.phone as visitor_phone',
+                'ta.id as spot_id',
+                'ta.name as spot_name',
+                'b.name as barangay_name',
+                'vh.visited_at',
+                'vh.visit_type',
+                'vh.origin',
+                'vh.sex',
+                'vh.check_in_method',
+                'vh.tourist_id as scan_key',
+                DB::raw("'main' as kind")
+            );
+
+        $guests = DB::table('visit_history as vh')
+            ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
+            ->leftJoin('barangays as b', 'ta.barangay_id', '=', 'b.id')
+            ->leftJoin('profiles as p', 'vh.scanned_by', '=', 'p.id')
+            ->whereNotNull('vh.companion_name')
+            ->where(function ($w) {
+                $w->where('vh.visit_type', 'others_only')
+                  ->orWhereNotExists(function ($q) {
+                      $q->select(DB::raw(1))
+                        ->from('visit_history as m')
+                        ->whereColumn('m.tourist_id', 'vh.scanned_by')
+                        ->whereColumn('m.tourist_spot_id', 'vh.tourist_spot_id')
+                        ->whereColumn('m.visited_at', 'vh.visited_at')
+                        ->whereNull('m.companion_name');
+                  });
+            })
+            ->groupBy(
+                'vh.visited_at', 'ta.id', 'ta.name', 'b.name',
+                'p.full_name', 'p.email', 'p.phone', 'vh.scanned_by'
+            )
+            ->select(
+                DB::raw('MIN(vh.id) as id'),
+                'p.full_name',
+                'p.email as visitor_email',
+                'p.phone as visitor_phone',
+                'ta.id as spot_id',
+                'ta.name as spot_name',
+                'b.name as barangay_name',
+                'vh.visited_at',
+                DB::raw("'others_only' as visit_type"),
+                DB::raw('NULL as origin'),
+                DB::raw('NULL as sex'),
+                DB::raw('MAX(vh.check_in_method) as check_in_method'),
+                'vh.scanned_by as scan_key',
+                DB::raw("'guests' as kind")
+            );
+
+        return DB::query()->fromSub($main->unionAll($guests), 'v');
+    }
+
+    // Attach each event's companions (one query for the whole page, not
+    // one per row). A companion belongs to an event when scanner, spot
+    // and visited_at all match — the same link the app writes.
+    private function attachCompanions(\Illuminate\Support\Collection $events): \Illuminate\Support\Collection
+    {
+        if ($events->isEmpty()) return $events;
+
+        $rows = DB::table('visit_history')
+            ->whereNotNull('companion_name')
+            ->whereIn('scanned_by',      $events->pluck('scan_key')->filter()->unique()->values()->all())
+            ->whereIn('tourist_spot_id', $events->pluck('spot_id')->unique()->values()->all())
+            ->whereIn('visited_at',      $events->pluck('visited_at')->unique()->values()->all())
+            ->orderBy('created_at')
+            ->get(['scanned_by', 'tourist_spot_id', 'visited_at', 'companion_name', 'sex', 'origin'])
+            ->groupBy(fn($r) => $r->scanned_by . '|' . $r->tourist_spot_id . '|' . $r->visited_at);
+
+        return $events->map(function ($e) use ($rows) {
+            $e->companions = ($rows->get($e->scan_key . '|' . $e->spot_id . '|' . $e->visited_at) ?? collect())->values();
+            return $e;
+        });
+    }
+
+    private function originLabel(?string $origin): ?string
+    {
+        return $origin ? (string) Str::of($origin)->replace('_', ' ')->title() : null;
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    //  Recent Visits panel (top N, newest first). Global — all barangays.
     // ─────────────────────────────────────────────────────────────
 
     private function buildRecentVisits(int $limit = 10): \Illuminate\Support\Collection
     {
-        $mainVisits = DB::table('visit_history as vh')
-            ->join('profiles as p', 'vh.tourist_id', '=', 'p.id')
-            ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
-            ->whereNull('vh.companion_name')
-            ->select(
-                'vh.id', 'p.full_name', 'ta.name as spot_name', 'ta.id as spot_id',
-                'vh.visited_at', 'vh.origin', 'vh.sex', 'vh.visit_type', 'vh.tourist_id'
-            )
-            ->orderByDesc('vh.visited_at')
+        $events = $this->visitEventsQuery()
+            ->orderByDesc('visited_at')
             ->limit($limit)
-            ->get()
-            ->map(function ($visit) {
-                $visit->companions = DB::table('visit_history')
-                    ->where('scanned_by', $visit->tourist_id)
-                    ->where('tourist_spot_id', $visit->spot_id)
-                    ->where('visited_at', $visit->visited_at)
-                    ->whereNotNull('companion_name')
-                    ->get(['companion_name', 'sex', 'origin']);
-                return $visit;
-            });
+            ->get();
 
-        $othersOnlyVisits = DB::table('visit_history as vh')
-            ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
-            ->join('profiles as p', 'vh.scanned_by', '=', 'p.id')
-            ->whereNull('vh.tourist_id')
-            ->whereNotNull('vh.companion_name')
-            ->select(
-                DB::raw('MIN(vh.id) as id'),
-                DB::raw("CONCAT(p.full_name, ' (scanner)') as full_name"),
-                'ta.name as spot_name', 'ta.id as spot_id', 'vh.visited_at',
-                DB::raw("'others_only' as visit_type"), 'vh.scanned_by'
-            )
-            ->groupBy('vh.visited_at', 'ta.name', 'ta.id', 'p.full_name', 'vh.scanned_by')
-            ->orderByDesc('vh.visited_at')
-            ->limit($limit)
-            ->get()
-            ->map(function ($batch) {
-                $batch->companions = DB::table('visit_history')
-                    ->where('scanned_by', $batch->scanned_by)
-                    ->where('tourist_spot_id', $batch->spot_id)
-                    ->where('visited_at', $batch->visited_at)
-                    ->whereNotNull('companion_name')
-                    ->get(['companion_name', 'sex', 'origin']);
-                $batch->origin = null;
-                $batch->sex = null;
-                return $batch;
-            });
+        return $this->attachCompanions($events)->map(function ($e) {
+            if ($e->kind === 'guests') {
+                $e->full_name = ($e->full_name ?: 'Unknown') . ' (scanner)';
+            }
+            return $e;
+        })->values();
+    }
 
-        return $mainVisits->concat($othersOnlyVisits)
-            ->sortByDesc('visited_at')
-            ->values()
-            ->take($limit);
+    // ─────────────────────────────────────────────────────────────
+    //  "View all" modal  →  GET /admin/dashboard/visits
+    //  Search + filters + sort + pagination over the same events as
+    //  the Recent Visits panel. Every row carries its full details
+    //  (companions included), so opening one needs no second request.
+    //
+    //  Params: page, per_page (10|25|50), search, type
+    //  (solo|me_and_companions|others_only), barangay, date_from,
+    //  date_to (Y-m-d), sort (newest|oldest).
+    // ─────────────────────────────────────────────────────────────
+
+    public function visitsList(Request $request)
+    {
+        $perPage = (int) $request->input('per_page', 10);
+        if (!in_array($perPage, [10, 25, 50], true)) $perPage = 10;
+
+        $q = $this->visitEventsQuery();
+
+        if (($search = trim((string) $request->input('search', ''))) !== '') {
+            $like   = '%' . addcslashes($search, '%_\\') . '%';
+            $likeUs = '%' . addcslashes(str_replace(' ', '_', $search), '%_\\') . '%'; // "other province" → other_province
+            $q->where(function ($w) use ($like, $likeUs) {
+                $w->where('v.full_name', 'like', $like)
+                  ->orWhere('v.visitor_email', 'like', $like)
+                  ->orWhere('v.spot_name', 'like', $like)
+                  ->orWhere('v.barangay_name', 'like', $like)
+                  ->orWhere('v.origin', 'like', $likeUs)
+                  ->orWhereExists(function ($c) use ($like, $likeUs) {
+                      $c->select(DB::raw(1))
+                        ->from('visit_history as c')
+                        ->whereColumn('c.scanned_by', 'v.scan_key')
+                        ->whereColumn('c.tourist_spot_id', 'v.spot_id')
+                        ->whereColumn('c.visited_at', 'v.visited_at')
+                        ->whereNotNull('c.companion_name')
+                        ->where(function ($x) use ($like, $likeUs) {
+                            $x->where('c.companion_name', 'like', $like)
+                              ->orWhere('c.origin', 'like', $likeUs);
+                        });
+                  });
+            });
+        }
+
+        if (in_array($request->input('type'), ['solo', 'me_and_companions', 'others_only'], true)) {
+            $q->where('v.visit_type', $request->input('type'));
+        }
+
+        if ($request->filled('barangay')) {
+            $q->where('v.barangay_name', $request->input('barangay'));
+        }
+
+        foreach (['date_from' => '>=', 'date_to' => '<='] as $key => $op) {
+            if (!$request->filled($key)) continue;
+            try {
+                $q->whereDate('v.visited_at', $op, Carbon::parse($request->input($key))->toDateString());
+            } catch (\Throwable $e) {
+                // ignore an unreadable date rather than failing the whole list
+            }
+        }
+
+        $dir  = $request->input('sort') === 'oldest' ? 'asc' : 'desc';
+        $page = $q->orderBy('v.visited_at', $dir)->orderBy('v.id', $dir)->paginate($perPage);
+
+        $typeLabels = ['solo' => 'Solo', 'me_and_companions' => 'Group', 'others_only' => 'Guests'];
+
+        $items = $this->attachCompanions(collect($page->items()))->map(function ($e) use ($typeLabels) {
+            $at     = $e->visited_at ? Carbon::parse($e->visited_at) : null;
+            $guests = $e->kind === 'guests';
+            $comps  = $e->companions->map(fn($c) => [
+                'name'   => $c->companion_name,
+                'sex'    => $c->sex,
+                'origin' => $this->originLabel($c->origin),
+            ])->values();
+
+            return [
+                'id'           => $e->id,
+                'kind'         => $e->kind,
+                'name'         => $e->full_name ?: 'Unknown',
+                'email'        => $e->visitor_email,
+                'phone'        => $e->visitor_phone,
+                'spot_id'      => $e->spot_id,
+                'spot_name'    => $e->spot_name,
+                'barangay'     => $e->barangay_name,
+                'visit_type'   => $e->visit_type,
+                'type_label'   => $typeLabels[$e->visit_type] ?? 'Solo',
+                'origin'       => $this->originLabel($e->origin),
+                'sex'          => $e->sex ? ucfirst(strtolower($e->sex)) : null,
+                'method'       => $e->check_in_method ? preg_replace('/\bqr\b/i', 'QR', ucfirst(str_replace('_', ' ', $e->check_in_method))) : null,
+                // People checked in by this event: the visitor + companions
+                // for a main visit, only the companions for a guests batch.
+                'party_size'   => $comps->count() + ($guests ? 0 : 1),
+                'companions'   => $comps,
+                'date_label'   => $at?->format('M d, Y'),
+                'time_label'   => $at?->format('g:i A'),
+                'ago'          => $at?->diffForHumans(),
+            ];
+        })->values();
+
+        return response()->json([
+            'data' => $items,
+            'meta' => [
+                'current_page' => $page->currentPage(),
+                'last_page'    => $page->lastPage(),
+                'per_page'     => $page->perPage(),
+                'total'        => $page->total(),
+                'from'         => $page->firstItem(),
+                'to'           => $page->lastItem(),
+            ],
+        ]);
     }
 
     // ─────────────────────────────────────────────────────────────

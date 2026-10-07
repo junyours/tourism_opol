@@ -133,6 +133,7 @@ Route::middleware(['auth:sanctum', 'api.role:tourist'])->group(function () {
      // ── Package draft payment (no booking until paid) ──
     Route::post('/bookings/package/payment-link',  [TouristBookingApiController::class, 'createPackagePaymentLink']);
     Route::post('/bookings/package/confirm-draft', [TouristBookingApiController::class, 'confirmPackageDraft']);
+    Route::get ('/bookings/package/recover-pending', [TouristBookingApiController::class, 'recoverPendingPackagePayments']);
 
     // ── Custom (multi-day) bookings — separate controller (see
     // CustomBookingController) so the date-range/per-day-itinerary/
@@ -150,6 +151,7 @@ Route::middleware(['auth:sanctum', 'api.role:tourist'])->group(function () {
     Route::post('/bookings/custom/{id}/remove-service', [CustomBookingController::class, 'removeService']);
     Route::post('/bookings/custom/{id}/resubmit-service', [CustomBookingController::class, 'resubmitService']);
     Route::post('/bookings/custom/{id}/change-guide',     [CustomBookingController::class, 'changeGuide']);
+    Route::post('/bookings/custom/{id}/cancel',           [CustomBookingController::class, 'cancel']);
     Route::post('/bookings/custom/{id}/add-service',      [CustomBookingController::class, 'addService']);
     Route::post('/bookings/custom/{id}/rate-services',    [CustomBookingController::class, 'rateServices']);
     Route::post('/bookings/custom/{id}/payment-link',  [CustomBookingController::class, 'createPaymentLink']);

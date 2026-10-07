@@ -69,6 +69,18 @@ class PayMongoService
     }
 
     /**
+     * Closes a checkout session at PayMongo so an old, unpaid link can never be
+     * paid later. Best effort: a failure just means the link lives a little longer.
+     */
+    public function expireCheckoutSession(string $sessionId): bool
+    {
+        $response = Http::withBasicAuth($this->secretKey, '')
+            ->post("{$this->baseUrl}/checkout_sessions/{$sessionId}/expire");
+
+        return $response->successful();
+    }
+
+    /**
      * Get the payment status for a checkout session.
      *
      * Checks the session-level status FIRST — PayMongo sets this to "expired"

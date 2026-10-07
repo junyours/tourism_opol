@@ -23,8 +23,11 @@ class MapController extends Controller
             ->get()
             ->map(fn($s) => $this->mapSpot($s));
 
+        // Same rule as the mobile map / public services list: a service whose review is still
+        // pending (or was rejected) can't take bookings, so it must not be shown as a place.
         $services = Service::where('is_archived', false)
             ->where('is_active', true)
+            ->where('status', 'approved')
             ->whereNotNull('latitude')
             ->whereNotNull('longitude')
             ->with('barangay')
@@ -84,8 +87,11 @@ class MapController extends Controller
             'image_url'     => $imageUrl,
             'contact_phone' => $service->contact_phone,
             'contact_email' => $service->contact_email,
-            'price_min'     => $service->price_min,
-            'price_max'     => $service->price_max,
+            // price_min / price_max no longer exist — a service has one exact price, and
+            // transportation is base fare + per km. These were always empty on the map.
+            'price'         => $service->price,
+            'base_fare'     => $service->base_fare,
+            'price_per_km'  => $service->price_per_km,
         ];
     }
 

@@ -6,7 +6,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { useAuthStore } from '../../../stores/authStore';
 import { notificationsApi } from '../../../services/api';
 import { guideApi } from '../../../services/guideApi';
@@ -25,9 +25,34 @@ const T = {
   bg:      '#fff8f7',
 };
 
-// Booking types that actually require the guide to accept/decline.
-// Package bookings are pre-approved the moment they're paid — mirrors the admin panel.
-const ACCEPT_DECLINE_TYPES = ['custom', 'service_only'];
+// ── "New" — what THIS guide has to do next ───────────────────────────────────
+// The very same rule (and name) as the "New" filter in the Bookings tab, so the banner, the New
+// number and the list below always agree with what "See All" opens:
+//   • answer   — a custom tour REQUEST still waiting for the guide's yes / no
+//                (the server sends the guide's OWN decision as `status`)
+//   • complete — a PAID tour whose last day has arrived (or passed) and isn't completed yet
+// A booking that was just paid and is still in the future needs nothing yet (it is under "Paid").
+const isRequest = (b: any) => b.booking_type === 'custom' && b.status === 'pending';
+// The server only lets a tour be completed once it has been PAID and its LAST day has arrived
+// (a multi-day custom tour runs until its end_date; a package has no end_date) — so that is the rule here.
+const isDueToComplete = (b: any) => {
+  if (b.status !== 'paid') return false;
+  const last = ymd(b.end_date) || ymd(b.booking_date);
+  return !!last && last <= localToday();
+};
+const needsAction = (b: any) => isRequest(b) || isDueToComplete(b);
+
+// The server sends dates as full timestamps ("2026-07-11T00:00:00.000000Z"), so dates are
+// compared by their first 10 characters (YYYY-MM-DD), and "today" is the phone's LOCAL date.
+const ymd = (v?: string | null) => (v ? String(v).slice(0, 10) : '');
+const localToday = () => {
+  const d = new Date(); const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+const activityMs = (b: any) => Math.max(new Date(b.created_at ?? 0).getTime(), new Date(b.updated_at ?? 0).getTime());
+const peso = (n: number) => `₱${Number(n ?? 0).toLocaleString('en-PH', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
+const POLL_MS = 30000;   // how often the home quietly checks for new bookings while it is in front
+
 
 // Formats an ISO date/timestamp (e.g. "2026-07-11T00:00:00.000000Z") into
 // a short readable form like "Jul 11". Falls back to the raw string if it
@@ -85,7 +110,7 @@ export default function GuideHomeScreen() {
     try {
       const [bookingsRes, earningsRes] = await Promise.allSettled([
         guideApi.getBookings(),
-        guideApi.getEarningsSummary(),
+        guideApi.getEarnings(),   // the guide's real share per month — same numbers as the Earnings screen
       ]);
       if (bookingsRes.status === 'fulfilled') {
         const data = bookingsRes.value.data?.data ?? bookingsRes.value.data ?? [];
@@ -108,10 +133,23 @@ export default function GuideHomeScreen() {
     } catch {}
   }, []);
 
-  useEffect(() => {
+  // A booking you just answered must leave "New" the moment you are back here, so this reloads every
+  // time the screen comes into view, then quietly checks again every 30 seconds while it is in front.
+  const quietRefresh = useCallback(async () => {
+    try {
+      const res  = await guideApi.getBookings();
+      const data = res.data?.data ?? res.data ?? [];
+      setBookings(Array.isArray(data) ? data : []);
+    } catch {}
+    loadNotifs();
+  }, [loadNotifs]);
+
+  useFocusEffect(useCallback(() => {
     load();
     loadNotifs();
-  }, []);
+    const t = setInterval(quietRefresh, POLL_MS);
+    return () => clearInterval(t);
+  }, [load, loadNotifs, quietRefresh]));
 
   const openNotifs = async () => {
     await loadNotifs();
@@ -175,27 +213,39 @@ export default function GuideHomeScreen() {
 
   const firstName = user?.full_name?.split(' ')[0] ?? 'Guide';
 
-  // Only custom/service_only bookings actually need an accept/decline decision.
-  // Package bookings are already considered accepted once paid.
-  const needsActionList = bookings
-    .filter(b => b.status === 'paid' && ACCEPT_DECLINE_TYPES.includes(b.booking_type))
-    // Latest submission first — mirrors the same ordering added to the
-    // Bookings tab's "New" filter, so this preview matches what "See All"
-    // actually leads to.
-    .sort((a, b) => new Date(b.created_at ?? 0).getTime() - new Date(a.created_at ?? 0).getTime());
-  const newCount = needsActionList.length;
+  // Opens the Bookings tab on its "New" filter (a fresh `t` makes it jump there even if another tab was open).
+  const openNew = () => router.push({ pathname: '/(guide)/bookings', params: { tab: 'paid', t: String(Date.now()) } } as any);
 
-  const today     = new Date().toISOString().split('T')[0];
-  const todayList = bookings.filter(b => b.booking_date === today);
+  // "New" = what needs this guide's action — the same rule as the Bookings tab's New filter, most
+  // recently active first, so this preview matches what "See All" opens.
+  const needsActionList = bookings.filter(needsAction).sort((a, b) => activityMs(b) - activityMs(a));
+  const newCount        = needsActionList.length;
+  const requestCount    = needsActionList.filter(isRequest).length;
 
-  const now = new Date();
+  // The soonest 12-hour deadline among the requests still waiting for this guide
+  const soonest = needsActionList.filter(isRequest).map(b => b.guide_respond_by).filter(Boolean)
+    .map((x: string) => new Date(x).getTime()).sort((a: number, b: number) => a - b)[0];
+  const leftMs   = soonest ? soonest - Date.now() : null;
+  const leftText = leftMs == null ? null : leftMs <= 0 ? 'Time is up' : `${Math.floor(leftMs / 3600000)}h ${Math.floor((leftMs % 3600000) / 60000)}m`;
+  let bannerSub = 'Tap to review';
+  if (requestCount > 0 && leftText)              bannerSub = leftText === 'Time is up' ? 'Time is up — tap to review' : `Respond within ${leftText} — tap to review`;
+  else if (requestCount > 0 && requestCount === newCount) bannerSub = 'Tap to review — accept or decline';
+  else if (requestCount === 0)                   bannerSub = 'Tap to review — mark completed tours';
+
+  // Today's tours: confirmed (paid) or finished tours whose dates include today — a multi-day tour
+  // shows on every day of the trip. Cancelled / declined / unanswered bookings are not on the schedule.
+  const today = localToday();
+  const todayList = bookings
+    .filter(b => ['paid', 'completed'].includes(b.status) && ymd(b.booking_date) <= today && today <= (ymd(b.end_date) || ymd(b.booking_date)))
+    .sort((a, b) => String(a.start_time ?? '').localeCompare(String(b.start_time ?? '')));
+
+  const thisMonth = today.slice(0, 7);
   const completedThisMonth = bookings
-    .filter(b => {
-      if (b.status !== 'completed') return false;
-      const d = new Date(b.booking_date);
-      return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
-    })
-    .sort((a, b) => new Date(b.booking_date).getTime() - new Date(a.booking_date).getTime());
+    .filter(b => b.status === 'completed' && ymd(b.booking_date).slice(0, 7) === thisMonth)
+    .sort((a, b) => ymd(b.booking_date).localeCompare(ymd(a.booking_date)));
+
+  // What the guide has earned THIS month (by payment month) — the same figure as the Earnings screen.
+  const earnedThisMonth = Number((earnings?.months ?? []).find((m: any) => m.month === thisMonth)?.sub_total ?? 0);
 
   const doneCount = completedThisMonth.length;
 
@@ -239,7 +289,7 @@ export default function GuideHomeScreen() {
               { label: 'New',       value: newCount,        icon: 'calendar-outline',  color: '#fbbf24' },
               { label: 'Today',     value: todayList.length, icon: 'today-outline',    color: '#34d399' },
               { label: 'Done',      value: doneCount,        icon: 'trophy-outline',   color: '#a78bfa' },
-              { label: 'Earnings',  value: `₱${(earnings?.total_earnings ?? 0).toLocaleString()}`, icon: 'cash-outline', color: 'rgba(255,255,255,0.85)' },
+              { label: 'This Month', value: peso(earnedThisMonth), icon: 'cash-outline', color: 'rgba(255,255,255,0.85)' },
             ].map(st => (
               <View key={st.label} style={s.statPill}>
                 <Ionicons name={st.icon as any} size={14} color={st.color} />
@@ -255,7 +305,7 @@ export default function GuideHomeScreen() {
           {newCount > 0 && (
             <TouchableOpacity
               style={s.alertCard}
-              onPress={() => router.push('/(guide)/bookings?tab=paid' as any)}
+              onPress={openNew}
               activeOpacity={0.88}
             >
               <LinearGradient colors={[T.coral, T.coralDk]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.alertGrad}>
@@ -266,7 +316,7 @@ export default function GuideHomeScreen() {
                   <Text style={s.alertTitle}>
                     {newCount} New {newCount === 1 ? 'Booking' : 'Bookings'} Waiting!
                   </Text>
-                  <Text style={s.alertSub}>Tap to review — accept or decline</Text>
+                  <Text style={s.alertSub}>{bannerSub}</Text>
                 </View>
                 <Ionicons name="arrow-forward" size={18} color="rgba(255,255,255,0.8)" />
               </LinearGradient>
@@ -322,7 +372,7 @@ export default function GuideHomeScreen() {
               tab (sorted the same way there too). */}
           <View style={[s.sectionHead, { marginTop: 12 }]}>
             <Text style={s.sectionTitle}>🔔 Needs Your Action</Text>
-            <TouchableOpacity onPress={() => router.push('/(guide)/bookings?tab=paid' as any)}>
+            <TouchableOpacity onPress={openNew}>
               <Text style={s.seeAll}>See All</Text>
             </TouchableOpacity>
           </View>
@@ -331,7 +381,7 @@ export default function GuideHomeScreen() {
             <View style={s.emptyCard}>
               <Ionicons name="checkmark-done-circle-outline" size={36} color={T.ink3} />
               <Text style={s.emptyTitle}>All caught up!</Text>
-              <Text style={s.emptySub}>No bookings waiting for your response right now.</Text>
+              <Text style={s.emptySub}>Nothing needs your action right now.</Text>
             </View>
           ) : (
             needsActionList.slice(0, 3).map(booking => (
@@ -342,12 +392,15 @@ export default function GuideHomeScreen() {
                 activeOpacity={0.85}
               >
                 <View style={s.listCardLeft}>
-                  <View style={[s.listIcon, { backgroundColor: '#dcfce7' }]}>
-                    <Ionicons name="card-outline" size={16} color={T.success} />
+                  <View style={[s.listIcon, { backgroundColor: isRequest(booking) ? '#fef3c7' : '#ffedd5' }]}>
+                    <Ionicons name={(isRequest(booking) ? 'time-outline' : 'checkmark-done-outline') as any} size={16} color={isRequest(booking) ? T.warning : '#c2410c'} />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={s.listName} numberOfLines={1}>{booking.label ?? '—'}</Text>
                     <Text style={s.listDate}>{formatTourDate(booking.booking_date)} · {booking.group_size} pax</Text>
+                    <Text style={[s.listDate, { color: isRequest(booking) ? '#b45309' : '#c2410c', fontWeight: '700' }]}>
+                      {isRequest(booking) ? 'Needs your answer' : 'Ready to mark completed'}
+                    </Text>
                   </View>
                 </View>
                 <View style={{ alignItems: 'flex-end', gap: 4 }}>
