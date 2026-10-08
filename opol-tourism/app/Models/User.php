@@ -21,7 +21,7 @@ class User extends Authenticatable
     protected $fillable = [
         'id', 'email', 'full_name', 'phone', 'barangay_id', 'address',
         'bio', 'avatar_url', 'password', 'remember_token', 'role',
-        'is_active', 'is_archived', 'email_verified', 'last_login', 'sex', 'origin',
+        'is_active', 'is_archived', 'email_verified', 'last_login', 'sex', 'origin', 'country',
         'must_change_password', 'approval_status', 'rejection_reason',
         // FIX: guide_rate was missing from $fillable entirely — every
         // User::create([...'guide_rate'=>...]) / $user->update(['guide_rate'=>...])

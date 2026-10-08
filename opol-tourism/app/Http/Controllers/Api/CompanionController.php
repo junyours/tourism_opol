@@ -7,10 +7,23 @@ use App\Models\Companion;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 
 class CompanionController extends Controller
 {
+    private function hasCountryColumn(): bool
+    {
+        return Schema::hasColumn('companions', 'country');
+    }
+
+    // Country is only kept for foreign companions; anyone else is null.
+    private function countryFor(?string $origin, $country): ?string
+    {
+        return ($origin === 'foreign' && is_string($country) && trim($country) !== '')
+            ? trim($country) : null;
+    }
+
     // ── GET /companions ───────────────────────────────────────
     // Returns:
     //  - 'persons'     → "Recent Companions" — only saved companions who
@@ -69,6 +82,7 @@ class CompanionController extends Controller
                     'name'   => $m->name,
                     'sex'    => $m->sex,
                     'origin' => $m->origin,
+                    'country' => $m->country ?? null,
                 ]),
                 'last_used_at' => $g->last_used_at,
             ];
@@ -80,6 +94,7 @@ class CompanionController extends Controller
             'name'         => $p->name,
             'sex'          => $p->sex,
             'origin'       => $p->origin,
+            'country'      => $p->country ?? null,
             'last_used_at' => $p->last_used_at,
         ];
 
@@ -109,6 +124,7 @@ class CompanionController extends Controller
             'name'   => 'required|string|max:255',
             'sex'    => 'required_if:type,person|nullable|string',
             'origin' => 'required_if:type,person|nullable|string',
+            'country' => 'nullable|string|max:100',
             'member_ids'   => 'required_if:type,group|array|min:1',
             'member_ids.*' => [
                 'uuid',
@@ -125,24 +141,32 @@ class CompanionController extends Controller
                 ->first();
 
             if ($existing) {
-                $existing->update([
+                $newOrigin = $validated['origin'] ?? $existing->origin;
+                $existing->update(array_filter([
                     'sex'          => $validated['sex'] ?? $existing->sex,
-                    'origin'       => $validated['origin'] ?? $existing->origin,
+                    'origin'       => $newOrigin,
+                    'country'      => $this->hasCountryColumn()
+                        ? $this->countryFor($newOrigin, $validated['country'] ?? null)
+                        : '__skip__',
                     'last_used_at' => now(),
-                ]);
+                ], fn ($v) => $v !== '__skip__'));
                 return response()->json(['data' => $existing->fresh()], 200);
             }
         }
 
-        $companion = Companion::create([
+        $isPerson = $validated['type'] === 'person';
+        $companion = Companion::create(array_filter([
             'tourist_id'   => $touristId,
             'type'         => $validated['type'],
             'name'         => $validated['name'],
-            'sex'          => $validated['type'] === 'person' ? ($validated['sex'] ?? null) : null,
-            'origin'       => $validated['type'] === 'person' ? ($validated['origin'] ?? null) : null,
+            'sex'          => $isPerson ? ($validated['sex'] ?? null) : null,
+            'origin'       => $isPerson ? ($validated['origin'] ?? null) : null,
+            'country'      => $this->hasCountryColumn()
+                ? ($isPerson ? $this->countryFor($validated['origin'] ?? null, $validated['country'] ?? null) : null)
+                : '__skip__',
             'member_ids'   => $validated['type'] === 'group' ? $validated['member_ids'] : null,
             'last_used_at' => now(),
-        ]);
+        ], fn ($v) => $v !== '__skip__'));
 
         return response()->json(['data' => $companion], 201);
     }
@@ -160,7 +184,13 @@ class CompanionController extends Controller
                 'name'   => 'required|string|max:255',
                 'sex'    => 'required|string',
                 'origin' => 'required|string',
+                'country' => 'nullable|string|max:100',
             ]);
+            if ($this->hasCountryColumn()) {
+                $validated['country'] = $this->countryFor($validated['origin'], $validated['country'] ?? null);
+            } else {
+                unset($validated['country']);
+            }
             $companion->update($validated);
         } else {
             $validated = $request->validate([

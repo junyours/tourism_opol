@@ -18,6 +18,7 @@ class Companion extends Model
         'name',
         'sex',
         'origin',
+        'country',
         'member_ids',
         'last_used_at',
     ];

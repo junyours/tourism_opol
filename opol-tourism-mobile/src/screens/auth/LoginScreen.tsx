@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, memo } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  KeyboardAvoidingView, Platform, ScrollView, Alert,
+  KeyboardAvoidingView, Platform, ScrollView, Alert, Keyboard,
   ActivityIndicator, Dimensions, FlatList, StatusBar, Animated,
 } from 'react-native';
 import { Image } from 'expo-image';
@@ -150,6 +150,26 @@ export default function LoginScreen() {
   const { login, isLoading }   = useAuthStore();
   const router                 = useRouter();
 
+  // ── Keyboard: lift the form above the keyboard and scroll the tapped field into view ──
+  const scrollRef = useRef<ScrollView>(null);
+  const [kb, setKb] = useState(0);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', e => setKb(e.endCoordinates?.height ?? 0));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKb(0));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+  const scrollToInput = (input: React.RefObject<any>) => {
+    setTimeout(() => {
+      const inner = (scrollRef.current as any)?.getInnerViewRef?.();
+      if (!input.current || !inner) return;
+      input.current.measureLayout(
+        inner,
+        (_x: number, y: number) => scrollRef.current?.scrollTo({ y: Math.max(0, y - 140), animated: true }),
+        () => {},
+      );
+    }, 250);
+  };
+
   useEffect(() => {
     fetch(`${BASE_URL}/auth/login-slides/mobile`)
       .then(r => r.json())
@@ -177,7 +197,8 @@ export default function LoginScreen() {
       <StatusBar barStyle="light-content" />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         <ScrollView
-          contentContainerStyle={{ flexGrow: 1 }}
+          ref={scrollRef}
+          contentContainerStyle={{ flexGrow: 1, paddingBottom: Platform.OS === 'android' ? kb : 0 }}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
@@ -214,6 +235,7 @@ export default function LoginScreen() {
                 <Ionicons name="mail-outline" size={16} color={T.ink3} style={{ marginRight: 8 }} />
                 <TextInput
                   ref={emailRef}
+                  onFocus={() => scrollToInput(emailRef)}
                   style={[card.input, { flex: 1 }]}
                   placeholder="you@example.com"
                   placeholderTextColor={T.ink3}
@@ -236,6 +258,7 @@ export default function LoginScreen() {
                 <Ionicons name="lock-closed-outline" size={16} color={T.ink3} style={{ marginRight: 8 }} />
                 <TextInput
                   ref={passwordRef}
+                  onFocus={() => scrollToInput(passwordRef)}
                   style={[card.input, { flex: 1 }]}
                   placeholder="••••••••"
                   placeholderTextColor={T.ink3}

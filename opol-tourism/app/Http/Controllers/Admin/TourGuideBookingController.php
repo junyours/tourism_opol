@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Log;
 use App\Events\BookingPaid;
 use App\Mail\BookingPaidMail;
 use Illuminate\Http\Request;
+use App\Support\Notify;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -791,6 +792,16 @@ class TourGuideBookingController extends Controller
             'resolved_at'     => now(),
             'resolution_note' => $validated['resolution_note'],
         ]);
+
+        // Tell the tourist the admin has looked at it (fixed message — the admin's
+        // private note is not sent).
+        Notify::to(
+            $row->tourist_id,
+            '✅ Payment issue reviewed',
+            'The admin has reviewed your payment issue and marked it resolved. If you still have questions, please contact the Opol tourism office.',
+            (string) $row->id,
+            'payment_issue'
+        );
 
         return back()->with('success', 'Marked as resolved.');
     }

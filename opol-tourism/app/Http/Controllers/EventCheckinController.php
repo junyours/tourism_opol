@@ -7,6 +7,7 @@ use App\Models\EventCheckIn;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class EventCheckinController extends Controller
@@ -125,6 +126,8 @@ class EventCheckinController extends Controller
             'people.*.name'      => 'required|string|max:255',
             'people.*.sex'       => 'required|string|max:20',
             'people.*.origin'    => 'required|in:opol,misamis_oriental,other_province,foreign',
+            // Which country, for people who picked "Foreign Country"
+            'people.*.country'   => 'nullable|string|max:100',
         ]);
 
         // 5-minute session expiry — a page left open (scanned, then set
@@ -162,10 +165,13 @@ class EventCheckinController extends Controller
         // silently creating a second identical row (or silently doing
         // nothing, which would look like the submission failed).
         $results = [];
+        $hasCountry = Schema::hasColumn('event_check_ins', 'country');
         foreach ($validated['people'] as $person) {
             $name = trim($person['name']);
             $sex    = $person['sex'] ?? null;
             $origin = $person['origin'] ?? null;
+            $country = ($origin === 'foreign' && !empty(trim((string) ($person['country'] ?? ''))))
+                ? trim($person['country']) : null;
 
             $dupQuery = EventCheckIn::where('event_id', $event->id)
                 ->whereRaw('LOWER(TRIM(name)) = ?', [strtolower($name)]);
@@ -178,15 +184,16 @@ class EventCheckinController extends Controller
                 continue;
             }
 
-            EventCheckIn::create([
+            EventCheckIn::create(array_filter([
                 'event_id'      => $event->id,
                 'name'          => $name,
                 'sex'           => $sex,
                 'origin'        => $origin,
+                'country'       => $hasCountry ? $country : '__skip__',
                 'visit_type'    => $visitType,
                 'submission_id' => $submissionId,
                 'checked_in_at' => $now,
-            ]);
+            ], fn ($v) => $v !== '__skip__'));
             $results[] = ['name' => $name, 'status' => 'new'];
         }
 

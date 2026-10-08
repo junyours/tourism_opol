@@ -1731,6 +1731,25 @@ export default function BookingDetailScreen() {
               </LinearGradient>
             </TouchableOpacity>
           )}
+          {/* ── Cancel (before payment) — service-only and custom tours ──────
+              Always available until the booking is paid, so the tourist is never stuck
+              waiting for the 48-hour limit. The red "Action needed" card and the
+              rejected-service card have their own cancel, so this one stays out of their way. */}
+          {(isServiceOnlyBooking || isCustomBooking)
+            && ['pending', 'approved', 'accepted'].includes(booking.status)
+            && !hasBlockers
+            && !(booking.service_statuses ?? []).some((x: any) => x.status === 'rejected') && (
+            <TouchableOpacity
+              style={[s.cancelWholeBookingBtn, cancellingBooking && { opacity: 0.5 }]}
+              onPress={handleCancelServiceOnly}
+              disabled={cancellingBooking}
+              activeOpacity={0.7}
+            >
+              {cancellingBooking
+                ? <ActivityIndicator size="small" color={T.ink3} />
+                : <Text style={s.cancelWholeBookingBtnTxt}>Cancel this booking</Text>}
+            </TouchableOpacity>
+          )}
         </View>
 
       </ScrollView>

@@ -23,15 +23,15 @@
     --purple:     #7c3aed;
     --card-r:     14px;
 }
-.main-content { background: var(--off-white) !important; padding: 20px 22px 48px !important; }
-.dash-topbar { display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; flex-wrap:wrap; gap:10px; }
+.main-content { background: var(--off-white) !important; padding: 10px 22px 48px !important; }
+.dash-topbar { display:flex; align-items:center; justify-content:space-between; margin-bottom:7px; flex-wrap:wrap; gap:10px; }
 .dash-topbar-left h4 { font-size:1.15rem; font-weight:800; color:var(--ink); margin:0; }
 .dash-topbar-left p  { font-size:.74rem; color:var(--ink-3); margin:2px 0 0; }
 .dash-topbar-right { display:flex; align-items:center; gap:8px; }
 .historical-btn { display:inline-flex; align-items:center; gap:7px; background:var(--white); border:1.5px solid var(--border); color:var(--ink-2); font-size:.76rem; font-weight:700; padding:8px 16px; border-radius:999px; text-decoration:none; transition:all .15s; box-shadow:0 1px 5px rgba(0,0,0,.04); }
 .historical-btn:hover { border-color:var(--red); color:var(--red); background:var(--red-light); }
 .historical-btn i { color:var(--red); font-size:.85rem; }
-.period-bar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:8px; background:var(--white); border:1px solid var(--border); border-radius:999px; padding:5px 8px 5px 14px; box-shadow:0 1px 6px rgba(0,0,0,.04); }
+.period-bar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:4px; background:var(--white); border:1px solid var(--border); border-radius:999px; padding:5px 8px 5px 14px; box-shadow:0 1px 6px rgba(0,0,0,.04); }
 .period-bar-left  { display:flex; align-items:center; gap:8px; }
 .period-bar-label { font-size:.62rem; font-weight:700; color:var(--ink-3); text-transform:uppercase; letter-spacing:.6px; }
 .period-toggle    { display:flex; gap:2px; }
@@ -54,16 +54,16 @@
 .week-input-pill input[type="week"] { border:none; outline:none; background:transparent; font-family:inherit; font-size:.73rem; font-weight:600; color:var(--ink); cursor:pointer; appearance:auto; -webkit-appearance:auto; padding:7px 14px 7px 4px; min-width:0; }
 .filter-reset { border:1.5px solid var(--border); background:none; border-radius:999px; padding:6px 14px; font-size:.68rem; font-weight:700; color:var(--ink-3); cursor:pointer; transition:all .12s; white-space:nowrap; }
 .filter-reset:hover { background:var(--red-light); color:var(--red); border-color:#fecaca; }
-.filter-monthly, .filter-weekly { display:none; }
+.filter-monthly, .filter-weekly, .filter-yearly { display:none; }
 .active-chip { display:inline-flex; align-items:center; gap:5px; background:var(--red-light); color:var(--red); font-size:.67rem; font-weight:700; padding:3px 11px; border-radius:999px; border:1px solid #fecaca; margin-bottom:14px; }
-.main-cards-row { display:grid; grid-template-columns:195px 1fr 1fr; gap:12px; margin-bottom:12px; align-items:stretch; }
+.main-cards-row { display:grid; grid-template-columns:250px 1fr 1fr; gap:12px; margin-bottom:12px; align-items:stretch; min-height:max(300px, calc(100vh - 460px)); }
 .hero-card { background:linear-gradient(155deg,#7f1d1d 0%,#b91c1c 58%,#9b1c1c 100%); border-radius:var(--card-r); padding:20px 16px 16px; color:#fff; position:relative; overflow:hidden; display:flex; flex-direction:column; justify-content:space-between; box-shadow:0 4px 20px rgba(185,28,28,.22); }
 .hero-card::before { content:''; position:absolute; top:-28px; right:-28px; width:110px; height:110px; background:rgba(255,255,255,.07); border-radius:50%; }
 .hero-card::after  { content:''; position:absolute; bottom:-18px; left:20px; width:72px; height:72px; background:rgba(255,255,255,.04); border-radius:50%; }
 .hc-eyebrow { font-size:.62rem; font-weight:700; opacity:.6; text-transform:uppercase; letter-spacing:.7px; }
-.hc-val     { font-size:2.6rem; font-weight:900; line-height:1; letter-spacing:-1px; margin:8px 0 3px; transition:opacity .25s; }
+.hc-val     { font-size:4.2rem; font-weight:900; line-height:1; letter-spacing:-1px; margin:8px 0 3px; transition:opacity .25s; }
 .hc-val.loading { opacity:.28; }
-.hc-sub     { font-size:.68rem; opacity:.5; }
+.hc-sub     { font-size:.74rem; opacity:.6; }
 .hc-badge   { display:inline-flex; align-items:center; gap:4px; background:rgba(255,255,255,.14); border-radius:999px; padding:4px 11px; font-size:.63rem; font-weight:700; margin-top:16px; width:fit-content; }
 .dash-card { background:var(--white); border-radius:var(--card-r); border:1px solid var(--border); box-shadow:0 1px 5px rgba(0,0,0,.04); overflow:hidden; display:flex; flex-direction:column; }
 .dc-head { padding:11px 14px 9px; border-bottom:1px solid var(--border); display:flex; align-items:center; gap:6px; flex-shrink:0; }
@@ -84,7 +84,7 @@
 .g-bar-wrap { height:5px; background:var(--border); border-radius:999px; overflow:hidden; margin-bottom:5px; }
 .g-bar { height:100%; border-radius:999px; background:linear-gradient(90deg,var(--blue) 0%,var(--red) 100%); transition:width .7s cubic-bezier(.4,0,.2,1); }
 .g-foot { display:flex; justify-content:space-between; font-size:.61rem; color:var(--ink-3); font-weight:600; }
-.origins-scroll { max-height:200px; overflow-y:auto; padding:10px 14px; }
+.origins-scroll { max-height:none; overflow-y:visible; padding:10px 14px; }
 .origins-scroll::-webkit-scrollbar { width:3px; }
 .origins-scroll::-webkit-scrollbar-thumb { background:var(--border); border-radius:999px; }
 .ori-item  { display:flex; align-items:center; gap:8px; padding:5px 0; border-bottom:1px solid var(--border); }
@@ -95,6 +95,33 @@
 .ori-fill  { height:100%; border-radius:999px; background:linear-gradient(90deg,var(--red-dark),var(--red-mid)); transition:width .7s ease; }
 .ori-cnt   { font-size:.67rem; font-weight:700; color:var(--ink-3); width:28px; text-align:right; flex-shrink:0; }
 .ori-empty { font-size:.72rem; color:var(--ink-3); text-align:center; padding:18px 0; }
+
+/* Sex split lives INSIDE the Total Visits card, under the count */
+.hero-top { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; position:relative; z-index:1; padding-top:18px; }
+.hero-top .hc-val { margin:10px 0 6px; }
+.hero-sex { margin-top:auto; padding-top:14px; position:relative; z-index:1; }
+.hero-sex-ttl { font-size:.58rem; font-weight:700; opacity:.65; text-transform:uppercase; letter-spacing:.7px; margin-bottom:6px; }
+.hero-card .gender-split { gap:6px; margin-bottom:8px; }
+.hero-card .gender-half { padding:7px 4px; background:rgba(255,255,255,.12); border-color:rgba(255,255,255,.18); }
+.hero-card .gender-half.m, .hero-card .gender-half.f { background:rgba(255,255,255,.12); border-color:rgba(255,255,255,.18); }
+.hero-card .gh-num, .hero-card .gh-num.mc, .hero-card .gh-num.fc { color:#fff; font-size:1.1rem; }
+.hero-card .gh-pct, .hero-card .gh-lbl { color:rgba(255,255,255,.7); }
+.hero-card .gh-emoji { margin-bottom:1px; }
+.hero-card .gh-emoji i { font-size:1.15rem !important; color:#fff !important; }
+.hero-card .g-bar-wrap { background:rgba(255,255,255,.18); margin-bottom:4px; }
+.hero-card .g-bar { background:#fff; }
+.hero-card .g-foot { color:rgba(255,255,255,.7); }
+.hero-card .hc-badge { margin-top:12px; position:relative; z-index:1; }
+.main-cards-row .chart-panel { display:flex; flex-direction:column; }
+.main-cards-row .cp-body { flex:1; position:relative; min-height:200px; }
+.main-cards-row .cp-body canvas { position:absolute; inset:10px 13px 13px 13px; width:calc(100% - 26px) !important; height:calc(100% - 23px) !important; }
+.range-switch { display:inline-flex; background:var(--off-white); border:1px solid var(--border); border-radius:999px; padding:2px; gap:2px; margin-left:8px; }
+.range-switch button { border:none; background:none; font-size:.62rem; font-weight:700; color:var(--ink-3); padding:3px 9px; border-radius:999px; cursor:pointer; line-height:1.2; }
+.range-switch button.on { background:var(--red); color:#fff; }
+.range-switch button:not(.on):hover { color:var(--ink-2); background:#fff; }
+.cp-head-r { display:flex; align-items:center; }
+.origins-row { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px; align-items:stretch; }
+.origins-row .origins-scroll { flex:1; }
 .sub-cards-row { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:20px; }
 .sub-card { background:var(--white); border-radius:var(--card-r); border:1px solid var(--border); padding:13px 14px; box-shadow:0 1px 4px rgba(0,0,0,.04); display:flex; align-items:center; gap:11px; transition:transform .18s,box-shadow .18s; position:relative; overflow:hidden; }
 .sub-card:hover { transform:translateY(-2px); box-shadow:0 5px 16px rgba(0,0,0,.08); }
@@ -196,8 +223,8 @@
 .ms-lbl  { font-size:.59rem; text-transform:uppercase; letter-spacing:.5px; font-weight:700; color:var(--ink-3); margin-top:3px; }
 .m-btn { display:block; width:100%; padding:11px; background:var(--red); color:#fff; border:none; border-radius:10px; font-size:.82rem; font-weight:700; cursor:pointer; text-align:center; text-decoration:none; transition:background .15s; }
 .m-btn:hover { background:var(--red-dark); color:#fff; }
-@media(max-width:1080px){ .main-cards-row{grid-template-columns:1fr 1fr} .main-cards-row .origins-c{grid-column:1/-1} .sub-cards-row{grid-template-columns:repeat(2,1fr)} .spots-grid{grid-template-columns:repeat(2,1fr)} }
-@media(max-width:700px){ .main-cards-row{grid-template-columns:1fr} .charts-row{grid-template-columns:1fr} .sub-cards-row{grid-template-columns:repeat(2,1fr)} .spots-grid{grid-template-columns:1fr} }
+@media(max-width:1080px){ .main-cards-row{grid-template-columns:1fr 1fr} .main-cards-row .hero-card{grid-column:1/-1} .origins-row{grid-template-columns:1fr 1fr} .sub-cards-row{grid-template-columns:repeat(2,1fr)} .spots-grid{grid-template-columns:repeat(2,1fr)} }
+@media(max-width:700px){ .main-cards-row{grid-template-columns:1fr} .origins-row{grid-template-columns:1fr} .charts-row{grid-template-columns:1fr} .sub-cards-row{grid-template-columns:repeat(2,1fr)} .spots-grid{grid-template-columns:1fr} }
 /* ── Check-in history modal (Recent Visits → View all) ───────────
    Deliberately quiet: neutral greys, one dark accent for the selected
    state, soft tints for tags. Scoped to .rv-* so nothing else changes. */
@@ -286,6 +313,19 @@
 .rv-btn:hover { background:var(--rv-soft); color:var(--rv-ink); }
 @media(max-width:820px){ .rv-hide-sm{display:none;} .rv-facts{grid-template-columns:repeat(2,1fr);} }
 @media(max-width:560px){ .rv-bd{padding:0;} .rv-modal{height:100vh;max-width:none;border-radius:0;} .rv-seg{order:3;} .rv-facts{grid-template-columns:1fr 1fr;} }
+
+.cty-all { margin-left:auto; display:none; border:1px solid var(--border); background:var(--off-white); color:var(--red); font-size:.62rem; font-weight:700; padding:3px 11px; border-radius:999px; cursor:pointer; line-height:1.2; }
+.cty-all:hover { background:var(--red-light); border-color:#fecaca; }
+.cty-bd { position:fixed; inset:0; background:rgba(0,0,0,.45); backdrop-filter:blur(4px); z-index:9999; display:none; align-items:center; justify-content:center; padding:20px; }
+.cty-bd.open { display:flex; }
+.cty-box { background:var(--white); border-radius:16px; width:100%; max-width:440px; max-height:80vh; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 24px 64px rgba(0,0,0,.28); }
+.cty-head { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; padding:15px 18px 11px; border-bottom:1px solid var(--border); }
+.cty-ttl { font-size:.92rem; font-weight:800; color:var(--ink); }
+.cty-sub { font-size:.68rem; color:var(--ink-3); margin-top:2px; }
+.cty-x { border:0; background:var(--off-white); width:28px; height:28px; border-radius:8px; color:var(--ink-3); cursor:pointer; flex-shrink:0; }
+.cty-x:hover { color:var(--ink); }
+.cty-list { overflow-y:auto; padding:6px 18px 14px; }
+.cty-foot { padding:9px 18px; border-top:1px solid var(--border); font-size:.7rem; color:var(--ink-3); }
 </style>
 @endpush
 
@@ -313,6 +353,7 @@
                 <span class="period-bar-label"><i class="bi bi-funnel-fill me-1"></i>View</span>
                 <div class="period-toggle">
                     <button class="period-btn active" data-period="overall"  onclick="switchPeriod('overall')">Overall</button>
+                    <button class="period-btn"         data-period="yearly"  onclick="switchPeriod('yearly')">Yearly</button>
                     <button class="period-btn"         data-period="monthly" onclick="switchPeriod('monthly')">Monthly</button>
                     <button class="period-btn"         data-period="weekly"  onclick="switchPeriod('weekly')">Weekly</button>
                 </div>
@@ -322,6 +363,27 @@
                     <span class="fp-label"><i class="bi bi-pin-map"></i>&nbsp;Barangay</span>
                     <div class="fp-sel-wrap">
                         <select id="overallBrgy" onchange="loadData()">
+                            <option value="">All</option>
+                            @foreach($barangays as $b)
+                                <option value="{{ $b }}">{{ $b }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                </label>
+                <label class="filter-pill filter-yearly">
+                    <span class="fp-label"><i class="bi bi-calendar"></i>&nbsp;Year</span>
+                    <div class="fp-sel-wrap">
+                        <select id="yearlyYear" onchange="loadData()">
+                            @foreach(range(now()->year, now()->year-9) as $y)
+                                <option value="{{ $y }}" {{ now()->year==$y?'selected':'' }}>{{ $y }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                </label>
+                <label class="filter-pill filter-yearly">
+                    <span class="fp-label"><i class="bi bi-pin-map"></i>&nbsp;Barangay</span>
+                    <div class="fp-sel-wrap">
+                        <select id="yearlyBrgy" onchange="loadData()">
                             <option value="">All</option>
                             @foreach($barangays as $b)
                                 <option value="{{ $b }}">{{ $b }}</option>
@@ -385,26 +447,15 @@
             </div>
         </div>
 
-        <div><span class="active-chip" id="activeChip"><i class="bi bi-globe me-1"></i>Overall · All Barangays</span></div>
-
         <div class="main-cards-row">
             <div class="hero-card">
-                <div>
+                <div class="hero-top">
                     <div class="hc-eyebrow"><i class="bi bi-eye-fill me-1"></i>Total Visits</div>
                     <div class="hc-val" id="kpiVisits">{{ number_format($stats['total_visits']) }}</div>
                     <div class="hc-sub">All recorded check-ins</div>
                 </div>
-                <div class="hc-badge" id="visitsPeriodBadge">
-                    <i class="bi bi-globe2 me-1"></i>Overall · All Barangays
-                </div>
-            </div>
 
-            <div class="dash-card">
-                <div class="dc-head">
-                    <i class="bi bi-gender-ambiguous"></i>
-                    <span class="dc-head-title">Visitors by Gender</span>
-                </div>
-                <div class="dc-body">
+                    {{-- Visitors by Sex — sits under the total count --}}
                     @php
                         $male      = $visitorSex['male']   ?? ($visitorSex['Male']   ?? 0);
                         $female    = $visitorSex['female'] ?? ($visitorSex['Female'] ?? 0);
@@ -412,30 +463,59 @@
                         $malePct   = round(($male   / $gTot) * 100);
                         $femalePct = 100 - $malePct;
                     @endphp
-                    <div class="gender-split">
-                        <div class="gender-half m">
-                            <span class="gh-emoji"><i class="bi bi-gender-male" style="font-size:1.6rem;color:var(--blue);"></i></span>
-                            <div class="gh-num mc" id="genderMale">{{ number_format($male) }}</div>
-                            <div class="gh-pct"    id="genderMalePct">{{ $malePct }}%</div>
-                            <div class="gh-lbl">Male</div>
+                    <div class="hero-sex">
+                        <div class="hero-sex-ttl"><i class="bi bi-gender-ambiguous me-1"></i>Visitors by Sex</div>
+                        <div class="gender-split">
+                            <div class="gender-half m">
+                                <span class="gh-emoji"><i class="bi bi-gender-male"></i></span>
+                                <div class="gh-num mc" id="genderMale">{{ number_format($male) }}</div>
+                                <div class="gh-pct"    id="genderMalePct">{{ $malePct }}%</div>
+                                <div class="gh-lbl">Male</div>
+                            </div>
+                            <div class="gender-half f">
+                                <span class="gh-emoji"><i class="bi bi-gender-female"></i></span>
+                                <div class="gh-num fc" id="genderFemale">{{ number_format($female) }}</div>
+                                <div class="gh-pct"    id="genderFemalePct">{{ $femalePct }}%</div>
+                                <div class="gh-lbl">Female</div>
+                            </div>
                         </div>
-                        <div class="gender-half f">
-                            <span class="gh-emoji"><i class="bi bi-gender-female" style="font-size:1.6rem;color:var(--red);"></i></span>
-                            <div class="gh-num fc" id="genderFemale">{{ number_format($female) }}</div>
-                            <div class="gh-pct"    id="genderFemalePct">{{ $femalePct }}%</div>
-                            <div class="gh-lbl">Female</div>
+                        <div class="g-bar-wrap">
+                            <div class="g-bar" id="genderBar" style="width:{{ $malePct }}%"></div>
+                        </div>
+                        <div class="g-foot">
+                            <span id="gFootM">Male {{ $malePct }}%</span>
+                            <span id="gFootF">Female {{ $femalePct }}%</span>
                         </div>
                     </div>
-                    <div class="g-bar-wrap">
-                        <div class="g-bar" id="genderBar" style="width:{{ $malePct }}%"></div>
-                    </div>
-                    <div class="g-foot">
-                        <span id="gFootM">Male {{ $malePct }}%</span>
-                        <span id="gFootF">Female {{ $femalePct }}%</span>
-                    </div>
-                </div>
             </div>
 
+            <div class="chart-panel">
+                <div class="cp-head">
+                    <div class="cp-ttl"><i class="bi bi-graph-up-arrow"></i> Visits Trend</div>
+                    <span class="cp-head-r"><small style="color:var(--ink-3);font-size:.67rem;" id="visitsTrendLabel">Last 6 months</small>
+                        <div class="range-switch" data-chart="visits" title="Chart range">
+                            <button type="button" data-r="6" class="on" onclick="setRange('visits','6')">6M</button>
+                            <button type="button" data-r="12" title="This year, January to December" onclick="setRange('visits','12')">12M</button>
+                            <button type="button" data-r="all" title="Every year" onclick="setRange('visits','all')">All</button>
+                        </div></span>
+                </div>
+                <div class="cp-body"><canvas id="visitsChart" height="105"></canvas></div>
+            </div>
+            <div class="chart-panel">
+                <div class="cp-head">
+                    <div class="cp-ttl"><i class="bi bi-bar-chart-fill"></i> Bookings Trend</div>
+                    <span class="cp-head-r"><small style="color:var(--ink-3);font-size:.67rem;" id="bookingsTrendLabel">Last 6 months</small>
+                        <div class="range-switch" data-chart="bookings" title="Chart range">
+                            <button type="button" data-r="6" class="on" onclick="setRange('bookings','6')">6M</button>
+                            <button type="button" data-r="12" title="This year, January to December" onclick="setRange('bookings','12')">12M</button>
+                            <button type="button" data-r="all" title="Every year" onclick="setRange('bookings','all')">All</button>
+                        </div></span>
+                </div>
+                <div class="cp-body"><canvas id="bookingsChart" height="105"></canvas></div>
+            </div>
+        </div>
+
+        <div class="origins-row">
             <div class="dash-card origins-c">
                 <div class="dc-head">
                     <i class="bi bi-pin-map-fill"></i>
@@ -452,6 +532,27 @@
                     </div>
                     @empty
                     <div class="ori-empty">No origin data yet.</div>
+                    @endforelse
+                </div>
+            </div>
+
+            <div class="dash-card countries-c">
+                <div class="dc-head">
+                    <i class="bi bi-globe-americas"></i>
+                    <span class="dc-head-title">Foreign Visitors by Country</span>
+                    <button type="button" class="cty-all" id="countryAllBtn" onclick="openCountries()">View all</button>
+                </div>
+                <div class="origins-scroll" id="countriesBody">
+                    @php $maxC = ($visitorCountries ?? collect())->max('count') ?: 1; @endphp
+                    @forelse(($visitorCountries ?? collect()) as $idx => $c)
+                    <div class="ori-item">
+                        <div class="ori-rank">{{ $idx + 1 }}</div>
+                        <div class="ori-name" title="{{ $c->country }}">{{ $c->country }}</div>
+                        <div class="ori-bar"><div class="ori-fill" style="width:{{ round(($c->count/$maxC)*100) }}%"></div></div>
+                        <div class="ori-cnt">{{ $c->count }}</div>
+                    </div>
+                    @empty
+                    <div class="ori-empty">No country data yet.</div>
                     @endforelse
                 </div>
             </div>
@@ -489,23 +590,6 @@
                     <div class="sl">Bookings</div>
                     <div class="sm">All time</div>
                 </div>
-            </div>
-        </div>
-
-        <div class="charts-row">
-            <div class="chart-panel">
-                <div class="cp-head">
-                    <div class="cp-ttl"><i class="bi bi-graph-up-arrow"></i> Visits Trend</div>
-                    <small style="color:var(--ink-3);font-size:.67rem;" id="visitsTrendLabel">Last 6 months</small>
-                </div>
-                <div class="cp-body"><canvas id="visitsChart" height="105"></canvas></div>
-            </div>
-            <div class="chart-panel">
-                <div class="cp-head">
-                    <div class="cp-ttl"><i class="bi bi-bar-chart-fill"></i> Bookings Trend</div>
-                    <small style="color:var(--ink-3);font-size:.67rem;" id="bookingsTrendLabel">Last 6 months</small>
-                </div>
-                <div class="cp-body"><canvas id="bookingsChart" height="105"></canvas></div>
             </div>
         </div>
 
@@ -753,12 +837,26 @@
     </div>
 </div>
 
+<div class="cty-bd" id="ctyBd" onclick="if(event.target===this)closeCountries()">
+    <div class="cty-box" role="dialog" aria-modal="true" aria-labelledby="ctyTtl">
+        <div class="cty-head">
+            <div>
+                <div class="cty-ttl" id="ctyTtl"><i class="bi bi-globe-americas" style="color:var(--red);"></i> Foreign Visitors by Country</div>
+                <div class="cty-sub" id="ctySub">&nbsp;</div>
+            </div>
+            <button type="button" class="cty-x" onclick="closeCountries()" aria-label="Close"><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div class="cty-list" id="ctyList"></div>
+        <div class="cty-foot" id="ctyFoot"></div>
+    </div>
+</div>
+
 <script>
 document.addEventListener('DOMContentLoaded', () => {
     const red = '#b91c1c', rl = 'rgba(185,28,28,.08)', gc = 'rgba(0,0,0,.03)';
     const tf = { size:10 }, tc = '#a1a1aa';
     const baseOpts = {
-        responsive:true, maintainAspectRatio:true,
+        responsive:true, maintainAspectRatio:false,
         plugins:{ legend:{ display:false } },
         scales:{
             y:{ beginAtZero:true, grid:{ color:gc }, ticks:{ font:tf, color:tc } },
@@ -790,19 +888,34 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 let currentPeriod = 'overall';
+let visitsRange = '6', bookingsRange = '6';
+function setRange(chart, r) {
+    if (chart === 'visits') visitsRange = r; else bookingsRange = r;
+    document.querySelectorAll(`.range-switch[data-chart="${chart}"] button`).forEach(b => b.classList.toggle('on', b.dataset.r === r));
+    loadData();
+}
 
 function switchPeriod(p) {
     currentPeriod = p;
     document.querySelectorAll('.period-btn').forEach(b => b.classList.toggle('active', b.dataset.period === p));
     document.querySelectorAll('.filter-overall').forEach(el => el.style.display = p === 'overall' ? 'flex' : 'none');
+    document.querySelectorAll('.filter-yearly').forEach(el => el.style.display  = p === 'yearly'  ? 'flex' : 'none');
     document.querySelectorAll('.filter-monthly').forEach(el => el.style.display = p === 'monthly' ? 'flex' : 'none');
     document.querySelectorAll('.filter-weekly').forEach(el => el.style.display  = p === 'weekly'  ? 'flex' : 'none');
+    // The 6M / 12M / All switch only exists for the Overall view
+    document.querySelectorAll('.range-switch').forEach(el => el.style.display = p === 'overall' ? 'inline-flex' : 'none');
+    // "View all" countries is only offered in the Overall view
+    const cb = document.getElementById('countryAllBtn'); if (cb) cb.style.display = p === 'overall' ? 'inline-block' : 'none';
     loadData();
 }
 
 function getFilters() {
     if (currentPeriod === 'overall')
-        return { period:'overall', barangay: document.getElementById('overallBrgy').value };
+        return { period:'overall', barangay: document.getElementById('overallBrgy').value, visits_range: visitsRange, bookings_range: bookingsRange };
+    if (currentPeriod === 'yearly')
+        return { period:'yearly',
+                 year:     document.getElementById('yearlyYear').value,
+                 barangay: document.getElementById('yearlyBrgy').value };
     if (currentPeriod === 'monthly')
         return { period:'monthly',
                  month:    document.getElementById('monthlyMonth').value,
@@ -815,6 +928,8 @@ function getFilters() {
 
 function resetFilters() {
     document.getElementById('overallBrgy').value  = '';
+    document.getElementById('yearlyYear').value   = '{{ now()->year }}';
+    document.getElementById('yearlyBrgy').value   = '';
     document.getElementById('monthlyMonth').value = '{{ now()->month }}';
     document.getElementById('monthlyYear').value  = '{{ now()->year }}';
     document.getElementById('monthlyBrgy').value  = '';
@@ -860,6 +975,45 @@ function updateOrigins(data) {
         <div class="ori-item">
             <div class="ori-rank">${idx + 1}</div>
             <div class="ori-name" title="${o.origin ?? 'Unknown'}">${formatOrigin(o.origin)}</div>
+            <div class="ori-bar"><div class="ori-fill" style="width:${Math.round((o.count / max) * 100)}%"></div></div>
+            <div class="ori-cnt">${o.count}</div>
+        </div>`).join('');
+}
+
+function openCountries() {
+    const all = window.countryAll || [];
+    const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    const max = Math.max(0, ...all.map(o => o.count)) || 1;
+    const total = all.reduce((n, o) => n + Number(o.count || 0), 0);
+    document.getElementById('ctySub').textContent = window.countryLabel || 'Overall';
+    document.getElementById('ctyList').innerHTML = all.length
+        ? all.map((o, i) => `
+            <div class="ori-item">
+                <div class="ori-rank">${i + 1}</div>
+                <div class="ori-name" style="width:130px" title="${esc(o.country)}">${esc(o.country)}</div>
+                <div class="ori-bar"><div class="ori-fill" style="width:${Math.round((o.count / max) * 100)}%"></div></div>
+                <div class="ori-cnt">${o.count}</div>
+            </div>`).join('')
+        : '<div class="ori-empty">No country data for this period.</div>';
+    document.getElementById('ctyFoot').textContent = all.length
+        ? `${all.length} ${all.length === 1 ? 'country' : 'countries'} · ${total.toLocaleString()} foreign ${total === 1 ? 'visitor' : 'visitors'}`
+        : '';
+    document.getElementById('ctyBd').classList.add('open');
+}
+function closeCountries() { document.getElementById('ctyBd').classList.remove('open'); }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeCountries(); });
+
+function updateCountries(data) {
+    const body = document.getElementById('countriesBody');
+    if (!body) return;
+    if (!data || data.length === 0) {
+        body.innerHTML = '<div class="ori-empty">No country data for this period.</div>'; return;
+    }
+    const max = Math.max(...data.map(o => o.count)) || 1;
+    body.innerHTML = data.map((o, idx) => `
+        <div class="ori-item">
+            <div class="ori-rank">${idx + 1}</div>
+            <div class="ori-name" title="${o.country}">${o.country}</div>
             <div class="ori-bar"><div class="ori-fill" style="width:${Math.round((o.count / max) * 100)}%"></div></div>
             <div class="ori-cnt">${o.count}</div>
         </div>`).join('');
@@ -934,9 +1088,10 @@ async function loadData() {
     const bSuf    = filters.barangay ? ` · ${filters.barangay}` : ' · All Barangays';
     let chip = '';
     if      (filters.period === 'overall') chip = `🌐 Overall${bSuf}`;
+    else if (filters.period === 'yearly')  chip = `📅 ${filters.year}${bSuf}`;
     else if (filters.period === 'monthly') chip = `📅 ${mNames[+filters.month] || ''} ${filters.year}${bSuf}`;
     else                                   chip = `📆 Week ${filters.week}${bSuf}`;
-    document.getElementById('activeChip').textContent = chip;
+    const chipEl = document.getElementById('activeChip'); if (chipEl) chipEl.textContent = chip;
     document.getElementById('kpiVisits').classList.add('loading');
 
     try {
@@ -946,7 +1101,6 @@ async function loadData() {
         const data = await res.json();
 
         document.getElementById('kpiVisits').textContent       = (data.stats.total_visits || 0).toLocaleString();
-        document.getElementById('visitsPeriodBadge').innerHTML = `<i class="bi bi-funnel-fill me-1"></i>${data.label}`;
 
         window.vcI.data.labels           = data.visitsPerMonth.map(d => d.month);
         window.vcI.data.datasets[0].data = data.visitsPerMonth.map(d => d.count);
@@ -956,11 +1110,14 @@ async function loadData() {
         window.bcI.data.datasets[0].data = data.bookingsPerMonth.map(d => d.count);
         window.bcI.update();
 
-        document.getElementById('visitsTrendLabel').textContent   = data.trendLabel;
-        document.getElementById('bookingsTrendLabel').textContent = data.trendLabel;
+        document.getElementById('visitsTrendLabel').textContent   = data.visitsTrendLabel   ?? data.trendLabel;
+        document.getElementById('bookingsTrendLabel').textContent = data.bookingsTrendLabel ?? data.trendLabel;
 
         if (data.genderData) updateGender(data.genderData);
         if (data.originData) updateOrigins(data.originData);
+        if (data.countryData) updateCountries(data.countryData);
+        window.countryAll   = data.countryAll || [];
+        window.countryLabel = data.label;
         if (data.topSpots)   updateSpots(data.topSpots, data.label);
 
     } catch (err) {

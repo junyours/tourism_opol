@@ -6,6 +6,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { reviewsApi, companionsApi } from '../../../services/api';
+import CountryPickerModal from '../../../components/CountryPickerModal';
 
 export const T = {
   coral:   '#e85d4f',
@@ -50,6 +51,7 @@ export interface Companion {
   name: string;
   sex: string;
   origin: string;
+  country?: string;
 }
 
 export interface SavedPerson {
@@ -58,6 +60,7 @@ export interface SavedPerson {
   name: string;
   sex: string;
   origin: string;
+  country?: string | null;
   last_used_at?: string | null;
 }
 
@@ -66,6 +69,7 @@ export interface GroupMember {
   name: string;
   sex: string;
   origin: string;
+  country?: string | null;
 }
 
 export interface SavedGroup {
@@ -365,6 +369,54 @@ function originLabel(value?: string | null): string {
   return ORIGIN_OPTIONS.find(o => o.value === value)?.label ?? value;
 }
 
+// "Foreign Country · Japan" for foreign people who have a country saved.
+function originText(origin?: string | null, country?: string | null): string {
+  const base = originLabel(origin);
+  return origin === 'foreign' && country ? `${base} · ${country}` : base;
+}
+
+// ── Country picker field — shown only when the origin is Foreign ──
+function CountryField({ value, onChange }: { value: string; onChange: (c: string) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <View>
+      <Text style={cm.fieldLabel}>Country *</Text>
+      <TouchableOpacity
+        style={[cm.fieldInput, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}
+        onPress={() => setOpen(true)}
+        activeOpacity={0.8}
+      >
+        <Text style={{ fontSize: 14, color: value ? T.ink : T.muted, flex: 1 }}>{value || 'Select country...'}</Text>
+        <Ionicons name="chevron-down" size={14} color={T.muted} />
+      </TouchableOpacity>
+      <CountryPickerModal
+        visible={open}
+        selected={value}
+        title="Which country is this person from?"
+        sub="Pick the country from the list"
+        onSelect={c => { onChange(c); setOpen(false); }}
+        onClose={() => setOpen(false)}
+      />
+    </View>
+  );
+}
+
+// Origin dropdown + (for Foreign) the country field. Switching to any other
+// origin clears the country.
+function OriginCountryFields({
+  origin, country, onOrigin, onCountry,
+}: {
+  origin: string; country: string; onOrigin: (v: string) => void; onCountry: (c: string) => void;
+}) {
+  return (
+    <>
+      <Text style={cm.fieldLabel}>Origin *</Text>
+      <OriginPicker value={origin} onChange={v => { onOrigin(v); if (v !== 'foreign') onCountry(''); }} />
+      {origin === 'foreign' && <CountryField value={country} onChange={onCountry} />}
+    </>
+  );
+}
+
 // ── Collapsible section header (chevron + label + count + gear) ─
 function SectionHeader({
   label, count, collapsed, onToggleCollapse, onOpenSettings,
@@ -450,7 +502,7 @@ function PersonCard({
     >
       <View style={{ flex: 1 }}>
         <Text style={card.name} numberOfLines={1}>{person.name}</Text>
-        <Text style={card.meta} numberOfLines={1}>{person.sex || '—'} · {originLabel(person.origin)}</Text>
+        <Text style={card.meta} numberOfLines={1}>{person.sex || '—'} · {originText(person.origin, person.country)}</Text>
       </View>
       <Ionicons name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={22} color={selected ? T.success : T.border} />
     </TouchableOpacity>
@@ -514,7 +566,7 @@ function ManagePersonsModal({
               <View key={p.id} style={mm.row}>
                 <View style={{ flex: 1 }}>
                   <Text style={mm.rowName}>{p.name}</Text>
-                  <Text style={mm.rowMeta}>{p.sex || '—'} · {originLabel(p.origin)}</Text>
+                  <Text style={mm.rowMeta}>{p.sex || '—'} · {originText(p.origin, p.country)}</Text>
                 </View>
                 <TouchableOpacity style={mm.iconBtn} onPress={() => onEdit(p)}>
                   <Ionicons name="pencil-outline" size={17} color={T.coral} />
@@ -597,11 +649,12 @@ function EditPersonModal({
   visible, person, onClose, onSave,
 }: {
   visible: boolean; person: SavedPerson | null; onClose: () => void;
-  onSave: (data: { name: string; sex: string; origin: string }) => void;
+  onSave: (data: { name: string; sex: string; origin: string; country: string }) => void;
 }) {
   const [name, setName]     = useState('');
   const [sex, setSex]       = useState('');
   const [origin, setOrigin] = useState('');
+  const [country, setCountry] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -609,6 +662,7 @@ function EditPersonModal({
       setName(person.name);
       setSex(person.sex ?? '');
       setOrigin(person.origin ?? '');
+      setCountry(person.country ?? '');
     }
   }, [visible, person]);
 
@@ -617,8 +671,12 @@ function EditPersonModal({
       Alert.alert('Missing Info', 'Please fill in name, sex, and origin.');
       return;
     }
+    if (origin === 'foreign' && !country) {
+      Alert.alert('Missing Info', 'Please select the country.');
+      return;
+    }
     setSaving(true);
-    try { await onSave({ name: name.trim(), sex, origin }); } finally { setSaving(false); }
+    try { await onSave({ name: name.trim(), sex, origin, country: origin === 'foreign' ? country : '' }); } finally { setSaving(false); }
   };
 
   return (
@@ -648,8 +706,7 @@ function EditPersonModal({
               ))}
             </View>
 
-            <Text style={cm.fieldLabel}>Origin *</Text>
-            <OriginPicker value={origin} onChange={setOrigin} />
+            <OriginCountryFields origin={origin} country={country} onOrigin={setOrigin} onCountry={setCountry} />
 
             <TouchableOpacity onPress={handleSave} disabled={saving} activeOpacity={0.88} style={{ borderRadius: 12, overflow: 'hidden', marginTop: 20 }}>
               <LinearGradient colors={[T.coral, T.coralDk]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={cm.scanBtn}>
@@ -672,14 +729,14 @@ function EditGroupModal({
   onSave: (data: {
     name: string;
     memberIds: string[];
-    updates: Record<string, { name: string; sex: string; origin: string }>;
-    news: { slotId: string; fields: { name: string; sex: string; origin: string } }[];
+    updates: Record<string, { name: string; sex: string; origin: string; country: string }>;
+    news: { slotId: string; fields: { name: string; sex: string; origin: string; country: string } }[];
   }) => void;
 }) {
   const [name, setName]           = useState('');
   const [memberIds, setMemberIds] = useState<Set<string>>(new Set());
-  const [personFields, setPersonFields] = useState<Record<string, { name: string; sex: string; origin: string }>>({});
-  const [newPeople, setNewPeople] = useState<{ name: string; sex: string; origin: string }[]>([]);
+  const [personFields, setPersonFields] = useState<Record<string, { name: string; sex: string; origin: string; country: string }>>({});
+  const [newPeople, setNewPeople] = useState<{ name: string; sex: string; origin: string; country: string }[]>([]);
   const [saving, setSaving] = useState(false);
 
   const isNew = group === 'new';
@@ -691,8 +748,8 @@ function EditGroupModal({
     setMemberIds(initialIds);
     setNewPeople([]);
 
-    const seeded: Record<string, { name: string; sex: string; origin: string }> = {};
-    persons.forEach(p => { seeded[p.id] = { name: p.name, sex: p.sex ?? '', origin: p.origin ?? '' }; });
+    const seeded: Record<string, { name: string; sex: string; origin: string; country: string }> = {};
+    persons.forEach(p => { seeded[p.id] = { name: p.name, sex: p.sex ?? '', origin: p.origin ?? '', country: p.country ?? '' }; });
     setPersonFields(seeded);
   }, [visible, group, persons]);
 
@@ -704,12 +761,12 @@ function EditGroupModal({
     });
   };
 
-  const updatePersonField = (id: string, field: 'name' | 'sex' | 'origin', value: string) => {
+  const updatePersonField = (id: string, field: 'name' | 'sex' | 'origin' | 'country', value: string) => {
     setPersonFields(prev => ({ ...prev, [id]: { ...prev[id], [field]: value } }));
   };
 
-  const addNewPerson = () => setNewPeople(prev => [...prev, { name: '', sex: '', origin: '' }]);
-  const updateNewPerson = (index: number, field: 'name' | 'sex' | 'origin', value: string) =>
+  const addNewPerson = () => setNewPeople(prev => [...prev, { name: '', sex: '', origin: '', country: '' }]);
+  const updateNewPerson = (index: number, field: 'name' | 'sex' | 'origin' | 'country', value: string) =>
     setNewPeople(prev => prev.map((p, i) => i === index ? { ...p, [field]: value } : p));
   const removeNewPerson = (index: number) => setNewPeople(prev => prev.filter((_, i) => i !== index));
 
@@ -723,14 +780,25 @@ function EditGroupModal({
         Alert.alert('Missing Info', `Please fill in name, sex, and origin for new companion ${i + 1}.`);
         return;
       }
+      if (p.origin === 'foreign' && !p.country) {
+        Alert.alert('Missing Info', `Please select the country for new companion ${i + 1}.`);
+        return;
+      }
+    }
+    for (const id of Array.from(memberIds)) {
+      const f = personFields[id];
+      if (f && f.origin === 'foreign' && !f.country) {
+        Alert.alert('Missing Info', `Please select the country for ${f.name || 'a foreign member'}.`);
+        return;
+      }
     }
     if (memberIds.size === 0 && newPeople.length === 0) {
       Alert.alert('No Members', 'Please select or add at least one companion for this group.');
       return;
     }
 
-    const updates: Record<string, { name: string; sex: string; origin: string }> = {};
-    const news: { slotId: string; fields: { name: string; sex: string; origin: string } }[] = [];
+    const updates: Record<string, { name: string; sex: string; origin: string; country: string }> = {};
+    const news: { slotId: string; fields: { name: string; sex: string; origin: string; country: string } }[] = [];
     const finalMemberIds: string[] = [];
 
     memberIds.forEach(id => {
@@ -743,7 +811,7 @@ function EditGroupModal({
         news.push({ slotId: id, fields: current });
         finalMemberIds.push(`__new__:${id}`);
       } else {
-        const sexOrOriginChanged = current.sex !== (original.sex ?? '') || current.origin !== (original.origin ?? '');
+        const sexOrOriginChanged = current.sex !== (original.sex ?? '') || current.origin !== (original.origin ?? '') || current.country !== (original.country ?? '');
         if (sexOrOriginChanged) updates[id] = current;
         finalMemberIds.push(id);
       }
@@ -787,7 +855,7 @@ function EditGroupModal({
                 >
                   <View style={{ flex: 1 }}>
                     <Text style={card.name} numberOfLines={1}>{p.name}</Text>
-                    <Text style={card.meta} numberOfLines={1}>{p.sex || '—'} · {originLabel(p.origin)}</Text>
+                    <Text style={card.meta} numberOfLines={1}>{p.sex || '—'} · {originText(p.origin, p.country)}</Text>
                   </View>
                   <Ionicons name={checked ? 'checkmark-circle' : 'ellipse-outline'} size={22} color={checked ? T.success : T.border} />
                 </TouchableOpacity>
@@ -802,7 +870,7 @@ function EditGroupModal({
             {Array.from(memberIds).map(id => {
               const original = persons.find(p => p.id === id);
               if (!original) return null;
-              const fields = personFields[id] ?? { name: original.name, sex: original.sex ?? '', origin: original.origin ?? '' };
+              const fields = personFields[id] ?? { name: original.name, sex: original.sex ?? '', origin: original.origin ?? '', country: original.country ?? '' };
               const nameDiffers = !namesMatch(fields.name, original.name);
               return (
                 <View key={id} style={cm.companionCard}>
@@ -842,8 +910,12 @@ function EditGroupModal({
                     ))}
                   </View>
 
-                  <Text style={cm.fieldLabel}>Origin *</Text>
-                  <OriginPicker value={fields.origin} onChange={v => updatePersonField(id, 'origin', v)} />
+                  <OriginCountryFields
+                    origin={fields.origin}
+                    country={fields.country}
+                    onOrigin={v => updatePersonField(id, 'origin', v)}
+                    onCountry={v => updatePersonField(id, 'country', v)}
+                  />
                 </View>
               );
             })}
@@ -881,8 +953,12 @@ function EditGroupModal({
                   ))}
                 </View>
 
-                <Text style={cm.fieldLabel}>Origin *</Text>
-                <OriginPicker value={p.origin} onChange={v => updateNewPerson(index, 'origin', v)} />
+                <OriginCountryFields
+                  origin={p.origin}
+                  country={p.country}
+                  onOrigin={v => updateNewPerson(index, 'origin', v)}
+                  onCountry={v => updateNewPerson(index, 'country', v)}
+                />
               </View>
             ))}
 
@@ -946,7 +1022,7 @@ export function CheckInSetupModal({
   // starts with everyone included again).
   const [groupExclusions, setGroupExclusions] = useState<Record<string, Set<string>>>({});
 
-  const [personCorrections, setPersonCorrections] = useState<Record<string, { sex: string; origin: string }>>({});
+  const [personCorrections, setPersonCorrections] = useState<Record<string, { sex: string; origin: string; country: string }>>({});
 
   const [personsCollapsed, setPersonsCollapsed] = useState(false);
   const [groupsCollapsed, setGroupsCollapsed]   = useState(false);
@@ -969,13 +1045,13 @@ export function CheckInSetupModal({
   // applied) — this is what renders in "Add Someone New" and what
   // determines the true unique headcount. ──
   const unifiedSelectedMap = new Map<string, {
-    id: string; name: string; sex: string; origin: string;
+    id: string; name: string; sex: string; origin: string; country: string;
     individuallySelected: boolean; fromGroupIds: string[]; fromGroupNames: string[];
   }>();
 
   persons.filter(p => selectedPersonIds.has(p.id)).forEach(p => {
     unifiedSelectedMap.set(p.id, {
-      id: p.id, name: p.name, sex: p.sex, origin: p.origin,
+      id: p.id, name: p.name, sex: p.sex, origin: p.origin, country: p.country ?? '',
       individuallySelected: true, fromGroupIds: [], fromGroupNames: [],
     });
   });
@@ -992,7 +1068,7 @@ export function CheckInSetupModal({
         existing.fromGroupNames.push(g.name);
       } else {
         unifiedSelectedMap.set(m.id, {
-          id: m.id, name: m.name, sex: m.sex, origin: m.origin,
+          id: m.id, name: m.name, sex: m.sex, origin: m.origin, country: m.country ?? '',
           individuallySelected: false, fromGroupIds: [gid], fromGroupNames: [g.name],
         });
       }
@@ -1103,19 +1179,30 @@ export function CheckInSetupModal({
     });
   };
 
-  const updatePersonCorrection = (id: string, field: 'sex' | 'origin', value: string) => {
-    setPersonCorrections(prev => ({ ...prev, [id]: { ...(prev[id] ?? { sex: '', origin: '' }), [field]: value } }));
+  // `base` seeds the correction with the person's saved values the first time
+  // one field is changed, so touching only the country never blanks the rest.
+  const updatePersonCorrection = (
+    id: string,
+    field: 'sex' | 'origin' | 'country',
+    value: string,
+    base: { sex: string; origin: string; country: string },
+  ) => {
+    setPersonCorrections(prev => {
+      const cur = prev[id] ?? { sex: base.sex, origin: base.origin, country: base.country };
+      const next = { ...cur, [field]: value } as { sex: string; origin: string; country: string };
+      return { ...prev, [id]: next };
+    });
   };
 
   const addCompanion = () => {
     if (combinedAtMax) return;
-    setCompanions(prev => [...prev, { name: '', sex: '', origin: '' }]);
+    setCompanions(prev => [...prev, { name: '', sex: '', origin: '', country: '' }]);
   };
   const removeCompanion = (index: number) => setCompanions(prev => prev.filter((_, i) => i !== index));
   const updateCompanion = (index: number, field: keyof Companion, value: string) =>
     setCompanions(prev => prev.map((c, i) => i === index ? { ...c, [field]: value } : c));
 
-  const handleEditPerson = (data: { name: string; sex: string; origin: string }) => {
+  const handleEditPerson = (data: { name: string; sex: string; origin: string; country: string }) => {
     if (!editingPerson) return Promise.resolve();
     return companionsApi.update(editingPerson.id, data)
       .then(() => { setEditingPerson(null); loadSaved(); })
@@ -1146,8 +1233,8 @@ export function CheckInSetupModal({
   const handleSaveGroup = async (data: {
     name: string;
     memberIds: string[];
-    updates: Record<string, { name: string; sex: string; origin: string }>;
-    news: { slotId: string; fields: { name: string; sex: string; origin: string } }[];
+    updates: Record<string, { name: string; sex: string; origin: string; country: string }>;
+    news: { slotId: string; fields: { name: string; sex: string; origin: string; country: string } }[];
   }) => {
     try {
       const updateIds = Object.keys(data.updates);
@@ -1210,6 +1297,14 @@ export function CheckInSetupModal({
         if (!c.name.trim()) { Alert.alert('Missing Info', `Please fill in the name for person ${num}.`); return; }
         if (!c.sex)         { Alert.alert('Missing Info', `Please select the sex for ${label}.`); return; }
         if (!c.origin)      { Alert.alert('Missing Info', `Please select the origin for ${label}.`); return; }
+        if (c.origin === 'foreign' && !c.country) { Alert.alert('Missing Info', `Please select the country for ${label}.`); return; }
+      }
+      for (const entry of unifiedSelectedPeople) {
+        const cur = personCorrections[entry.id] ?? { sex: entry.sex, origin: entry.origin, country: entry.country };
+        if (cur.origin === 'foreign' && !cur.country) {
+          Alert.alert('Missing Info', `Please select the country for ${entry.name}.`);
+          return;
+        }
       }
       if (saveAsGroup && !newGroupName.trim()) {
         Alert.alert('Group Name Required', 'Please name the group you want to save, or uncheck "Save as group".');
@@ -1224,7 +1319,7 @@ export function CheckInSetupModal({
           const entry = unifiedSelectedMap.get(id);
           if (!entry) return Promise.resolve();
           const c = personCorrections[id];
-          return companionsApi.update(id, { name: entry.name, sex: c.sex, origin: c.origin });
+          return companionsApi.update(id, { name: entry.name, sex: c.sex, origin: c.origin, country: c.origin === 'foreign' ? c.country : '' });
         })
       );
     }
@@ -1380,7 +1475,7 @@ export function CheckInSetupModal({
                 </View>
 
                 {unifiedSelectedPeople.map(entry => {
-                  const corrected = personCorrections[entry.id] ?? { sex: entry.sex, origin: entry.origin };
+                  const corrected = personCorrections[entry.id] ?? { sex: entry.sex, origin: entry.origin, country: entry.country };
                   return (
                     <View key={`sel-${entry.id}`} style={cm.companionCard}>
                       <View style={cm.companionHeader}>
@@ -1424,7 +1519,7 @@ export function CheckInSetupModal({
                           <TouchableOpacity
                             key={opt}
                             style={[cm.sexBtn, corrected.sex === opt && cm.sexBtnActive]}
-                            onPress={() => updatePersonCorrection(entry.id, 'sex', opt)}
+                            onPress={() => updatePersonCorrection(entry.id, 'sex', opt, entry)}
                             activeOpacity={0.8}
                           >
                             <Ionicons name={opt === 'Male' ? 'male' : 'female'} size={14} color={corrected.sex === opt ? T.white : T.muted} />
@@ -1433,8 +1528,12 @@ export function CheckInSetupModal({
                         ))}
                       </View>
 
-                      <Text style={cm.fieldLabel}>Origin *</Text>
-                      <OriginPicker value={corrected.origin} onChange={v => updatePersonCorrection(entry.id, 'origin', v)} />
+                      <OriginCountryFields
+                        origin={corrected.origin}
+                        country={corrected.country}
+                        onOrigin={v => updatePersonCorrection(entry.id, 'origin', v, entry)}
+                        onCountry={v => updatePersonCorrection(entry.id, 'country', v, entry)}
+                      />
                     </View>
                   );
                 })}
@@ -1472,8 +1571,12 @@ export function CheckInSetupModal({
                       ))}
                     </View>
 
-                    <Text style={cm.fieldLabel}>Origin *</Text>
-                    <OriginPicker value={companion.origin} onChange={v => updateCompanion(index, 'origin', v)} />
+                    <OriginCountryFields
+                      origin={companion.origin}
+                      country={companion.country ?? ''}
+                      onOrigin={v => updateCompanion(index, 'origin', v)}
+                      onCountry={v => updateCompanion(index, 'country', v)}
+                    />
                   </View>
                 ))}
 

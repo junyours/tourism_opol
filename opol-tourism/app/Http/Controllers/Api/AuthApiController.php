@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
@@ -80,6 +81,7 @@ class AuthApiController extends Controller
         if ($role === 'tourist') {
             $rules['sex']    = 'nullable|in:male,female';
             $rules['origin'] = 'nullable|in:opol,misamis_oriental,other_province,foreign';
+            $rules['country'] = 'nullable|string|max:100';
         }
 
         // Local Provider-only fields
@@ -91,7 +93,7 @@ class AuthApiController extends Controller
 
         $request->validate($rules);
 
-        $user = User::create([
+        $userData = [
             'id'              => Str::uuid(),
             'email'           => $request->email,
             'full_name'       => $request->full_name,
@@ -105,7 +107,15 @@ class AuthApiController extends Controller
             'is_active'       => $role === 'local_provider' ? false : true,
             'email_verified'  => true,
             'approval_status' => $role === 'local_provider' ? 'pending' : 'approved',
-        ]);
+        ];
+
+        // Country of a foreign tourist (only saved once the country migration has run)
+        if (Schema::hasColumn('profiles', 'country')) {
+            $country = trim((string) $request->country);
+            $userData['country'] = ($role === 'tourist' && $request->origin === 'foreign' && $country !== '') ? $country : null;
+        }
+
+        $user = User::create($userData);
 
         // Upload documents for local_provider
         if ($role === 'local_provider' && $request->hasFile('documents')) {
@@ -483,6 +493,7 @@ class AuthApiController extends Controller
             'bio'                  => $user->bio,
             'sex'                  => $user->sex,
             'origin'               => $user->origin,
+            'country'              => $user->country ?? null,
             'must_change_password' => $user->must_change_password ?? false,
             'approval_status'      => $user->approval_status,
             'rejection_reason'     => $user->rejection_reason,

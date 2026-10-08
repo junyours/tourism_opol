@@ -965,6 +965,7 @@ class TouristBookingApiController extends Controller
     {
         $bookings = TourGuideBooking::where('tourist_id', $request->user()->id)
             ->with(['tourGuide', 'package', 'service', 'rating'])
+            ->orderByDesc('created_at')   // newest booking first (it used to sort by trip date)
             ->orderByDesc('booking_date')
             ->get()
             ->map(fn($b) => $this->formatBooking($b));
@@ -1175,10 +1176,11 @@ class TouristBookingApiController extends Controller
         };
 
         $isPartial = $booking->booking_type === 'service_only';
+        $whenTxt   = \App\Support\Notify::when($booking);
         $paidTitle = $isPartial ? '✅ Downpayment Received!' : '✅ Booking Confirmed & Paid!';
         $paidMsg   = $isPartial
-            ? "Your 20% downpayment for {$label} on {$booking->booking_date} was received. The rest is due later."
-            : "Your booking for {$label} on {$booking->booking_date} is confirmed!";
+            ? "Your 20% downpayment for {$label} on {$whenTxt} was received. The rest is due later."
+            : "Your booking for {$label} on {$whenTxt} is confirmed!";
 
         DB::table('notifications')->insert([
             'id'           => Str::uuid(),
@@ -1204,7 +1206,7 @@ class TouristBookingApiController extends Controller
                     'id'           => Str::uuid(),
                     'user_id'      => $providerId,
                     'title'        => $isPartial ? '💰 Downpayment Received!' : '🔔 New Booking!',
-                    'message'      => "{$booking->tourist?->full_name} paid the downpayment for {$label} on {$booking->booking_date}.",
+                    'message'      => "{$booking->tourist?->full_name} paid the downpayment for {$label} on {$whenTxt}.",
                     'type'         => 'booking',
                     'related_type' => 'booking',
                     'related_id'   => $booking->id,
@@ -1221,7 +1223,7 @@ class TouristBookingApiController extends Controller
             'id'           => Str::uuid(),
             'user_id'      => $booking->tour_guide_id,
             'title'        => '🔔 New Booking!',
-            'message'      => "You have a new booking from {$booking->tourist?->full_name} for {$label} on {$booking->booking_date}.",
+            'message'      => "You have a new booking from {$booking->tourist?->full_name} for {$label} on {$whenTxt}.",
             'type'         => 'booking',
             'related_type' => 'booking',
             'related_id'   => $booking->id,

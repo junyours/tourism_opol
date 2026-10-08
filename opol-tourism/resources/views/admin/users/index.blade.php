@@ -172,7 +172,7 @@
 
                                 @if($tab === 'tourist')
                                     <th>Origin</th>
-                                    <th>Gender</th>
+                                    <th>Sex</th>
                                 @endif
 
                                 <th>Phone</th>
@@ -582,7 +582,7 @@ function openViewModal(u) {
     } else if (u.role === 'tourist') {
         html += field('Email',        `<span class="small">${u.email}</span>`);
         html += field('Phone',        u.phone || notSet());
-        html += field('Gender',       u.sex
+        html += field('Sex',          u.sex
                           ? u.sex.charAt(0).toUpperCase() + u.sex.slice(1)
                           : notSet());
         html += field('Origin',       u.origin ? formatOrigin(u.origin) : notSet());

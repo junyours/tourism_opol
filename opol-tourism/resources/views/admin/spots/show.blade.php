@@ -310,38 +310,57 @@
                         </div>
                     @endif
 
-                    <!-- Recent Visits -->
+                    <!-- Recent Visitors — one row per check-in; click a row with a
+                         chevron to see the companions who came with them. -->
                     @if(count($recentVisits) > 0)
+                        @php
+                            $svTypes = [
+                                'solo'              => ['Solo',   'sv-solo',  'bi-person-fill'],
+                                'me_and_companions' => ['Group',  'sv-group', 'bi-people-fill'],
+                                'others_only'       => ['Guests', 'sv-guest', 'bi-people'],
+                            ];
+                            $svOrigin = function ($origin, $country = null) {
+                                if (!$origin) return null;
+                                $t = (string) \Illuminate\Support\Str::of($origin)->replace('_', ' ')->title();
+                                return ($origin === 'foreign' && $country) ? $t . ' · ' . $country : $t;
+                            };
+                        @endphp
                         <div class="card mb-4">
                             <div class="card-header">
                                 <h5 class="mb-0">👥 Recent Visitors</h5>
                             </div>
                             <div class="card-body p-0">
-                                <div class="table-responsive">
-                                    <table class="table table-hover mb-0">
-                                        <thead>
-                                            <tr>
-                                                <th>Visitor</th>
-                                                <th>Date Visited</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            @foreach($recentVisits as $visit)
-                                                <tr>
-                                                    <td>
-                                                        <i class="bi bi-person-circle me-2 text-muted"></i>
-                                                        {{ $visit->full_name ?? 'Anonymous' }}
-                                                    </td>
-                                                    <td>
-                                                        <small class="text-muted">
-                                                            {{ \Carbon\Carbon::parse($visit->visited_at)->format('M d, Y h:i A') }}
-                                                        </small>
-                                                    </td>
-                                                </tr>
+                                @foreach($recentVisits as $i => $visit)
+                                    @php
+                                        $type = $svTypes[$visit->visit_type ?? 'solo'] ?? $svTypes['solo'];
+                                        $hasComp = $visit->companions->count() > 0;
+                                        $rid = 'sv-' . $i;
+                                        $vName = ($visit->full_name ?? 'Anonymous') . (($visit->kind ?? '') === 'guests' ? ' (scanner)' : '');
+                                        $vMeta = collect([$visit->sex ?? null, $svOrigin($visit->origin ?? null, $visit->country ?? null)])->filter()->implode(' · ');
+                                    @endphp
+                                    <div class="sv-row {{ $hasComp ? 'has-comp' : '' }}" @if($hasComp) onclick="toggleSpotVisit('{{ $rid }}')" @endif>
+                                        <div class="sv-av">{{ strtoupper(substr($visit->full_name ?? 'A', 0, 1)) }}</div>
+                                        <div class="sv-main">
+                                            <div class="sv-name">{{ $vName }}</div>
+                                            @if($vMeta)<div class="sv-meta">{{ $vMeta }}</div>@endif
+                                        </div>
+                                        <span class="sv-type {{ $type[1] }}"><i class="bi {{ $type[2] }}"></i> {{ $type[0] }}@if($hasComp) · {{ $visit->companions->count() }}@endif</span>
+                                        <small class="text-muted sv-time">{{ \Carbon\Carbon::parse($visit->visited_at)->format('M d, Y h:i A') }}</small>
+                                        @if($hasComp)<i class="bi bi-chevron-down sv-chevron"></i>@endif
+                                    </div>
+                                    @if($hasComp)
+                                        <div class="sv-comps" id="{{ $rid }}-comps">
+                                            @foreach($visit->companions as $c)
+                                                @php $cMeta = collect([$c->sex ?? null, $svOrigin($c->origin ?? null, $c->country ?? null)])->filter()->implode(' · '); @endphp
+                                                <div class="sv-comp">
+                                                    <div class="sv-comp-av">{{ strtoupper(substr($c->companion_name, 0, 1)) }}</div>
+                                                    <div class="sv-comp-name">{{ $c->companion_name }}</div>
+                                                    <div class="sv-comp-meta">{{ $cMeta }}</div>
+                                                </div>
                                             @endforeach
-                                        </tbody>
-                                    </table>
-                                </div>
+                                        </div>
+                                    @endif
+                                @endforeach
                             </div>
                         </div>
                     @endif
@@ -625,6 +644,14 @@ function openReviewModal(btn) {
     document.getElementById('reviewDetailDeleteBtn').dataset.url = d.deleteUrl || '';
 
     new bootstrap.Modal(document.getElementById('reviewDetailModal')).show();
+}
+
+function toggleSpotVisit(id) {
+    const box = document.getElementById(id + '-comps');
+    if (!box) return;
+    const row = box.previousElementSibling;
+    const open = box.classList.toggle('open');
+    if (row) row.classList.toggle('expanded', open);
 }
 
 function openQRPoster() {
@@ -952,6 +979,30 @@ function downloadQRPoster() {
     line-height: 1;
 }
 .review-row .text-truncate { max-width: 100%; }
+
+/* ── Recent Visitors (expandable rows) ─────────────────────── */
+.sv-row { display:flex; align-items:center; gap:10px; padding:10px 16px; border-bottom:1px solid #f0e4dc; }
+.sv-row.has-comp { cursor:pointer; }
+.sv-row.has-comp:hover { background:#fff8f7; }
+.sv-av { width:32px; height:32px; border-radius:9px; flex-shrink:0; background:linear-gradient(135deg,#c73e2f,#e85d4f); color:#fff; display:flex; align-items:center; justify-content:center; font-size:.75rem; font-weight:800; }
+.sv-main { flex:1; min-width:0; }
+.sv-name { font-size:.88rem; font-weight:600; color:#2d1f1c; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.sv-meta { font-size:.72rem; color:#9b7b6e; }
+.sv-type { font-size:.66rem; font-weight:700; padding:2px 8px; border-radius:999px; border:1px solid transparent; flex-shrink:0; }
+.sv-solo  { background:rgba(45,106,79,.1);  color:#2d6a4f; border-color:rgba(45,106,79,.25); }
+.sv-group { background:rgba(185,28,28,.08); color:#b91c1c; border-color:#fecaca; }
+.sv-guest { background:rgba(124,58,237,.1); color:#7c3aed; border-color:rgba(124,58,237,.25); }
+.sv-time { flex-shrink:0; white-space:nowrap; }
+.sv-chevron { color:#9b7b6e; font-size:.75rem; transition:transform .2s; flex-shrink:0; }
+.sv-row.expanded .sv-chevron { transform:rotate(180deg); }
+.sv-comps { display:none; background:#fefcf8; border-bottom:1px solid #f0e4dc; padding:4px 16px 8px 58px; }
+.sv-comps.open { display:block; }
+.sv-comp { display:flex; align-items:center; gap:10px; padding:6px 0; border-top:1px dashed #f0e4dc; }
+.sv-comp:first-child { border-top:none; }
+.sv-comp-av { width:24px; height:24px; border-radius:7px; background:#f0e4dc; color:#c73e2f; display:flex; align-items:center; justify-content:center; font-size:.65rem; font-weight:800; flex-shrink:0; }
+.sv-comp-name { font-size:.82rem; font-weight:600; color:#2d1f1c; flex:1; }
+.sv-comp-meta { font-size:.72rem; color:#9b7b6e; }
+@media (max-width: 575px) { .sv-time { display:none; } .sv-comps { padding-left:16px; } }
 
 /* ── Print ──────────────────────────────────────────────────── */
 @media print {

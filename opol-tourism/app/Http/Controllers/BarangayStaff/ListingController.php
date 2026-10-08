@@ -7,6 +7,7 @@ use App\Models\Service;
 use App\Models\Product;
 use App\Models\Category;
 use App\Models\User;
+use App\Support\UnavailableNotifier;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -135,13 +136,20 @@ class ListingController extends Controller
         $newStatus = !$service->is_active;
         $service->update(['is_active' => $newStatus]);
 
+        if (!$newStatus) {
+            UnavailableNotifier::forService((string) $service->id);
+        }
+
         return redirect()->route('barangay.listings.index', ['tab' => 'services'])
             ->with('success', 'Service ' . ($newStatus ? 'activated' : 'deactivated') . ' successfully!');
     }
 
     public function destroyService($id)
     {
-        Service::findOrFail($id)->update(['is_archived' => true]);
+        $service = Service::findOrFail($id);
+        $service->update(['is_archived' => true]);
+
+        UnavailableNotifier::forService((string) $service->id);
 
         return redirect()->route('barangay.listings.index', ['tab' => 'services'])
             ->with('success', 'Service archived successfully!');
@@ -158,6 +166,9 @@ class ListingController extends Controller
     public function forceDeleteService($id)
     {
         $service = Service::findOrFail($id);
+
+        // Told BEFORE the delete, while the name and its bookings can still be found.
+        UnavailableNotifier::forService((string) $service->id);
 
         if ($service->image_url) {
             Storage::disk('public')->delete($service->image_url);

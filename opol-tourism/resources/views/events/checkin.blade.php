@@ -181,9 +181,34 @@ h1,h2 { font-family:'Space Grotesk',sans-serif; }
 .ring-fg { fill:none; stroke:var(--coral); stroke-width:5; stroke-linecap:round; stroke-dasharray:163.4; stroke-dashoffset:0; transition:stroke-dashoffset 1s linear; }
 .close-countdown-num { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-family:'Space Grotesk',sans-serif; font-size:1.15rem; font-weight:700; color:var(--ink); }
 .close-countdown-label { font-size:.78rem; font-weight:600; color:var(--ink3); margin-bottom:2px; }
+
+/* ── Country picker (bottom sheet) ── */
+.country-btn { width:100%; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:11px 12px; border:1.5px solid var(--border); border-radius:12px; background:#fff; font:inherit; font-size:.88rem; color:var(--ink3); cursor:pointer; text-align:left; }
+.country-btn.has-value { color:var(--ink); font-weight:600; border-color:var(--coral); }
+.country-btn i { color:var(--ink3); font-size:.8rem; }
+.cp-overlay { position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:1000; display:none; align-items:flex-end; justify-content:center; }
+.cp-overlay.open { display:flex; }
+.cp-sheet { background:#fff; width:100%; max-width:520px; height:75vh; border-radius:20px 20px 0 0; display:flex; flex-direction:column; overflow:hidden; }
+.cp-head { display:flex; align-items:center; justify-content:space-between; padding:14px 16px 8px; }
+.cp-head h3 { font-family:'Space Grotesk',sans-serif; font-size:1rem; }
+.cp-close { background:none; border:none; font-size:1.3rem; color:var(--ink3); cursor:pointer; padding:2px 6px; }
+.cp-search { margin:0 16px 8px; padding:11px 12px; border:1.5px solid var(--border); border-radius:12px; font:inherit; font-size:16px; outline:none; }
+.cp-search:focus { border-color:var(--coral); }
+.cp-list { flex:1; overflow-y:auto; -webkit-overflow-scrolling:touch; padding:0 8px 16px; }
+.cp-item { display:block; width:100%; text-align:left; background:none; border:none; font:inherit; font-size:.92rem; color:var(--ink); padding:12px 10px; border-radius:10px; cursor:pointer; }
+.cp-item:active, .cp-item.sel { background:rgba(232,93,79,.1); color:var(--coral-dim); font-weight:600; }
+.cp-empty { text-align:center; color:var(--ink3); font-size:.85rem; padding:24px 0; }
 </style>
 </head>
 <body>
+
+<div class="cp-overlay" id="cpOverlay" onclick="if(event.target===this)closeCountryPicker()">
+    <div class="cp-sheet">
+        <div class="cp-head"><h3>Select country</h3><button type="button" class="cp-close" onclick="closeCountryPicker()">&times;</button></div>
+        <input type="text" class="cp-search" id="cpSearch" placeholder="Search country" autocomplete="off" oninput="renderCountryList()">
+        <div class="cp-list" id="cpList"></div>
+    </div>
+</div>
 
 <div class="hero">
     @if($event->poster_url)
@@ -367,6 +392,43 @@ function toggleDesc() {
 const MAX_PEOPLE = 10;
 let personCount = 0;
 
+// Fixed list of countries for "Foreign Country" — same list the mobile app uses,
+// so the same country is always spelled the same way in the reports.
+const COUNTRIES = ["Afghanistan", "Albania", "Algeria", "Andorra", "Angola", "Antigua and Barbuda", "Argentina", "Armenia", "Australia", "Austria", "Azerbaijan", "Bahamas", "Bahrain", "Bangladesh", "Barbados", "Belarus", "Belgium", "Belize", "Benin", "Bhutan", "Bolivia", "Bosnia and Herzegovina", "Botswana", "Brazil", "Brunei", "Bulgaria", "Burkina Faso", "Burundi", "Cambodia", "Cameroon", "Canada", "Cape Verde", "Central African Republic", "Chad", "Chile", "China", "Colombia", "Comoros", "Congo", "Costa Rica", "Croatia", "Cuba", "Cyprus", "Czech Republic", "Denmark", "Djibouti", "Dominica", "Dominican Republic", "DR Congo", "Ecuador", "Egypt", "El Salvador", "Equatorial Guinea", "Eritrea", "Estonia", "Eswatini", "Ethiopia", "Fiji", "Finland", "France", "Gabon", "Gambia", "Georgia", "Germany", "Ghana", "Greece", "Grenada", "Guatemala", "Guinea", "Guinea-Bissau", "Guyana", "Haiti", "Honduras", "Hong Kong", "Hungary", "Iceland", "India", "Indonesia", "Iran", "Iraq", "Ireland", "Israel", "Italy", "Ivory Coast", "Jamaica", "Japan", "Jordan", "Kazakhstan", "Kenya", "Kiribati", "Kuwait", "Kyrgyzstan", "Laos", "Latvia", "Lebanon", "Lesotho", "Liberia", "Libya", "Liechtenstein", "Lithuania", "Luxembourg", "Macau", "Madagascar", "Malawi", "Malaysia", "Maldives", "Mali", "Malta", "Marshall Islands", "Mauritania", "Mauritius", "Mexico", "Micronesia", "Moldova", "Monaco", "Mongolia", "Montenegro", "Morocco", "Mozambique", "Myanmar", "Namibia", "Nauru", "Nepal", "Netherlands", "New Zealand", "Nicaragua", "Niger", "Nigeria", "North Korea", "North Macedonia", "Norway", "Oman", "Pakistan", "Palau", "Palestine", "Panama", "Papua New Guinea", "Paraguay", "Peru", "Poland", "Portugal", "Puerto Rico", "Qatar", "Romania", "Russia", "Rwanda", "Saint Kitts and Nevis", "Saint Lucia", "Saint Vincent and the Grenadines", "Samoa", "San Marino", "Sao Tome and Principe", "Saudi Arabia", "Senegal", "Serbia", "Seychelles", "Sierra Leone", "Singapore", "Slovakia", "Slovenia", "Solomon Islands", "Somalia", "South Africa", "South Korea", "South Sudan", "Spain", "Sri Lanka", "Sudan", "Suriname", "Sweden", "Switzerland", "Syria", "Taiwan", "Tajikistan", "Tanzania", "Thailand", "Timor-Leste", "Togo", "Tonga", "Trinidad and Tobago", "Tunisia", "Turkey", "Turkmenistan", "Tuvalu", "Uganda", "Ukraine", "United Arab Emirates", "United Kingdom", "United States", "Uruguay", "Uzbekistan", "Vanuatu", "Vatican City", "Venezuela", "Vietnam", "Yemen", "Zambia", "Zimbabwe", "Other"];
+let cpTarget = null;   // the .country-field currently being filled
+function openCountryPicker(btn) {
+    cpTarget = btn.closest('.country-field');
+    document.getElementById('cpSearch').value = '';
+    renderCountryList();
+    document.getElementById('cpOverlay').classList.add('open');
+    document.body.style.overflow = 'hidden';
+}
+function closeCountryPicker() {
+    document.getElementById('cpOverlay').classList.remove('open');
+    document.body.style.overflow = '';
+    cpTarget = null;
+}
+function renderCountryList() {
+    const q = document.getElementById('cpSearch').value.trim().toLowerCase();
+    const cur = cpTarget ? cpTarget.querySelector('input').value : '';
+    const rows = COUNTRIES.filter(c => c.toLowerCase().includes(q));
+    document.getElementById('cpList').innerHTML = rows.length
+        ? rows.map(c => `<button type="button" class="cp-item${c === cur ? ' sel' : ''}" data-c="${c.replace(/"/g,'&quot;')}">${c}</button>`).join('')
+        : '<div class="cp-empty">No country found</div>';
+}
+document.getElementById('cpList').addEventListener('click', e => {
+    const item = e.target.closest('.cp-item');
+    if (!item || !cpTarget) return;
+    setCountry(cpTarget, item.dataset.c);
+    closeCountryPicker();
+});
+function setCountry(field, value) {
+    field.querySelector('input').value = value;
+    const btn = field.querySelector('.country-btn');
+    btn.querySelector('.country-label').textContent = value || 'Select country';
+    btn.classList.toggle('has-value', !!value);
+}
+
 // Matches the mobile app's own ORIGIN_OPTIONS values exactly
 // (CheckInComponents.tsx) — labels shortened here to fit a 2-per-row
 // compact grid, but the underlying values are unchanged.
@@ -409,6 +471,11 @@ function addPerson() {
             </div>
             <input type="hidden" name="people[${idx}][origin]">
         </div>
+        <div class="field country-field" style="display:none;">
+            <label>Which country? <span style="color:var(--coral)">*</span></label>
+            <button type="button" class="country-btn" onclick="openCountryPicker(this)"><span class="country-label">Select country</span><i class="bi bi-chevron-down"></i></button>
+            <input type="hidden" name="people[${idx}][country]" disabled>
+        </div>
     `;
     wrap.appendChild(block);
     renumber();
@@ -425,6 +492,16 @@ function selectChip(chipEl, idx, fieldName) {
     chipEl.classList.add('active');
     const hiddenInput = group.parentElement.querySelector(`input[name="people[${idx}][${fieldName}]"]`);
     if (hiddenInput) hiddenInput.value = chipEl.dataset.value;
+
+    // "Foreign Country" → ask which country; any other origin hides and clears it.
+    if (fieldName === 'origin') {
+        const countryField = chipEl.closest('.person-block').querySelector('.country-field');
+        const countryInput = countryField.querySelector('input');
+        const foreign = chipEl.dataset.value === 'foreign';
+        countryField.style.display = foreign ? 'block' : 'none';
+        countryInput.disabled = !foreign;   // a disabled input is not submitted
+        if (!foreign) setCountry(countryField, '');
+    }
 }
 
 function removePerson(btn) {
@@ -470,6 +547,22 @@ document.getElementById('checkinForm')?.addEventListener('submit', function (e) 
             showFormError(`${label}: please select Sex and Origin.`);
             block.scrollIntoView({ behavior: 'smooth', block: 'center' });
             return;
+        }
+
+        // Foreign → the country must be one from the list (case-insensitive).
+        if (originVal === 'foreign') {
+            const countryInput = block.querySelector('.country-field input');
+            const typed = (countryInput?.value || '').trim().toLowerCase();
+            const match = COUNTRIES.find(c => c.toLowerCase() === typed);
+            if (!match) {
+                e.preventDefault();
+                const label = block.querySelector('.person-block-head span')?.textContent || 'A person';
+                showFormError(`${label}: please select a country.`);
+                block.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                block.querySelector('.country-btn')?.focus();
+                return;
+            }
+            countryInput.value = match;   // store the exact spelling
         }
     }
 

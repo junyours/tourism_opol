@@ -9,6 +9,7 @@ use App\Models\TouristAttraction;
 use App\Models\Category;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class SpotApiController extends Controller
@@ -297,6 +298,7 @@ class SpotApiController extends Controller
             'companions.*.name'           => 'required_without:companions.*.companion_id|string',
             'companions.*.sex'            => 'required_without:companions.*.companion_id|string',
             'companions.*.origin'         => 'required_without:companions.*.companion_id|string',
+            'companions.*.country'        => 'nullable|string|max:100',
         ]);
 
         $spot = TouristAttraction::where('status', 'approved')
@@ -316,6 +318,14 @@ class SpotApiController extends Controller
         // check the same person in once.
         $resolved = collect();
 
+        // `country` columns only exist after the country migration has run;
+        // until then check-in keeps working exactly as before.
+        $visitHasCountry     = Schema::hasColumn('visit_history', 'country');
+        $companionHasCountry = Schema::hasColumn('companions', 'country');
+        // A country only makes sense for foreign visitors.
+        $countryFor = fn ($origin, $country) =>
+            ($origin === 'foreign' && is_string($country) && trim($country) !== '') ? trim($country) : null;
+
         foreach ($request->input('companions', []) as $c) {
             if (!empty($c['companion_id'])) {
                 $saved = Companion::where('id', $c['companion_id'])
@@ -327,6 +337,7 @@ class SpotApiController extends Controller
                         'name'         => $saved->name,
                         'sex'          => $saved->sex,
                         'origin'       => $saved->origin,
+                        'country'      => $countryFor($saved->origin, $companionHasCountry ? ($saved->country ?? null) : null),
                         'companion_id' => $saved->id,
                     ]);
                 }
@@ -335,6 +346,7 @@ class SpotApiController extends Controller
                     'name'         => $c['name'],
                     'sex'          => $c['sex'],
                     'origin'       => $c['origin'],
+                    'country'      => $countryFor($c['origin'], $c['country'] ?? null),
                     'companion_id' => null, // ad-hoc — will be saved below
                 ]);
             }
@@ -376,7 +388,7 @@ class SpotApiController extends Controller
                 ];
             } else {
                 $myVisitId = (string) Str::uuid();
-                DB::table('visit_history')->insert([
+                DB::table('visit_history')->insert(array_filter([
                     'id'              => $myVisitId,
                     'tourist_id'      => $userId,
                     'tourist_spot_id' => $spot->id,
@@ -386,12 +398,14 @@ class SpotApiController extends Controller
                     'check_in_method' => 'qr_scan',
                     'sex'             => $tourist->sex ?? null,
                     'origin'          => $tourist->origin ?? null,
+                    // Snapshot of the tourist's country at the time of this visit
+                    'country'         => $visitHasCountry ? $countryFor($tourist->origin ?? null, $tourist->country ?? null) : '__skip__',
                     'companion_name'  => null,
                     'scanned_by'      => null,
                     'is_scanner'      => true,
                     'visit_type'      => $visitType,
                     'created_at'      => $now,
-                ]);
+                ], fn ($v) => $v !== '__skip__'));
                 $totalPeople++;
                 $mainCheckedIn = true;
                 $receipt[] = [
@@ -430,7 +444,7 @@ class SpotApiController extends Controller
                 continue;
             }
 
-            DB::table('visit_history')->insert([
+            DB::table('visit_history')->insert(array_filter([
                 'id'              => Str::uuid(),
                 'tourist_id'      => null,
                 'tourist_spot_id' => $spot->id,
@@ -440,12 +454,13 @@ class SpotApiController extends Controller
                 'check_in_method' => 'qr_scan',
                 'sex'             => $companion['sex'] ?? null,
                 'origin'          => $companion['origin'] ?? null,
+                'country'         => $visitHasCountry ? ($companion['country'] ?? null) : '__skip__',
                 'companion_name'  => $companion['name'],
                 'scanned_by'      => $userId,
                 'is_scanner'      => false,
                 'visit_type'      => $visitType,
                 'created_at'      => $now,
-            ]);
+            ], fn ($v) => $v !== '__skip__'));
             $totalPeople++;
             $receipt[] = [
                 'name'   => $companion['name'],
@@ -474,6 +489,7 @@ class SpotApiController extends Controller
                     ->whereRaw('LOWER(name) = ?', [mb_strtolower(trim($companion['name']))])
                     ->first();
 
+                $savedCompanionId = null;
                 if ($existing) {
                     $existing->update([
                         'sex'          => $companion['sex'] ?? $existing->sex,
@@ -481,6 +497,7 @@ class SpotApiController extends Controller
                         'last_used_at' => $now,
                     ]);
                     $resolvedCompanionIds[] = $existing->id;
+                    $savedCompanionId = $existing->id;
                 } else {
                     $newCompanion = Companion::create([
                         'tourist_id'   => $userId,
@@ -491,6 +508,14 @@ class SpotApiController extends Controller
                         'last_used_at' => $now,
                     ]);
                     $resolvedCompanionIds[] = $newCompanion->id;
+                    $savedCompanionId = $newCompanion->id;
+                }
+
+                // Remember the companion's country too (written directly so it
+                // works whether or not the Companion model lists it as fillable).
+                if ($companionHasCountry && $savedCompanionId) {
+                    DB::table('companions')->where('id', $savedCompanionId)
+                        ->update(['country' => $companion['country'] ?? null]);
                 }
             }
         }

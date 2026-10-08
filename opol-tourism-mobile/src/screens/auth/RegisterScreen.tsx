@@ -1,7 +1,7 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  KeyboardAvoidingView, Platform, ScrollView, Alert,
+  KeyboardAvoidingView, Platform, ScrollView, Alert, Keyboard,
   ActivityIndicator, StatusBar, Image,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -10,6 +10,7 @@ import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuthStore } from '../../../src/stores/authStore';
 import TermsModal from '../../../src/components/TermsModal';
+import CountryPickerModal from '../../../src/components/CountryPickerModal';
 
 const T = {
   coral:     '#e85d4f',
@@ -71,6 +72,8 @@ export default function RegisterScreen() {
   const [showPass, setShowPass]         = useState({ password: false, confirm: false });
   const [sex, setSex]                   = useState<'male' | 'female' | ''>('');
   const [origin, setOrigin]             = useState('');
+  const [country, setCountry]           = useState('');
+  const [showCountry, setShowCountry]   = useState(false);
   const [barangayId, setBarangayId]     = useState<number | null>(null);
   const [showBarangay, setShowBarangay] = useState(false);
   const [phoneText, setPhoneText]       = useState('');
@@ -84,6 +87,26 @@ export default function RegisterScreen() {
 
   const { register, isLoading } = useAuthStore();
   const router = useRouter();
+
+  // ── Keyboard: lift the form above the keyboard and scroll the tapped field into view ──
+  const scrollRef = useRef<ScrollView>(null);
+  const [kb, setKb] = useState(0);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', e => setKb(e.endCoordinates?.height ?? 0));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKb(0));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+  const scrollToInput = (input: React.RefObject<any>) => {
+    setTimeout(() => {
+      const inner = (scrollRef.current as any)?.getInnerViewRef?.();
+      if (!input.current || !inner) return;
+      input.current.measureLayout(
+        inner,
+        (_x: number, y: number) => scrollRef.current?.scrollTo({ y: Math.max(0, y - 140), animated: true }),
+        () => {},
+      );
+    }, 250);
+  };
 
   const selectedBarangay = BARANGAYS.find(b => b.id === barangayId);
   const ALLOWED_MIME     = ['image/jpeg', 'image/jpg', 'image/png'];
@@ -150,6 +173,7 @@ export default function RegisterScreen() {
     if (role === 'tourist') {
       if (!sex)    { Alert.alert('Missing Field', 'Please select your sex.'); return; }
       if (!origin) { Alert.alert('Missing Field', 'Please select your origin.'); return; }
+      if (origin === 'foreign' && !country) { Alert.alert('Missing Field', 'Please select your country.'); return; }
     }
     if (role === 'local_provider') {
       if (!barangayId)        { Alert.alert('Missing Field', 'Please select your barangay.'); return; }
@@ -173,6 +197,7 @@ export default function RegisterScreen() {
       if (role === 'tourist') {
         formData.append('sex',    sex);
         formData.append('origin', origin);
+        if (origin === 'foreign') formData.append('country', country);
       }
 
       if (role === 'local_provider') {
@@ -251,7 +276,7 @@ export default function RegisterScreen() {
     <View style={{ flex: 1, backgroundColor: '#1a3a2a' }}>
       <StatusBar barStyle="light-content" />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-        <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <ScrollView ref={scrollRef} contentContainerStyle={{ flexGrow: 1, paddingBottom: Platform.OS === 'android' ? kb : 0 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
 
           <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={hdr.wrap}>
             <TouchableOpacity style={hdr.back} onPress={() => router.back()}>
@@ -365,6 +390,7 @@ export default function RegisterScreen() {
                 <Ionicons name="person-outline" size={15} color={T.ink3} style={{ marginRight: 8 }} />
                 <TextInput
                   ref={fullNameRef}
+                  onFocus={() => scrollToInput(fullNameRef)}
                   style={[frm.input, { flex: 1 }]}
                   placeholder="Full Name"
                   placeholderTextColor={T.ink3}
@@ -385,6 +411,7 @@ export default function RegisterScreen() {
                 <Ionicons name="mail-outline" size={15} color={T.ink3} style={{ marginRight: 8 }} />
                 <TextInput
                   ref={emailRef}
+                  onFocus={() => scrollToInput(emailRef)}
                   style={[frm.input, { flex: 1 }]}
                   placeholder="yourname@gmail.com"
                   placeholderTextColor={T.ink3}
@@ -408,6 +435,7 @@ export default function RegisterScreen() {
                 <Ionicons name="call-outline" size={15} color={T.ink3} style={{ marginRight: 8 }} />
                 <TextInput
                   ref={phoneRef}
+                  onFocus={() => scrollToInput(phoneRef)}
                   style={[frm.input, { flex: 1 }]}
                   placeholder="11-digit phone number"
                   placeholderTextColor={T.ink3}
@@ -433,6 +461,7 @@ export default function RegisterScreen() {
                 <Ionicons name="lock-closed-outline" size={15} color={T.ink3} style={{ marginRight: 8 }} />
                 <TextInput
                   ref={passwordRef}
+                  onFocus={() => scrollToInput(passwordRef)}
                   style={[frm.input, { flex: 1 }]}
                   placeholder="Password (min 8 characters)"
                   placeholderTextColor={T.ink3}
@@ -458,6 +487,7 @@ export default function RegisterScreen() {
                 <Ionicons name="lock-closed-outline" size={15} color={T.ink3} style={{ marginRight: 8 }} />
                 <TextInput
                   ref={confirmRef}
+                  onFocus={() => scrollToInput(confirmRef)}
                   style={[frm.input, { flex: 1 }]}
                   placeholder="Confirm Password"
                   placeholderTextColor={T.ink3}
@@ -493,9 +523,18 @@ export default function RegisterScreen() {
                 <Text style={frm.sectionLabel}>Where are you from? *</Text>
                 <View style={frm.originWrap}>
                   {ORIGIN_OPTIONS.map(opt => (
-                    <TouchableOpacity key={opt.value} style={[frm.originBtn, origin === opt.value && frm.originBtnActive]} onPress={() => setOrigin(opt.value)} activeOpacity={0.8}>
+                    <TouchableOpacity key={opt.value} style={[frm.originBtn, origin === opt.value && frm.originBtnActive]} onPress={() => {
+                      setOrigin(opt.value);
+                      if (opt.value === 'foreign') setShowCountry(true);
+                      else setCountry('');
+                    }} activeOpacity={0.8}>
                       <View style={[frm.originDot, { backgroundColor: origin === opt.value ? T.coral : T.border }]} />
-                      <Text style={[frm.originText, origin === opt.value && frm.originTextActive]}>{opt.label}</Text>
+                      <Text style={[frm.originText, origin === opt.value && frm.originTextActive]}>
+                        {opt.value === 'foreign' && origin === 'foreign' && country ? `Foreign Country · ${country}` : opt.label}
+                      </Text>
+                      {opt.value === 'foreign' && origin === 'foreign' && country ? (
+                        <Text style={frm.originChange} onPress={() => setShowCountry(true)}>Change</Text>
+                      ) : null}
                       {origin === opt.value && <Ionicons name="checkmark-circle" size={14} color={T.coral} />}
                     </TouchableOpacity>
                   ))}
@@ -623,6 +662,17 @@ export default function RegisterScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
 
+      {/* ── Country picker (Foreign Country) ── */}
+      <CountryPickerModal
+        visible={showCountry}
+        selected={country}
+        onSelect={c => { setCountry(c); setShowCountry(false); }}
+        onClose={() => {
+          setShowCountry(false);
+          if (!country) setOrigin('');   // closed without choosing → undo "Foreign Country"
+        }}
+      />
+
       {/* ── Terms Modal ── */}
       <TermsModal
         visible={showTermsModal}
@@ -710,6 +760,7 @@ const frm = StyleSheet.create({
   originDot:        { width: 8, height: 8, borderRadius: 4 },
   originText:       { flex: 1, fontSize: 13, color: T.ink3, fontWeight: '500' },
   originTextActive: { color: T.coral, fontWeight: '700' },
+  originChange:     { fontSize: 11, color: T.coral, fontWeight: '700', textDecorationLine: 'underline' },
 
   // ── Terms ─────────────────────────────────────────────────
   termsRow:         { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 8, marginBottom: 4 },

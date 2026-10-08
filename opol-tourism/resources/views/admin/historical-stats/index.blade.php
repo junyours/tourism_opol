@@ -322,7 +322,7 @@
                 </div>
             </div>
 
-            <div class="hs-section-lbl"><i class="bi bi-gender-ambiguous"></i> Gender Split &amp; Total</div>
+            <div class="hs-section-lbl"><i class="bi bi-gender-ambiguous"></i> Sex Split &amp; Total</div>
             <div class="hs-row-3">
                 <div>
                     <label class="hs-field-label">Male</label>

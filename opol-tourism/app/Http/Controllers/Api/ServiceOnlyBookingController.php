@@ -10,6 +10,7 @@ use App\Models\ServiceRating;
 use App\Models\BookingServiceStatus;
 use App\Services\PayMongoService;
 use Illuminate\Http\Request;
+use App\Support\Notify;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
 
@@ -504,6 +505,9 @@ class ServiceOnlyBookingController extends Controller
                 'status'     => 'pending',
             ]);
         }
+
+        // Every provider is told a request is waiting (they only saw it in the app list before).
+        Notify::providersNewRequest($booking);
 
         $booking->load(['service']);
 
@@ -1075,6 +1079,7 @@ class ServiceOnlyBookingController extends Controller
             ->values();
 
         if ($remainingServiceIds->isEmpty()) {
+            Notify::providersCancelled($booking);   // before the rows are deleted
             $booking->update(['status' => 'cancelled']);
             BookingServiceStatus::where('booking_id', $booking->id)->delete();
 
@@ -1084,6 +1089,7 @@ class ServiceOnlyBookingController extends Controller
             ]);
         }
 
+        Notify::providerServiceRemoved($booking, $validated['service_id']);
         BookingServiceStatus::where('booking_id', $booking->id)
             ->where('service_id', $validated['service_id'])
             ->delete();
@@ -1164,6 +1170,7 @@ class ServiceOnlyBookingController extends Controller
             ], 422);
         }
 
+        Notify::providersCancelled($booking);   // before the rows are deleted
         $booking->update(['status' => 'cancelled']);
         BookingServiceStatus::where('booking_id', $booking->id)->delete();
 

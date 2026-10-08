@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Service;
 use App\Models\Category;
 use App\Services\SupabaseStorageService;
+use App\Support\UnavailableNotifier;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
@@ -150,7 +151,9 @@ class ServiceController extends Controller
 
     public function destroy($id)
     {
-        Service::findOrFail($id)->update(['is_archived' => true]);
+        $service = Service::findOrFail($id);
+        $service->update(['is_archived' => true]);
+        UnavailableNotifier::forService((string) $service->id);
         return redirect()->route('barangay.listings.index')
             ->with('success', 'Service archived successfully!');
     }
@@ -159,6 +162,9 @@ class ServiceController extends Controller
     {
         $service = Service::findOrFail($id);
         $service->update(['is_active' => !$service->is_active]);
+        if (!$service->is_active) {
+            UnavailableNotifier::forService((string) $service->id);
+        }
         return redirect()->route('barangay.listings.index')
             ->with('success', 'Service ' . ($service->is_active ? 'activated' : 'deactivated') . ' successfully!');
     }
@@ -172,7 +178,9 @@ class ServiceController extends Controller
 
     public function forceDelete($id)
     {
-        Service::findOrFail($id)->delete();
+        $service = Service::findOrFail($id);
+        UnavailableNotifier::forService((string) $service->id);   // before the delete, while the name is still known
+        $service->delete();
         return redirect()->route('barangay.listings.archived')
             ->with('success', 'Service permanently deleted!');
     }

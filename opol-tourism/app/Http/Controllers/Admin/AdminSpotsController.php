@@ -8,6 +8,7 @@ use App\Models\Category;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Storage;
 use SimpleSoftwareIO\QrCode\Facades\QrCode;
@@ -285,6 +286,86 @@ class AdminSpotsController extends Controller
         return redirect()->route('admin.spots.index')->with('success', $message);
     }
 
+    // ── Recent visit events for ONE spot ──────────────────────────
+    // A MAIN event is a tourist's own check-in (solo, or a group they
+    // scanned for). A GUESTS event is a batch of companions scanned by
+    // someone who didn't check in themselves (others_only), or a batch
+    // whose main row is missing. Companions are attached to their event
+    // (same scanner + spot + visited_at), with sex, origin and country.
+    private function recentVisitEvents(string $spotId, int $limit = 10)
+    {
+        $hasCountry = Schema::hasColumn('visit_history', 'country');
+
+        $main = DB::table('visit_history as vh')
+            ->join('profiles as p', 'vh.tourist_id', '=', 'p.id')
+            ->where('vh.tourist_spot_id', $spotId)
+            ->whereNull('vh.companion_name')
+            ->select(
+                'vh.id',
+                'p.full_name',
+                'vh.visited_at',
+                'vh.visit_type',
+                'vh.origin',
+                'vh.sex',
+                $hasCountry ? 'vh.country' : DB::raw('NULL as country'),
+                'vh.tourist_id as scan_key',
+                DB::raw("'main' as kind")
+            );
+
+        $guests = DB::table('visit_history as vh')
+            ->leftJoin('profiles as p', 'vh.scanned_by', '=', 'p.id')
+            ->where('vh.tourist_spot_id', $spotId)
+            ->whereNotNull('vh.companion_name')
+            ->where(function ($w) {
+                $w->where('vh.visit_type', 'others_only')
+                  ->orWhereNotExists(function ($q) {
+                      $q->select(DB::raw(1))
+                        ->from('visit_history as m')
+                        ->whereColumn('m.tourist_id', 'vh.scanned_by')
+                        ->whereColumn('m.tourist_spot_id', 'vh.tourist_spot_id')
+                        ->whereColumn('m.visited_at', 'vh.visited_at')
+                        ->whereNull('m.companion_name');
+                  });
+            })
+            ->groupBy('vh.visited_at', 'p.full_name', 'vh.scanned_by')
+            ->select(
+                DB::raw('MIN(vh.id) as id'),
+                'p.full_name',
+                'vh.visited_at',
+                DB::raw("'others_only' as visit_type"),
+                DB::raw('NULL as origin'),
+                DB::raw('NULL as sex'),
+                DB::raw('NULL as country'),
+                'vh.scanned_by as scan_key',
+                DB::raw("'guests' as kind")
+            );
+
+        $events = DB::query()
+            ->fromSub($main->unionAll($guests), 'v')
+            ->orderByDesc('visited_at')
+            ->limit($limit)
+            ->get();
+
+        if ($events->isEmpty()) return $events;
+
+        $cols = ['scanned_by', 'visited_at', 'companion_name', 'sex', 'origin'];
+        if ($hasCountry) $cols[] = 'country';
+
+        $rows = DB::table('visit_history')
+            ->whereNotNull('companion_name')
+            ->where('tourist_spot_id', $spotId)
+            ->whereIn('scanned_by', $events->pluck('scan_key')->filter()->unique()->values()->all())
+            ->whereIn('visited_at', $events->pluck('visited_at')->unique()->values()->all())
+            ->orderBy('created_at')
+            ->get($cols)
+            ->groupBy(fn ($r) => $r->scanned_by . '|' . $r->visited_at);
+
+        return $events->map(function ($e) use ($rows) {
+            $e->companions = ($rows->get($e->scan_key . '|' . $e->visited_at) ?? collect())->values();
+            return $e;
+        });
+    }
+
     public function show(Request $request, $id)
     {
         $spot = TouristAttraction::with(['category', 'creator', 'approver', 'barangay'])->findOrFail($id);
@@ -308,12 +389,10 @@ class AdminSpotsController extends Controller
             'average_rating'  => (clone $visibleReviews)->avg('rating') ?? 0,
         ];
 
-        $recentVisits = DB::table('visit_history')
-            ->join('profiles', 'visit_history.tourist_id', '=', 'profiles.id')
-            ->where('visit_history.tourist_spot_id', $spot->id)
-            ->select('visit_history.*', 'profiles.full_name')
-            ->orderBy('visit_history.visited_at', 'desc')
-            ->limit(10)->get();
+        // Recent visitors — one row per check-in event (the person who
+        // scanned), with the companions they checked in attached, same as
+        // the dashboard's Recent Visits.
+        $recentVisits = $this->recentVisitEvents($spot->id, 10);
 
         // Individual reviews for this spot — the stats above only ever
         // showed the count/average, never the actual review rows, so an

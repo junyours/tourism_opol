@@ -9,6 +9,7 @@ use App\Models\BookingServiceStatus;
 use App\Models\Category;
 use App\Models\Barangay;
 use App\Models\ServiceAvailability;
+use App\Support\UnavailableNotifier;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -710,6 +711,11 @@ class ProviderApiController extends Controller
 
         $service->update($updateData);
 
+        // Switched off, or sent back for approval: tourists with an unpaid booking are told now.
+        if ($credentialsChanged || ($request->has('is_active') && !filter_var($request->is_active, FILTER_VALIDATE_BOOLEAN))) {
+            UnavailableNotifier::forService((string) $service->id);
+        }
+
         return response()->json([
             'success' => true,
             'message' => $credentialsChanged
@@ -731,6 +737,8 @@ class ProviderApiController extends Controller
             'is_active'   => false,
             'updated_at'  => now(),
         ]);
+
+        UnavailableNotifier::forService((string) $service->id);
 
         return response()->json([
             'success' => true,
@@ -775,6 +783,9 @@ class ProviderApiController extends Controller
                 Storage::disk('public')->delete($path);
             }
         }
+
+        // Told BEFORE the delete, while the service name and its bookings can still be found.
+        UnavailableNotifier::forService((string) $service->id);
 
         $service->delete();
 

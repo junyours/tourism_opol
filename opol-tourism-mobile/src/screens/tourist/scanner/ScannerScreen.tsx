@@ -155,7 +155,7 @@ export default function ScannerScreen() {
     // individual entries — no group_ids sent at all, so any per-visit
     // exclusions made in the setup modal are always honored correctly.
     const companionsPayload = [
-      ...companions.map(c => ({ name: c.name, sex: c.sex, origin: c.origin })),
+      ...companions.map(c => ({ name: c.name, sex: c.sex, origin: c.origin, country: c.country })),
       ...selectedPersonIds.map(id => ({ companion_id: id })),
     ];
 

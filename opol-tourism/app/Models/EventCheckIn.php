@@ -12,7 +12,7 @@ class EventCheckIn extends Model
     public $timestamps = true;
 
     protected $fillable = [
-        'event_id', 'name', 'sex', 'origin', 'visit_type',
+        'event_id', 'name', 'sex', 'origin', 'country', 'visit_type',
         'submission_id', 'checked_in_at',
     ];
 

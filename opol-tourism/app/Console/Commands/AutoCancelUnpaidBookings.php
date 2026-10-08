@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\TourGuideBooking;
 use App\Services\PayMongoService;
+use App\Support\Notify;
 use App\Support\PaymentWindow;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -29,7 +30,12 @@ class AutoCancelUnpaidBookings extends Command
             // Starts the clock for newly-ready bookings, clears it for ones that
             // stopped being ready.
             $due = PaymentWindow::sync($booking);
-            if (!$due || $due->isFuture()) continue;
+            if (!$due) continue;
+
+            if ($due->isFuture()) {
+                $this->remindIfDue($booking, $due);
+                continue;
+            }
 
             // A payment may be in flight: never cancel a booking that was paid.
             if ($booking->paymongo_link_id) {
@@ -52,6 +58,10 @@ class AutoCancelUnpaidBookings extends Command
                 'updated_at'       => now(),
             ]);
 
+            // The guide (custom tours) and the providers are told too.
+            Notify::guideCancelled($booking, 'The tourist did not pay within ' . PaymentWindow::HOURS . ' hours of approval.');
+            Notify::providersCancelled($booking, 'The tourist did not pay within ' . PaymentWindow::HOURS . ' hours of approval.');
+
             DB::table('notifications')->insert([
                 'id'           => Str::uuid(),
                 'user_id'      => $booking->tourist_id,
@@ -70,5 +80,26 @@ class AutoCancelUnpaidBookings extends Command
 
         $this->info("Auto-cancelled {$cancelled} unpaid booking(s).");
         return self::SUCCESS;
+    }
+
+    // One reminder per booking, once 12 hours or less are left to pay.
+    private function remindIfDue(TourGuideBooking $booking, $due): void
+    {
+        if (now()->diffInHours($due, false) > 12) return;
+
+        $already = DB::table('notifications')
+            ->where('user_id', $booking->tourist_id)
+            ->where('related_id', $booking->id)
+            ->where('title', '⏳ Payment reminder')
+            ->exists();
+        if ($already) return;
+
+        $hours = max(1, (int) ceil(now()->diffInMinutes($due, false) / 60));
+        Notify::to(
+            $booking->tourist_id,
+            '⏳ Payment reminder',
+            "Your booking will be cancelled in about {$hours} hour(s) if it isn't paid. Tap to pay your 20% downpayment.",
+            $booking->id
+        );
     }
 }

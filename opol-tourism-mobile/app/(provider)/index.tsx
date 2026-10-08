@@ -10,6 +10,7 @@ import {
   Modal,
   FlatList,
   Animated,
+  Alert,
   useWindowDimensions,
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
@@ -18,6 +19,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuthStore } from '../../src/stores/authStore';
 import { providerApi } from '../../src/services/providerApi';
+import { notificationsApi } from '../../src/services/api';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../src/constants/theme';
 
 // A booking request that is waiting for THIS provider's yes / no (built by the server —
@@ -150,12 +152,15 @@ export default function ProviderHomeScreen() {
   const [notifOpen, setNotifOpen]   = useState<boolean>(false);
   const [earn, setEarn]             = useState<Earn | null>(null);
   const [toast, setToast]           = useState<{ title: string; text: string } | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [inbox, setInbox]             = useState<any[]>([]);   // rows from the notifications table (cancelled, removed, etc.)
   const [newCount, setNewCount]     = useState<number>(0);   // how many bookings are in the Bookings tab's "New" filter
 
   // The ids of the requests we already know about — so a request that shows up on a later
   // check can be announced once. (The very first load never announces: those are already
   // sitting in the banner.)
   const seen       = useRef<Set<string> | null>(null);
+  const seenInbox  = useRef<Set<string> | null>(null);
   const toastAnim  = useRef(new Animated.Value(0)).current;
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -173,6 +178,62 @@ export default function ProviderHomeScreen() {
   }, [toastAnim, hideToast]);
 
   useEffect(() => () => { if (toastTimer.current) clearTimeout(toastTimer.current); }, []);
+
+  const isUnread = (n: any) => !n?.is_read && !n?.read_at;
+
+  // The notifications table: cancelled bookings, removed services, payment news...
+  const loadInbox = useCallback(async (): Promise<void> => {
+    try {
+      const res  = await notificationsApi.list();
+      const list = res.data?.data ?? res.data ?? [];
+      if (!Array.isArray(list)) return;
+      if (seenInbox.current) {
+        const fresh = list.filter((n: any) => isUnread(n) && !seenInbox.current!.has(String(n.id)));
+        if (fresh.length >= 1) showToast({ title: fresh[0].title ?? 'New notification', text: fresh[0].message ?? '' });
+      }
+      seenInbox.current = new Set(list.map((n: any) => String(n.id)));
+      setInbox(list);
+    } catch (_e) { /* keep the last list */ }
+  }, [showToast]);
+
+  const openInboxItem = async (n: any) => {
+    setExpandedId((cur) => (cur === n.id ? null : n.id));
+    if (!isUnread(n)) return;
+    setInbox((cur) => cur.map((x) => (x.id === n.id ? { ...x, is_read: 1 } : x)));
+    try { await notificationsApi.markRead(String(n.id)); } catch (_e) { /* ignore */ }
+  };
+
+  const deleteOne = (id: string) => {
+    Alert.alert('Delete', 'Delete this notification?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete', style: 'destructive',
+        onPress: async () => {
+          try {
+            await notificationsApi.delete(String(id));
+            setInbox((cur) => cur.filter((x) => x.id !== id));
+            if (expandedId === id) setExpandedId(null);
+          } catch (_e) { Alert.alert('Error', 'Could not delete notification'); }
+        },
+      },
+    ]);
+  };
+
+  const clearAll = () => {
+    if (inbox.length === 0) return;
+    Alert.alert('Clear All', 'Delete all notifications?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Clear All', style: 'destructive',
+        onPress: async () => {
+          try {
+            await notificationsApi.deleteAll();
+            setInbox([]); setExpandedId(null);
+          } catch (_e) { Alert.alert('Error', 'Could not delete all notifications'); }
+        },
+      },
+    ]);
+  };
 
   // NOTE: `load` has NO changing dependencies on purpose. It used to depend on the previous
   // stats, and every response replaced those stats — which re-created `load`, which re-ran
@@ -197,6 +258,7 @@ export default function ProviderHomeScreen() {
       seen.current = new Set(data.requests.map((r) => r.id));
 
       setStats(data);
+      loadInbox();
       setLoaded(true);
       setLoadFailed(false);
       // The "New" number: the same rule applied to the same list the Bookings tab shows.
@@ -211,7 +273,7 @@ export default function ProviderHomeScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [showToast]);
+  }, [showToast, loadInbox]);
 
   // The earnings snapshot is heavier on the server, so it's fetched when you arrive or pull
   // to refresh — not on every 30-second check.
@@ -249,7 +311,9 @@ export default function ProviderHomeScreen() {
     router.navigate({ pathname: '/(provider)/bookings', params: { filter: 'new', t: String(Date.now()) } } as any);
   };
 
-  const waiting = stats.pending_requests;   // requests waiting for a yes / no — the bell and its list
+  const waiting = stats.pending_requests;
+  const unreadInbox = inbox.filter(isUnread).length;
+  const bellCount  = waiting + unreadInbox;   // requests waiting for a yes / no — the bell and its list
 
   // The soonest 12-hour deadline among the requests waiting on you (shown in the banner)
   const soonest     = stats.requests.map((r) => r.respond_by).filter(Boolean).sort()[0] ?? null;
@@ -274,8 +338,9 @@ export default function ProviderHomeScreen() {
         message: 'Our team is reviewing your listing. Tourists can book it once it is approved.',
       });
     }
+    inbox.forEach((n) => rows.push({ kind: 'notif', key: `n-${n.id}`, n }));
     return rows;
-  }, [stats.requests, stats.pending]);
+  }, [stats.requests, stats.pending, inbox]);
 
   if (loading) {
     return (
@@ -333,9 +398,9 @@ export default function ProviderHomeScreen() {
 
             <TouchableOpacity style={styles.notifBtn} onPress={() => setNotifOpen(true)} activeOpacity={0.8}>
               <Ionicons name="notifications-outline" size={22} color={COLORS.white} />
-              {waiting > 0 ? (
+              {bellCount > 0 ? (
                 <View style={styles.notifBadge}>
-                  <Text style={styles.notifBadgeText}>{waiting > 9 ? '9+' : waiting}</Text>
+                  <Text style={styles.notifBadgeText}>{bellCount > 9 ? '9+' : bellCount}</Text>
                 </View>
               ) : null}
             </TouchableOpacity>
@@ -526,6 +591,11 @@ export default function ProviderHomeScreen() {
                 <Text style={styles.modalTitle}>Notifications</Text>
                 {waiting > 0 ? <Text style={styles.modalSubtitle}>{waiting} need{waiting > 1 ? '' : 's'} your response</Text> : null}
               </View>
+              {inbox.length > 0 ? (
+                <TouchableOpacity onPress={clearAll} style={{ marginRight: 12, alignSelf: 'center' }}>
+                  <Text style={{ color: COLORS.primary, fontWeight: '700', fontSize: 13 }}>Clear All</Text>
+                </TouchableOpacity>
+              ) : null}
               <TouchableOpacity style={styles.modalCloseBtn} onPress={() => setNotifOpen(false)}>
                 <Ionicons name="close" size={18} color={COLORS.text} />
               </TouchableOpacity>
@@ -557,6 +627,27 @@ export default function ProviderHomeScreen() {
                           <Text style={styles.notifMessage}>{item.message}</Text>
                         </View>
                       </View>
+                    );
+                  }
+                  if (item.kind === 'notif') {
+                    const n = item.n;
+                    const unread = isUnread(n);
+                    const open = expandedId === n.id;
+                    return (
+                      <TouchableOpacity style={[styles.notifItem, unread && styles.notifItemUnread, { alignItems: 'center' }]} onPress={() => openInboxItem(n)} activeOpacity={0.8}>
+                        <View style={[styles.notifIconWrap, { backgroundColor: COLORS.primary + '18' }]}>
+                          <Ionicons name="notifications-outline" size={20} color={COLORS.primary} />
+                        </View>
+                        <View style={styles.notifContent}>
+                          <Text style={styles.notifTitle}>{n.title ?? 'Notification'}</Text>
+                          <Text style={styles.notifMessage} numberOfLines={open ? undefined : 2}>{n.body ?? n.message ?? n.data?.message ?? ''}</Text>
+                          <Text style={[styles.notifTime, { marginTop: 4 }]}>{n.created_at ? new Date(n.created_at).toLocaleDateString() : ''}</Text>
+                        </View>
+                        {unread ? <View style={styles.unreadDot} /> : null}
+                        <TouchableOpacity onPress={() => deleteOne(n.id)} style={{ padding: 4, marginLeft: 6 }}>
+                          <Ionicons name="close-outline" size={20} color={COLORS.textMuted} />
+                        </TouchableOpacity>
+                      </TouchableOpacity>
                     );
                   }
                   const r: BookingRequest = item.r;

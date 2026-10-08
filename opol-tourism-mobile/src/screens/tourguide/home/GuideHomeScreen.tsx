@@ -64,6 +64,16 @@ function formatTourDate(dateStr?: string | null): string {
   return d.toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
 }
 
+// Notification time, e.g. "Oct 7, 11:05 PM". Accepts "2026-10-07 23:05:00"
+// (no timezone, as the database stores it) as well as ISO strings.
+function formatNotifTime(raw?: string | null): string {
+  if (!raw) return '';
+  const s = String(raw);
+  const d = new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(s) ? s : s.replace(' ', 'T'));
+  if (isNaN(d.getTime())) return s;
+  return d.toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
+}
+
 // ── Status Badge ──────────────────────────────────
 function StatusBadge({ status }: { status: string }) {
   const cfg: Record<string, { color: string; bg: string; icon: string }> = {
@@ -105,6 +115,7 @@ export default function GuideHomeScreen() {
   const [notifModal, setNotifModal] = useState(false);
   const [notifs, setNotifs]         = useState<any[]>([]);
   const [hasUnread, setHasUnread]   = useState(false);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -129,7 +140,7 @@ export default function GuideHomeScreen() {
       const res  = await notificationsApi.list();
       const list = res.data.data ?? res.data ?? [];
       setNotifs(list);
-      setHasUnread(list.some((n: any) => !n.read_at));
+      setHasUnread(list.some((n: any) => !(n.read_at || n.is_read)));
     } catch {}
   }, []);
 
@@ -157,13 +168,13 @@ export default function GuideHomeScreen() {
   };
 
   const markNotifRead = async (item: any) => {
-    if (item.read_at) return;
+    if (item.read_at || item.is_read) return;
     try {
       await notificationsApi.markRead(item.id);
     } catch {}
     setNotifs(prev => {
-      const updated = prev.map(n => (n.id === item.id ? { ...n, read_at: new Date().toISOString() } : n));
-      setHasUnread(updated.some((n: any) => !n.read_at));
+      const updated = prev.map(n => (n.id === item.id ? { ...n, is_read: 1, read_at: new Date().toISOString() } : n));
+      setHasUnread(updated.some((n: any) => !(n.read_at || n.is_read)));
       return updated;
     });
   };
@@ -180,6 +191,26 @@ export default function GuideHomeScreen() {
     } else {
       router.push(`/(guide)/bookings/${item.related_id}` as any);
     }
+  };
+
+  const deleteOneNotif = (id: string) => {
+    Alert.alert('Delete', 'Delete this notification?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete', style: 'destructive',
+        onPress: async () => {
+          try {
+            await notificationsApi.delete(id);
+            setNotifs(prev => {
+              const updated = prev.filter(n => n.id !== id);
+              setHasUnread(updated.some((n: any) => !(n.read_at || n.is_read)));
+              return updated;
+            });
+            if (expandedId === id) setExpandedId(null);
+          } catch { Alert.alert('Error', 'Could not delete notification'); }
+        },
+      },
+    ]);
   };
 
   const deleteAllNotifs = () => {
@@ -484,12 +515,12 @@ export default function GuideHomeScreen() {
                 keyExtractor={item => item.id}
                 contentContainerStyle={{ paddingBottom: 20 }}
                 renderItem={({ item }) => {
-                  const isUnread  = !item.read_at;
+                  const isUnread  = !(item.read_at || item.is_read);
                   const isBooking = item.type === 'booking';
                   return (
                     <TouchableOpacity
                       style={[s.notifItem, isUnread && s.notifItemUnread]}
-                      onPress={() => markNotifRead(item)}
+                      onPress={() => { markNotifRead(item); if (isBooking && item.related_id) viewNotifBooking(item); else setExpandedId(expandedId === item.id ? null : item.id); }}
                       activeOpacity={0.7}
                     >
                       <View style={[s.notifIcon, { backgroundColor: isBooking ? T.coral + '18' : T.sand }]}>
@@ -501,22 +532,15 @@ export default function GuideHomeScreen() {
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text style={s.notifTitle}>{item.title ?? 'Notification'}</Text>
-                        <Text style={s.notifBody}>{item.body ?? item.message ?? ''}</Text>
+                        <Text style={s.notifBody} numberOfLines={isBooking || expandedId === item.id ? undefined : 2}>{item.body ?? item.message ?? ''}</Text>
                         <Text style={s.notifTime}>
-                          {item.created_at ? new Date(item.created_at).toLocaleDateString() : ''}
+                          {formatNotifTime(item.created_at)}
                         </Text>
                       </View>
                       {isUnread && <View style={s.unreadDot} />}
-                      {isBooking && !!item.related_id && (
-                        <TouchableOpacity
-                          style={s.notifViewBtn}
-                          onPress={() => viewNotifBooking(item)}
-                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                        >
-                          <Text style={s.notifViewBtnTxt}>View</Text>
-                          <Ionicons name="chevron-forward" size={14} color={T.coral} />
-                        </TouchableOpacity>
-                      )}
+                      <TouchableOpacity onPress={() => deleteOneNotif(item.id)} style={{ padding: 4 }}>
+                        <Ionicons name="close-outline" size={20} color={T.ink3} />
+                      </TouchableOpacity>
                     </TouchableOpacity>
                   );
                 }}

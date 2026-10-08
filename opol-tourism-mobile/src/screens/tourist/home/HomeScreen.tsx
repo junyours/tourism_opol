@@ -193,7 +193,7 @@ export default function HomeScreen() {
       const res = await notificationsApi.list();
       const list = res.data.data ?? res.data ?? [];
       setNotifs(list);
-      setHasUnread(list.some((n: any) => !n.read_at));
+      setHasUnread(list.some((n: any) => !(n.read_at || n.is_read)));
     } catch {}
   }, []);
 
@@ -226,7 +226,7 @@ export default function HomeScreen() {
             await notificationsApi.delete(id);
             const updated = notifs.filter(n => n.id !== id);
             setNotifs(updated);
-            setHasUnread(updated.some(n => !n.read_at));
+            setHasUnread(updated.some(n => !(n.read_at || n.is_read)));
             if (expandedId === id) setExpandedId(null);
           } catch {
             Alert.alert('Error', 'Could not delete notification');
@@ -259,9 +259,9 @@ export default function HomeScreen() {
   const handleMarkAsRead = async (id: string) => {
     try {
       await notificationsApi.markRead(id);
-      const updated = notifs.map(n => n.id === id ? { ...n, read_at: new Date().toISOString() } : n);
+      const updated = notifs.map(n => n.id === id ? { ...n, is_read: 1, read_at: new Date().toISOString() } : n);
       setNotifs(updated);
-      setHasUnread(updated.some(n => !n.read_at));
+      setHasUnread(updated.some(n => !(n.read_at || n.is_read)));
     } catch {}
   };
 
@@ -308,7 +308,7 @@ export default function HomeScreen() {
   };
 
   const handleExpand = (item: any) => {
-    if (!item.read_at) handleMarkAsRead(item.id);
+    if (!(item.read_at || item.is_read)) handleMarkAsRead(item.id);
     setExpandedId(expandedId === item.id ? null : item.id);
   };
 
@@ -698,7 +698,7 @@ export default function HomeScreen() {
                 keyExtractor={item => item.id}
                 contentContainerStyle={{ paddingBottom: 20 }}
                 renderItem={({ item }) => {
-                  const isUnread   = !item.read_at;
+                  const isUnread   = !(item.read_at || item.is_read);
                   const isExpanded = expandedId === item.id;
                   return (
                     <View>
@@ -724,7 +724,7 @@ export default function HomeScreen() {
                         </View>
                         <View style={s.notifContent}>
                           <Text style={s.notifTitle}>{item.title ?? 'Notification'}</Text>
-                          <Text style={s.notifMessage} numberOfLines={isExpanded ? undefined : 2}>{item.body ?? ''}</Text>
+                          <Text style={s.notifMessage} numberOfLines={isExpanded ? undefined : 2}>{item.body ?? item.message ?? ''}</Text>
                           <Text style={s.notifTime}>{item.created_at ? new Date(item.created_at).toLocaleDateString() : ''}</Text>
                         </View>
                         {isUnread && <View style={s.unreadDot} />}

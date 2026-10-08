@@ -10,6 +10,7 @@ use App\Models\TourGuideBooking;
 use App\Models\TourGuideRating;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Carbon\Carbon;
 
@@ -59,6 +60,11 @@ class DashboardController extends Controller
             return;
         }
 
+        if ($period === 'yearly') {
+            $query->whereYear($column, (int) $request->input('year', now()->year));
+            return;
+        }
+
         if ($period === 'weekly') {
             [$monday, $sunday] = $this->parseWeekRange($request);
             $query->whereBetween($column, [$monday, $sunday]);
@@ -90,6 +96,8 @@ class DashboardController extends Controller
                 $month = (int) $request->input('month', now()->month);
                 $year  = (int) $request->input('year',  now()->year);
                 return Carbon::create($year, $month)->format('F Y') . $suffix;
+            case 'yearly':
+                return 'Year ' . (int) $request->input('year', now()->year) . $suffix;
             case 'weekly':
                 [$monday, $sunday] = $this->parseWeekRange($request);
                 return 'Week of ' . $monday->format('M d') . '–' . $sunday->format('M d, Y') . $suffix;
@@ -101,6 +109,7 @@ class DashboardController extends Controller
     private function buildTrendLabel(Request $request): string
     {
         return match ($request->input('period', 'overall')) {
+            'yearly'  => 'Month by month',
             'monthly' => 'Daily breakdown',
             'weekly'  => 'Day-by-day',
             default   => 'Last 6 months',
@@ -150,6 +159,37 @@ class DashboardController extends Controller
         return $q->selectRaw('vh.origin, COUNT(*) as count')
                  ->groupBy('vh.origin')
                  ->orderByDesc('count')
+                 ->get();
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    //  Top countries — foreign visitors only (visit_history.country)
+    // ─────────────────────────────────────────────────────────────
+
+    private function buildCountryData(Request $request, int $limit = 5): \Illuminate\Support\Collection
+    {
+        if (!Schema::hasColumn('visit_history', 'country')) {
+            return collect();
+        }
+
+        $q = DB::table('visit_history as vh')
+            ->where('vh.origin', 'foreign')
+            ->whereNotNull('vh.country')
+            ->where('vh.country', '!=', '');
+
+        $barangay = $request->input('barangay');
+        if ($barangay) {
+            $q->join('tourist_attractions as ta_c', 'vh.tourist_spot_id', '=', 'ta_c.id')
+              ->join('barangays as b_c', 'ta_c.barangay_id', '=', 'b_c.id')
+              ->where('b_c.name', $barangay);
+        }
+
+        $this->applyDateFilter($q, $request, 'vh.visited_at');
+
+        return $q->selectRaw('vh.country, COUNT(*) as count')
+                 ->groupBy('vh.country')
+                 ->orderByDesc('count')
+                 ->limit($limit)
                  ->get();
     }
 
@@ -504,18 +544,8 @@ class DashboardController extends Controller
         ];
 
         // Charts (initial load = overall / last 6 months)
-        $visitsPerMonth = DB::table('visit_history')
-            ->selectRaw("DATE_FORMAT(visited_at, '%b') as month, MONTH(visited_at) as month_num, COUNT(*) as count")
-            ->whereRaw("visited_at >= NOW() - INTERVAL 6 MONTH")
-            ->groupByRaw("MONTH(visited_at), DATE_FORMAT(visited_at, '%b')")
-            ->orderByRaw("MONTH(visited_at)")
-            ->get();
-
-        $bookingsPerMonth = TourGuideBooking::selectRaw("DATE_FORMAT(booking_date, '%b') as month, MONTH(booking_date) as month_num, COUNT(*) as count")
-            ->whereRaw("booking_date >= NOW() - INTERVAL 6 MONTH")
-            ->groupByRaw("MONTH(booking_date), DATE_FORMAT(booking_date, '%b')")
-            ->orderByRaw("MONTH(booking_date)")
-            ->get();
+        $visitsPerMonth   = $this->monthlySeries(DB::table('visit_history'), 'visited_at', '6');
+        $bookingsPerMonth = $this->monthlySeries(TourGuideBooking::query(), 'booking_date', '6');
 
         // ── Most visited spots (all time, top 3) ──────────────────
         $rawTopSpots = DB::table('visit_history as vh')
@@ -550,6 +580,9 @@ class DashboardController extends Controller
         // ── Recent visits — grouped with companions attached ──────
         $recentVisits = $this->buildRecentVisits(10);
 
+        // Top 4 countries of foreign visitors (empty until country is being recorded)
+        $visitorCountries = $this->buildCountryData(request(), 4);
+
         $avgGuideRating = TourGuideRating::avg('rating') ?? 0;
 
         $barangays = DB::table('barangays')
@@ -565,6 +598,7 @@ class DashboardController extends Controller
             'topRatedSpots',
             'visitorSex',
             'visitorOrigin',
+            'visitorCountries',
             'recentVisits',
             'avgGuideRating',
             'barangays'
@@ -589,6 +623,8 @@ class DashboardController extends Controller
         $totalVisits = $this->visitQuery($request)->count();
         $genderData  = $this->buildGenderData($request);
         $originData  = $this->buildOriginData($request);
+        $countryData = $this->buildCountryData($request, 4);
+        $countryAll  = $this->buildCountryData($request, 300);
         $topSpots    = $this->enrichSpots($this->buildTopSpots($request, 3));
 
         return response()->json([
@@ -601,9 +637,83 @@ class DashboardController extends Controller
             'topSpots'         => $topSpots,
             'label'            => $this->buildLabel($request),
             'trendLabel'       => $this->buildTrendLabel($request),
+            'visitsTrendLabel'   => $request->input('period', 'overall') === 'overall'
+                ? $this->rangeLabel($this->normalizeRange($request->input('visits_range', '6')))
+                : $this->buildTrendLabel($request),
+            'bookingsTrendLabel' => $request->input('period', 'overall') === 'overall'
+                ? $this->rangeLabel($this->normalizeRange($request->input('bookings_range', '6')))
+                : $this->buildTrendLabel($request),
             'genderData'       => $genderData,
             'originData'       => $originData,
+            'countryData'      => $countryData,
+            'countryAll'       => $countryAll,
         ]);
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    //  Monthly series for the "Overall" trend charts.
+    //  $range: '6' | '12' | 'all'. Grouped by YEAR-month so the order is
+    //  right across a new year and the same month of two years never merges.
+    // ─────────────────────────────────────────────────────────────
+
+    private function normalizeRange($range): string
+    {
+        return in_array((string) $range, ['6', '12', 'all'], true) ? (string) $range : '6';
+    }
+
+    private function rangeLabel(string $range): string
+    {
+        return match ($range) {
+            '12'    => 'Jan – Dec ' . now()->year,
+            'all'   => 'All time · by year',
+            default => 'Last 6 months',
+        };
+    }
+
+    // '6'   → the last 6 months (one bar per month)
+    // '12'  → this calendar year, January to December (12 bars, empty months = 0)
+    // 'all' → every year with data up to this year (one bar per year)
+    private function monthlySeries($query, string $column, string $range, ?int $year = null): \Illuminate\Support\Collection
+    {
+        $range = $this->normalizeRange($range);
+        $year  = $year ?: now()->year;
+
+        if ($range === '12') {
+            $rows = (clone $query)
+                ->whereYear($column, $year)
+                ->selectRaw("MONTH({$column}) as m, COUNT(*) as count")
+                ->groupByRaw("MONTH({$column})")
+                ->pluck('count', 'm');
+
+            return collect(range(1, 12))->map(fn($m) => (object) [
+                'month' => Carbon::create(2000, $m, 1)->format('M'),
+                'count' => (int) ($rows[$m] ?? 0),
+            ]);
+        }
+
+        if ($range === 'all') {
+            $rows = (clone $query)
+                ->whereNotNull($column)
+                ->selectRaw("YEAR({$column}) as y, COUNT(*) as count")
+                ->groupByRaw("YEAR({$column})")
+                ->pluck('count', 'y');
+
+            if ($rows->isEmpty()) {
+                return collect();
+            }
+
+            return collect(range((int) $rows->keys()->min(), now()->year))->map(fn($y) => (object) [
+                'month' => (string) $y,
+                'count' => (int) ($rows[$y] ?? 0),
+            ]);
+        }
+
+        return $query
+            ->where($column, '>=', now()->subMonths(5)->startOfMonth())
+            ->selectRaw("DATE_FORMAT({$column}, '%Y-%m') as ym, DATE_FORMAT({$column}, '%b') as month, COUNT(*) as count")
+            ->groupByRaw("DATE_FORMAT({$column}, '%Y-%m'), DATE_FORMAT({$column}, '%b')")
+            ->orderBy('ym')
+            ->get();
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -615,12 +725,11 @@ class DashboardController extends Controller
         $period = $request->input('period', 'overall');
 
         if ($period === 'overall') {
-            return DB::table('visit_history')
-                ->selectRaw("DATE_FORMAT(visited_at, '%b') as month, COUNT(*) as count")
-                ->whereRaw("visited_at >= NOW() - INTERVAL 6 MONTH")
-                ->groupByRaw("MONTH(visited_at), DATE_FORMAT(visited_at, '%b')")
-                ->orderByRaw("MONTH(visited_at)")
-                ->get();
+            return $this->monthlySeries(DB::table('visit_history'), 'visited_at', $request->input('visits_range', '6'));
+        }
+
+        if ($period === 'yearly') {
+            return $this->monthlySeries(DB::table('visit_history'), 'visited_at', '12', (int) $request->input('year', now()->year));
         }
 
         if ($period === 'monthly') {
@@ -649,11 +758,11 @@ class DashboardController extends Controller
         $period = $request->input('period', 'overall');
 
         if ($period === 'overall') {
-            return TourGuideBooking::selectRaw("DATE_FORMAT(booking_date, '%b') as month, COUNT(*) as count")
-                ->whereRaw("booking_date >= NOW() - INTERVAL 6 MONTH")
-                ->groupByRaw("MONTH(booking_date), DATE_FORMAT(booking_date, '%b')")
-                ->orderByRaw("MONTH(booking_date)")
-                ->get();
+            return $this->monthlySeries(TourGuideBooking::query(), 'booking_date', $request->input('bookings_range', '6'));
+        }
+
+        if ($period === 'yearly') {
+            return $this->monthlySeries(TourGuideBooking::query(), 'booking_date', '12', (int) $request->input('year', now()->year));
         }
 
         if ($period === 'monthly') {

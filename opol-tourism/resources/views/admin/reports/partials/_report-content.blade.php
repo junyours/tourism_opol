@@ -77,9 +77,9 @@
                     </div>
                     <div class="row g-3 mb-3">
                         <div class="col-md-4">
-                            <div class="mb-1 fw-semibold small text-muted">GENDER</div>
+                            <div class="mb-1 fw-semibold small text-muted">SEX</div>
                             @php $genderTotal = $data['bySex']->sum('total'); @endphp
-                            <table class="table table-sm mb-0"><thead class="table-light"><tr><th>Gender</th><th class="text-end">#</th><th class="text-end">%</th></tr></thead><tbody>@forelse($data['bySex'] as $s)<tr><td class="text-capitalize">{{ $s->sex ?? 'N/A' }}</td><td class="text-end fw-bold">{{ number_format($s->total) }}</td><td class="text-end">{{ $genderTotal > 0 ? number_format(($s->total / $genderTotal) * 100, 1) : 0 }}%</td></tr>@empty<tr><td colspan="3" class="text-center text-muted py-2">No data.</td></tr>@endforelse</tbody></table>
+                            <table class="table table-sm mb-0"><thead class="table-light"><tr><th>Sex</th><th class="text-end">#</th><th class="text-end">%</th></tr></thead><tbody>@forelse($data['bySex'] as $s)<tr><td class="text-capitalize">{{ $s->sex ?? 'N/A' }}</td><td class="text-end fw-bold">{{ number_format($s->total) }}</td><td class="text-end">{{ $genderTotal > 0 ? number_format(($s->total / $genderTotal) * 100, 1) : 0 }}%</td></tr>@empty<tr><td colspan="3" class="text-center text-muted py-2">No data.</td></tr>@endforelse</tbody></table>
                         </div>
                         <div class="col-md-4">
                             <div class="mb-1 fw-semibold small text-muted">LOCAL VS NON-LOCAL</div>

@@ -180,7 +180,7 @@
                                             <tr>
                                                 <td>{{ $c->name }}</td>
                                                 <td>{{ $c->sex ?? '—' }}</td>
-                                                <td class="text-capitalize">{{ str_replace('_',' ',$c->origin ?? '—') }}</td>
+                                                <td class="text-capitalize">{{ str_replace('_',' ',$c->origin ?? '—') }}@if(($c->origin ?? null) === 'foreign' && !empty($c->country ?? null)) <span class="text-muted">· {{ $c->country }}</span>@endif</td>
                                                 <td class="text-capitalize">{{ str_replace('_',' ',$c->visit_type) }}</td>
                                                 <td class="small" style="color:#9b7b6e;">{{ \Carbon\Carbon::parse($c->checked_in_at)->format('M d, g:i A') }}</td>
                                             </tr>
@@ -229,7 +229,7 @@
                          rather than a canvas chart, since this column
                          is narrow and a real chart library would be
                          overkill for two small breakdowns. --}}
-                    @if($attendeeCount > 0)
+                    @if(true)
                     <div class="card mb-3" style="border-radius:14px;border:1px solid #f0e4dc;">
                         <div class="card-body p-4">
                             <h6 class="fw-bold mb-3" style="color:#2d1f1c;">Attendee Breakdown</h6>
@@ -289,12 +289,65 @@
                                 </div>
                             </div>
                             @endforeach
+
+                        </div>
+                    </div>
+
+                    {{-- Foreign attendees by country — own card, top 5, "View all" opens the full list --}}
+                    <div class="card mb-3" style="border-radius:14px;border:1px solid #f0e4dc;">
+                        <div class="card-body p-4">
+                            @php
+                                $topCountries = $countryRows->take(5);
+                                $maxCountry   = $countryRows->max('total') ?: 1;
+                            @endphp
+                            <div class="d-flex justify-content-between align-items-center mb-3">
+                                <h6 class="fw-bold mb-0" style="color:#2d1f1c;">Foreign Visitors by Country</h6>
+                                @if($countryRows->count() > 5)
+                                    <button type="button" class="btn btn-sm btn-light py-0 px-2" style="border:1px solid #f0e4dc;color:#e85d4f;font-size:.7rem;font-weight:700;border-radius:999px;" data-bs-toggle="modal" data-bs-target="#countryModal">View all</button>
+                                @endif
+                            </div>
+                            @forelse($topCountries as $row)
+                            <div class="mb-2">
+                                <div class="d-flex justify-content-between small mb-1">
+                                    <span style="color:#5c4038;">{{ $row->country }}</span>
+                                    <span class="fw-semibold" style="color:#2d1f1c;">{{ $row->total }}</span>
+                                </div>
+                                <div style="height:6px;border-radius:99px;background:#f0e4dc;overflow:hidden;">
+                                    <div style="height:100%;border-radius:99px;background:#e85d4f;width:{{ round($row->total / $maxCountry * 100) }}%;"></div>
+                                </div>
+                            </div>
+                            @empty
+                                <div class="small" style="color:#9b7b6e;">No country data yet.</div>
+                            @endforelse
                         </div>
                     </div>
                     @endif
                 </div>
             </div>
 
+        </div>
+    </div>
+</div>
+
+{{-- All countries of foreign attendees --}}
+<div class="modal fade" id="countryModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h6 class="modal-title fw-bold" style="color:#2d1f1c;"><i class="bi bi-globe-americas me-2" style="color:#e85d4f"></i>Foreign Visitors by Country</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body" style="max-height:60vh;overflow-y:auto;">
+                @foreach($countryRows as $i => $row)
+                <div class="d-flex justify-content-between small py-2" style="border-bottom:1px solid #f0e4dc;">
+                    <span style="color:#5c4038;"><span style="color:#9b7b6e;display:inline-block;width:22px;">{{ $i + 1 }}</span>{{ $row->country }}</span>
+                    <span class="fw-semibold" style="color:#2d1f1c;">{{ $row->total }}</span>
+                </div>
+                @endforeach
+            </div>
+            <div class="modal-footer small" style="color:#9b7b6e;justify-content:flex-start;">
+                {{ $countryRows->count() }} {{ \Illuminate\Support\Str::plural('country', $countryRows->count()) }} · {{ $countryRows->sum('total') }} foreign {{ \Illuminate\Support\Str::plural('attendee', $countryRows->sum('total')) }}
+            </div>
         </div>
     </div>
 </div>

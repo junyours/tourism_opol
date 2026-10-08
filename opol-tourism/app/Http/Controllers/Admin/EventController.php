@@ -8,6 +8,7 @@ use App\Models\EventCheckIn;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Storage;
 use SimpleSoftwareIO\QrCode\Facades\QrCode;
@@ -219,8 +220,22 @@ class EventController extends Controller
             ->groupBy('origin')
             ->pluck('total', 'origin');
 
+        // Foreign attendees grouped by country (empty until the country
+        // column exists and check-ins start recording it).
+        $countryRows = collect();
+        if (Schema::hasColumn('event_check_ins', 'country')) {
+            $countryRows = EventCheckIn::where('event_id', $event->id)
+                ->where('origin', 'foreign')
+                ->whereNotNull('country')
+                ->where('country', '!=', '')
+                ->selectRaw('country, count(*) as total')
+                ->groupBy('country')
+                ->orderByDesc('total')
+                ->get();
+        }
+
         return view('admin.events.show', compact(
-            'event', 'attendeeCount', 'recentCheckIns', 'maleCount', 'femaleCount', 'originCounts'
+            'event', 'attendeeCount', 'recentCheckIns', 'maleCount', 'femaleCount', 'originCounts', 'countryRows'
         ));
     }
 

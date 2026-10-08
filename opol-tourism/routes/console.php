@@ -25,3 +25,15 @@ Schedule::command('bookings:auto-cancel-pending')->hourly();
 // Starts the 48-hour payment clock on approved service-only / custom bookings
 // and cancels the ones the tourist did not pay in time.
 Schedule::command('bookings:auto-cancel-unpaid')->everyTenMinutes();
+
+// Tells the tourist when a service or guide on their unpaid booking is no
+// longer available (one notification per item).
+Schedule::command('bookings:notify-unavailable')->everyFiveMinutes();
+
+// The day before a PAID booking starts: reminds the tourist, the guide and the
+// providers (once each).
+Schedule::command('bookings:remind-tomorrow')->dailyAt('08:00');
+
+// Warns a provider / guide once when a request has about 3 hours left before the
+// 12-hour auto-cancel / auto-reject.
+Schedule::command('bookings:warn-pending')->everyTenMinutes();

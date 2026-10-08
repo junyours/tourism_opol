@@ -10,6 +10,7 @@ use App\Models\Barangay;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Carbon\Carbon;
 
@@ -31,6 +32,11 @@ class DashboardController extends Controller
             $month = (int) $request->input('month', now()->month);
             $year  = (int) $request->input('year',  now()->year);
             $query->whereMonth($column, $month)->whereYear($column, $year);
+            return;
+        }
+
+        if ($period === 'yearly') {
+            $query->whereYear($column, (int) $request->input('year', now()->year));
             return;
         }
 
@@ -64,6 +70,8 @@ class DashboardController extends Controller
                 $month = (int) $request->input('month', now()->month);
                 $year  = (int) $request->input('year',  now()->year);
                 return Carbon::create($year, $month)->format('F Y');
+            case 'yearly':
+                return 'Year ' . (int) $request->input('year', now()->year);
             case 'weekly':
                 [$monday, $sunday] = $this->parseWeekRange($request);
                 return 'Week of ' . $monday->format('M d') . '–' . $sunday->format('M d, Y');
@@ -75,6 +83,7 @@ class DashboardController extends Controller
     private function buildTrendLabel(Request $request): string
     {
         return match ($request->input('period', 'overall')) {
+            'yearly'  => 'Month by month',
             'monthly' => 'Daily breakdown',
             'weekly'  => 'Day-by-day',
             default   => 'Last 6 months',
@@ -85,6 +94,71 @@ class DashboardController extends Controller
     //  Period-aware chart builders (scoped to barangay)
     // ─────────────────────────────────────────────────────────────
 
+    private function normalizeRange($range): string
+    {
+        return in_array((string) $range, ['6', '12', 'all'], true) ? (string) $range : '6';
+    }
+
+    private function rangeLabel(string $range): string
+    {
+        return match ($range) {
+            '12'    => 'Jan – Dec ' . now()->year,
+            'all'   => 'All time · by year',
+            default => 'Last 6 months',
+        };
+    }
+
+    // '6'   → the last 6 months (one point per month)
+    // '12'  → the given calendar year, January to December (empty months = 0)
+    // 'all' → every year with data up to this year (one point per year)
+    private function monthlySeries($query, string $column, string $range, ?int $year = null): \Illuminate\Support\Collection
+    {
+        $range = $this->normalizeRange($range);
+        $year  = $year ?: now()->year;
+
+        if ($range === '12') {
+            $rows = (clone $query)
+                ->whereYear($column, $year)
+                ->selectRaw("MONTH({$column}) as m, COUNT(*) as count")
+                ->groupByRaw("MONTH({$column})")
+                ->pluck('count', 'm');
+
+            return collect(range(1, 12))->map(fn($m) => (object) [
+                'month' => Carbon::create(2000, $m, 1)->format('M'),
+                'count' => (int) ($rows[$m] ?? 0),
+            ]);
+        }
+
+        if ($range === 'all') {
+            $rows = (clone $query)
+                ->whereNotNull($column)
+                ->selectRaw("YEAR({$column}) as y, COUNT(*) as count")
+                ->groupByRaw("YEAR({$column})")
+                ->pluck('count', 'y');
+
+            if ($rows->isEmpty()) {
+                return collect();
+            }
+
+            return collect(range((int) $rows->keys()->min(), now()->year))->map(fn($y) => (object) [
+                'month' => (string) $y,
+                'count' => (int) ($rows[$y] ?? 0),
+            ]);
+        }
+
+        // 6 months: rolling, zero-filled, ordered across the new year
+        $rows = (clone $query)
+            ->where($column, '>=', now()->subMonths(5)->startOfMonth())
+            ->selectRaw("DATE_FORMAT({$column}, '%Y-%m') as ym, COUNT(*) as count")
+            ->groupByRaw("DATE_FORMAT({$column}, '%Y-%m')")
+            ->pluck('count', 'ym');
+
+        return collect(range(5, 0))->map(function ($i) use ($rows) {
+            $d = now()->startOfMonth()->subMonths($i);
+            return (object) ['month' => $d->format('M'), 'count' => (int) ($rows[$d->format('Y-m')] ?? 0)];
+        });
+    }
+
     private function buildVisitsChart(Request $request, int $barangayId): \Illuminate\Support\Collection
     {
         $period = $request->input('period', 'overall');
@@ -94,12 +168,11 @@ class DashboardController extends Controller
             ->where('ta.barangay_id', $barangayId);
 
         if ($period === 'overall') {
-            return (clone $base)
-                ->selectRaw("DATE_FORMAT(vh.visited_at, '%b') as month, MONTH(vh.visited_at) as month_num, COUNT(*) as count")
-                ->whereRaw("vh.visited_at >= NOW() - INTERVAL 6 MONTH")
-                ->groupByRaw("MONTH(vh.visited_at), DATE_FORMAT(vh.visited_at, '%b')")
-                ->orderByRaw("MONTH(vh.visited_at)")
-                ->get();
+            return $this->monthlySeries(clone $base, 'vh.visited_at', $request->input('visits_range', '6'));
+        }
+
+        if ($period === 'yearly') {
+            return $this->monthlySeries(clone $base, 'vh.visited_at', '12', (int) $request->input('year', now()->year));
         }
 
         if ($period === 'monthly') {
@@ -140,16 +213,16 @@ class DashboardController extends Controller
                     ->where('barangay_id', $barangayId)->where('is_archived', false)
             );
 
-        $base = DB::table(DB::raw("({$unionQuery->toSql()}) as all_listings"))
-            ->mergeBindings($unionQuery);
+        // fromSub keeps the union's bindings in the right order when more
+        // where clauses (month / year / week) are added after it.
+        $base = DB::query()->fromSub($unionQuery, 'all_listings');
 
         if ($period === 'overall') {
-            return (clone $base)
-                ->selectRaw("DATE_FORMAT(created_at, '%b') as month, MONTH(created_at) as month_num, COUNT(*) as count")
-                ->whereRaw("created_at >= NOW() - INTERVAL 6 MONTH")
-                ->groupByRaw("MONTH(created_at), DATE_FORMAT(created_at, '%b')")
-                ->orderByRaw("MONTH(created_at)")
-                ->get();
+            return $this->monthlySeries(clone $base, 'created_at', $request->input('listings_range', '6'));
+        }
+
+        if ($period === 'yearly') {
+            return $this->monthlySeries(clone $base, 'created_at', '12', (int) $request->input('year', now()->year));
         }
 
         if ($period === 'monthly') {
@@ -209,6 +282,29 @@ class DashboardController extends Controller
         return $q->selectRaw('vh.origin, COUNT(*) as count')
                  ->groupBy('vh.origin')
                  ->orderByDesc('count')
+                 ->get();
+    }
+
+    // Top countries of FOREIGN visitors at this barangay's attractions.
+    // Empty until the `country` column exists and visits start recording it.
+    private function buildCountryData(Request $request, int $barangayId, int $limit = 5): \Illuminate\Support\Collection
+    {
+        if (!Schema::hasColumn('visit_history', 'country')) {
+            return collect();
+        }
+
+        $q = DB::table('visit_history as vh')
+            ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
+            ->where('ta.barangay_id', $barangayId)
+            ->where('vh.origin', 'foreign')
+            ->whereNotNull('vh.country')
+            ->where('vh.country', '!=', '');
+        $this->applyDateFilter($q, $request, 'vh.visited_at');
+
+        return $q->selectRaw('vh.country, COUNT(*) as count')
+                 ->groupBy('vh.country')
+                 ->orderByDesc('count')
+                 ->limit($limit)
                  ->get();
     }
 
@@ -631,30 +727,24 @@ class DashboardController extends Controller
         ];
 
         // ── Charts (initial = overall / last 6 months) ────────────
-        $visitsPerMonth = DB::table('visit_history as vh')
-            ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
-            ->where('ta.barangay_id', $barangayId)
-            ->whereRaw("vh.visited_at >= DATE_SUB(NOW(), INTERVAL 6 MONTH)")
-            ->selectRaw("DATE_FORMAT(vh.visited_at, '%b') as month, MONTH(vh.visited_at) as month_num, COUNT(*) as count")
-            ->groupByRaw("MONTH(vh.visited_at), DATE_FORMAT(vh.visited_at, '%b')")
-            ->orderByRaw("MONTH(vh.visited_at)")
-            ->get();
-        $visitsPerMonth = $this->fillMissingMonths($visitsPerMonth, 'count');
+        $visitsPerMonth = $this->monthlySeries(
+            DB::table('visit_history as vh')
+                ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
+                ->where('ta.barangay_id', $barangayId),
+            'vh.visited_at', '6'
+        );
 
-        $newListingsPerMonth = DB::table(function ($q) use ($barangayId) {
-            $q->selectRaw("created_at")->from('tourist_attractions')
-                ->where('barangay_id', $barangayId)->where('is_archived', false)
-                ->unionAll(DB::table('services')->selectRaw("created_at")
-                    ->where('barangay_id', $barangayId)->where('is_archived', false))
-                ->unionAll(DB::table('products')->selectRaw("created_at")
-                    ->where('barangay_id', $barangayId)->where('is_archived', false));
-        }, 'all_listings')
-            ->selectRaw("DATE_FORMAT(created_at, '%b') as month, MONTH(created_at) as month_num, COUNT(*) as count")
-            ->whereRaw("created_at >= DATE_SUB(NOW(), INTERVAL 6 MONTH)")
-            ->groupByRaw("MONTH(created_at), DATE_FORMAT(created_at, '%b')")
-            ->orderByRaw("MONTH(created_at)")
-            ->get();
-        $newListingsPerMonth = $this->fillMissingMonths($newListingsPerMonth, 'count');
+        $newListingsPerMonth = $this->monthlySeries(
+            DB::table(function ($q) use ($barangayId) {
+                $q->selectRaw("created_at")->from('tourist_attractions')
+                    ->where('barangay_id', $barangayId)->where('is_archived', false)
+                    ->unionAll(DB::table('services')->selectRaw("created_at")
+                        ->where('barangay_id', $barangayId)->where('is_archived', false))
+                    ->unionAll(DB::table('products')->selectRaw("created_at")
+                        ->where('barangay_id', $barangayId)->where('is_archived', false));
+            }, 'all_listings'),
+            'created_at', '6'
+        );
 
         // ── Top Visited Spots (all-time, enriched with ratings) ───
         $topSpots = $this->enrichSpots(
@@ -690,6 +780,9 @@ class DashboardController extends Controller
             ->orderByDesc('count')
             ->get();
 
+        // Top 4 countries of foreign visitors (empty until country is recorded)
+        $visitorCountries = $this->buildCountryData(request(), $barangayId, 4);
+
         // ── Recent visits — grouped with companions attached ──────
         $recentVisits = $this->buildRecentVisits($barangayId, 10);
 
@@ -711,7 +804,7 @@ class DashboardController extends Controller
         return view('barangay-staff.dashboard', compact(
             'barangayName', 'barangayDisplayName', 'stats', 'listingTypes',
             'visitsPerMonth', 'newListingsPerMonth', 'topSpots', 'topRatedSpots',
-            'visitorSex', 'visitorOrigin', 'recentActivities',
+            'visitorSex', 'visitorOrigin', 'visitorCountries', 'recentActivities',
             'recentVisits', 'thisMonth', 'listingStatuses'
         ));
     }
@@ -743,8 +836,16 @@ class DashboardController extends Controller
             'topSpots'            => $topSpots,
             'genderData'          => $this->buildGenderData($request, $barangayId),
             'originData'          => $this->buildOriginData($request, $barangayId),
+            'countryData'         => $this->buildCountryData($request, $barangayId, 4),
+            'countryAll'          => $this->buildCountryData($request, $barangayId, 300),
             'label'               => $this->buildLabel($request),
             'trendLabel'          => $this->buildTrendLabel($request),
+            'visitsTrendLabel'    => $request->input('period', 'overall') === 'overall'
+                ? $this->rangeLabel($this->normalizeRange($request->input('visits_range', '6')))
+                : $this->buildTrendLabel($request),
+            'newListingsTrendLabel' => $request->input('period', 'overall') === 'overall'
+                ? $this->rangeLabel($this->normalizeRange($request->input('listings_range', '6')))
+                : $this->buildTrendLabel($request),
         ]);
     }
 
@@ -766,26 +867,11 @@ class DashboardController extends Controller
             'topRatedSpots'       => collect([]),
             'visitorSex'          => [],
             'visitorOrigin'       => collect([]),
+            'visitorCountries'    => collect([]),
             'recentActivities'    => collect([]),
             'recentVisits'        => collect([]),
             'thisMonth'           => ['visits' => 0, 'new_spots' => 0, 'new_services' => 0, 'new_products' => 0],
             'listingStatuses'     => ['active' => 0, 'inactive' => 0],
         ];
-    }
-
-    private function fillMissingMonths($data, $valueKey = 'count')
-    {
-        $months = [];
-        for ($i = 5; $i >= 0; $i--) {
-            $date      = now()->subMonths($i);
-            $monthName = $date->format('M');
-            $existing  = $data->firstWhere('month', $monthName);
-            $months[]  = $existing ?? (object)[
-                'month'     => $monthName,
-                'month_num' => $date->month,
-                $valueKey   => 0,
-            ];
-        }
-        return collect($months);
     }
 }

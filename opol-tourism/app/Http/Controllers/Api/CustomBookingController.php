@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Models\TourGuideRating;
 use App\Support\AttractionRules;
 use App\Support\BookingBlockers;
+use App\Support\Notify;
 use App\Models\ServiceRating;
 use App\Services\PayMongoService;
 use Illuminate\Http\Request;
@@ -901,6 +902,9 @@ class CustomBookingController extends Controller
             ->values()
             ->all();
 
+        if (in_array($row->status, ['pending', 'approved'], true)) {
+            Notify::providerServiceRemoved($booking, $row->service_id);
+        }
         $row->delete();
         $booking->update([
             'services'    => empty($remaining) ? null : $remaining,
@@ -1093,7 +1097,7 @@ class CustomBookingController extends Controller
             if ($oStart->gt($end) || $oEnd->lt($start)) continue;   // no overlap
 
             // Only the GUIDE part is lost — that tour's other parts stay as they are.
-            $this->setGuideStatus($other, 'rejected', 'Your guide was booked and paid for by another tourist on these dates. Please choose another guide.');
+            $this->setGuideStatus($other, 'rejected', 'Your guide was booked and paid for by another tourist on these dates. Please choose another guide.', false);
             $this->syncCustomStatus($other);
 
             DB::table('notifications')->insert([
@@ -1118,7 +1122,7 @@ class CustomBookingController extends Controller
     // row. The tour's overall status is worked out from ALL of them
     // (syncCustomStatus) — so a guide saying no does not reject the whole tour
     // while other parts are still pending or approved.
-    public function setGuideStatus(TourGuideBooking $booking, string $state, ?string $reason = null): void
+    public function setGuideStatus(TourGuideBooking $booking, string $state, ?string $reason = null, bool $tellTourist = true): void
     {
         DB::table($booking->getTable())
             ->where('id', $booking->id)
@@ -1129,6 +1133,28 @@ class CustomBookingController extends Controller
                 'updated_at'       => now(),
             ]);
         $booking->refresh();
+
+        // The tourist hears about the guide's answer (the swap flow tells them itself).
+        if ($tellTourist && in_array($state, ['accepted', 'rejected'], true)) {
+            try {
+                $guide = \App\Models\User::find($booking->tour_guide_id);
+                $who   = $guide->full_name ?? $guide->name ?? 'Your guide';
+                if ($state === 'accepted') {
+                    Notify::to($booking->tourist_id, '✅ Guide accepted',
+                        "{$who} accepted your custom tour (" . Notify::when($booking) . ').', $booking->id);
+                    // Guide was the last one outstanding -> it's time to pay.
+                    if (!BookingServiceStatus::where('booking_id', $booking->id)->where('status', '!=', 'approved')->exists()) {
+                        Notify::to($booking->tourist_id, '💳 Ready to pay',
+                            'Your guide and every provider have approved your custom tour. You can now pay the 20% downpayment within 48 hours.', $booking->id);
+                    }
+                } else {
+                    Notify::to($booking->tourist_id, '❌ Guide declined',
+                        "{$who} declined your custom tour" . ($reason ? ": {$reason}" : '.') . ' Open your booking to choose another guide or cancel.', $booking->id);
+                }
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Guide decision notify failed: ' . $e->getMessage());
+            }
+        }
     }
 
     // The tour's overall status while it is still being decided (before payment):
@@ -1290,11 +1316,20 @@ class CustomBookingController extends Controller
             ], 422);
         }
 
+        // The guide being replaced is told — unless they already said no themselves.
+        $oldGuideId = $booking->tour_guide_id;
+        $oldWasLive = in_array($booking->guide_status ?? '', ['pending', 'accepted'], true);
+        $oldWhen    = Notify::when($booking);
+
         $booking->update([
             'tour_guide_id'    => $guide->id,
             'guide_rate'       => $guide->guide_rate ?? 0,
             'rejection_reason' => null,
         ]);
+        if ($oldWasLive && $oldGuideId && $oldGuideId !== $guide->id) {
+            Notify::to($oldGuideId, '🔁 Tour reassigned',
+                "The tourist chose another guide for the custom tour on {$oldWhen}. Your dates are free.", $booking->id);
+        }
         $this->restartApprovalClocks($booking);   // guide part back to pending + 12h clock + tells the guide
         $this->syncCustomStatus($booking);
 
@@ -1322,6 +1357,10 @@ class CustomBookingController extends Controller
                     : 'A booking that has been paid can no longer be cancelled.',
             ], 422);
         }
+
+        // Tell the guide and every provider BEFORE the rows are deleted.
+        Notify::guideCancelled($booking);
+        Notify::providersCancelled($booking);
 
         $booking->update(['status' => 'cancelled']);
         BookingServiceStatus::where('booking_id', $booking->id)->delete();
