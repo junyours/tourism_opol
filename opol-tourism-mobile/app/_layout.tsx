@@ -4,9 +4,15 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { View, ActivityIndicator, LogBox } from 'react-native';
+import * as SplashScreen from 'expo-splash-screen';
 import Toast from 'react-native-toast-message';
 import { useAuthStore } from '../src/stores/authStore';
 import { COLORS } from '../src/constants/theme';
+import AnimatedSplash from '../src/components/AnimatedSplash';
+
+// Keep the native (static) splash visible until AnimatedSplash mounts and
+// takes over, so there is no blank flash between the two.
+SplashScreen.preventAutoHideAsync().catch(() => {});
 
 // Development-only noise: React Native logs this when a finger lifts without a
 // matching touch-down it recorded (two fingers at once, a touch that begins in a
@@ -69,6 +75,11 @@ function AuthGuard() {
 }
 
 export default function RootLayout() {
+  // Animated splash (swaying palms) shown on top of the app on every launch.
+  // AuthGuard keeps booting underneath it, so by the time it fades out the
+  // app is usually ready.
+  const [showSplash, setShowSplash] = useState(true);
+
   // FIX: previously short-circuited here with `if (Platform.OS ===
   // 'web') return <restriction message>` — deliberately blocking the
   // entire app (AuthGuard, all screens, everything) from ever
@@ -80,6 +91,7 @@ export default function RootLayout() {
         <StatusBar style="light" />
         <AuthGuard />
         <Toast />
+        {showSplash && <AnimatedSplash onFinish={() => setShowSplash(false)} />}
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
