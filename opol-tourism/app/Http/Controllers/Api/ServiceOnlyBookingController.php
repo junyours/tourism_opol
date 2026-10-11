@@ -254,6 +254,10 @@ class ServiceOnlyBookingController extends Controller
     // ── POST /api/bookings/service-only ─────────────────────────
     public function store(Request $request)
     {
+        if ($msg = \App\Support\BookingLimit::exceeded($request->user()->id, 'service_only')) {
+            return response()->json(['message' => $msg], 422);
+        }
+
         $validated = $request->validate([
             'service_ids'   => 'required|array|min:1',
             'service_ids.*' => 'required|uuid|exists:services,id',

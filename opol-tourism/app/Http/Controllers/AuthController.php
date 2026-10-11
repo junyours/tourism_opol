@@ -24,35 +24,66 @@ class AuthController extends Controller
             'password' => 'required',
         ]);
 
-        // Rate limit for login attempts (5 attempts per 5 minutes)
-        $loginKey = 'login-attempts:' . $request->ip();
-        
-        if (RateLimiter::tooManyAttempts($loginKey, 5)) {
-            $seconds = RateLimiter::availableIn($loginKey);
-            $minutes = ceil($seconds / 60);
-            return back()->withErrors(['email' => "Too many attempts. Please try again after {$minutes} minutes."]);
+        // Login lock: 3 wrong passwords -> locked for 5 minutes (per email + device).
+        // Same key format as the mobile API, so one "Clear login lock" works for both.
+        $max     = 3;
+        $lockSec = 300;
+        $loginKey = 'login-lock:' . strtolower($request->email) . '|' . $request->ip();
+
+        if (RateLimiter::tooManyAttempts($loginKey, $max)) {
+            return $this->lockedResponse(RateLimiter::availableIn($loginKey));
         }
 
-        $user = User::where('email', $request->email)->first();
+        $user = User::whereRaw('LOWER(email) = ?', [strtolower($request->email)])->first();
 
-        if (!$user) {
-            RateLimiter::hit($loginKey, 300); // 5 minutes
-            return back()->withErrors(['email' => 'Invalid credentials.']);
+        if ($user && !$user->is_active || $user && $user->is_archived) {
+            return back()->withErrors(['email' => 'Your account has been deactivated.'])->withInput($request->only('email'));
         }
 
-        if (!$user->is_active || $user->is_archived) {
-            return back()->withErrors(['email' => 'Your account has been deactivated.']);
-        }
-
-        if ($user->password && Hash::check($request->password, $user->password)) {
+        if ($user && $user->password && Hash::check($request->password, $user->password)) {
             RateLimiter::clear($loginKey);
             $user->update(['last_login' => now()]);
             Auth::login($user, $request->filled('remember'));
             return $this->redirectToDashboard($user);
         }
 
-        RateLimiter::hit($loginKey, 300);
-        return back()->withErrors(['password' => 'Invalid password.']);
+        // Wrong email or password -> count it
+        RateLimiter::hit($loginKey, $lockSec);
+        $this->rememberLoginIp($request->email, $request->ip());
+
+        if (RateLimiter::tooManyAttempts($loginKey, $max)) {
+            // Restart the timer so the lock lasts a full 5 minutes from this attempt
+            RateLimiter::clear($loginKey);
+            for ($i = 0; $i < $max; $i++) {
+                RateLimiter::hit($loginKey, $lockSec);
+            }
+            return $this->lockedResponse(RateLimiter::availableIn($loginKey));
+        }
+
+        $left = RateLimiter::remaining($loginKey, $max);
+        return back()
+            ->withErrors(['email' => 'Invalid email or password. ' . $left . ' attempt' . ($left === 1 ? '' : 's') . ' left before your login is locked.'])
+            ->with('attempts_left', $left)
+            ->withInput($request->only('email'));
+    }
+
+    private function lockedResponse(int $seconds)
+    {
+        $mmss = floor($seconds / 60) . ':' . str_pad($seconds % 60, 2, '0', STR_PAD_LEFT);
+        return back()
+            ->withErrors(['email' => "Too many failed attempts. Try again in {$mmss}."])
+            ->with('lock_seconds', $seconds);
+    }
+
+    // Remember which devices failed for this email so the lock can be cleared later
+    private function rememberLoginIp(string $email, ?string $ip): void
+    {
+        $k   = 'login-lock-ips:' . strtolower($email);
+        $ips = \Cache::get($k, []);
+        if (!in_array($ip, $ips, true)) {
+            $ips[] = $ip;
+        }
+        \Cache::put($k, $ips, now()->addMinutes(10));
     }
 
     protected function redirectToDashboard(User $user)
@@ -228,6 +259,7 @@ class AuthController extends Controller
 
         $user->update(['password' => Hash::make($request->password)]);
         DB::table('password_reset_tokens')->where('email', $request->email)->delete();
+        \App\Http\Controllers\Api\AuthApiController::clearLoginLock($request->email);
 
         return redirect()->route('login')->with('success', 'Password reset successfully! Please login with your new password.');
     }

@@ -14,6 +14,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { useAuthStore } from '../../../stores/authStore';
 import { profileApi, authApi, BASE_URL } from '../../../services/api';
 import FootprintDetailModal from '../../../components/FootprintDetailModal';
+import PasswordStrength, { isPasswordValid } from '../../../components/PasswordStrength';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import { COLORS } from '../../../constants/theme'; // ← import your theme
@@ -191,7 +192,7 @@ function ChangePasswordModal({
 
   const handleSavePassword = async () => {
     if (!newPass || !confirmPass) { Alert.alert('Required', 'Please fill in all fields.'); return; }
-    if (newPass.length < 8)       { Alert.alert('Too Short', 'Password must be at least 8 characters.'); return; }
+    if (!isPasswordValid(newPass)) { Alert.alert('Weak Password', 'Your password needs at least 8 characters, one capital letter, one number and one special character.'); return; }
     if (newPass !== confirmPass)   { Alert.alert('Mismatch', 'Passwords do not match.'); return; }
     setLoading(true);
     try {
@@ -298,12 +299,13 @@ function ChangePasswordModal({
         <Text style={cp.fieldLabel}>New Password</Text>
         <View style={cp.inputRow}>
           <Ionicons name="lock-closed-outline" size={16} color={COLORS.textMuted} style={{ marginRight: 8 }} />
-          <TextInput style={[cp.input, { flex: 1 }]} placeholder="Minimum 8 characters" placeholderTextColor={COLORS.textMuted}
+          <TextInput style={[cp.input, { flex: 1 }]} placeholder="Create a strong password" placeholderTextColor={COLORS.textMuted}
             value={newPass} onChangeText={setNewPass} secureTextEntry={!showNew} autoCapitalize="none" returnKeyType="next" />
           <TouchableOpacity onPress={() => setShowNew(p => !p)}>
             <Ionicons name={showNew ? 'eye-off-outline' : 'eye-outline'} size={16} color={COLORS.textMuted} />
           </TouchableOpacity>
         </View>
+        <PasswordStrength password={newPass} />
         <Text style={[cp.fieldLabel, { marginTop: 12 }]}>Confirm Password</Text>
         <View style={cp.inputRow}>
           <Ionicons name="lock-closed-outline" size={16} color={COLORS.textMuted} style={{ marginRight: 8 }} />

@@ -224,6 +224,10 @@ class TouristBookingApiController extends Controller
     // ── POST /api/bookings/package ────────────────────────────
     public function createPackage(Request $request)
     {
+        if ($msg = \App\Support\BookingLimit::exceeded($request->user()->id, 'package')) {
+            return response()->json(['message' => $msg], 422);
+        }
+
         $validated = $request->validate([
             'package_id'    => 'required|uuid|exists:packages,id',
             'tour_guide_id' => 'required|uuid|exists:profiles,id',
@@ -424,6 +428,10 @@ class TouristBookingApiController extends Controller
     // ── POST /api/bookings/package/payment-link ───────────────
     public function createPackagePaymentLink(Request $request)
     {
+        if ($msg = \App\Support\BookingLimit::exceeded($request->user()->id, 'package')) {
+            return response()->json(['message' => $msg], 422);
+        }
+
         $validated = $request->validate([
             'package_id'    => 'required|uuid|exists:packages,id',
             'tour_guide_id' => 'required|uuid|exists:profiles,id',
@@ -882,6 +890,10 @@ class TouristBookingApiController extends Controller
     // ── POST /api/bookings/custom ─────────────────────────────
     public function createCustom(Request $request)
     {
+        if ($msg = \App\Support\BookingLimit::exceeded($request->user()->id, 'custom')) {
+            return response()->json(['message' => $msg], 422);
+        }
+
         $validated = $request->validate([
             'tour_guide_id'  => 'required|uuid|exists:profiles,id',
             'spot_ids'       => 'required|array|min:1|max:3',

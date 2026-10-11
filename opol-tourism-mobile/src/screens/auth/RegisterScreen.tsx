@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
   KeyboardAvoidingView, Platform, ScrollView, Alert, Keyboard,
-  ActivityIndicator, StatusBar, Image,
+  ActivityIndicator, StatusBar, Image, Modal,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -11,11 +11,13 @@ import * as ImagePicker from 'expo-image-picker';
 import { useAuthStore } from '../../../src/stores/authStore';
 import TermsModal from '../../../src/components/TermsModal';
 import CountryPickerModal from '../../../src/components/CountryPickerModal';
+import PasswordStrength, { isPasswordValid } from '../../../src/components/PasswordStrength';
 
 const T = {
   coral:     '#e85d4f',
   coralDark: '#c73e2f',
-  teal:      '#2d6a4f',
+  teal:      '#e85d4f',   // was green — now the app coral
+  ok:        '#2d6a4f',   // success ticks only (e.g. passwords match)
   ink:       '#2d1f1c',
   ink2:      '#5c4038',
   ink3:      '#9b7b6e',
@@ -77,6 +79,9 @@ export default function RegisterScreen() {
   const [barangayId, setBarangayId]     = useState<number | null>(null);
   const [showBarangay, setShowBarangay] = useState(false);
   const [phoneText, setPhoneText]       = useState('');
+  const [pwText, setPwText]             = useState('');
+  const [confirmText, setConfirmText]     = useState('');
+  const [successVisible, setSuccessVisible] = useState(false);
 
   const [barangayClearance, setBarangayClearance] = useState<DocImage>(null);
   const [validId, setValidId]                     = useState<DocImage>(null);
@@ -161,6 +166,9 @@ export default function RegisterScreen() {
     if (!email.toLowerCase().endsWith('@gmail.com')) {
       Alert.alert('Invalid Email', 'Only Gmail addresses are accepted (e.g. yourname@gmail.com).'); return;
     }
+    if (!isPasswordValid(password)) {
+      Alert.alert('Weak Password', 'Your password needs at least 8 characters, one capital letter, one number and one special character.'); return;
+    }
     if (password !== password_confirmation) {
       Alert.alert('Password Mismatch', 'Passwords do not match.'); return;
     }
@@ -217,6 +225,9 @@ export default function RegisterScreen() {
           pathname: '/(auth)/waiting-approval',
           params:   { email },
         });
+      } else {
+        // Tourist: account is created but not signed in — show a confirmation, then go to Sign In
+        setSuccessVisible(true);
       }
     } catch (err: any) {
       const errors = err?.response?.data?.errors;
@@ -273,12 +284,12 @@ export default function RegisterScreen() {
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#1a3a2a' }}>
+    <View style={{ flex: 1, backgroundColor: '#c73e2f' }}>
       <StatusBar barStyle="light-content" />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         <ScrollView ref={scrollRef} contentContainerStyle={{ flexGrow: 1, paddingBottom: Platform.OS === 'android' ? kb : 0 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
 
-          <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={hdr.wrap}>
+          <LinearGradient colors={['#c73e2f', '#e85d4f']} style={hdr.wrap}>
             <TouchableOpacity style={hdr.back} onPress={() => router.back()}>
               <View style={hdr.backCircle}>
                 <Ionicons name="arrow-back" size={18} color="#fff" />
@@ -310,7 +321,7 @@ export default function RegisterScreen() {
               >
                 <View style={frm.roleDropdownLeft}>
                   <View style={[frm.roleIconWrap, {
-                    backgroundColor: role === 'tourist' ? 'rgba(232,93,79,0.1)' : 'rgba(45,106,79,0.1)',
+                    backgroundColor: role === 'tourist' ? 'rgba(232,93,79,0.1)' : 'rgba(232,93,79,0.1)',
                   }]}>
                     <Ionicons
                       name={role === 'tourist' ? 'person-outline' : 'storefront-outline'}
@@ -344,7 +355,7 @@ export default function RegisterScreen() {
                     >
                       <View style={[frm.roleIconWrap, {
                         backgroundColor: role === opt.value
-                          ? (opt.value === 'tourist' ? 'rgba(232,93,79,0.1)' : 'rgba(45,106,79,0.1)')
+                          ? (opt.value === 'tourist' ? 'rgba(232,93,79,0.1)' : 'rgba(232,93,79,0.1)')
                           : 'rgba(0,0,0,0.04)',
                       }]}>
                         <Ionicons
@@ -447,7 +458,7 @@ export default function RegisterScreen() {
                   onSubmitEditing={() => passwordRef.current?.focus()}
                 />
                 {phoneText.length > 0 && (
-                  <Text style={{ fontSize: 11, color: phoneText.length === 11 ? T.teal : T.ink3, marginLeft: 4 }}>
+                  <Text style={{ fontSize: 11, color: phoneText.length === 11 ? T.ok : T.ink3, marginLeft: 4 }}>
                     {phoneText.length}/11
                   </Text>
                 )}
@@ -463,10 +474,10 @@ export default function RegisterScreen() {
                   ref={passwordRef}
                   onFocus={() => scrollToInput(passwordRef)}
                   style={[frm.input, { flex: 1 }]}
-                  placeholder="Password (min 8 characters)"
+                  placeholder="Create a strong password"
                   placeholderTextColor={T.ink3}
                   defaultValue=""
-                  onChangeText={v => { passwordVal.current = v; }}
+                  onChangeText={v => { passwordVal.current = v; setPwText(v); }}
                   secureTextEntry={!showPass.password}
                   autoCapitalize="none"
                   returnKeyType="next"
@@ -478,6 +489,7 @@ export default function RegisterScreen() {
                   <Ionicons name={showPass.password ? 'eye-off-outline' : 'eye-outline'} size={15} color={T.ink3} />
                 </TouchableOpacity>
               </View>
+              <PasswordStrength password={pwText} />
             </View>
 
             {/* Confirm Password */}
@@ -492,7 +504,7 @@ export default function RegisterScreen() {
                   placeholder="Confirm Password"
                   placeholderTextColor={T.ink3}
                   defaultValue=""
-                  onChangeText={v => { confirmVal.current = v; }}
+                  onChangeText={v => { confirmVal.current = v; setConfirmText(v); }}
                   secureTextEntry={!showPass.confirm}
                   autoCapitalize="none"
                   returnKeyType="done"
@@ -504,6 +516,11 @@ export default function RegisterScreen() {
                   <Ionicons name={showPass.confirm ? 'eye-off-outline' : 'eye-outline'} size={15} color={T.ink3} />
                 </TouchableOpacity>
               </View>
+              {confirmText.length > 0 && (
+                <Text style={[frm.fieldHint, { color: confirmText === pwText ? T.ok : T.coral, fontWeight: '600' }]}>
+                  {confirmText === pwText ? 'Passwords match' : 'Passwords do not match'}
+                </Text>
+              )}
             </View>
 
             {/* Tourist-only fields */}
@@ -662,6 +679,30 @@ export default function RegisterScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
 
+      {/* ── Account created ── */}
+      <Modal visible={successVisible} transparent animationType="fade" statusBarTranslucent onRequestClose={() => {}}>
+        <View style={ok.backdrop}>
+          <View style={ok.card}>
+            <View style={ok.iconWrap}>
+              <Ionicons name="checkmark" size={38} color="#fff" />
+            </View>
+            <Text style={ok.title}>You're all set!</Text>
+            <Text style={ok.sub}>
+              Your account has been created successfully.{'\n'}Sign in to start exploring Opol.
+            </Text>
+            <TouchableOpacity
+              activeOpacity={0.88}
+              style={{ borderRadius: 12, overflow: 'hidden', alignSelf: 'stretch' }}
+              onPress={() => { setSuccessVisible(false); router.replace('/(auth)/login'); }}
+            >
+              <LinearGradient colors={[T.coral, T.coralDark]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={frm.btn}>
+                <Text style={frm.btnText}>Go to Sign In</Text>
+              </LinearGradient>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       {/* ── Country picker (Foreign Country) ── */}
       <CountryPickerModal
         visible={showCountry}
@@ -687,6 +728,14 @@ export default function RegisterScreen() {
   );
 }
 
+const ok = StyleSheet.create({
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', alignItems: 'center', padding: 28 },
+  card:     { width: '100%', maxWidth: 360, backgroundColor: T.warmWhite, borderRadius: 24, paddingHorizontal: 24, paddingTop: 32, paddingBottom: 24, alignItems: 'center', gap: 10 },
+  iconWrap: { width: 72, height: 72, borderRadius: 36, backgroundColor: T.teal, justifyContent: 'center', alignItems: 'center', marginBottom: 6 },
+  title:    { fontSize: 22, fontWeight: '800', color: T.ink },
+  sub:      { fontSize: 13, color: T.ink3, textAlign: 'center', lineHeight: 20, marginBottom: 14 },
+});
+
 const hdr = StyleSheet.create({
   wrap:            { paddingTop: 56, paddingBottom: OVERLAP + 24, paddingHorizontal: 28 },
   back:            { marginBottom: 20, alignSelf: 'flex-start' },
@@ -695,7 +744,7 @@ const hdr = StyleSheet.create({
   logoMark:        { width: 80, height: 80, borderRadius: 40, backgroundColor: 'rgba(255,255,255,0.15)', justifyContent: 'center', alignItems: 'center', borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.2)' },
   wonderfulLine:   { fontSize: 20, lineHeight: 24, marginBottom: 2 },
   wonderfulBold:   { fontWeight: '800', color: '#fff' },
-  wonderfulAccent: { fontWeight: '700', fontStyle: 'italic', color: T.coral },
+  wonderfulAccent: { fontWeight: '700', fontStyle: 'italic', color: '#ffd9d3' },
   createLine:      { fontSize: 26, fontWeight: '800', color: '#fff', lineHeight: 30, marginBottom: 6 },
   heroSub:         { fontSize: 11, color: 'rgba(255,255,255,0.5)', lineHeight: 17, fontWeight: '300' },
 });
@@ -717,7 +766,7 @@ const frm = StyleSheet.create({
   roleOptionActive:  { backgroundColor: 'rgba(0,0,0,0.02)' },
   roleOptionLabel:   { fontSize: 14, fontWeight: '700', color: T.ink },
   roleOptionSub:     { fontSize: 11, color: T.ink3, marginTop: 1 },
-  infoBanner:        { flexDirection: 'row', gap: 8, backgroundColor: 'rgba(45,106,79,0.08)', borderRadius: 10, padding: 12, marginBottom: 16, alignItems: 'flex-start' },
+  infoBanner:        { flexDirection: 'row', gap: 8, backgroundColor: 'rgba(232,93,79,0.08)', borderRadius: 10, padding: 12, marginBottom: 16, alignItems: 'flex-start' },
   infoBannerText:    { flex: 1, fontSize: 12, color: T.teal, lineHeight: 18 },
   fieldWrap:         { marginBottom: 12 },
   label:             { fontSize: 10, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase', color: T.ink2, marginBottom: 6 },
@@ -733,16 +782,16 @@ const frm = StyleSheet.create({
   docStatusRow:         { flexDirection: 'row', gap: 8, marginBottom: 12 },
   docStatusPill:        { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 20, borderWidth: 1 },
   docStatusPillPending: { backgroundColor: 'rgba(0,0,0,0.03)', borderColor: T.border },
-  docStatusPillDone:    { backgroundColor: 'rgba(45,106,79,0.08)', borderColor: 'rgba(45,106,79,0.25)' },
+  docStatusPillDone:    { backgroundColor: 'rgba(232,93,79,0.08)', borderColor: 'rgba(232,93,79,0.25)' },
   docStatusText:        { fontSize: 11, color: T.ink3, fontWeight: '500' },
   docStatusTextDone:    { color: T.teal, fontWeight: '600' },
   imageSlotWrap:          { borderWidth: 1.5, borderColor: T.border, borderRadius: 12, backgroundColor: '#fff', marginBottom: 12, overflow: 'hidden' },
   imageSlotHeader:        { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: T.sand },
-  imageSlotIconWrap:      { width: 30, height: 30, borderRadius: 8, backgroundColor: 'rgba(45,106,79,0.08)', justifyContent: 'center', alignItems: 'center' },
+  imageSlotIconWrap:      { width: 30, height: 30, borderRadius: 8, backgroundColor: 'rgba(232,93,79,0.08)', justifyContent: 'center', alignItems: 'center' },
   imageSlotLabel:         { fontSize: 13, fontWeight: '700', color: T.ink },
   imageSlotSub:           { fontSize: 11, color: T.ink3, marginTop: 1 },
   imageUploadSlot:        { paddingVertical: 24, alignItems: 'center', gap: 5 },
-  imageUploadIcon:        { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(45,106,79,0.06)', justifyContent: 'center', alignItems: 'center', marginBottom: 4 },
+  imageUploadIcon:        { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(232,93,79,0.06)', justifyContent: 'center', alignItems: 'center', marginBottom: 4 },
   imageUploadText:        { fontSize: 13, fontWeight: '600', color: T.teal },
   imageUploadSub:         { fontSize: 11, color: T.ink3, marginTop: 1 },
   imagePreviewWrap:       { position: 'relative' },

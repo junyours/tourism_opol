@@ -25,7 +25,7 @@ interface AuthState {
   isAuthenticated: boolean;
   loadStoredAuth:  () => Promise<void>;
   login:           (email: string, password: string) => Promise<void>;
-  register:        (data: FormData) => Promise<{ pending?: boolean; email?: string }>;
+  register:        (data: FormData) => Promise<{ pending?: boolean; registered?: boolean; email?: string }>;
   logout:          () => Promise<void>;
   updateUser:      (data: Partial<User>) => void;
 }
@@ -119,8 +119,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  // Returns { pending: true, email } for local_provider so register screen
-  // can redirect to waiting-approval without storing a token
+  // Returns { pending: true, email } for local_provider (register screen goes to
+  // waiting-approval) or { registered: true } for tourist (success message, then Sign In).
+  // Neither stores a token.
   register: async (formData: FormData) => {
     set({ isLoading: true });
     try {
@@ -148,12 +149,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         return { pending: true, email: data.user.email };
       }
 
-      // Tourist — immediate access
-      const { token, user } = data;
-      await SecureStore.setItemAsync('auth_token', token);
-      await SecureStore.setItemAsync('auth_user', JSON.stringify(user));
-      set({ token, user, isAuthenticated: true });
-      return {};
+      // Tourist — account created, NOT signed in; the register screen shows a
+      // success message and sends them to Sign In
+      return { registered: true, email: data.user?.email };
     } finally {
       set({ isLoading: false });
     }

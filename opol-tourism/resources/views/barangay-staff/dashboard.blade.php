@@ -90,6 +90,9 @@
 .ori-bar   { flex:1; height:5px; background:var(--border); border-radius:999px; overflow:hidden; }
 .ori-fill  { height:100%; border-radius:999px; background:linear-gradient(90deg,var(--red-dark),var(--red-mid)); transition:width .7s ease; }
 .ori-cnt   { font-size:.67rem; font-weight:700; color:var(--ink-3); width:28px; text-align:right; flex-shrink:0; }
+.origins-scroll .ori-bar { position:relative; overflow:visible; }
+.origins-scroll .ori-bar::after { content:attr(data-tip); position:absolute; left:var(--w,0%); bottom:calc(100% + 7px); transform:translateX(-50%) translateY(3px); background:var(--ink,#1f2937); color:#fff; font-size:.62rem; font-weight:700; line-height:1; padding:5px 8px; border-radius:6px; white-space:nowrap; pointer-events:none; opacity:0; transition:opacity .12s ease, transform .12s ease; z-index:5; }
+.origins-scroll .ori-item:hover .ori-bar::after { opacity:1; transform:translateX(-50%) translateY(0); }
 .ori-empty { font-size:.72rem; color:var(--ink-3); text-align:center; padding:18px 0; }
 .sub-cards-row { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:20px; }
 .sub-card { background:var(--white); border-radius:var(--card-r); border:1px solid var(--border); padding:13px 14px; box-shadow:0 1px 4px rgba(0,0,0,.04); display:flex; align-items:center; gap:11px; transition:transform .18s,box-shadow .18s; position:relative; overflow:hidden; }
@@ -470,13 +473,13 @@
                     <span class="dc-head-title">Visitor Origins</span>
                 </div>
                 <div class="origins-scroll" id="originsBody">
-                    @php $maxO = $visitorOrigin->max('count') ?: 1; @endphp
+                    @php $totO = (int) $visitorOrigin->sum('count') ?: 1; @endphp
                     @forelse($visitorOrigin as $idx => $o)
                     <div class="ori-item">
                         <div class="ori-rank">{{ $idx + 1 }}</div>
                         <div class="ori-name" title="{{ $o->origin ?? 'Unknown' }}">{{ $o->origin ? \Illuminate\Support\Str::of($o->origin)->replace('_', ' ')->title() : 'Unknown' }}</div>
-                        <div class="ori-bar"><div class="ori-fill" style="width:{{ round(($o->count/$maxO)*100) }}%"></div></div>
-                        <div class="ori-cnt">{{ $o->count }}</div>
+                        <div class="ori-bar" data-tip="{{ round(($o->count/$totO)*100) }}%" style="--w:{{ round(($o->count/$totO)*100) }}%"><div class="ori-fill" style="width:{{ round(($o->count/$totO)*100) }}%"></div></div>
+                        <div class="ori-cnt" data-count="{{ $o->count }}">{{ $o->count }}</div>
                     </div>
                     @empty
                     <div class="ori-empty">No origin data yet.</div>
@@ -491,13 +494,30 @@
                     <button type="button" class="cty-all" id="countryAllBtn" onclick="openCountries()">View all</button>
                 </div>
                 <div class="origins-scroll" id="countriesBody">
-                    @php $maxC = ($visitorCountries ?? collect())->max('count') ?: 1; @endphp
-                    @forelse(($visitorCountries ?? collect()) as $idx => $c)
+                    @php
+                        $cAll   = collect($visitorCountries ?? [])->values();
+                        $cTotal = (int) $cAll->sum('count');
+                        $cRows  = [];
+                        if ($cTotal > 0) {
+                            $top = $cAll->take(3);
+                            $used = 0;
+                            foreach ($top as $c) {
+                                $p = (int) round(($c->count / $cTotal) * 100);
+                                $used += $p;
+                                $cRows[] = ['name' => $c->country, 'count' => (int) $c->count, 'pct' => $p, 'others' => false];
+                            }
+                            if ($cAll->count() > 3) {
+                                $oc = $cTotal - (int) $top->sum('count');
+                                $cRows[] = ['name' => 'Others', 'count' => $oc, 'pct' => max(0, 100 - $used), 'others' => true];
+                            }
+                        }
+                    @endphp
+                    @forelse($cRows as $idx => $r)
                     <div class="ori-item">
                         <div class="ori-rank">{{ $idx + 1 }}</div>
-                        <div class="ori-name" title="{{ $c->country }}">{{ $c->country }}</div>
-                        <div class="ori-bar"><div class="ori-fill" style="width:{{ round(($c->count/$maxC)*100) }}%"></div></div>
-                        <div class="ori-cnt">{{ $c->count }}</div>
+                        <div class="ori-name" title="{{ $r['name'] }}">{{ $r['name'] }}</div>
+                        <div class="ori-bar" data-tip="{{ $r['pct'] }}%" style="--w:{{ $r['pct'] }}%"><div class="ori-fill" @if($r['others']) style="width:{{ $r['pct'] }}%;background:var(--ink-3);opacity:.55" @else style="width:{{ $r['pct'] }}%" @endif></div></div>
+                        <div class="ori-cnt">{{ $r['count'] }}</div>
                     </div>
                     @empty
                     <div class="ori-empty">No country data yet.</div>
@@ -898,18 +918,19 @@ function updateGender(d) {
     document.getElementById('gFootF').textContent          = `Female ${fp}%`;
 }
 
+function oriPct(count, total) { return total ? Math.round((count / total) * 100) : 0; }
 function updateOrigins(data) {
     const body = document.getElementById('originsBody');
     if (!data || data.length === 0) {
         body.innerHTML = '<div class="ori-empty">No origin data for this period.</div>'; return;
     }
-    const max = Math.max(...data.map(o => o.count)) || 1;
+    const total = data.reduce((n, o) => n + Number(o.count || 0), 0) || 1;
     body.innerHTML = data.map((o, idx) => `
         <div class="ori-item">
             <div class="ori-rank">${idx + 1}</div>
             <div class="ori-name" title="${o.origin ?? 'Unknown'}">${formatOrigin(o.origin)}</div>
-            <div class="ori-bar"><div class="ori-fill" style="width:${Math.round((o.count / max) * 100)}%"></div></div>
-            <div class="ori-cnt">${o.count}</div>
+            <div class="ori-bar" data-tip="${oriPct(o.count, total)}%" style="--w:${oriPct(o.count, total)}%"><div class="ori-fill" style="width:${oriPct(o.count, total)}%"></div></div>
+            <div class="ori-cnt" data-count="${o.count}">${o.count}</div>
         </div>`).join('');
 }
 
@@ -921,10 +942,10 @@ function openCountries() {
     document.getElementById('ctySub').textContent = window.countryLabel || 'Overall';
     document.getElementById('ctyList').innerHTML = all.length
         ? all.map((o, i) => `
-            <div class="ori-item">
+            <div class="ori-item" title="${total ? Math.round((o.count / total) * 100) : 0}%">
                 <div class="ori-rank">${i + 1}</div>
                 <div class="ori-name" style="width:130px" title="${esc(o.country)}">${esc(o.country)}</div>
-                <div class="ori-bar"><div class="ori-fill" style="width:${Math.round((o.count / max) * 100)}%"></div></div>
+                <div class="ori-bar"><div class="ori-fill" style="width:${total ? Math.round((o.count / total) * 100) : 0}%"></div></div>
                 <div class="ori-cnt">${o.count}</div>
             </div>`).join('')
         : '<div class="ori-empty">No country data for this period.</div>';
@@ -939,16 +960,28 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeCountri
 function updateCountries(data) {
     const body = document.getElementById('countriesBody');
     if (!body) return;
-    if (!data || data.length === 0) {
+    const total = (data || []).reduce((n, o) => n + Number(o.count || 0), 0);
+    if (!data || data.length === 0 || total === 0) {
         body.innerHTML = '<div class="ori-empty">No country data for this period.</div>'; return;
     }
-    const max = Math.max(...data.map(o => o.count)) || 1;
-    body.innerHTML = data.map((o, idx) => `
+    const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    const top = data.slice(0, 3);
+    let used = 0;
+    const rows = top.map(o => {
+        const pct = Math.round((o.count / total) * 100);
+        used += pct;
+        return { name: o.country, count: Number(o.count), pct, others: false };
+    });
+    if (data.length > 3) {
+        const oc = total - top.reduce((n, o) => n + Number(o.count || 0), 0);
+        rows.push({ name: 'Others', count: oc, pct: Math.max(0, 100 - used), others: true });
+    }
+    body.innerHTML = rows.map((r, idx) => `
         <div class="ori-item">
             <div class="ori-rank">${idx + 1}</div>
-            <div class="ori-name" title="${o.country}">${o.country}</div>
-            <div class="ori-bar"><div class="ori-fill" style="width:${Math.round((o.count / max) * 100)}%"></div></div>
-            <div class="ori-cnt">${o.count}</div>
+            <div class="ori-name" title="${esc(r.name)}">${esc(r.name)}</div>
+            <div class="ori-bar" data-tip="${r.pct}%" style="--w:${r.pct}%"><div class="ori-fill" style="width:${r.pct}%${r.others ? ';background:var(--ink-3);opacity:.55' : ''}"></div></div>
+            <div class="ori-cnt">${r.count}</div>
         </div>`).join('');
 }
 
@@ -1329,44 +1362,47 @@ switchPeriod('overall');
 
     function updateOriginUI(origin) {
         if (!origin) return;
-        const body  = document.getElementById('originsBody');
-        const items = body.querySelectorAll('.ori-item');
-        let found   = false;
-        let maxCnt  = 0;
+        const body = document.getElementById('originsBody');
+        let found  = false;
 
-        items.forEach(item => {
+        body.querySelectorAll('.ori-item').forEach(item => {
             const nameEl = item.querySelector('.ori-name');
             const cntEl  = item.querySelector('.ori-cnt');
             if (!nameEl || !cntEl) return;
             if (nameEl.title === origin) {
-                cntEl.textContent = (parseInt(cntEl.textContent, 10) || 0) + 1;
+                cntEl.dataset.count = (parseInt(cntEl.dataset.count, 10) || 0) + 1;
                 found = true;
             }
-            const c = parseInt(cntEl.textContent, 10) || 0;
-            if (c > maxCnt) maxCnt = c;
-        });
-
-        items.forEach(item => {
-            const cntEl  = item.querySelector('.ori-cnt');
-            const fillEl = item.querySelector('.ori-fill');
-            if (!cntEl || !fillEl || maxCnt === 0) return;
-            fillEl.style.width = Math.round((parseInt(cntEl.textContent, 10) / maxCnt) * 100) + '%';
         });
 
         if (!found) {
             const empty = body.querySelector('.ori-empty');
             if (empty) empty.remove();
-            const idx = items.length + 1;
+            const idx = body.querySelectorAll('.ori-item').length + 1;
             const row = document.createElement('div');
             row.className = 'ori-item';
             row.innerHTML = `
                 <div class="ori-rank">${idx}</div>
                 <div class="ori-name" title="${origin}">${formatOrigin(origin)}</div>
-                <div class="ori-bar"><div class="ori-fill" style="width:100%"></div></div>
-                <div class="ori-cnt">1</div>
+                <div class="ori-bar" data-tip="0%" style="--w:0%"><div class="ori-fill" style="width:0%"></div></div>
+                <div class="ori-cnt" data-count="1">1</div>
             `;
             body.appendChild(row);
         }
+
+        // every row is a share of the new total
+        const rows  = [...body.querySelectorAll('.ori-item')];
+        const total = rows.reduce((n, r) => n + (parseInt(r.querySelector('.ori-cnt')?.dataset.count, 10) || 0), 0) || 1;
+        rows.forEach(r => {
+            const cntEl = r.querySelector('.ori-cnt');
+            const fill  = r.querySelector('.ori-fill');
+            const c = parseInt(cntEl.dataset.count, 10) || 0;
+            cntEl.textContent = c;
+            fill.style.width = oriPct(c, total) + '%';
+            const bar = r.querySelector('.ori-bar');
+            bar.dataset.tip = oriPct(c, total) + '%';
+            bar.style.setProperty('--w', oriPct(c, total) + '%');
+        });
     }
 
     function updateChart() {

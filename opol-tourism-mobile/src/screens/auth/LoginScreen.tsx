@@ -77,9 +77,9 @@ const SlideHero = memo(function SlideHero({ slides, loading }: { slides: Slide[]
 
   if (!slides.length) {
     return (
-      <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={hero.wrap}>
+      <LinearGradient colors={['#c73e2f', '#e85d4f']} style={hero.wrap}>
         <View style={hero.caption}>
-          <Text style={hero.kicker}>WONDERFUL OPOL</Text>
+          <Text style={[hero.kicker, { color: '#ffd9d3' }]}>WONDERFUL OPOL</Text>
           <Text style={hero.title}>Explore{'\n'}Opol.</Text>
           <Text style={hero.sub}>A coastal gem in Mindanao</Text>
         </View>
@@ -148,6 +148,16 @@ export default function LoginScreen() {
   const [slides, setSlides]    = useState<Slide[]>([]);
   const [loadingSlides, setLS] = useState(true);
   const { login, isLoading }   = useAuthStore();
+  const [lockLeft,     setLockLeft]     = useState(0);      // seconds left on the login lock
+  const [attemptsLeft, setAttemptsLeft] = useState<number | null>(null);
+
+  // Countdown while locked
+  useEffect(() => {
+    if (lockLeft <= 0) return;
+    const id = setInterval(() => setLockLeft(v => (v <= 1 ? 0 : v - 1)), 1000);
+    return () => clearInterval(id);
+  }, [lockLeft > 0]);
+  const fmtLock = `${Math.floor(lockLeft / 60)}:${String(lockLeft % 60).padStart(2, '0')}`;
   const router                 = useRouter();
 
   // ── Keyboard: lift the form above the keyboard and scroll the tapped field into view ──
@@ -159,15 +169,16 @@ export default function LoginScreen() {
     return () => { show.remove(); hide.remove(); };
   }, []);
   const scrollToInput = (input: React.RefObject<any>) => {
-    setTimeout(() => {
+    // run twice: once as the keyboard starts opening, again once it has settled
+    [250, 650].forEach(ms => setTimeout(() => {
       const inner = (scrollRef.current as any)?.getInnerViewRef?.();
       if (!input.current || !inner) return;
       input.current.measureLayout(
         inner,
-        (_x: number, y: number) => scrollRef.current?.scrollTo({ y: Math.max(0, y - 140), animated: true }),
+        (_x: number, y: number) => scrollRef.current?.scrollTo({ y: Math.max(0, y - 180), animated: true }),
         () => {},
       );
-    }, 250);
+    }, ms));
   };
 
   useEffect(() => {
@@ -185,20 +196,29 @@ export default function LoginScreen() {
       Alert.alert('Missing Fields', 'Please enter your email and password.');
       return;
     }
+    if (lockLeft > 0) return;
     try {
       await login(email.toLowerCase(), password);
+      setAttemptsLeft(null);
     } catch (err: any) {
-      Alert.alert('Login Failed', err.response?.data?.message ?? err.message ?? 'Something went wrong.');
+      const data = err.response?.data;
+      if (err.response?.status === 429 && data?.locked) {
+        setAttemptsLeft(null);
+        setLockLeft(Math.max(1, Number(data.retry_after) || 300));
+        return;
+      }
+      if (typeof data?.attempts_left === 'number') setAttemptsLeft(data.attempts_left);
+      Alert.alert('Login Failed', data?.message ?? err.message ?? 'Something went wrong.');
     }
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#1a3a2a' }}>
+    <View style={{ flex: 1, backgroundColor: '#c73e2f' }}>
       <StatusBar barStyle="light-content" />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         <ScrollView
           ref={scrollRef}
-          contentContainerStyle={{ flexGrow: 1, paddingBottom: Platform.OS === 'android' ? kb : 0 }}
+          contentContainerStyle={{ flexGrow: 1, paddingBottom: kb > 0 ? kb + 80 : 0 }}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
@@ -284,8 +304,22 @@ export default function LoginScreen() {
               </TouchableOpacity>
             </View>
 
+            {lockLeft > 0 && (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: 'rgba(232,93,79,0.10)', borderRadius: 10, padding: 12, marginBottom: 14, borderWidth: 1, borderColor: 'rgba(232,93,79,0.35)' }}>
+                <Ionicons name="lock-closed" size={18} color={T.coralDark} />
+                <Text style={{ flex: 1, color: T.coralDark, fontSize: 13, fontWeight: '600' }}>
+                  Too many failed attempts. Try again in {fmtLock}
+                </Text>
+              </View>
+            )}
+            {lockLeft <= 0 && attemptsLeft !== null && attemptsLeft > 0 && (
+              <Text style={{ color: T.coralDark, fontSize: 12, fontWeight: '600', marginBottom: 12, textAlign: 'center' }}>
+                {attemptsLeft} attempt{attemptsLeft === 1 ? '' : 's'} left before your login is locked
+              </Text>
+            )}
+
             {/* Sign In */}
-            <TouchableOpacity onPress={handleLogin} disabled={isLoading} activeOpacity={0.88} style={{ borderRadius: 12, overflow: 'hidden', marginBottom: 20 }}>
+            <TouchableOpacity onPress={handleLogin} disabled={isLoading || lockLeft > 0} activeOpacity={0.88} style={{ borderRadius: 12, overflow: 'hidden', marginBottom: 20, opacity: lockLeft > 0 ? 0.5 : 1 }}>
               <LinearGradient colors={[T.coral, T.coralDark]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={card.btn}>
                 {isLoading
                   ? <ActivityIndicator color="#fff" />
@@ -323,7 +357,7 @@ export default function LoginScreen() {
 }
 
 const hero = StyleSheet.create({
-  wrap:          { width: W, height: HERO_H, backgroundColor: '#1a3a2a' },
+  wrap:          { width: W, height: HERO_H, backgroundColor: '#c73e2f' },
   caption:       { position: 'absolute', bottom: OVERLAP + 14, left: 20, right: 52 },
   kicker:        { fontSize: 9, fontWeight: '700', letterSpacing: 2, color: T.coral, marginBottom: 6 },
   title:         { fontSize: 22, fontWeight: '800', color: '#fff', lineHeight: 28, marginBottom: 4 },

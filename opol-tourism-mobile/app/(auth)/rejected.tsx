@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View, Text, StyleSheet, StatusBar, TouchableOpacity,
   ScrollView, TextInput, Alert, ActivityIndicator,
-  KeyboardAvoidingView, Platform, Image,
+  KeyboardAvoidingView, Platform, Image, Keyboard,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -14,7 +14,7 @@ import { BASE_URL } from '../../src/services/api';
 const T = {
   coral:     '#e85d4f',
   coralDark: '#c73e2f',
-  teal:      '#2d6a4f',
+  teal:      '#e85d4f',
   ink:       '#2d1f1c',
   ink2:      '#5c4038',
   ink3:      '#9b7b6e',
@@ -54,6 +54,14 @@ export default function RejectedScreen() {
 
   const router = useRouter();
   const { logout } = useAuthStore();
+
+  // lift the form above the keyboard
+  const [kb, setKb] = useState(0);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', e => setKb(e.endCoordinates?.height ?? 0));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKb(0));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
 
   const [editing, setEditing]       = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -196,15 +204,15 @@ export default function RejectedScreen() {
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#3a1a1a' }}>
+    <View style={{ flex: 1, backgroundColor: '#c73e2f' }}>
       <StatusBar barStyle="light-content" />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-        <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <ScrollView contentContainerStyle={{ flexGrow: 1, paddingBottom: kb > 0 ? kb + 80 : 0 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
 
           {/* ── Header ── */}
-          <LinearGradient colors={['#3a1a1a', '#5c2a2a']} style={s.header}>
+          <LinearGradient colors={['#c73e2f', '#e85d4f']} style={s.header}>
             <View style={s.logoRow}>
-              <Ionicons name="leaf-outline" size={18} color={T.coral} />
+              <Ionicons name="leaf-outline" size={18} color="#ffd9d3" />
               <Text style={s.brandText}>Opol Tourism</Text>
             </View>
           </LinearGradient>
@@ -336,7 +344,7 @@ export default function RejectedScreen() {
                   activeOpacity={0.88}
                   style={{ borderRadius: 12, overflow: 'hidden', marginTop: 20 }}
                 >
-                  <LinearGradient colors={[T.teal, '#1e4d38']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.btn}>
+                  <LinearGradient colors={[T.coral, T.coralDark]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.btn}>
                     {submitting
                       ? <ActivityIndicator color="#fff" />
                       : <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -404,18 +412,18 @@ const s = StyleSheet.create({
   docStatusRow:         { flexDirection: 'row', gap: 8, marginBottom: 12 },
   docStatusPill:        { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 20, borderWidth: 1 },
   docStatusPillPending: { backgroundColor: 'rgba(0,0,0,0.03)', borderColor: T.border },
-  docStatusPillDone:    { backgroundColor: 'rgba(45,106,79,0.08)', borderColor: 'rgba(45,106,79,0.25)' },
+  docStatusPillDone:    { backgroundColor: 'rgba(232,93,79,0.08)', borderColor: 'rgba(232,93,79,0.25)' },
   docStatusText:        { fontSize: 11, color: T.ink3, fontWeight: '500' },
   docStatusTextDone:    { color: T.teal, fontWeight: '600' },
 
   // Image slots
   imageSlotWrap:          { borderWidth: 1.5, borderColor: T.border, borderRadius: 12, backgroundColor: '#fff', marginBottom: 12, overflow: 'hidden' },
   imageSlotHeader:        { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: T.sand },
-  imageSlotIconWrap:      { width: 30, height: 30, borderRadius: 8, backgroundColor: 'rgba(45,106,79,0.08)', justifyContent: 'center', alignItems: 'center' },
+  imageSlotIconWrap:      { width: 30, height: 30, borderRadius: 8, backgroundColor: 'rgba(232,93,79,0.08)', justifyContent: 'center', alignItems: 'center' },
   imageSlotLabel:         { fontSize: 13, fontWeight: '700', color: T.ink },
   imageSlotSub:           { fontSize: 11, color: T.ink3, marginTop: 1 },
   imageUploadSlot:        { paddingVertical: 24, alignItems: 'center', gap: 5 },
-  imageUploadIcon:        { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(45,106,79,0.06)', justifyContent: 'center', alignItems: 'center', marginBottom: 4 },
+  imageUploadIcon:        { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(232,93,79,0.06)', justifyContent: 'center', alignItems: 'center', marginBottom: 4 },
   imageUploadText:        { fontSize: 13, fontWeight: '600', color: T.teal },
   imageUploadSub:         { fontSize: 11, color: T.ink3, marginTop: 1 },
   imagePreviewWrap:       { position: 'relative' },

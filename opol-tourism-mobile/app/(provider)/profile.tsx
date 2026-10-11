@@ -11,6 +11,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
+import PasswordStrength, { isPasswordValid } from '../../src/components/PasswordStrength';
 import { useAuthStore } from '../../src/stores/authStore';
 import { providerApi } from '../../src/services/providerApi';
 import { authApi, BASE_URL } from '../../src/services/api';
@@ -25,7 +26,8 @@ const SERVER = BASE_URL.replace(/\/api\/?$/, '');
 const T = {
   coral:     '#e85d4f',
   coralDark: '#c73e2f',
-  teal:      '#2d6a4f',
+  teal:      '#e85d4f',
+  ok:        '#2d6a4f',
   ink:       '#2d1f1c',
   ink2:      '#5c4038',
   ink3:      '#9b7b6e',
@@ -47,7 +49,7 @@ const T = {
 // the wrong color here.
 const STATUS_COLORS: Record<string, string> = {
   pending:        T.gold,
-  approved:       T.teal,
+  approved:       T.ok,
   rejected:       T.danger,
   completed:      T.purple,
   paid:           T.success,
@@ -206,7 +208,7 @@ function ChangePasswordModal({ visible, user, onClose }: {
 
   const handleSavePassword = async () => {
     if (!newPass || !confirmPass) { Alert.alert('Required', 'Fill in all fields.'); return; }
-    if (newPass.length < 8) { Alert.alert('Too Short', 'Password must be at least 8 characters.'); return; }
+    if (!isPasswordValid(newPass)) { Alert.alert('Weak Password', 'Use at least 8 characters with a capital letter, a number and a special character.'); return; }
     if (newPass !== confirmPass) { Alert.alert('Mismatch', 'Passwords do not match.'); return; }
     setLoading(true);
     try {
@@ -269,7 +271,7 @@ function ChangePasswordModal({ visible, user, onClose }: {
           </TouchableOpacity>
         </View>
         <TouchableOpacity style={[cp.btn, loading && { opacity: 0.6 }]} onPress={handleVerifyCurrent} disabled={loading} activeOpacity={0.85}>
-          <LinearGradient colors={[T.teal, '#1a4a35']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={cp.btnGrad}>
+          <LinearGradient colors={[T.coral, T.coralDark]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={cp.btnGrad}>
             {loading ? <ActivityIndicator color={T.white} /> : <><Ionicons name="checkmark-circle-outline" size={16} color={T.white} /><Text style={cp.btnText}>Verify Password</Text></>}
           </LinearGradient>
         </TouchableOpacity>
@@ -311,13 +313,14 @@ function ChangePasswordModal({ visible, user, onClose }: {
         <Text style={cp.fieldLabel}>New Password</Text>
         <View style={cp.inputRow}>
           <Ionicons name="lock-closed-outline" size={16} color={T.ink3} style={{ marginRight: 8 }} />
-          <TextInput style={[cp.input, { flex: 1 }]} placeholder="Minimum 8 characters"
+          <TextInput style={[cp.input, { flex: 1 }]} placeholder="Create a strong password"
             placeholderTextColor={T.ink3} value={newPass} onChangeText={setNewPass}
             secureTextEntry={!showNew} autoCapitalize="none" returnKeyType="next" />
           <TouchableOpacity onPress={() => setShowNew(p => !p)}>
             <Ionicons name={showNew ? 'eye-off-outline' : 'eye-outline'} size={16} color={T.ink3} />
           </TouchableOpacity>
         </View>
+        <PasswordStrength password={newPass} />
         <Text style={[cp.fieldLabel, { marginTop: 12 }]}>Confirm Password</Text>
         <View style={cp.inputRow}>
           <Ionicons name="lock-closed-outline" size={16} color={T.ink3} style={{ marginRight: 8 }} />
@@ -332,8 +335,8 @@ function ChangePasswordModal({ visible, user, onClose }: {
         {confirmPass.length > 0 && (
           <View style={cp.matchRow}>
             <Ionicons name={newPass === confirmPass ? 'checkmark-circle' : 'close-circle'} size={16}
-              color={newPass === confirmPass ? T.teal : T.coral} />
-            <Text style={[cp.matchText, { color: newPass === confirmPass ? T.teal : T.coral }]}>
+              color={newPass === confirmPass ? T.ok : T.coral} />
+            <Text style={[cp.matchText, { color: newPass === confirmPass ? T.ok : T.coral }]}>
               {newPass === confirmPass ? 'Passwords match' : 'Passwords do not match'}
             </Text>
           </View>
@@ -349,11 +352,11 @@ function ChangePasswordModal({ visible, user, onClose }: {
 
     if (step === 'done') return (
       <View style={{ alignItems: 'center', paddingVertical: 16 }}>
-        <Ionicons name="checkmark-circle" size={72} color={T.teal} />
+        <Ionicons name="checkmark-circle" size={72} color={T.ok} />
         <Text style={cp.doneTitle}>Password Changed!</Text>
         <Text style={cp.doneSub}>Your password has been updated successfully.</Text>
         <TouchableOpacity style={[cp.btn, { width: '100%', marginTop: 24 }]} onPress={onClose} activeOpacity={0.85}>
-          <LinearGradient colors={[T.teal, '#1a4a35']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={cp.btnGrad}>
+          <LinearGradient colors={[T.coral, T.coralDark]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={cp.btnGrad}>
             <Ionicons name="checkmark-outline" size={16} color={T.white} />
             <Text style={cp.btnText}>Done</Text>
           </LinearGradient>
@@ -515,7 +518,7 @@ function EditProfileModal({ visible, user, onClose, onSaved }: {
                     <TouchableOpacity style={em.avatarWrap} onPress={handlePickAvatar} activeOpacity={0.8}>
                       {avatarUri
                         ? <Image source={{ uri: avatarUri }} style={em.avatarImg} contentFit="cover" />
-                        : <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={em.avatarFallback}>
+                        : <LinearGradient colors={[T.coralDark, T.coral]} style={em.avatarFallback}>
                             <Text style={em.avatarInitials}>{initials}</Text>
                           </LinearGradient>}
                       <View style={em.cameraOverlay}>
@@ -670,7 +673,7 @@ export default function ProviderProfileScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={T.teal} />}
       >
         {/* ── Header — same as tourist profile ── */}
-        <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={[p.header, { paddingTop: insets.top + 12 }]}>
+        <LinearGradient colors={[T.coralDark, T.coral]} style={[p.header, { paddingTop: insets.top + 12 }]}>
           <View style={p.avatarWrap}>
             {avatarUploading ? (
               <View style={p.avatarCircle}><ActivityIndicator color={T.white} /></View>
@@ -748,7 +751,7 @@ export default function ProviderProfileScreen() {
                     <View style={p.imgWrap}>
                       {imgUrl
                         ? <Image source={{ uri: imgUrl }} style={p.img} contentFit="cover" cachePolicy="memory-disk" />
-                        : <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={p.imgFallback}>
+                        : <LinearGradient colors={[T.coralDark, T.coral]} style={p.imgFallback}>
                             <Text style={{ fontSize: 20 }}>🛎️</Text>
                           </LinearGradient>}
                     </View>
@@ -868,7 +871,7 @@ const p = StyleSheet.create({
   email:          { color: 'rgba(255,255,255,0.8)', fontSize: 13 },
   phone:          { color: 'rgba(255,255,255,0.75)', fontSize: 12, marginTop: 2 },
   bio:            { color: 'rgba(255,255,255,0.7)', fontSize: 12, marginTop: 4, textAlign: 'center', paddingHorizontal: 20, lineHeight: 18 },
-  roleBadge:      { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: T.coral, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 5, marginTop: 10, marginBottom: 14 },
+  roleBadge:      { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(255,255,255,0.22)', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 5, marginTop: 10, marginBottom: 14 },
   roleText:       { color: T.white, fontSize: 12, fontWeight: '700' },
   statsBar:       { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 14, padding: 10, width: '100%' },
   statPill:       { flex: 1, alignItems: 'center', gap: 2 },

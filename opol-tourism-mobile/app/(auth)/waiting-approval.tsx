@@ -12,7 +12,7 @@ import { BASE_URL } from '../../src/services/api';
 const T = {
   coral:     '#e85d4f',
   coralDark: '#c73e2f',
-  teal:      '#2d6a4f',
+  teal:      '#e85d4f',
   ink:       '#2d1f1c',
   ink2:      '#5c4038',
   ink3:      '#9b7b6e',
@@ -73,12 +73,12 @@ export default function WaitingApprovalScreen() {
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#1a3a2a' }}>
+    <View style={{ flex: 1, backgroundColor: '#c73e2f' }}>
       <StatusBar barStyle="light-content" />
 
-      <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={s.header}>
+      <LinearGradient colors={['#c73e2f', '#e85d4f']} style={s.header}>
         <View style={s.logoRow}>
-          <Ionicons name="leaf-outline" size={18} color={T.coral} />
+          <Ionicons name="leaf-outline" size={18} color="#ffd9d3" />
           <Text style={s.brandText}>Opol Tourism</Text>
         </View>
       </LinearGradient>
@@ -176,7 +176,7 @@ const s = StyleSheet.create({
   stepContent:  { flex: 1, paddingBottom: 4 },
   stepTitle:    { fontSize: 13, fontWeight: '700', color: T.ink, marginBottom: 2 },
   stepDesc:     { fontSize: 11, color: T.ink3, lineHeight: 16 },
-  emailNote:    { flexDirection: 'row', gap: 8, backgroundColor: 'rgba(45,106,79,0.08)', borderRadius: 10, padding: 14, marginBottom: 20, alignItems: 'flex-start' },
+  emailNote:    { flexDirection: 'row', gap: 8, backgroundColor: 'rgba(232,93,79,0.08)', borderRadius: 10, padding: 14, marginBottom: 20, alignItems: 'flex-start' },
   emailNoteText:{ flex: 1, fontSize: 12, color: T.teal, lineHeight: 18 },
   btn:          { paddingVertical: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   btnText:      { color: '#fff', fontWeight: '700', fontSize: 15 },

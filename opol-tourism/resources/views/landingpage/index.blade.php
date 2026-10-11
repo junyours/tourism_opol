@@ -5,16 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Wonderful Opol — Coast, Highland, and Everything Between</title>
 <meta name="description" content="Opol Tourism — coastal barangays, hinterland trails, and living culture in Misamis Oriental.">
-<script>
-// Applied before anything renders, so there's no visible flash of the
-// default dark theme before switching to a saved light preference.
-(function () {
-    try {
-        const saved = localStorage.getItem('opol-theme');
-        if (saved === 'light') document.documentElement.setAttribute('data-theme', 'light');
-    } catch (e) {}
-})();
-</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
@@ -25,14 +15,14 @@
     --void-rgb:   5,14,20;
     --depth:      #0a1a24;
     --depth-2:    #0f2530;
-    --glow-teal:  #2dd4bf;
-    --glow-teal-rgb: 45,212,191;
-    --glow-teal-dim: #1a8a7d;
-    --glow-coral: #ff6b5e;
-    --glow-coral-rgb: 255,107,94;
+    --glow-teal:  #e85d4f;
+    --glow-teal-rgb: 232,93,79;
+    --glow-teal-dim: #c73e2f;
+    --glow-coral: #c73e2f;
+    --glow-coral-rgb: 199,62,47;
     --foam:       #e8f4f2;
-    --mist:       #7ba8a3;
-    --line:       rgba(45,212,191,0.14);
+    --mist:       #9fb3b0;
+    --line:       rgba(255,255,255,0.10);
     --shadow-strong: rgba(0,0,0,.5);
     --shadow-soft:   rgba(0,0,0,.7);
     /* Shared motion tokens — one easing curve, used everywhere, so every
@@ -43,25 +33,6 @@
     --dur-fast: 120ms;
     --dur-base: 200ms;
     --dur-slow: 400ms;
-}
-/* Light theme — same coastal concept, inverted: pale sea-foam/shallow-
-   water background instead of deep night ocean, darker teal/coral for
-   contrast on a light surface instead of glowing on dark. */
-[data-theme="light"] {
-    --void:       #dceae6;
-    --void-rgb:   220,234,230;
-    --depth:      #f4faf8;
-    --depth-2:    #d3e6e1;
-    --glow-teal:  #0b7d72;
-    --glow-teal-rgb: 11,125,114;
-    --glow-teal-dim: #0a655d;
-    --glow-coral: #d94f40;
-    --glow-coral-rgb: 217,79,64;
-    --foam:       #0a1c22;
-    --mist:       #3c5c57;
-    --line:       rgba(11,125,114,0.32);
-    --shadow-strong: rgba(15,37,48,.22);
-    --shadow-soft:   rgba(15,37,48,.15);
 }
 body { transition:background-color var(--dur-slow) var(--ease), color var(--dur-slow) var(--ease); }
 * { margin:0; padding:0; box-sizing:border-box; }
@@ -138,7 +109,6 @@ a { color:inherit; text-decoration:none; }
 img { max-width:100%; display:block; }
 
 #particleField { position:fixed; inset:0; z-index:0; pointer-events:none; opacity:0.55; transition:opacity var(--dur-slow) var(--ease); }
-[data-theme="light"] #particleField { opacity:0.35; }
 
 .nav {
     position:fixed; top:0; left:0; right:0; z-index:100;
@@ -213,8 +183,8 @@ img { max-width:100%; display:block; }
 .hero::before {
     content:''; position:absolute; inset:0;
     background:
-        radial-gradient(ellipse 60% 50% at 50% 0%, rgba(var(--glow-teal-rgb),0.16), transparent 60%),
-        radial-gradient(ellipse 40% 40% at 80% 90%, rgba(var(--glow-coral-rgb),0.10), transparent 60%);
+        radial-gradient(ellipse 60% 50% at 50% 0%, rgba(var(--glow-teal-rgb),0.05), transparent 60%),
+        radial-gradient(ellipse 40% 40% at 80% 90%, rgba(var(--glow-coral-rgb),0.03), transparent 60%);
     pointer-events:none;
 }
 .hero-panel-photo-bg { position:absolute; inset:0; z-index:0; transform:scale(1.02); }
@@ -541,10 +511,6 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
             <a href="#about" class="dropdown-item"><i class="bi bi-info-circle"></i> About Opol</a>
             <a href="#highlights" class="dropdown-item"><i class="bi bi-images"></i> Highlights</a>
             <a href="#get-app" class="dropdown-item"><i class="bi bi-qr-code"></i> Get the App</a>
-            <div class="dropdown-divider"></div>
-            <button class="dropdown-item dropdown-theme-toggle" id="themeToggleBtn">
-                <i class="bi bi-moon-stars" id="themeToggleIcon"></i> <span id="themeToggleLabel">Dark Mode</span>
-            </button>
             <div class="dropdown-divider"></div>
             <a href="{{ route('login') }}" class="dropdown-item dropdown-item-muted"><i class="bi bi-gear"></i> Staff Portal</a>
         </div>
@@ -1384,26 +1350,6 @@ document.addEventListener('keydown', e => {
     }
 });
 
-const themeToggleBtn   = document.getElementById('themeToggleBtn');
-const themeToggleIcon  = document.getElementById('themeToggleIcon');
-const themeToggleLabel = document.getElementById('themeToggleLabel');
-
-function applyThemeUI(theme) {
-    themeToggleIcon.className = theme === 'light' ? 'bi bi-sun' : 'bi bi-moon-stars';
-    themeToggleLabel.textContent = theme === 'light' ? 'Light Mode' : 'Dark Mode';
-}
-applyThemeUI(document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark');
-
-themeToggleBtn.addEventListener('click', () => {
-    const isLight = document.documentElement.getAttribute('data-theme') === 'light';
-    const next = isLight ? 'dark' : 'light';
-    if (next === 'light') document.documentElement.setAttribute('data-theme', 'light');
-    else document.documentElement.removeAttribute('data-theme');
-    try { localStorage.setItem('opol-theme', next); } catch (e) {}
-    applyThemeUI(next);
-    if (window.updateParticleTheme) window.updateParticleTheme(next);
-});
-
 const navSettingsBtn = document.getElementById('navSettingsBtn');
 const navDropdown = document.getElementById('navDropdown');
 navSettingsBtn.addEventListener('click', (e) => {
@@ -1652,9 +1598,9 @@ if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     function getParticleColors() {
         const styles = getComputedStyle(document.documentElement);
         return {
-            teal:  styles.getPropertyValue('--glow-teal-rgb').trim()  || '45,212,191',
-            coral: styles.getPropertyValue('--glow-coral-rgb').trim() || '255,107,94',
-            isLight: document.documentElement.getAttribute('data-theme') === 'light',
+            teal:  styles.getPropertyValue('--glow-teal-rgb').trim()  || '232,93,79',
+            coral: styles.getPropertyValue('--glow-coral-rgb').trim() || '199,62,47',
+            isLight: false,
         };
     }
 

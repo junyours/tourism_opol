@@ -1,8 +1,8 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
   KeyboardAvoidingView, Platform, ScrollView, Alert,
-  ActivityIndicator, StatusBar,
+  ActivityIndicator, StatusBar, Keyboard,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -10,6 +10,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '../../src/stores/authStore';
 import { authApi } from '../../src/services/api';
+import PasswordStrength, { isPasswordValid } from '../../src/components/PasswordStrength';
 
 const T = {
   coral: '#e85d4f', coralDark: '#c73e2f', teal: '#2d6a4f',
@@ -35,6 +36,27 @@ export default function ChangePasswordScreen() {
   const { updateUser, logout } = useAuthStore();
   const router                 = useRouter();
 
+  // ── Keyboard: lift the form above the keyboard and scroll the tapped field into view ──
+  const scrollRef = useRef<ScrollView>(null);
+  const [kb, setKb] = useState(0);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', e => setKb(e.endCoordinates?.height ?? 0));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKb(0));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+  const scrollToInput = (input: React.RefObject<any>) => {
+    // run twice: once as the keyboard starts opening, again once it has settled
+    [250, 650].forEach(ms => setTimeout(() => {
+      const inner = (scrollRef.current as any)?.getInnerViewRef?.();
+      if (!input.current || !inner) return;
+      input.current.measureLayout(
+        inner,
+        (_x: number, y: number) => scrollRef.current?.scrollTo({ y: Math.max(0, y - 180), animated: true }),
+        () => {},
+      );
+    }, ms));
+  };
+
   const handleBack = async () => {
     await logout();
     router.replace('/(auth)/login');
@@ -44,7 +66,7 @@ export default function ChangePasswordScreen() {
     const password              = passwordVal.current;
     const password_confirmation = confirmVal.current;
     if (!password || !password_confirmation) { Alert.alert('Missing Fields', 'Please fill in all fields.'); return; }
-    if (password.length < 8)   { Alert.alert('Weak Password', 'Password must be at least 8 characters.'); return; }
+    if (!isPasswordValid(password)) { Alert.alert('Weak Password', 'Your password needs at least 8 characters, one capital letter, one number and one special character.'); return; }
     if (password !== password_confirmation) { Alert.alert('Password Mismatch', 'Passwords do not match.'); return; }
 
     setLoading(true);
@@ -61,9 +83,9 @@ export default function ChangePasswordScreen() {
 
   if (success) {
     return (
-      <View style={{ flex: 1, backgroundColor: '#1a3a2a' }}>
+      <View style={{ flex: 1, backgroundColor: '#c73e2f' }}>
         <StatusBar barStyle="light-content" />
-        <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 28 }}>
+        <LinearGradient colors={['#c73e2f', '#e85d4f']} style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 28 }}>
           <View style={s.successCard}>
             <View style={s.successStrip} />
             <View style={s.successBody}>
@@ -81,7 +103,7 @@ export default function ChangePasswordScreen() {
               </View>
               <Text style={s.successTitle}>Password Set!</Text>
               <Text style={s.successSub}>Your password has been updated. You can now continue to your dashboard.</Text>
-              <TouchableOpacity onPress={() => router.replace('/(guide)')} activeOpacity={0.88} style={{ borderRadius: 12, overflow: 'hidden', width: '100%' }}>
+              <TouchableOpacity onPress={() => router.replace('/(guide)' as any)} activeOpacity={0.88} style={{ borderRadius: 12, overflow: 'hidden', width: '100%' }}>
                 <LinearGradient colors={[T.coral, T.coralDark]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.btn}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                     <Ionicons name="arrow-forward-outline" size={16} color="#fff" />
@@ -97,12 +119,12 @@ export default function ChangePasswordScreen() {
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#1a3a2a' }}>
+    <View style={{ flex: 1, backgroundColor: '#c73e2f' }}>
       <StatusBar barStyle="light-content" />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-        <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
+        <ScrollView ref={scrollRef} contentContainerStyle={{ flexGrow: 1, paddingBottom: kb > 0 ? kb + 80 : 0 }} keyboardShouldPersistTaps="handled">
 
-          <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={s.header}>
+          <LinearGradient colors={['#c73e2f', '#e85d4f']} style={s.header}>
 
             {/* Back / Logout button */}
             <TouchableOpacity style={s.back} onPress={handleBack}>
@@ -121,7 +143,7 @@ export default function ChangePasswordScreen() {
                   <Text style={s.wonderfulAccent}>Opol.</Text>
                 </Text>
                 <Text style={s.heroTitle}>Set Your Password.</Text>
-                <Text style={s.heroSub}>Required before continuing. At least 8 characters.</Text>
+                <Text style={s.heroSub}>Required before continuing. Use a strong password.</Text>
               </View>
             </View>
           </LinearGradient>
@@ -140,8 +162,9 @@ export default function ChangePasswordScreen() {
                 <Ionicons name="lock-closed-outline" size={16} color={T.ink3} style={{ marginRight: 8 }} />
                 <TextInput
                   ref={passwordRef}
+                  onFocus={() => scrollToInput(passwordRef)}
                   style={[s.input, { flex: 1 }]}
-                  placeholder="Minimum 8 characters"
+                  placeholder="Create a strong password"
                   placeholderTextColor={T.ink3}
                   defaultValue=""
                   onChangeText={v => { passwordVal.current = v; setPasswordText(v); }}
@@ -156,6 +179,7 @@ export default function ChangePasswordScreen() {
                   <Ionicons name={showPass ? 'eye-off-outline' : 'eye-outline'} size={16} color={T.ink3} />
                 </TouchableOpacity>
               </View>
+              <PasswordStrength password={passwordText} />
             </View>
 
             {/* Confirm Password */}
@@ -165,6 +189,7 @@ export default function ChangePasswordScreen() {
                 <Ionicons name="lock-closed-outline" size={16} color={T.ink3} style={{ marginRight: 8 }} />
                 <TextInput
                   ref={confirmRef}
+                  onFocus={() => scrollToInput(confirmRef)}
                   style={[s.input, { flex: 1 }]}
                   placeholder="Re-enter new password"
                   placeholderTextColor={T.ink3}
@@ -224,7 +249,7 @@ const s = StyleSheet.create({
   logoMark:        { width: 80, height: 80, borderRadius: 40, backgroundColor: 'rgba(255,255,255,0.15)', justifyContent: 'center', alignItems: 'center', borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.2)' },
   wonderfulLine:   { fontSize: 16, lineHeight: 20, marginBottom: 2 },
   wonderfulBold:   { fontWeight: '800', color: '#fff' },
-  wonderfulAccent: { fontWeight: '700', fontStyle: 'italic', color: T.coral },
+  wonderfulAccent: { fontWeight: '700', fontStyle: 'italic', color: '#ffd9d3' },
   heroTitle:       { fontSize: 22, fontWeight: '800', color: '#fff', lineHeight: 26, marginBottom: 4 },
   heroSub:         { fontSize: 11, color: 'rgba(255,255,255,0.5)', lineHeight: 16, fontWeight: '300' },
   card:            { backgroundColor: T.warmWhite, borderTopLeftRadius: 28, borderTopRightRadius: 28, marginTop: -OVERLAP, paddingHorizontal: 28, paddingTop: 28, paddingBottom: 48, flex: 1 },

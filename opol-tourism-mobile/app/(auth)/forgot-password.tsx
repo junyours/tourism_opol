@@ -1,8 +1,8 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
   KeyboardAvoidingView, Platform, ScrollView, Alert,
-  ActivityIndicator, StatusBar,
+  ActivityIndicator, StatusBar, Keyboard,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -24,6 +24,27 @@ export default function ForgotPasswordScreen() {
   const [loading, setLoading] = useState(false);
   const router        = useRouter();
 
+  // ── Keyboard: lift the form above the keyboard and scroll the tapped field into view ──
+  const scrollRef = useRef<ScrollView>(null);
+  const [kb, setKb] = useState(0);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', e => setKb(e.endCoordinates?.height ?? 0));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKb(0));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+  const scrollToInput = (input: React.RefObject<any>) => {
+    // run twice: once as the keyboard starts opening, again once it has settled
+    [250, 650].forEach(ms => setTimeout(() => {
+      const inner = (scrollRef.current as any)?.getInnerViewRef?.();
+      if (!input.current || !inner) return;
+      input.current.measureLayout(
+        inner,
+        (_x: number, y: number) => scrollRef.current?.scrollTo({ y: Math.max(0, y - 180), animated: true }),
+        () => {},
+      );
+    }, ms));
+  };
+
   const handleSend = async () => {
     const email = emailVal.current.trim();
     if (!email) { Alert.alert('Missing Email', 'Please enter your email address.'); return; }
@@ -41,12 +62,12 @@ export default function ForgotPasswordScreen() {
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#1a3a2a' }}>
+    <View style={{ flex: 1, backgroundColor: '#c73e2f' }}>
       <StatusBar barStyle="light-content" />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-        <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
+        <ScrollView ref={scrollRef} contentContainerStyle={{ flexGrow: 1, paddingBottom: kb > 0 ? kb + 80 : 0 }} keyboardShouldPersistTaps="handled">
 
-          <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={s.header}>
+          <LinearGradient colors={['#c73e2f', '#e85d4f']} style={s.header}>
             <TouchableOpacity style={s.back} onPress={() => router.back()}>
               <View style={s.backCircle}>
                 <Ionicons name="arrow-back" size={18} color="#fff" />
@@ -81,6 +102,7 @@ export default function ForgotPasswordScreen() {
                 <Ionicons name="mail-outline" size={16} color={T.ink3} style={{ marginRight: 8 }} />
                 <TextInput
                   ref={emailRef}
+                  onFocus={() => scrollToInput(emailRef)}
                   style={[s.input, { flex: 1 }]}
                   placeholder="you@example.com"
                   placeholderTextColor={T.ink3}
@@ -130,7 +152,7 @@ const s = StyleSheet.create({
   logoMark:       { width: 80, height: 80, borderRadius: 40, backgroundColor: 'rgba(255,255,255,0.15)', justifyContent: 'center', alignItems: 'center', borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.2)' },
   wonderfulLine:  { fontSize: 16, lineHeight: 20, marginBottom: 2 },
   wonderfulBold:  { fontWeight: '800', color: '#fff' },
-  wonderfulAccent:{ fontWeight: '700', fontStyle: 'italic', color: T.coral },
+  wonderfulAccent:{ fontWeight: '700', fontStyle: 'italic', color: '#ffd9d3' },
   heroTitle:      { fontSize: 24, fontWeight: '800', color: '#fff', lineHeight: 28, marginBottom: 4 },
   heroSub:        { fontSize: 11, color: 'rgba(255,255,255,0.5)', lineHeight: 16, fontWeight: '300' },
   card:           { backgroundColor: T.warmWhite, borderTopLeftRadius: 28, borderTopRightRadius: 28, marginTop: -OVERLAP, paddingHorizontal: 28, paddingTop: 28, paddingBottom: 48, flex: 1 },

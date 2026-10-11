@@ -52,6 +52,10 @@ class CustomBookingController extends Controller
 
     public function store(Request $request)
     {
+        if ($msg = \App\Support\BookingLimit::exceeded($request->user()->id, 'custom')) {
+            return response()->json(['message' => $msg], 422);
+        }
+
         $validated = $request->validate([
             // Resolved through the User model rather than a literal
             // 'users' table name — this project's User model maps to a

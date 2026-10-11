@@ -581,7 +581,7 @@ class DashboardController extends Controller
         $recentVisits = $this->buildRecentVisits(10);
 
         // Top 4 countries of foreign visitors (empty until country is being recorded)
-        $visitorCountries = $this->buildCountryData(request(), 4);
+        $visitorCountries = $this->buildCountryData(request(), 300);
 
         $avgGuideRating = TourGuideRating::avg('rating') ?? 0;
 
@@ -623,7 +623,7 @@ class DashboardController extends Controller
         $totalVisits = $this->visitQuery($request)->count();
         $genderData  = $this->buildGenderData($request);
         $originData  = $this->buildOriginData($request);
-        $countryData = $this->buildCountryData($request, 4);
+        $countryData = $this->buildCountryData($request, 300);
         $countryAll  = $this->buildCountryData($request, 300);
         $topSpots    = $this->enrichSpots($this->buildTopSpots($request, 3));
 

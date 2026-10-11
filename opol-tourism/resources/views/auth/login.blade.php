@@ -282,6 +282,19 @@ html, body {
     padding: 6px 10px;
     border: 1px solid #f0c4c0;
 }
+.lp-lock {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    border-radius: 8px;
+    margin-bottom: 8px;
+    background: rgba(232,93,79,.10);
+    color: #c73e2f;
+    padding: 8px 10px;
+    border: 1px solid rgba(232,93,79,.35);
+}
+.lp-lock i { font-size: 14px; }
 .alert-success {
     font-size: 11px;
     border-radius: 8px;
@@ -361,7 +374,12 @@ html, body {
                         @if(session('error'))
                             <div class="alert alert-danger py-2" style="margin-bottom:5px;">{{ session('error') }}</div>
                         @endif
-                        @if($errors->any())
+                        @if(session('lock_seconds'))
+                            <div class="lp-lock" id="lockBox" data-seconds="{{ (int) session('lock_seconds') }}">
+                                <i class="bi bi-lock-fill"></i>
+                                <span>Too many failed attempts. Try again in <b id="lockTime">--:--</b></span>
+                            </div>
+                        @elseif($errors->any())
                             <div class="alert alert-danger py-2" style="margin-bottom:5px;">{{ $errors->first() }}</div>
                         @endif
 
@@ -452,7 +470,36 @@ backToLogin?.addEventListener('click', function(e) {
     slider.classList.remove('slide-left');
 });
 
-document.getElementById('loginForm')?.addEventListener('submit', function() {
+// ── Login lock countdown (live) ──
+(function () {
+    const box = document.getElementById('lockBox');
+    if (!box) return;
+    const btn  = document.querySelector('#loginForm .lp-submit');
+    const time = document.getElementById('lockTime');
+    let left   = parseInt(box.dataset.seconds, 10) || 0;
+    const label = btn ? btn.innerHTML : 'Sign in';
+
+    function render() {
+        const m = Math.floor(left / 60), s = String(left % 60).padStart(2, '0');
+        time.textContent = m + ':' + s;
+        if (btn) { btn.disabled = true; btn.innerHTML = '<i class="bi bi-lock-fill me-1"></i> Temporarily locked'; }
+    }
+    function tick() {
+        if (left <= 0) {
+            clearInterval(iv);
+            box.remove();
+            if (btn) { btn.disabled = false; btn.innerHTML = label; }
+            return;
+        }
+        render();
+        left--;
+    }
+    tick();
+    const iv = setInterval(tick, 1000);
+})();
+
+document.getElementById('loginForm')?.addEventListener('submit', function(e) {
+    if (document.getElementById('lockBox')) { e.preventDefault(); return; }
     const btn = this.querySelector('.lp-submit');
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span> Signing in...';

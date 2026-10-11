@@ -781,7 +781,7 @@ class DashboardController extends Controller
             ->get();
 
         // Top 4 countries of foreign visitors (empty until country is recorded)
-        $visitorCountries = $this->buildCountryData(request(), $barangayId, 4);
+        $visitorCountries = $this->buildCountryData(request(), $barangayId, 300);
 
         // ── Recent visits — grouped with companions attached ──────
         $recentVisits = $this->buildRecentVisits($barangayId, 10);
@@ -836,7 +836,7 @@ class DashboardController extends Controller
             'topSpots'            => $topSpots,
             'genderData'          => $this->buildGenderData($request, $barangayId),
             'originData'          => $this->buildOriginData($request, $barangayId),
-            'countryData'         => $this->buildCountryData($request, $barangayId, 4),
+            'countryData'         => $this->buildCountryData($request, $barangayId, 300),
             'countryAll'          => $this->buildCountryData($request, $barangayId, 300),
             'label'               => $this->buildLabel($request),
             'trendLabel'          => $this->buildTrendLabel($request),
