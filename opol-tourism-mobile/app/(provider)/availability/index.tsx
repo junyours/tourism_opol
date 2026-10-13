@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef, memo } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, FlatList,
   ActivityIndicator, RefreshControl, TextInput, ScrollView,
@@ -24,6 +24,31 @@ const T = {
   bg:      '#fff8f7',
 };
 
+const isTransportService = (s: any) => s.base_fare != null || s.price_per_km != null;
+
+const ServiceRow = memo(function ServiceRow({ item, onOpen }: { item: any; onOpen: (service: any) => void }) {
+  const imgUrl = resolveImage(item.image_url);
+  const isTransport = isTransportService(item);
+  return (
+    <TouchableOpacity style={s.card} onPress={() => onOpen(item)} activeOpacity={0.85}>
+      <View style={s.imgWrap}>
+        {imgUrl
+          ? <Image source={{ uri: imgUrl }} style={s.img} contentFit="cover" cachePolicy="memory-disk" recyclingKey={String(item.id)} transition={120} />
+          : <View style={s.imgFallback}><Ionicons name="storefront-outline" size={20} color={T.ink3} /></View>
+        }
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={s.cardName} numberOfLines={1}>{item.name}</Text>
+        <View style={s.cardMetaRow}>
+          <Ionicons name={isTransport ? 'car-outline' : 'business-outline'} size={12} color={T.ink3} />
+          <Text style={s.cardMetaTxt}>{isTransport ? 'Transportation' : 'Other Service'}</Text>
+        </View>
+      </View>
+      <Ionicons name="chevron-forward" size={18} color={T.ink3} />
+    </TouchableOpacity>
+  );
+});
+
 function resolveImage(url?: string | null): string | null {
   if (!url) return null;
   if (url.startsWith('http')) return url;
@@ -40,32 +65,40 @@ export default function ServiceAvailabilityListScreen() {
   const [search, setSearch]         = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'transport' | 'other'>('all');
 
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
   const load = useCallback(async () => {
     try {
       const res = await providerApi.getMyServices();
+      if (!alive.current) return;
       const data = res.data?.data ?? res.data ?? [];
       setServices(Array.isArray(data) ? data : []);
     } catch (err) {
       console.warn('Failed to load services:', err);
     }
-    setLoading(false);
-    setRefreshing(false);
+    if (alive.current) { setLoading(false); setRefreshing(false); }
   }, []);
 
   useEffect(() => { load(); }, [load]);
 
-  const isTransportService = (s: any) => s.base_fare != null || s.price_per_km != null;
+  // The search runs on a short delay, so typing doesn't re-filter the list on every keystroke.
+  const [query, setQuery] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setQuery(search.trim().toLowerCase()), 200);
+    return () => clearTimeout(t);
+  }, [search]);
 
-  const filtered = services.filter(s => {
-    const matchesSearch = search.trim() === '' || s.name?.toLowerCase().includes(search.toLowerCase());
+  const filtered = useMemo(() => services.filter(sv => {
+    const matchesSearch = query === '' || sv.name?.toLowerCase().includes(query);
     const matchesType =
       typeFilter === 'all' ? true :
-      typeFilter === 'transport' ? isTransportService(s) :
-      !isTransportService(s);
+      typeFilter === 'transport' ? isTransportService(sv) :
+      !isTransportService(sv);
     return matchesSearch && matchesType;
-  });
+  }), [services, query, typeFilter]);
 
-  const openServiceCalendar = (service: any) => {
+  const openServiceCalendar = useCallback((service: any) => {
     router.push({
       pathname: '/(provider)/availability/[serviceId]',
       params: {
@@ -74,7 +107,9 @@ export default function ServiceAvailabilityListScreen() {
         isTransport: isTransportService(service) ? '1' : '0',
       },
     } as any);
-  };
+  }, [router]);
+
+  const renderRow = useCallback(({ item }: { item: any }) => <ServiceRow item={item} onOpen={openServiceCalendar} />, [openServiceCalendar]);
 
   if (loading) {
     return (
@@ -86,7 +121,7 @@ export default function ServiceAvailabilityListScreen() {
 
   return (
     <View style={[s.root, { paddingTop: insets.top }]}>
-      <LinearGradient colors={['#7a1a1a', '#c73e2f']} style={s.header}>
+      <LinearGradient colors={['#e85d4f', '#c73e2f']} style={s.header}>
         <View style={s.headerRow}>
           <TouchableOpacity style={s.backBtn} onPress={() => router.replace('/(provider)/profile' as any)}>
             <Ionicons name="arrow-back" size={22} color={T.white} />
@@ -126,7 +161,7 @@ export default function ServiceAvailabilityListScreen() {
 
       <FlatList
         data={filtered}
-        keyExtractor={item => item.id}
+        keyExtractor={item => String(item.id)}
         contentContainerStyle={s.list}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={T.coral} />
@@ -140,28 +175,12 @@ export default function ServiceAvailabilityListScreen() {
             </Text>
           </View>
         }
-        renderItem={({ item }) => {
-          const imgUrl = resolveImage(item.image_url);
-          const isTransport = isTransportService(item);
-          return (
-            <TouchableOpacity style={s.card} onPress={() => openServiceCalendar(item)} activeOpacity={0.85}>
-              <View style={s.imgWrap}>
-                {imgUrl
-                  ? <Image source={{ uri: imgUrl }} style={s.img} contentFit="cover" />
-                  : <View style={s.imgFallback}><Ionicons name="storefront-outline" size={20} color={T.ink3} /></View>
-                }
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={s.cardName} numberOfLines={1}>{item.name}</Text>
-                <View style={s.cardMetaRow}>
-                  <Ionicons name={isTransport ? 'car-outline' : 'business-outline'} size={12} color={T.ink3} />
-                  <Text style={s.cardMetaTxt}>{isTransport ? 'Transportation' : 'Other Service'}</Text>
-                </View>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={T.ink3} />
-            </TouchableOpacity>
-          );
-        }}
+        renderItem={renderRow}
+        initialNumToRender={10}
+        maxToRenderPerBatch={8}
+        windowSize={7}
+        removeClippedSubviews
+        keyboardShouldPersistTaps="handled"
       />
     </View>
   );

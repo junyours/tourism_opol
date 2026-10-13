@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   ActivityIndicator, Modal, TextInput, Alert,
@@ -125,14 +125,18 @@ function DeclineModal({
   ];
 
   const handleConfirm = async () => {
+    if (loading) return;   // a double tap can't send it twice
     if (!reason.trim()) {
       Alert.alert('Required', requiredMessage ?? 'Please provide a reason for reassigning.');
       return;
     }
     setLoading(true);
-    await onConfirm(reason.trim());
-    setLoading(false);
-    setReason('');
+    try {
+      await onConfirm(reason.trim());
+      setReason('');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -236,7 +240,10 @@ export default function GuideBookingDetailScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ id: string; booking?: string }>();
 
-  const initialBooking = params.booking ? JSON.parse(params.booking) : null;
+  // Parsed once, and safely: a malformed param can no longer crash the screen.
+  const initialBooking = useMemo(() => {
+    try { return params.booking ? JSON.parse(params.booking) : null; } catch { return null; }
+  }, [params.booking]);
 
   const [booking, setBooking]           = useState<any>(initialBooking);
   const [declineModal, setDeclineModal] = useState(false);
@@ -421,6 +428,7 @@ export default function GuideBookingDetailScreen() {
   };
 
   const doAccept = async () => {
+    if (accepting) return;
     setAccepting(true);
     try {
       await guideApi.updateBookingStatus(booking.id, 'accepted');
@@ -434,6 +442,7 @@ export default function GuideBookingDetailScreen() {
   };
 
   const confirmRejectPending = async (reason: string) => {
+    if (rejecting) return;
     setRejecting(true);
     try {
       await guideApi.updateBookingStatus(booking.id, 'rejected', reason);
@@ -468,6 +477,7 @@ export default function GuideBookingDetailScreen() {
   };
 
   const doMarkComplete = async () => {
+    if (completing) return;
     setCompleting(true);
     try {
       await guideApi.updateBookingStatus(booking.id, 'completed');

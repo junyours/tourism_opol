@@ -134,7 +134,7 @@
                                     <div class="d-flex align-items-center gap-3">
                                         <div style="width:48px;height:48px;border-radius:10px;overflow:hidden;background:#f0e4dc;flex-shrink:0;">
                                             @if($event->poster_url)
-                                                <img src="{{ $event->poster_url }}" style="width:100%;height:100%;object-fit:cover;">
+                                                <img src="{{ $event->poster_url }}" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover;">
                                             @else
                                                 <div class="d-flex align-items-center justify-content-center h-100"><i class="bi bi-calendar-event" style="color:#9b7b6e;"></i></div>
                                             @endif
@@ -285,7 +285,7 @@
                                     </div>
                                     <div style="width:40px;height:40px;border-radius:10px;overflow:hidden;background:#f0e4dc;flex-shrink:0;">
                                         @if($top->poster_url)
-                                            <img src="{{ $top->poster_url }}" style="width:100%;height:100%;object-fit:cover;">
+                                            <img src="{{ $top->poster_url }}" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover;">
                                         @else
                                             <div class="d-flex align-items-center justify-content-center h-100"><i class="bi bi-calendar-event" style="color:#9b7b6e;"></i></div>
                                         @endif
@@ -381,7 +381,7 @@
                     <div class="d-flex align-items-center gap-3 p-2 mb-2" style="border:1px solid #f0e4dc;border-radius:12px;">
                         <div style="width:44px;height:44px;border-radius:10px;overflow:hidden;background:#f0e4dc;flex-shrink:0;">
                             @if($archivedEvent->poster_url)
-                                <img src="{{ $archivedEvent->poster_url }}" style="width:100%;height:100%;object-fit:cover;">
+                                <img src="{{ $archivedEvent->poster_url }}" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover;">
                             @endif
                         </div>
                         <div class="flex-fill">
@@ -551,8 +551,8 @@
 </div>
 
 @push('scripts')
-<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" defer></script>
 <script>
 // Chart is built the first time the Statistics modal is actually
 // opened, not on page load — Chart.js can't correctly size a canvas

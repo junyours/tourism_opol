@@ -1,9 +1,10 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef, memo } from 'react';
 import {
   View, Text, FlatList, TextInput, TouchableOpacity,
-  StyleSheet, ActivityIndicator, RefreshControl, Image,
+  StyleSheet, ActivityIndicator, RefreshControl,
   ScrollView, Dimensions,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -11,19 +12,31 @@ import { useRouter } from 'expo-router';
 import { spotsApi } from '../../../src/services/api';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../../src/constants/theme';
 
+// Provider app: coral instead of the guide colours these screens were copied from.
+const GRAD = ['#e85d4f', '#c73e2f'] as const;
+const DARK = '#c73e2f';
+
 const { width: SW } = Dimensions.get('window');
 
 // ── Facebook-style Spot Card (guide colours) ──────────────────
-function SpotCard({ item, onPress }: { item: any; onPress: () => void }) {
+// memo + an `onOpen(id)` handler shared by every card: a card only re-renders when its own spot changes.
+const SpotCard = memo(function SpotCard({ item, onOpen }: { item: any; onOpen: (id: string | number) => void }) {
   return (
-    <TouchableOpacity style={s.card} onPress={onPress} activeOpacity={0.92}>
+    <TouchableOpacity style={s.card} onPress={() => onOpen(item.id)} activeOpacity={0.92}>
 
       {/* Hero Image */}
       <View style={s.heroWrap}>
         {item.image_url ? (
-          <Image source={{ uri: item.image_url }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+          <Image
+            source={{ uri: item.image_url }}
+            style={StyleSheet.absoluteFillObject}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+            recyclingKey={String(item.id)}
+            transition={150}
+          />
         ) : (
-          <LinearGradient colors={COLORS.guideGradient} style={StyleSheet.absoluteFillObject}>
+          <LinearGradient colors={GRAD} style={StyleSheet.absoluteFillObject}>
             <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
               <Text style={{ fontSize: 56 }}>🏖️</Text>
             </View>
@@ -89,7 +102,7 @@ function SpotCard({ item, onPress }: { item: any; onPress: () => void }) {
 
         <View style={s.ctaRow}>
           <View style={s.ctaLeft}>
-            <Ionicons name="compass-outline" size={14} color={COLORS.primaryDark} />
+            <Ionicons name="compass-outline" size={14} color={DARK} />
             <Text style={s.ctaTxt}>Explore this spot</Text>
           </View>
           <View style={s.ctaArrow}>
@@ -99,7 +112,7 @@ function SpotCard({ item, onPress }: { item: any; onPress: () => void }) {
       </View>
     </TouchableOpacity>
   );
-}
+});
 
 export default function GuideSpotsScreen() {
   const insets = useSafeAreaInsets();
@@ -116,20 +129,45 @@ export default function GuideSpotsScreen() {
   const [showBrgyPicker, setShowBrgyPicker] = useState(false);
   const [headerH, setHeaderH]       = useState(0);
 
+  // The search box waits for a short pause in typing before asking the server (no request per keystroke).
+  const [query, setQuery] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setQuery(search.trim()), 350);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const loadSeq = useRef(0);   // only the newest request may fill the list
+  const alive   = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
+  // The spinner shows only for the very first load; changing a filter keeps the current cards on
+  // screen until the new ones arrive (no blank flash).
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     try {
-      const res = await spotsApi.list({ search, category_id: catId, barangay_id: brgyId, per_page: 50 });
-      setSpots(res.data.data ?? []);
+      const res = await spotsApi.list({ search: query, category_id: catId, barangay_id: brgyId, per_page: 50 });
+      if (!alive.current || seq !== loadSeq.current) return;
+      const list = res.data?.data ?? res.data ?? [];
+      setSpots(Array.isArray(list) ? list : []);
     } catch {}
-    finally { setLoading(false); setRefreshing(false); }
-  }, [search, catId, brgyId]);
+    finally {
+      if (alive.current && seq === loadSeq.current) { setLoading(false); setRefreshing(false); }
+    }
+  }, [query, catId, brgyId]);
 
   useEffect(() => {
-    spotsApi.categories().then(r => setCategories(r.data.data ?? r.data ?? []));
-    spotsApi.barangays().then(r => setBarangays(r.data.data ?? []));
+    spotsApi.categories().then(r => { if (alive.current) setCategories(r.data?.data ?? r.data ?? []); }).catch(() => {});
+    spotsApi.barangays().then(r => { if (alive.current) setBarangays(r.data?.data ?? []); }).catch(() => {});
   }, []);
 
-  useEffect(() => { setLoading(true); load(); }, [search, catId, brgyId]);
+  useEffect(() => { load(); }, [load]);
+
+  // FIX (kept from before): LocalSpotDetailScreen.tsx is a static filename, not a [id].tsx route, so the
+  // id travels as a query param, which is what useLocalSearchParams reads.
+  const openSpot = useCallback((id: string | number) => {
+    router.push(`/(provider)/spots/LocalSpotDetailScreen?id=${id}` as any);
+  }, [router]);
+  const renderSpot = useCallback(({ item }: { item: any }) => <SpotCard item={item} onOpen={openSpot} />, [openSpot]);
 
   const hasFilter = !!catId || !!brgyId || !!search.trim();
   const brgyLabel = brgyId
@@ -141,7 +179,7 @@ export default function GuideSpotsScreen() {
 
       {/* ── Header ── */}
       <LinearGradient
-        colors={COLORS.guideGradient}
+        colors={GRAD}
         style={[s.header, { paddingTop: insets.top + SPACING.sm }]}
         onLayout={e => setHeaderH(e.nativeEvent.layout.height)}
       >
@@ -211,9 +249,9 @@ export default function GuideSpotsScreen() {
           onPress={() => setShowBrgyPicker(v => !v)}
           activeOpacity={0.85}
         >
-          <Ionicons name="location-outline" size={14} color={brgyId ? COLORS.primaryDark : 'rgba(255,255,255,0.85)'} />
+          <Ionicons name="location-outline" size={14} color={brgyId ? DARK : 'rgba(255,255,255,0.85)'} />
           <Text style={[s.brgyBtnTxt, !!brgyId && s.brgyBtnTxtActive]} numberOfLines={1}>{brgyLabel}</Text>
-          <Ionicons name={showBrgyPicker ? 'chevron-up' : 'chevron-down'} size={13} color={brgyId ? COLORS.primaryDark : 'rgba(255,255,255,0.85)'} />
+          <Ionicons name={showBrgyPicker ? 'chevron-up' : 'chevron-down'} size={13} color={brgyId ? DARK : 'rgba(255,255,255,0.85)'} />
         </TouchableOpacity>
 
         {hasFilter && (
@@ -245,9 +283,9 @@ export default function GuideSpotsScreen() {
                     onPress={() => { setBrgyId(b.id === '' ? '' : b.id); setShowBrgyPicker(false); }}
                     activeOpacity={0.75}
                   >
-                    <View style={[s.dropDot, { backgroundColor: isActive ? COLORS.primaryDark : COLORS.border }]} />
+                    <View style={[s.dropDot, { backgroundColor: isActive ? DARK : COLORS.border }]} />
                     <Text style={[s.dropTxt, isActive && s.dropTxtActive]}>{b.name}</Text>
-                    {isActive && <Ionicons name="checkmark-circle" size={16} color={COLORS.primaryDark} />}
+                    {isActive && <Ionicons name="checkmark-circle" size={16} color={DARK} />}
                   </TouchableOpacity>
                 );
               })}
@@ -259,32 +297,25 @@ export default function GuideSpotsScreen() {
       {/* ── Feed ── */}
       {loading ? (
         <View style={s.center}>
-          <ActivityIndicator size="large" color={COLORS.primaryDark} />
+          <ActivityIndicator size="large" color={DARK} />
         </View>
       ) : (
         <FlatList
           data={spots}
           keyExtractor={i => String(i.id)}
-          renderItem={({ item }) => (
-            <SpotCard
-              item={item}
-              // FIX: was "/(provider)/spots/LocalSpotDetailScreen/${item.id}" —
-              // LocalSpotDetailScreen.tsx is a static filename, not a
-              // [id].tsx dynamic route, so appending the id as an extra
-              // path segment doesn't match any route. The detail screen
-              // reads `id` via useLocalSearchParams, which only receives it
-              // when passed as a query param, matching the fix already
-              // applied to the "nearby spots" card inside that screen.
-              onPress={() => router.push(`/(provider)/spots/LocalSpotDetailScreen?id=${item.id}` as any)}
-            />
-          )}
+          renderItem={renderSpot}
+          initialNumToRender={4}
+          maxToRenderPerBatch={4}
+          windowSize={7}
+          removeClippedSubviews
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={s.list}
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => { setRefreshing(true); load(); }}
-              tintColor={COLORS.primaryDark}
+              tintColor={DARK}
             />
           }
           ListEmptyComponent={
@@ -321,47 +352,47 @@ const s = StyleSheet.create({
   chip:             { paddingHorizontal: 12, paddingVertical: 6, borderRadius: RADIUS.full, backgroundColor: 'rgba(255,255,255,0.18)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' },
   chipActive:       { backgroundColor: '#fff', borderColor: '#fff' },
   chipTxt:          { fontSize: FONTS.sizes.xs, color: 'rgba(255,255,255,0.85)', fontWeight: '600' },
-  chipTxtActive:    { color: COLORS.primaryDark, fontWeight: '800' },
+  chipTxtActive:    { color: DARK, fontWeight: '800' },
   brgyBtn:          { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: RADIUS.lg, paddingHorizontal: SPACING.md, paddingVertical: 9, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)', marginBottom: SPACING.xs },
-  brgyBtnActive:    { backgroundColor: '#fff', borderColor: COLORS.primaryDark },
+  brgyBtnActive:    { backgroundColor: '#fff', borderColor: DARK },
   brgyBtnTxt:       { flex: 1, fontSize: FONTS.sizes.sm, fontWeight: '600', color: 'rgba(255,255,255,0.9)' },
-  brgyBtnTxtActive: { color: COLORS.primaryDark },
+  brgyBtnTxtActive: { color: DARK },
   activeBar:        { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: RADIUS.md, paddingHorizontal: SPACING.sm, paddingVertical: 5, marginTop: SPACING.xs },
   activeTxt:        { color: 'rgba(255,255,255,0.9)', fontSize: FONTS.sizes.xs },
   clearTxt:         { color: '#fff', fontSize: FONTS.sizes.xs, fontWeight: '700', textDecorationLine: 'underline' },
   dropBackdrop:     { ...StyleSheet.absoluteFillObject, zIndex: 50 },
   dropList:         { position: 'absolute', left: SPACING.md, right: SPACING.md, backgroundColor: '#fff', borderRadius: RADIUS.lg, zIndex: 100, ...SHADOW, overflow: 'hidden' },
   dropRow:          { flexDirection: 'row', alignItems: 'center', paddingHorizontal: SPACING.md, paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: COLORS.border, gap: SPACING.sm },
-  dropRowActive:    { backgroundColor: COLORS.primaryDark + '0D' },
+  dropRowActive:    { backgroundColor: DARK + '0D' },
   dropDot:          { width: 8, height: 8, borderRadius: 4 },
   dropTxt:          { flex: 1, fontSize: FONTS.sizes.sm, color: COLORS.text },
-  dropTxtActive:    { fontWeight: '700', color: COLORS.primaryDark },
+  dropTxtActive:    { fontWeight: '700', color: DARK },
   list:             { paddingVertical: SPACING.sm, paddingBottom: 100, gap: 10 },
   card:             { backgroundColor: '#fff', borderRadius: RADIUS.xl, overflow: 'hidden', marginHorizontal: SPACING.sm, ...SHADOW },
-  heroWrap:         { width: '100%', height: SW * 0.58, backgroundColor: COLORS.primaryDark + '15', justifyContent: 'center', alignItems: 'center' },
+  heroWrap:         { width: '100%', height: SW * 0.58, backgroundColor: DARK + '15', justifyContent: 'center', alignItems: 'center' },
   heroBottom:       { position: 'absolute', bottom: 0, left: 0, right: 0, padding: 14 },
   heroName:         { fontSize: 20, fontWeight: '800', color: '#fff', marginBottom: 4, textShadowColor: 'rgba(0,0,0,0.4)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
   heroMeta:         { flexDirection: 'row', alignItems: 'center', gap: 4 },
   heroLoc:          { color: 'rgba(255,255,255,0.85)', fontSize: 12, fontWeight: '500' },
   ratingBadge:      { position: 'absolute', top: 12, right: 12, flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: RADIUS.full, paddingHorizontal: 8, paddingVertical: 4 },
   ratingText:       { color: '#fff', fontSize: 11, fontWeight: '700' },
-  feeBadge:         { position: 'absolute', top: 12, left: 12, backgroundColor: COLORS.primaryDark, borderRadius: RADIUS.full, paddingHorizontal: 9, paddingVertical: 4 },
+  feeBadge:         { position: 'absolute', top: 12, left: 12, backgroundColor: DARK, borderRadius: RADIUS.full, paddingHorizontal: 9, paddingVertical: 4 },
   feeText:          { color: '#fff', fontSize: 11, fontWeight: '700' },
   cardBody:         { padding: 14 },
   bodyRow:          { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
-  catPill:          { backgroundColor: COLORS.primaryDark + '15', borderRadius: RADIUS.full, paddingHorizontal: 10, paddingVertical: 4 },
-  catPillTxt:       { color: COLORS.primaryDark, fontSize: 11, fontWeight: '700' },
+  catPill:          { backgroundColor: DARK + '15', borderRadius: RADIUS.full, paddingHorizontal: 10, paddingVertical: 4 },
+  catPillTxt:       { color: DARK, fontSize: 11, fontWeight: '700' },
   statsRow:         { flexDirection: 'row', alignItems: 'center', gap: 12 },
   statItem:         { flexDirection: 'row', alignItems: 'center', gap: 4 },
   statTxt:          { color: COLORS.textMuted, fontSize: 12, fontWeight: '600' },
   desc:             { fontSize: 13, color: COLORS.textMuted, lineHeight: 19, marginBottom: 12 },
   ctaRow:           { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: COLORS.border, paddingTop: 10, marginTop: 4 },
   ctaLeft:          { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  ctaTxt:           { color: COLORS.primaryDark, fontWeight: '700', fontSize: 13 },
-  ctaArrow:         { width: 28, height: 28, borderRadius: 14, backgroundColor: COLORS.primaryDark, justifyContent: 'center', alignItems: 'center' },
+  ctaTxt:           { color: DARK, fontWeight: '700', fontSize: 13 },
+  ctaArrow:         { width: 28, height: 28, borderRadius: 14, backgroundColor: DARK, justifyContent: 'center', alignItems: 'center' },
   empty:            { alignItems: 'center', paddingTop: SPACING.xxl, gap: SPACING.sm },
   emptyTitle:       { fontSize: FONTS.sizes.xl, fontWeight: '700', color: COLORS.text },
   emptySub:         { color: COLORS.textMuted, fontSize: FONTS.sizes.sm },
-  clearBtn:         { marginTop: SPACING.sm, backgroundColor: COLORS.primaryDark, borderRadius: RADIUS.full, paddingHorizontal: SPACING.lg, paddingVertical: SPACING.sm },
+  clearBtn:         { marginTop: SPACING.sm, backgroundColor: DARK, borderRadius: RADIUS.full, paddingHorizontal: SPACING.lg, paddingVertical: SPACING.sm },
   clearBtnTxt:      { color: '#fff', fontWeight: '700', fontSize: FONTS.sizes.sm },
 });

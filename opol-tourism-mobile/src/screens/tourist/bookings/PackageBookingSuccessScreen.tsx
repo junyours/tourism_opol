@@ -7,6 +7,17 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { T, displayDate, formatPeso } from './bookingShared';
 import PaymentCelebration from '../../../../components/PaymentCelebration'; // adjust path
 
+// Defined once outside the screen (it was re-created on every render).
+function Row({ label, value }: { label: string; value?: string | null }) {
+  if (!value) return null;
+  return (
+    <View style={s.row}>
+      <Text style={s.rowLabel}>{label}</Text>
+      <Text style={s.rowValue} numberOfLines={1}>{value}</Text>
+    </View>
+  );
+}
+
 export default function PackageBookingSuccessScreen() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{
@@ -38,18 +49,7 @@ export default function PackageBookingSuccessScreen() {
   const feeAmount     = Number(params.feeAmount ?? 0);
   const chargedAmount = Number(params.chargedAmount ?? params.totalPrice ?? 0);
   const hasFee        = feeAmount > 0;
-  const now           = new Date();
-
-  // Row for the plain label/value list at the bottom of the receipt.
-  const Row = ({ label, value }: { label: string; value?: string | null }) => {
-    if (!value) return null;
-    return (
-      <View style={s.row}>
-        <Text style={s.rowLabel}>{label}</Text>
-        <Text style={s.rowValue} numberOfLines={1}>{value}</Text>
-      </View>
-    );
-  };
+  const now           = useRef(new Date()).current;   // fixed at first render so the receipt time can't drift
 
   return (
     <View style={[s.root, { paddingTop: insets.top }]}>

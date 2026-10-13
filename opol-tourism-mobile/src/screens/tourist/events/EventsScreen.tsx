@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef, memo } from 'react';
 import {
   View, Text, FlatList, StyleSheet, ActivityIndicator,
   TouchableOpacity, RefreshControl, Alert, LayoutAnimation,
@@ -7,7 +7,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { eventsApi } from '../../../services/api';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../../constants/theme';
 import dayjs from 'dayjs';
@@ -24,11 +24,13 @@ const emptyTabData = (): TabData => ({ events: [], loaded: false, page: 1, lastP
 // touch responder system gives it priority over the outer card's
 // onPress automatically, so tapping it toggles the subscription without
 // also navigating to the detail screen.
-function EventCard({
+// Memoized: switching tabs, toggling Notify on one card, or a refresh no
+// longer re-renders every other card.
+const EventCard = memo(function EventCard({
   item, isNotified, isPending, onPress, onToggleNotify,
 }: {
   item: any; isNotified: boolean; isPending: boolean;
-  onPress: () => void; onToggleNotify: () => void;
+  onPress: (id: string) => void; onToggleNotify: (id: string) => void;
 }) {
   const start = dayjs(item.start_date);
   const end   = dayjs(item.end_date);
@@ -43,12 +45,12 @@ function EventCard({
   const isCancelled = (item.status ?? '').toLowerCase() === 'cancelled';
 
   return (
-    <TouchableOpacity style={s.card} onPress={onPress} activeOpacity={0.92}>
+    <TouchableOpacity style={s.card} onPress={() => onPress(item.id)} activeOpacity={0.92}>
 
       {/* Hero Image */}
       <View style={s.heroWrap}>
         {item.poster_url ? (
-          <Image source={{ uri: item.poster_url }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
+          <Image source={{ uri: item.poster_url }} style={StyleSheet.absoluteFillObject} contentFit="cover" transition={150} cachePolicy="memory-disk" recyclingKey={String(item.id)} />
         ) : (
           <LinearGradient colors={COLORS.gradient} style={StyleSheet.absoluteFillObject}>
             <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
@@ -121,7 +123,7 @@ function EventCard({
           ) : (
             <TouchableOpacity
               style={[s.notifyBtnSmall, isNotified && s.notifyBtnSmallActive]}
-              onPress={onToggleNotify}
+              onPress={() => onToggleNotify(item.id)}
               disabled={isPending}
               activeOpacity={0.8}
             >
@@ -144,7 +146,7 @@ function EventCard({
       </View>
     </TouchableOpacity>
   );
-}
+});
 
 export default function EventsScreen() {
   const insets = useSafeAreaInsets();
@@ -168,22 +170,35 @@ export default function EventsScreen() {
   const [notified, setNotified]       = useState<Set<string>>(new Set());
   const [pendingNotify, setPendingNotify] = useState<Set<string>>(new Set());
 
-  const load = useCallback(async (targetTab: Tab, targetPage: number, append: boolean) => {
+  // Newest request per tab wins - a slow older response can't overwrite a
+  // newer one. fresh=true (pull-to-refresh) skips the short API cache.
+  const reqIds = useRef<Record<Tab, number>>({ upcoming: 0, past: 0, cancelled: 0 });
+
+  const load = useCallback(async (targetTab: Tab, targetPage: number, append: boolean, fresh: boolean = false) => {
+    const my = ++reqIds.current[targetTab];
     try {
-      const res      = await eventsApi.list({ scope: targetTab, page: targetPage, per_page: 15 });
-      const newItems = res.data?.data ?? [];
+      const res      = await eventsApi.list(
+        { scope: targetTab, page: targetPage, per_page: 15 },
+        fresh ? { fresh: true } : undefined,
+      );
+      if (my !== reqIds.current[targetTab]) return;
+      const newItems: any[] = res.data?.data ?? [];
       const meta     = res.data?.meta ?? { last_page: 1 };
       setTabData(prev => ({
         ...prev,
         [targetTab]: {
-          events: append ? [...prev[targetTab].events, ...newItems] : newItems,
+          events: append
+            ? [...prev[targetTab].events, ...newItems.filter(n => !prev[targetTab].events.some(e => e.id === n.id))]
+            : newItems,
           loaded: true,
           page: targetPage,
           lastPage: meta.last_page ?? 1,
         },
       }));
     } catch {
-      setTabData(prev => ({ ...prev, [targetTab]: { ...prev[targetTab], loaded: true } }));
+      if (my === reqIds.current[targetTab]) {
+        setTabData(prev => ({ ...prev, [targetTab]: { ...prev[targetTab], loaded: true } }));
+      }
     } finally {
       setLoadingMore(false);
       setRefreshing(false);
@@ -206,7 +221,9 @@ export default function EventsScreen() {
     if (!tabData[activeTab].loaded) load(activeTab, 1, false);
   }, [activeTab]);
 
-  useEffect(() => { loadNotified(); }, []);
+  // Re-checked every time this screen comes back into view, so a subscription
+  // changed on the detail screen shows correctly here.
+  useFocusEffect(useCallback(() => { loadNotified(); }, [loadNotified]));
 
   const switchTab = (t: Tab) => {
     if (t === activeTab) return;
@@ -222,14 +239,21 @@ export default function EventsScreen() {
     load(activeTab, current.page + 1, true);
   };
 
+  // Refs mirror the latest sets so the callbacks below can stay stable
+  // (a stable callback lets memoized cards skip re-rendering).
+  const notifiedRef = useRef(notified);
+  notifiedRef.current = notified;
+  const pendingRef = useRef(pendingNotify);
+  pendingRef.current = pendingNotify;
+
   // Optimistic: flips the button instantly, then confirms/reverts based
   // on the actual server response — so a slow or failed request doesn't
   // leave the UI stuck showing the wrong state.
-  const performToggleNotify = async (id: string) => {
-    if (pendingNotify.has(id)) return;
+  const performToggleNotify = useCallback(async (id: string) => {
+    if (pendingRef.current.has(id)) return;
     setPendingNotify(prev => new Set(prev).add(id));
 
-    const wasNotified = notified.has(id);
+    const wasNotified = notifiedRef.current.has(id);
     setNotified(prev => {
       const n = new Set(prev);
       wasNotified ? n.delete(id) : n.add(id);
@@ -257,12 +281,12 @@ export default function EventsScreen() {
     } finally {
       setPendingNotify(prev => { const n = new Set(prev); n.delete(id); return n; });
     }
-  };
+  }, []);
 
   // Confirms before actually subscribing/unsubscribing — wording
   // changes depending on which direction this tap is going.
-  const toggleNotify = (id: string) => {
-    const currentlyNotified = notified.has(id);
+  const toggleNotify = useCallback((id: string) => {
+    const currentlyNotified = notifiedRef.current.has(id);
     if (currentlyNotified) {
       Alert.alert(
         'Turn Off Notifications?',
@@ -282,25 +306,44 @@ export default function EventsScreen() {
         ]
       );
     }
-  };
+  }, [performToggleNotify]);
 
-  const openEvent = (id: string) => {
+  const openEvent = useCallback((id: string) => {
     router.push({ pathname: '/(tourist)/events/[id]', params: { id } } as any);
-  };
+  }, [router]);
+
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    load(activeTab, 1, false, true);
+    loadNotified();
+  }, [activeTab, load, loadNotified]);
+
+  const renderEvent = useCallback(({ item }: { item: any }) => (
+    <EventCard
+      item={item}
+      isNotified={notified.has(item.id)}
+      isPending={pendingNotify.has(item.id)}
+      onPress={openEvent}
+      onToggleNotify={toggleNotify}
+    />
+  ), [notified, pendingNotify, openEvent, toggleNotify]);
 
   return (
     <View style={s.root}>
       <FlatList
         data={current.events}
-        keyExtractor={i => i.id}
+        keyExtractor={i => String(i.id)}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={s.list}
+        initialNumToRender={3}
+        maxToRenderPerBatch={3}
+        windowSize={7}
         onEndReachedThreshold={0.4}
         onEndReached={loadMore}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() => { setRefreshing(true); load(activeTab, 1, false); }}
+            onRefresh={onRefresh}
             tintColor={COLORS.primary}
           />
         }
@@ -354,15 +397,7 @@ export default function EventsScreen() {
             </View>
           )
         }
-        renderItem={({ item }) => (
-          <EventCard
-            item={item}
-            isNotified={notified.has(item.id)}
-            isPending={pendingNotify.has(item.id)}
-            onPress={() => openEvent(item.id)}
-            onToggleNotify={() => toggleNotify(item.id)}
-          />
-        )}
+        renderItem={renderEvent}
         ListFooterComponent={loadingMore ? <ActivityIndicator style={{ marginVertical: SPACING.md }} color={COLORS.primary} /> : null}
       />
     </View>

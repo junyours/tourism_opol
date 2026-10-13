@@ -4,14 +4,65 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Intervention\Image\ImageManager;
 use Intervention\Image\Drivers\Gd\Driver;
+use Illuminate\Routing\Controllers\HasMiddleware;
+use Illuminate\Routing\Controllers\Middleware;
 
-class SlideshowController extends Controller
+class SlideshowController extends Controller implements HasMiddleware
 {
+    // Any write (POST/PUT/DELETE) to this controller bumps a version number
+    // that is part of every public-endpoint cache key, so the cached public
+    // JSON (slides, highlights, music) is refreshed the moment an admin
+    // changes anything — without having to remember a forget() in each of
+    // the ~25 write methods.
+    public static function middleware(): array
+    {
+        return [new Middleware(function ($request, $next) {
+            $response = $next($request);
+            if (!$request->isMethodSafe()) {
+                Cache::forever('landing:ver', Str::random(8));
+            }
+            return $response;
+        })];
+    }
+
+    // Public endpoints are hit by every landing-page visitor and every
+    // mobile app launch, so their JSON is cached briefly. The key includes
+    // the request host because buildUrl() bakes the host into media URLs.
+    private function publicCache(string $name, \Closure $build)
+    {
+        $key = 'landing:' . Cache::get('landing:ver', '0') . ':' . $name . ':' . md5(request()->getSchemeAndHttpHost());
+        return Cache::remember($key, 60, $build);
+    }
+
+    // One reused image manager; also makes sure big photos (up to 20 MB)
+    // have enough memory to decode.
+    private static ?ImageManager $manager = null;
+    private static function imageManager(): ImageManager
+    {
+        $limit = ini_get('memory_limit');
+        if ($limit !== '-1' && (int) $limit < 512 && str_ends_with(strtoupper($limit), 'M')) {
+            @ini_set('memory_limit', '512M');
+        }
+        return self::$manager ??= new ImageManager(new Driver());
+    }
+
+    // Applies a drag-and-drop order in ONE statement instead of one UPDATE per row.
+    private function applyOrder(string $table, array $ids): void
+    {
+        $ids = array_values(array_filter($ids, 'is_string'));
+        if (!$ids) return;
+        $cases = ''; $bind = [];
+        foreach ($ids as $i => $id) { $cases .= ' WHEN ? THEN ?'; $bind[] = $id; $bind[] = $i + 1; }
+        $in = implode(',', array_fill(0, count($ids), '?'));
+        DB::update("UPDATE `{$table}` SET sort_order = CASE id{$cases} END WHERE id IN ({$in})", array_merge($bind, $ids));
+    }
+
     private string $table = 'login_slides';
     // Separate table for the landing page's "Highlights" gallery — same
     // shape/pattern as login_slides (title, media, sort order, active
@@ -54,142 +105,95 @@ class SlideshowController extends Controller
 
     public function index()
     {
-        $webSlides = DB::table($this->table)
-            ->where('platform', 'web')
-            ->orderBy('sort_order', 'asc')
-            ->get()
-            ->map(function($slide) {
+        // Login slides: ONE query for both platforms.
+        $allSlides = DB::table($this->table)->orderBy('sort_order', 'asc')->get()
+            ->map(function ($slide) {
                 $slide->image_url = $this->buildUrl($slide->image_url);
                 return (array) $slide;
-            })
-            ->toArray();
-            
-        $mobileSlides = DB::table($this->table)
-            ->where('platform', 'mobile')
-            ->orderBy('sort_order', 'asc')
-            ->get()
-            ->map(function($slide) {
-                $slide->image_url = $this->buildUrl($slide->image_url);
-                return (array) $slide;
-            })
-            ->toArray();
+            });
+        $webSlides    = $allSlides->where('platform', 'web')->values()->all();
+        $mobileSlides = $allSlides->where('platform', 'mobile')->values()->all();
 
-        $highlights = DB::table($this->highlightsTable)
-            ->where('section', 'highlight')
+        // Every landing_highlights row the page needs (highlights, music,
+        // hero, terrain cards and the section backgrounds) in ONE query,
+        // then split by section in memory (was ~12 separate queries).
+        $bgSections = collect($this->mediaContexts)->except('hero')->values()->all();
+        $rows = DB::table($this->highlightsTable)
+            ->whereIn('section', array_merge(['highlight', 'music', 'hero', 'terrain'], $bgSections))
             ->orderBy('sort_order', 'asc')
             ->get()
-            ->map(function ($item) {
-                // buildUrl() already returns genuinely external links
-                // (YouTube/Vimeo, starting with 'http') completely
-                // unchanged, so it's safe to run on every media_type —
-                // it's only uploaded local files (image OR video) that
-                // actually need the host + /storage/ prefix added.
-                // Previously this only ran for images, silently leaving
-                // uploaded video files as a bare, unusable relative
-                // storage path (e.g. 'landing-highlights/video-x.mp4')
-                // instead of a real playable URL.
-                $item->display_url = $this->buildUrl($item->media_url);
-                return (array) $item;
-            })
-            ->toArray();
+            ->groupBy('section');
 
-        // Background Music — up to 10 uploaded tracks, at most one
-        // active. buildUrl() works the same for audio as it does for
-        // video/images: local uploads get the host + /storage/ prefix.
-        $musicTracks = DB::table($this->highlightsTable)
-            ->where('section', 'music')
-            ->orderBy('sort_order', 'asc')
-            ->get()
-            ->map(function ($item) {
-                $item->display_url = $this->buildUrl($item->media_url);
-                return (array) $item;
-            })
-            ->toArray();
+        // buildUrl() already returns genuinely external links (starting
+        // with 'http') unchanged, so it is safe on every media type.
+        $withUrl = function ($item) {
+            $item->display_url = $this->buildUrl($item->media_url);
+            return (array) $item;
+        };
+
+        $highlights  = ($rows->get('highlight') ?? collect())->map($withUrl)->values()->all();
+        $musicTracks = ($rows->get('music') ?? collect())->map($withUrl)->values()->all();
+        $terrainCards = ($rows->get('terrain') ?? collect())->map(fn($c) => (array) $c)->values()->all();
 
         // Single-row hero content.
-        $hero = DB::table($this->highlightsTable)->where('section', 'hero')->first();
+        $hero = $rows->get('hero')?->first();
         if ($hero) {
             $hero = (array) $hero;
-            // The shared table's actual column is 'description' — mapped
-            // to 'subtitle' here since that's the name the admin form and
-            // public landing page were built against for the Hero's copy.
+            // The shared table's column is 'description' — exposed as
+            // 'subtitle', the name the admin form and landing page use.
             $hero['subtitle'] = $hero['description'];
             $hero['display_url'] = $hero['media_type'] === 'image' && $hero['media_url']
                 ? $this->buildUrl($hero['media_url'])
                 : $hero['media_url'];
         }
 
-        // 3 terrain cards, in display order.
-        $terrainCards = DB::table($this->highlightsTable)
-            ->where('section', 'terrain')
-            ->orderBy('sort_order', 'asc')
-            ->get()
-            ->map(fn($c) => (array) $c)
-            ->toArray();
-
-        // Optional background media for About / Highlights / Spots /
-        // Get the App — one row each (seeded by migration, section
-        // values 'about_bg' / 'highlights_bg' / 'spots_bg' /
-        // 'appband_bg'). Missing rows just resolve to 'none' so this
-        // never breaks the admin page before that migration runs.
+        // Optional background media + heading text for each section.
+        // Missing rows resolve to 'none' so this never breaks the page.
         $sectionBackgrounds = [];
         foreach ($this->mediaContexts as $publicKey => $dbSection) {
-            if ($publicKey === 'hero') continue; // Hero has its own dedicated form above
-            $row = DB::table($this->highlightsTable)->where('section', $dbSection)->first();
+            if ($publicKey === 'hero') continue;
+            $row = $rows->get($dbSection)?->first();
             $mediaType = $row->media_type ?? 'none';
             $mediaUrl  = $row->media_url ?? null;
             $sectionBackgrounds[$publicKey] = [
-                'media_type'  => $mediaType,
-                'media_url'   => $mediaUrl,
-                'display_url' => $mediaType === 'image' && $mediaUrl ? $this->buildUrl($mediaUrl) : $mediaUrl,
-                // Same eyebrow/title/description columns Hero already uses on
-                // this shared table — every section's heading text is now
-                // editable the same way, not just its background media.
-                'eyebrow'          => $row->eyebrow ?? null,
-                'title'            => $row->title ?? null,
-                'description'      => $row->description ?? null,
-                'updated_by_name'  => $row->updated_by_name ?? null,
+                'media_type'      => $mediaType,
+                'media_url'       => $mediaUrl,
+                'display_url'     => $mediaType === 'image' && $mediaUrl ? $this->buildUrl($mediaUrl) : $mediaUrl,
+                'eyebrow'         => $row->eyebrow ?? null,
+                'title'           => $row->title ?? null,
+                'description'     => $row->description ?? null,
+                'updated_by_name' => $row->updated_by_name ?? null,
             ];
         }
 
-        // Media library — every past local upload for each of the 5
-        // contexts, so the admin can reuse or permanently delete old
-        // files instead of them silently building up on disk every time
-        // something gets replaced.
+        // Media library — every past local upload for all contexts in ONE
+        // query (was one per context). The library only holds local
+        // uploads, so every entry needs buildUrl().
+        $libRows = DB::table('landing_media_library')
+            ->whereIn('context', array_values($this->mediaContexts))
+            ->orderByDesc('created_at')
+            ->get()
+            ->groupBy('context');
         $mediaLibrary = [];
         foreach ($this->mediaContexts as $publicKey => $dbContext) {
-            $mediaLibrary[$publicKey] = DB::table('landing_media_library')
-                ->where('context', $dbContext)
-                ->orderByDesc('created_at')
-                ->get()
-                ->map(function ($item) {
-                    // Same fix as the highlights mapping above — the
-                    // library only ever contains local uploads (external
-                    // links are skipped entirely in addToLibrary()), so
-                    // video entries need buildUrl() just as much as
-                    // images do.
-                    $item->display_url = $this->buildUrl($item->media_url);
-                    return (array) $item;
-                })
-                ->toArray();
+            $mediaLibrary[$publicKey] = ($libRows->get($dbContext) ?? collect())->map($withUrl)->values()->all();
         }
 
-        // Same setting the public landing page reads for its QR — shown
-        // here with a live preview so the admin can see exactly what
-        // they're publishing before saving, not just paste a URL blind.
-        $appDownloadUrl = \Illuminate\Support\Facades\Cache::get('app_download_url') ?: url('/download');
-        $appQrPreview = null;
-        try {
-            $appQrPreview = 'data:image/svg+xml;base64,' . base64_encode(
-                \SimpleSoftwareIO\QrCode\Facades\QrCode::format('svg')->size(200)->margin(1)->errorCorrection('H')->generate($appDownloadUrl)
-            );
-        } catch (\Throwable $e) {
-            // Leave null — the admin view shows a plain fallback state
-            // instead of a broken image if QR generation ever fails.
-        }
+        // QR preview for the Get-the-App link. The SVG only depends on the
+        // URL, so it is generated once and cached instead of on every load.
+        $appDownloadUrl = Cache::get('app_download_url') ?: url('/download');
+        $appQrPreview = Cache::remember('app_qr_svg:' . md5($appDownloadUrl), 86400, function () use ($appDownloadUrl) {
+            try {
+                return 'data:image/svg+xml;base64,' . base64_encode(
+                    \SimpleSoftwareIO\QrCode\Facades\QrCode::format('svg')->size(200)->margin(1)->errorCorrection('H')->generate($appDownloadUrl)
+                );
+            } catch (\Throwable $e) {
+                return null; // not cached; the view shows a plain fallback
+            }
+        });
 
-        $supportEmail = \Illuminate\Support\Facades\Cache::get('support_email');
-        $supportPhone = \Illuminate\Support\Facades\Cache::get('support_phone');
+        $supportEmail = Cache::get('support_email');
+        $supportPhone = Cache::get('support_phone');
 
         return view('admin.slideshow.index', compact('webSlides', 'mobileSlides', 'highlights', 'musicTracks', 'hero', 'terrainCards', 'sectionBackgrounds', 'mediaLibrary', 'appDownloadUrl', 'appQrPreview', 'supportEmail', 'supportPhone'));
     }
@@ -212,7 +216,7 @@ class SlideshowController extends Controller
         $fileName = 'slideshow/' . $request->platform . '-' . Str::uuid() . '.' . $ext;
 
         try {
-            $manager = new ImageManager(new Driver());
+            $manager = self::imageManager();
             $img     = $manager->read($file);
 
             if ($request->platform === 'mobile') {
@@ -330,11 +334,7 @@ class SlideshowController extends Controller
             'order.*'  => 'string',
         ]);
 
-        foreach ($request->order as $index => $id) {
-            DB::table($this->table)
-                ->where('id', $id)
-                ->update(['sort_order' => $index + 1]);
-        }
+        $this->applyOrder($this->table, $request->order);
 
         return response()->json(['success' => true]);
     }
@@ -415,7 +415,7 @@ class SlideshowController extends Controller
             $fileName = 'landing-highlights/' . Str::uuid() . '.' . $ext;
 
             try {
-                $manager = new ImageManager(new Driver());
+                $manager = self::imageManager();
                 $img     = $manager->read($file)->scale(width: 1600);
                 $path    = Storage::disk('public')->put($fileName, $img->toJpeg(85));
             } catch (\Throwable $e) {
@@ -536,11 +536,7 @@ class SlideshowController extends Controller
             'order.*' => 'string',
         ]);
 
-        foreach ($request->order as $index => $id) {
-            DB::table($this->highlightsTable)
-                ->where('id', $id)
-                ->update(['sort_order' => $index + 1]);
-        }
+        $this->applyOrder($this->highlightsTable, $request->order);
 
         return response()->json(['success' => true]);
     }
@@ -567,7 +563,7 @@ class SlideshowController extends Controller
     // ── Public: highlights for the landing page itself ──────────
     public function publicHighlights()
     {
-        $highlights = DB::table($this->highlightsTable)
+        $highlights = $this->publicCache('highlights', fn() => DB::table($this->highlightsTable)
             ->where('section', 'highlight')
             ->where('is_active', true)
             ->orderBy('sort_order', 'asc')
@@ -589,7 +585,7 @@ class SlideshowController extends Controller
                 // control bar (including mute) ends up unresponsive too.
                 $item->display_url = $this->buildUrl($item->media_url);
                 return $item;
-            });
+            }));
 
         return response()->json($highlights);
     }
@@ -793,22 +789,26 @@ class SlideshowController extends Controller
     // just render with the speaker button hidden / no audio element.
     public function publicMusic()
     {
-        $track = DB::table($this->highlightsTable)
-            ->where('section', 'music')
-            ->where('is_active', true)
-            ->first();
+        $payload = $this->publicCache('music', function () {
+            $track = DB::table($this->highlightsTable)
+                ->where('section', 'music')
+                ->where('is_active', true)
+                ->first();
 
-        if (!$track) {
-            return response()->json(['track' => null]);
-        }
+            if (!$track) {
+                return ['track' => null];
+            }
 
-        return response()->json([
-            'track' => [
-                'id'    => $track->id,
-                'title' => $track->title,
-                'url'   => $this->buildUrl($track->media_url),
-            ],
-        ]);
+            return [
+                'track' => [
+                    'id'    => $track->id,
+                    'title' => $track->title,
+                    'url'   => $this->buildUrl($track->media_url),
+                ],
+            ];
+        });
+
+        return response()->json($payload);
     }
 
     // ── Public API ────────────────────────────────────────────
@@ -825,7 +825,7 @@ class SlideshowController extends Controller
 
     private function publicSlides(string $platform)
     {
-        $slides = DB::table($this->table)
+        $slides = $this->publicCache('slides:' . $platform, fn() => DB::table($this->table)
             ->where('platform', $platform)
             ->where('is_active', true)
             ->orderBy('sort_order', 'asc')
@@ -834,7 +834,7 @@ class SlideshowController extends Controller
             ->map(function ($slide) {
                 $slide->image_url = $this->buildUrl($slide->image_url);
                 return $slide;
-            });
+            }));
 
         return response()->json($slides);
     }
@@ -873,7 +873,7 @@ class SlideshowController extends Controller
             $fileName = 'landing-hero/' . Str::uuid() . '.' . $ext;
 
             try {
-                $manager = new ImageManager(new Driver());
+                $manager = self::imageManager();
                 $img     = $manager->read($file)->scale(width: 2400);
                 $path    = Storage::disk('public')->put($fileName, $img->toJpeg(85));
             } catch (\Throwable $e) {
@@ -1010,7 +1010,7 @@ class SlideshowController extends Controller
             $fileName = 'landing-sections/' . $section . '-' . Str::uuid() . '.' . $ext;
 
             try {
-                $manager = new ImageManager(new Driver());
+                $manager = self::imageManager();
                 $img     = $manager->read($file)->scale(width: 2400);
                 $path    = Storage::disk('public')->put($fileName, $img->toJpeg(85));
             } catch (\Throwable $e) {
@@ -1202,7 +1202,7 @@ class SlideshowController extends Controller
             'url' => 'required|url|max:500',
         ]);
 
-        \Illuminate\Support\Facades\Cache::forever('app_download_url', $request->url);
+        Cache::forever('app_download_url', $request->url);
 
         return back()->with('success', 'App download link updated.')->with('active_tab', 'landing');
     }
@@ -1218,15 +1218,15 @@ class SlideshowController extends Controller
         ]);
 
         if ($request->filled('support_email')) {
-            \Illuminate\Support\Facades\Cache::forever('support_email', $request->support_email);
+            Cache::forever('support_email', $request->support_email);
         } else {
-            \Illuminate\Support\Facades\Cache::forget('support_email');
+            Cache::forget('support_email');
         }
 
         if ($request->filled('support_phone')) {
-            \Illuminate\Support\Facades\Cache::forever('support_phone', $request->support_phone);
+            Cache::forever('support_phone', $request->support_phone);
         } else {
-            \Illuminate\Support\Facades\Cache::forget('support_phone');
+            Cache::forget('support_phone');
         }
 
         return back()->with('success', 'Support contact details updated.')->with('active_tab', 'landing');

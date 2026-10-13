@@ -120,7 +120,11 @@ class ProviderApiController extends Controller
         );
     }
 
-    private function formatService(Service $service): array
+    /**
+     * @param object|false|null $ratingAgg pre-fetched aggregate row (false = no ratings);
+     *        null = look it up (single-service calls).
+     */
+    private function formatService(Service $service, $ratingAgg = null): array
     {
         $galleryImages = collect($service->images ?? [])
             ->filter(fn($img) => is_string($img) && trim($img) !== '')
@@ -131,9 +135,11 @@ class ProviderApiController extends Controller
 
         // Lets the provider see feedback on their own service — same
         // aggregate query as the tourist-facing ServiceApiController.
-        $ratingAgg = ServiceRating::where('service_id', $service->id)
-            ->selectRaw('AVG(rating) as avg_rating, COUNT(*) as review_count')
-            ->first();
+        if ($ratingAgg === null) {
+            $ratingAgg = ServiceRating::where('service_id', $service->id)
+                ->selectRaw('AVG(rating) as avg_rating, COUNT(*) as review_count')
+                ->first();
+        }
 
         return [
             'id'              => $service->id,
@@ -172,7 +178,7 @@ class ProviderApiController extends Controller
             'archived_at'     => $service->is_archived
                                     ? $service->updated_at?->toDateTimeString()
                                     : null,
-            'average_rating'  => $ratingAgg->avg_rating !== null ? round((float) $ratingAgg->avg_rating, 1) : null,
+            'average_rating'  => ($ratingAgg && $ratingAgg->avg_rating !== null) ? round((float) $ratingAgg->avg_rating, 1) : null,
             'review_count'    => (int) ($ratingAgg->review_count ?? 0),
         ];
     }
@@ -247,9 +253,13 @@ class ProviderApiController extends Controller
     {
         $user = Auth::user();
 
-        $services = Service::where('created_by', $user->id)->where('is_archived', false)->count();
-        $pending  = Service::where('created_by', $user->id)->where('status', 'pending')->where('is_archived', false)->count();
-        $approved = Service::where('created_by', $user->id)->where('status', 'approved')->where('is_archived', false)->count();
+        // One query for the three service counts instead of three.
+        $svcCounts = Service::where('created_by', $user->id)->where('is_archived', false)
+            ->selectRaw("COUNT(*) AS total, COALESCE(SUM(status = 'pending'), 0) AS pending, COALESCE(SUM(status = 'approved'), 0) AS approved")
+            ->first();
+        $services = (int) ($svcCounts->total ?? 0);
+        $pending  = (int) ($svcCounts->pending ?? 0);
+        $approved = (int) ($svcCounts->approved ?? 0);
 
         // Bookings are counted EXACTLY the way the Bookings tab lists them (the same
         // two helpers myBookings() uses), so the dashboard and that tab can't disagree.
@@ -378,7 +388,7 @@ class ProviderApiController extends Controller
             ->get();
 
         return response()->json([
-            'data' => $services->map(fn($s) => $this->formatService($s)),
+            'data' => $this->formatServiceList($services),
         ]);
     }
 
@@ -393,8 +403,20 @@ class ProviderApiController extends Controller
             ->get();
 
         return response()->json([
-            'data' => $services->map(fn($s) => $this->formatService($s)),
+            'data' => $this->formatServiceList($services),
         ]);
+    }
+
+    // ONE grouped rating query for the whole list instead of one per service.
+    private function formatServiceList($services)
+    {
+        $aggs = ServiceRating::whereIn('service_id', $services->pluck('id'))
+            ->selectRaw('service_id, AVG(rating) as avg_rating, COUNT(*) as review_count')
+            ->groupBy('service_id')
+            ->get()
+            ->keyBy('service_id');
+
+        return $services->map(fn($s) => $this->formatService($s, $aggs->get($s->id) ?? false))->values();
     }
 
     public function storeService(Request $request)
@@ -843,10 +865,28 @@ class ProviderApiController extends Controller
     // itinerary charge — so service_only's "total minus the others"
     // amount would be wrong here. Same cost formulas as
     // CustomBookingController::store().
-    private function customServiceInfo(\App\Models\TourGuideBooking $b): array
+    // Everything the booking formatters need for MANY bookings at once, in 4
+    // queries total (statuses, services, ratings) instead of ~5-6 per booking.
+    private function preloadForBookings($bookings): array
     {
-        $rows     = BookingServiceStatus::where('booking_id', $b->id)->get();
-        $services = Service::whereIn('id', $rows->pluck('service_id'))->get()->keyBy('id');
+        $bookings   = collect($bookings);
+        $bookingIds = $bookings->pluck('id')->all();
+
+        $rows    = BookingServiceStatus::whereIn('booking_id', $bookingIds)->get()->groupBy('booking_id');
+        $ratings = ServiceRating::whereIn('booking_id', $bookingIds)->get()->groupBy('booking_id');
+
+        $serviceIds = $bookings->flatMap(fn($b) => $b->services ?? [])
+            ->merge($rows->flatten(1)->pluck('service_id'))
+            ->filter()->unique()->values()->all();
+        $services = Service::whereIn('id', $serviceIds)->get()->keyBy('id');
+
+        return compact('rows', 'ratings', 'services');
+    }
+
+    private function customServiceInfo(\App\Models\TourGuideBooking $b, ?array $pre = null): array
+    {
+        $rows     = $pre ? ($pre['rows']->get($b->id) ?? collect()) : BookingServiceStatus::where('booking_id', $b->id)->get();
+        $services = $pre ? $pre['services'] : Service::whereIn('id', $rows->pluck('service_id'))->get()->keyBy('id');
         $toDate   = fn($v) => $v ? \Carbon\Carbon::parse($v)->toDateString() : null;
 
         $out = [];
@@ -925,10 +965,12 @@ class ProviderApiController extends Controller
     // controllers, but kept byte-for-byte identical so a service's
     // amount never differs between what the tourist and the provider
     // each see for the same booking.
-    private function computeServiceOnlyAmounts(\App\Models\TourGuideBooking $b)
+    private function computeServiceOnlyAmounts(\App\Models\TourGuideBooking $b, ?array $pre = null)
     {
-        $services = Service::whereIn('id', $b->services ?? [])
-            ->get(['id', 'name', 'price', 'base_fare', 'price_per_km', 'category_id']);
+        $services = $pre
+            ? collect($b->services ?? [])->map(fn($sid) => $pre['services']->get($sid))->filter()->unique('id')->values()
+            : Service::whereIn('id', $b->services ?? [])
+                ->get(['id', 'name', 'price', 'base_fare', 'price_per_km', 'category_id']);
 
         $nights = 1;
         if ($b->end_date) {
@@ -967,30 +1009,34 @@ class ProviderApiController extends Controller
         })->keyBy('id');
     }
 
-    private function formatProviderBooking(\App\Models\TourGuideBooking $booking, array $myServiceIds = []): array
+    private function formatProviderBooking(\App\Models\TourGuideBooking $booking, array $myServiceIds = [], ?array $pre = null): array
     {
         // The booking only stores service IDs (in the services JSON
         // array) — resolving them to actual names here, since a
         // provider looking at their booking list needs to know WHICH
         // of their services this is actually for, not just a raw ID.
         $serviceIds   = $booking->services ?? [];
-        $serviceNames = Service::whereIn('id', $serviceIds)->pluck('name')->all();
+        $serviceNames = $pre
+            ? collect($serviceIds)->map(fn($sid) => $pre['services']->get($sid)?->name)->filter()->values()->all()
+            : Service::whereIn('id', $serviceIds)->pluck('name')->all();
 
         // Per-service approve/reject status — a combined booking can
         // include services from OTHER providers too, so this shows
         // every service's own status, not just this provider's.
-        $serviceStatusRows = BookingServiceStatus::where('booking_id', $booking->id)->get();
-        $customInfo  = $booking->booking_type === 'custom' ? $this->customServiceInfo($booking) : null;
-        $amountsById = $customInfo !== null ? collect() : $this->computeServiceOnlyAmounts($booking);
+        $serviceStatusRows = $pre ? ($pre['rows']->get($booking->id) ?? collect()) : BookingServiceStatus::where('booking_id', $booking->id)->get();
+        $customInfo  = $booking->booking_type === 'custom' ? $this->customServiceInfo($booking, $pre) : null;
+        $amountsById = $customInfo !== null ? collect() : $this->computeServiceOnlyAmounts($booking, $pre);
         // Keyed by service_id — the SPECIFIC rating the tourist left for
         // THIS booking, not the service's overall average_rating (a
         // separate, broader aggregate across every booking of that
         // service). A provider looking at one booking wants to know
         // what THIS tourist said about THIS transaction.
-        $myRatings = ServiceRating::where('booking_id', $booking->id)->get()->keyBy('service_id');
+        $myRatings = $pre
+            ? ($pre['ratings']->get($booking->id) ?? collect())->keyBy('service_id')
+            : ServiceRating::where('booking_id', $booking->id)->get()->keyBy('service_id');
 
-        $serviceStatuses = $serviceStatusRows->map(function ($row) use ($amountsById, $booking, $myRatings, $customInfo) {
-            $service = Service::find($row->service_id);
+        $serviceStatuses = $serviceStatusRows->map(function ($row) use ($amountsById, $booking, $myRatings, $customInfo, $pre) {
+            $service = $pre ? $pre['services']->get($row->service_id) : Service::find($row->service_id);
             $isCustom = $customInfo !== null;
             $amountInfo = $isCustom ? ($customInfo[$row->service_id] ?? null) : $amountsById->get($row->service_id);
             $isTransport = $service && ($service->base_fare !== null || $service->price_per_km !== null);
@@ -1188,6 +1234,7 @@ class ProviderApiController extends Controller
             ->get();
 
         $serviceNames = Service::whereIn('id', $myServiceIds)->pluck('name', 'id')->all();
+        $pre = $this->preloadForBookings($bookings);
 
         $add = function (array &$acc, string $kind, float $amount, float $inSystem, float $onHand) {
             $acc[$kind . '_count']++;
@@ -1208,8 +1255,8 @@ class ProviderApiController extends Controller
             // computeServiceOnlyAmounts() for service-only). That keeps this
             // figure from ever drifting from the provider's own booking detail.
             $amountsById = $b->booking_type === 'custom'
-                ? $this->customServiceInfo($b)
-                : $this->computeServiceOnlyAmounts($b);
+                ? $this->customServiceInfo($b, $pre)
+                : $this->computeServiceOnlyAmounts($b, $pre);
 
             $myAmount = 0.0;
             $mine = [];
@@ -1290,8 +1337,10 @@ class ProviderApiController extends Controller
             ->orderByDesc('created_at')
             ->get();
 
+        $pre = $this->preloadForBookings($bookings);
+
         return response()->json([
-            'data' => $bookings->map(fn($b) => $this->formatProviderBooking($b, $myServiceIds)),
+            'data' => $bookings->map(fn($b) => $this->formatProviderBooking($b, $myServiceIds, $pre)),
         ]);
     }
 

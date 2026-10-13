@@ -170,8 +170,8 @@
                                 <tr>
                                     <td class="ps-4">
                                         @if($service->image_url)
-                                            <img src="{{ asset('storage/' . $service->image_url) }}"
-                                                 style="width:50px;height:50px;object-fit:cover;border-radius:8px;">
+                                            <img src="{{ asset('storage/' . $service->image_url) }}" loading="lazy" decoding="async" width="50" height="50"
+                                                 style="width:50px;height:50px;object-fit:cover;border-radius:8px;" alt="">
                                         @else
                                             <div style="width:50px;height:50px;background:#f0f0f0;border-radius:8px;
                                                         display:flex;align-items:center;justify-content:center;">
@@ -222,8 +222,8 @@
                                         </button>
 
                                         {{-- Archive --}}
-                                        <button class="btn btn-sm btn-outline-warning"
-                                                onclick="openArchiveModal('service', '{{ $service->id }}', '{{ addslashes($service->name) }}')">
+                                        <button class="btn btn-sm btn-outline-warning js-archive"
+                                                data-type="service" data-id="{{ $service->id }}" data-name="{{ $service->name }}">
                                             <i class="bi bi-archive"></i>
                                         </button>
                                     </td>
@@ -259,8 +259,8 @@
                                 <tr>
                                     <td class="ps-4">
                                         @if($product->image_url)
-                                            <img src="{{ asset('storage/' . $product->image_url) }}"
-                                                 style="width:50px;height:50px;object-fit:cover;border-radius:8px;">
+                                            <img src="{{ asset('storage/' . $product->image_url) }}" loading="lazy" decoding="async" width="50" height="50"
+                                                 style="width:50px;height:50px;object-fit:cover;border-radius:8px;" alt="">
                                         @else
                                             <div style="width:50px;height:50px;background:#f0f0f0;border-radius:8px;
                                                         display:flex;align-items:center;justify-content:center;">
@@ -273,23 +273,23 @@
                                     <td>₱{{ number_format($product->price,2) }}</td>
                                     <td class="text-end pe-4">
                                         {{-- View --}}
-                                        <button class="btn btn-sm btn-outline-info"
-                                                onclick='viewListing("product", {
-                                                    name: @json($product->name),
-                                                    description: @json($product->description ?? ""),
-                                                    category: @json($product->category->name ?? "N/A"),
-                                                    price: "₱{{ number_format($product->price,2) }}",
-                                                    unit: @json($product->unit ?? ""),
-                                                    contact_person: @json($product->contact_person ?? ""),
-                                                    contact_phone: @json($product->contact_phone ?? ""),
-                                                    contact_email: @json($product->contact_email ?? ""),
-                                                    barangay: @json($product->barangay?->name ?? ""),
-                                                    latitude: @json($product->latitude ?? ""),
-                                                    longitude: @json($product->longitude ?? ""),
-                                                    image_url: @json($product->image_url ?? ""),
-                                                    images: {!! json_encode($product->images ?? []) !!},
-                                                    created_at: "{{ $product->created_at->format('M d, Y') }}"
-                                                })'>
+                                        <button class="btn btn-sm btn-outline-info js-view-product"
+                                                data-view="{{ json_encode([
+                                                    'name'           => $product->name,
+                                                    'description'    => $product->description ?? '',
+                                                    'category'       => $product->category->name ?? 'N/A',
+                                                    'price'          => '₱' . number_format($product->price, 2),
+                                                    'unit'           => $product->unit ?? '',
+                                                    'contact_person' => $product->contact_person ?? '',
+                                                    'contact_phone'  => $product->contact_phone ?? '',
+                                                    'contact_email'  => $product->contact_email ?? '',
+                                                    'barangay'       => $product->barangay?->name ?? '',
+                                                    'latitude'       => $product->latitude ?? '',
+                                                    'longitude'      => $product->longitude ?? '',
+                                                    'image_url'      => $product->image_url ?? '',
+                                                    'images'         => $product->images ?? [],
+                                                    'created_at'     => $product->created_at->format('M d, Y'),
+                                                ], JSON_UNESCAPED_UNICODE) }}">
                                             <i class="bi bi-eye"></i>
                                         </button>
 
@@ -315,8 +315,8 @@
                                         </button>
 
                                         {{-- Archive --}}
-                                        <button class="btn btn-sm btn-outline-warning"
-                                                onclick="openArchiveModal('product', '{{ $product->id }}', '{{ addslashes($product->name) }}')">
+                                        <button class="btn btn-sm btn-outline-warning js-archive"
+                                                data-type="product" data-id="{{ $product->id }}" data-name="{{ $product->name }}">
                                             <i class="bi bi-archive"></i>
                                         </button>
                                     </td>
@@ -343,6 +343,37 @@
 
 {{-- ════════ JAVASCRIPT ════════ --}}
 <script>
+// ── Delegated row actions (replaces a long inline onclick on every row) ───────
+document.addEventListener('click', function (e) {
+    var arch = e.target.closest('.js-archive');
+    if (arch) { openArchiveModal(arch.dataset.type, arch.dataset.id, arch.dataset.name); return; }
+    var view = e.target.closest('.js-view-product');
+    if (view) {
+        try { viewListing('product', JSON.parse(view.dataset.view)); } catch (err) { console.error(err); }
+    }
+});
+
+// ── Browser-side photo shrink ─────────────────────────────────────────────────
+// Phone photos are 3–10 MB, but the server rejects anything over 2 MB (and the
+// upload is slow). Re-encode big pictures to max 2400px JPEG before they are
+// added; small files and anything that fails are left untouched.
+window.shrinkImage = async function (file) {
+    try {
+        if (!file || !/^image\/(jpeg|png|webp)$/.test(file.type) || file.size < 600 * 1024) return file;
+        var bmp   = await createImageBitmap(file);
+        var scale = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+        var w = Math.round(bmp.width * scale), h = Math.round(bmp.height * scale);
+        var c = document.createElement('canvas'); c.width = w; c.height = h;
+        var ctx = c.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(bmp, 0, 0, w, h);
+        if (bmp.close) bmp.close();
+        var blob = await new Promise(function (r) { c.toBlob(r, 'image/jpeg', 0.85); });
+        if (!blob || blob.size >= file.size) return file;
+        return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg', lastModified: Date.now() });
+    } catch (err) { return file; }
+};
+
 // ── Tab switching ─────────────────────────────────────────────────────────────
 function switchTab(tab) {
     ['services', 'products'].forEach(function(t) {
@@ -364,7 +395,7 @@ function switchTab(tab) {
 // ── Archived modal ────────────────────────────────────────────────────────────
 function openArchivedModal(tab) {
     switchArchivedTab(tab);
-    new bootstrap.Modal(document.getElementById('archivedModal')).show();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('archivedModal')).show();
 }
 
 function switchArchivedTab(tab) {
@@ -472,7 +503,7 @@ function viewListing(type, data) {
         stockBadge.classList.add('d-none');
     }
 
-    new bootstrap.Modal(document.getElementById('viewListingModal')).show();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('viewListingModal')).show();
 }
 
 // ── Archive confirm modal ─────────────────────────────────────────────────────
@@ -481,7 +512,7 @@ function openArchiveModal(type, id, name) {
     var tab  = (type === 'service') ? 'services' : 'products';
     var base = (type === 'service') ? '/barangay/services/' + id : '/barangay/products/' + id;
     document.getElementById('archiveForm').action = base + '?tab=' + tab;
-    new bootstrap.Modal(document.getElementById('archiveConfirmModal')).show();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('archiveConfirmModal')).show();
 }
 
 // ── Add Category modal ────────────────────────────────────────────────────────
@@ -494,7 +525,7 @@ function openAddCategoryModal(type, context) {
     document.getElementById('addCategoryModalTitle').innerHTML =
         '<i class="bi bi-plus-circle me-2 text-primary"></i>Add New ' +
         (type === 'service' ? 'Service' : 'Product') + ' Category';
-    new bootstrap.Modal(document.getElementById('addCategoryModal')).show();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('addCategoryModal')).show();
 }
 
 function saveNewCategory() {
@@ -527,7 +558,7 @@ function saveNewCategory() {
                 if (context === 'add') document.getElementById('addProductCategory').value = cat.id;
                 else                   document.getElementById('editProductCategory').value = cat.id;
             }
-            bootstrap.Modal.getInstance(document.getElementById('addCategoryModal')).hide();
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('addCategoryModal')).hide();
         } else {
             errDiv.textContent   = data.message || 'Failed to save category.';
             errDiv.style.display = 'block';

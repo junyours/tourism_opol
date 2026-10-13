@@ -1,14 +1,14 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useRef, useMemo, memo } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet,
   RefreshControl, ActivityIndicator, Dimensions,
-  FlatList, Modal, StatusBar, Alert,
+  FlatList, Modal, StatusBar, Alert, AppState,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { useAuthStore } from '../../../stores/authStore';
 import { spotsApi, visitsApi, notificationsApi, productsApi, servicesApi, eventsApi, packagesApi } from '../../../services/api';
 import { BASE_URL } from '../../../services/api';
@@ -36,16 +36,12 @@ const CARD_H = 200;
 const ITEM_W = W * 0.62;
 
 // How often to silently refresh stats/notifications in the background.
-// No WebSocket involved — this is a plain polling interval.
+// Only runs while Home is the visible tab AND the app is in the foreground.
 const POLL_INTERVAL_MS = 15000;
 
 // ── Storage URL helper ────────────────────────────────────────
-// Several list endpoints (packages, and possibly spots/products/services
-// depending on how their controllers format image_url) return the RAW
-// storage column value — a relative path like "packages/abc.jpg" — not a
-// full URL. Passing that straight into <Image source={{ uri }} /> silently
-// fails since it isn't a resolvable network URI. This mirrors the exact
-// helper already used in PackageBookingScreen.tsx for the same reason.
+// List endpoints can return the RAW storage column value (a relative path
+// like "packages/abc.jpg"), not a full URL - this turns it into one.
 const STORAGE_BASE = BASE_URL.replace(/\/api\/?$/, '') + '/storage/';
 function storageUrl(path?: string | null): string | null {
   if (!path) return null;
@@ -53,42 +49,88 @@ function storageUrl(path?: string | null): string | null {
   return STORAGE_BASE + path;
 }
 
+// Shared constants so memoized cards don't get a "new" prop on every render.
+const GRAD = ['transparent', 'rgba(0,0,0,0.75)'] as const;
+const LOC_35 = [0.35, 1] as const;
+const LOC_30 = [0.3, 1] as const;
+const HLIST_CONTENT = { gap: 12, paddingRight: 16 };
+const keyOf = (item: any) => String(item.id);
+
+const pickList = (res: any): any[] => {
+  const d = res?.data?.data ?? res?.data ?? [];
+  return Array.isArray(d) ? d : [];
+};
+
+// Only touch state when the data actually changed, so a background poll that
+// returns the same thing doesn't re-render the whole screen.
+const sameJson = (a: any, b: any) => {
+  try { return JSON.stringify(a) === JSON.stringify(b); } catch { return false; }
+};
+
 // ── Weather Widget ────────────────────────────────────────────
-function WeatherWidget() {
-  const [weather, setWeather] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+// Cached for 15 min at module level, so returning to Home doesn't hit
+// wttr.in again, and a slow/unreachable weather service can't hang forever.
+let weatherCache: { at: number; data: any } | null = null;
+const WEATHER_TTL_MS = 15 * 60 * 1000;
+
+function getWeatherIcon(code: string): string {
+  const c = parseInt(code ?? '0');
+  if (c === 113) return '☀️';
+  if (c === 116) return '⛅';
+  if (c === 119 || c === 122) return '☁️';
+  if ([143, 248, 260].includes(c)) return '🌫️';
+  if ([176, 263, 266, 281, 284, 293, 296, 299, 302, 305, 308].includes(c)) return '🌧️';
+  if ([179, 182, 185, 227, 230, 317, 320, 323, 326, 329, 332, 335, 338, 350, 353, 356, 359, 362, 365, 368, 371, 374, 377].includes(c)) return '🌨️';
+  if ([200, 386, 389, 392, 395].includes(c)) return '⛈️';
+  return '🌤️';
+}
+
+const WeatherWidget = memo(function WeatherWidget() {
+  const [weather, setWeather] = useState<any>(weatherCache?.data ?? null);
+  const [loading, setLoading] = useState(!weatherCache);
 
   useEffect(() => {
-    fetch('https://wttr.in/Opol,Misamis+Oriental,Philippines?format=j1')
-      .then(r => r.json())
-      .then(data => {
-        const curr = data.current_condition?.[0];
-        const area = data.nearest_area?.[0];
-        setWeather({
-          temp:      curr?.temp_C,
-          feels:     curr?.FeelsLikeC,
-          desc:      curr?.weatherDesc?.[0]?.value,
-          humidity:  curr?.humidity,
-          windspeed: curr?.windspeedKmph,
-          icon:      getWeatherIcon(curr?.weatherCode),
-          location:  area?.areaName?.[0]?.value ?? 'Opol',
-        });
-      })
-      .catch(() => setWeather(null))
-      .finally(() => setLoading(false));
-  }, []);
+    if (weatherCache && Date.now() - weatherCache.at < WEATHER_TTL_MS) {
+      setWeather(weatherCache.data);
+      setLoading(false);
+      return;
+    }
+    let alive = true;
+    let ctrl: AbortController | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
 
-  const getWeatherIcon = (code: string): string => {
-    const c = parseInt(code ?? '0');
-    if (c === 113) return '☀️';
-    if (c === 116) return '⛅';
-    if (c === 119 || c === 122) return '☁️';
-    if ([143, 248, 260].includes(c)) return '🌫️';
-    if ([176, 263, 266, 281, 284, 293, 296, 299, 302, 305, 308].includes(c)) return '🌧️';
-    if ([179, 182, 185, 227, 230, 317, 320, 323, 326, 329, 332, 335, 338, 350, 353, 356, 359, 362, 365, 368, 371, 374, 377].includes(c)) return '🌨️';
-    if ([200, 386, 389, 392, 395].includes(c)) return '⛈️';
-    return '🌤️';
-  };
+    // wttr.in can be slow, so allow 20 s per try and retry once before
+    // giving up (a failed try still shows the last known weather, if any).
+    const attempt = (n: number): Promise<void> => {
+      ctrl = new AbortController();
+      timer = setTimeout(() => ctrl && ctrl.abort(), 20000);
+      return fetch('https://wttr.in/Opol,Misamis+Oriental,Philippines?format=j1', { signal: ctrl.signal })
+        .then(r => r.json())
+        .then(data => {
+          const curr = data.current_condition?.[0];
+          const area = data.nearest_area?.[0];
+          const next = {
+            temp:      curr?.temp_C,
+            feels:     curr?.FeelsLikeC,
+            desc:      curr?.weatherDesc?.[0]?.value,
+            humidity:  curr?.humidity,
+            windspeed: curr?.windspeedKmph,
+            icon:      getWeatherIcon(curr?.weatherCode),
+            location:  area?.areaName?.[0]?.value ?? 'Opol',
+          };
+          weatherCache = { at: Date.now(), data: next };
+          if (alive) setWeather(next);
+        })
+        .catch(() => {
+          if (alive && n < 1) return attempt(n + 1);
+          if (alive) setWeather(weatherCache?.data ?? null);
+        })
+        .finally(() => { if (timer) clearTimeout(timer); });
+    };
+
+    attempt(0).finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; if (timer) clearTimeout(timer); ctrl?.abort(); };
+  }, []);
 
   if (loading) return (
     <View style={w.wrap}>
@@ -124,7 +166,7 @@ function WeatherWidget() {
       </View>
     </View>
   );
-}
+});
 
 const w = StyleSheet.create({
   wrap:     { backgroundColor: T.white, borderRadius: 16, padding: 8, marginBottom: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 3, borderWidth: 1, borderColor: T.border },
@@ -136,6 +178,273 @@ const w = StyleSheet.create({
   statRow:  { flexDirection: 'row', alignItems: 'center', gap: 4 },
   statText: { fontSize: 11, color: T.ink3 },
   location: { fontSize: 10, color: T.coral, fontWeight: '600', marginTop: 2 },
+});
+
+
+// ── Card images: cached on disk + memory, recycled safely in lists ──
+const CardImage = memo(function CardImage({ uri }: { uri: string }) {
+  return (
+    <Image
+      source={{ uri }}
+      style={StyleSheet.absoluteFillObject}
+      contentFit="cover"
+      transition={150}
+      cachePolicy="memory-disk"
+      recyclingKey={uri}
+    />
+  );
+});
+
+// ── Cards (memoized: a notification poll no longer re-renders them) ──
+const SpotCard = memo(function SpotCard({ spot, onPress }: { spot: any; onPress: (x: any) => void }) {
+  const uri = storageUrl(spot.image_url);
+  return (
+    <TouchableOpacity style={s.spotCard} onPress={() => onPress(spot)} activeOpacity={0.9}>
+      {uri
+        ? <CardImage uri={uri} />
+        : <View style={s.imgPlaceholder}><Text style={{ fontSize: 40 }}>🏖️</Text></View>
+      }
+      <LinearGradient colors={GRAD} locations={LOC_35} style={StyleSheet.absoluteFillObject} />
+      {Number(spot.average_rating) > 0 && (
+        <View style={s.ratingBadge}>
+          <Ionicons name="star" size={10} color="#fbbf24" />
+          <Text style={s.ratingText}>{Number(spot.average_rating).toFixed(1)}</Text>
+        </View>
+      )}
+      {spot.entrance_fee > 0 && (
+        <View style={s.feeBadge}>
+          <Text style={s.feeText}>₱{spot.entrance_fee}</Text>
+        </View>
+      )}
+      <View style={s.spotBottom}>
+        <Text style={s.spotName} numberOfLines={1}>{spot.name}</Text>
+        <Text style={s.spotLoc} numberOfLines={1}>📍 {spot.barangay}</Text>
+      </View>
+    </TouchableOpacity>
+  );
+});
+
+const ProductCard = memo(function ProductCard({ product, onPress }: { product: any; onPress: (x: any) => void }) {
+  const uri = storageUrl(product.image_url);
+  return (
+    <TouchableOpacity style={s.serviceCard} onPress={() => onPress(product)} activeOpacity={0.9}>
+      {uri
+        ? <CardImage uri={uri} />
+        : <View style={s.imgPlaceholder}><Text style={{ fontSize: 28 }}>📦</Text></View>
+      }
+      <LinearGradient colors={GRAD} locations={LOC_30} style={StyleSheet.absoluteFillObject} />
+      <View style={s.serviceBottom}>
+        <Text style={s.serviceName} numberOfLines={1}>{product.name}</Text>
+        <Text style={s.serviceLoc} numberOfLines={1}>📍 {product.barangay}</Text>
+        {(product.price ?? product.price_min) > 0 && (
+          <Text style={s.servicePrice}>
+            ₱{product.price
+              ? parseFloat(product.price).toLocaleString()
+              : parseFloat(product.price_min).toLocaleString()}
+          </Text>
+        )}
+      </View>
+    </TouchableOpacity>
+  );
+});
+
+const ServiceCard = memo(function ServiceCard({ service, onPress }: { service: any; onPress: (x: any) => void }) {
+  const uri = storageUrl(service.image_url);
+  return (
+    <TouchableOpacity style={s.serviceCard} onPress={() => onPress(service)} activeOpacity={0.9}>
+      {uri
+        ? <CardImage uri={uri} />
+        : <View style={s.imgPlaceholder}><Text style={{ fontSize: 28 }}>🛠️</Text></View>
+      }
+      <LinearGradient colors={GRAD} locations={LOC_30} style={StyleSheet.absoluteFillObject} />
+      {Number(service.average_rating) > 0 && (
+        <View style={s.ratingBadge}>
+          <Ionicons name="star" size={10} color="#fbbf24" />
+          <Text style={s.ratingText}>{Number(service.average_rating).toFixed(1)}</Text>
+        </View>
+      )}
+      <View style={s.serviceBottom}>
+        <Text style={s.serviceName} numberOfLines={1}>{service.name}</Text>
+        <Text style={s.serviceLoc} numberOfLines={1}>📍 {service.barangay}</Text>
+        {(service.price_min > 0 || service.price_max > 0) && (
+          <Text style={s.servicePrice}>
+            ₱{parseFloat(service.price_min).toLocaleString()} – ₱{parseFloat(service.price_max).toLocaleString()}
+          </Text>
+        )}
+      </View>
+    </TouchableOpacity>
+  );
+});
+
+const PackageCard = memo(function PackageCard({ pkg, onPress }: { pkg: any; onPress: (x: any) => void }) {
+  const uri = storageUrl(pkg.image_url);
+  const spotCount = pkg.spots?.length ?? pkg.spot_ids?.length ?? 0;
+  return (
+    <TouchableOpacity style={s.spotCard} onPress={() => onPress(pkg)} activeOpacity={0.9}>
+      {uri
+        ? <CardImage uri={uri} />
+        : <View style={s.imgPlaceholder}><Text style={{ fontSize: 40 }}>🗺️</Text></View>
+      }
+      <LinearGradient colors={GRAD} locations={LOC_35} style={StyleSheet.absoluteFillObject} />
+      {spotCount > 0 && (
+        <View style={s.ratingBadge}>
+          <Ionicons name="location-outline" size={10} color="#fbbf24" />
+          <Text style={s.ratingText}>{spotCount} spots</Text>
+        </View>
+      )}
+      {pkg.duration_days > 0 && (
+        <View style={s.feeBadge}>
+          <Text style={s.feeText}>{pkg.duration_days}d</Text>
+        </View>
+      )}
+      <View style={s.spotBottom}>
+        <Text style={s.spotName} numberOfLines={1}>{pkg.name}</Text>
+        <Text style={s.spotLoc} numberOfLines={1}>₱{Number(pkg.price ?? 0).toLocaleString()} / pax</Text>
+      </View>
+    </TouchableOpacity>
+  );
+});
+
+const EventCard = memo(function EventCard({ ev, onPress }: { ev: any; onPress: (x: any) => void }) {
+  return (
+    <TouchableOpacity style={s.spotCard} onPress={() => onPress(ev)} activeOpacity={0.9}>
+      {ev.poster_url
+        ? <CardImage uri={ev.poster_url} />
+        : <View style={s.imgPlaceholder}><Text style={{ fontSize: 40 }}>🎉</Text></View>
+      }
+      <LinearGradient colors={GRAD} locations={LOC_35} style={StyleSheet.absoluteFillObject} />
+      <View style={s.ratingBadge}>
+        <Text style={s.ratingText}>{ev.type_label ?? (ev.type === 'activity' ? 'Activity' : 'Event')}</Text>
+      </View>
+      <View style={s.feeBadge}>
+        <Text style={s.feeText}>
+          {new Date(ev.start_date).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })}
+        </Text>
+      </View>
+      <View style={s.spotBottom}>
+        <Text style={s.spotName} numberOfLines={1}>{ev.name}</Text>
+        <Text style={s.spotLoc} numberOfLines={1}>📍 {ev.location ?? 'Opol'}</Text>
+      </View>
+    </TouchableOpacity>
+  );
+});
+
+function HList({ data, renderItem }: { data: any[]; renderItem: (info: { item: any }) => React.ReactElement }) {
+  return (
+    <FlatList
+      data={data}
+      keyExtractor={keyOf}
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      nestedScrollEnabled
+      contentContainerStyle={HLIST_CONTENT}
+      renderItem={renderItem}
+      initialNumToRender={3}
+      maxToRenderPerBatch={3}
+      windowSize={5}
+    />
+  );
+}
+
+function SectionHead({ title, onSeeAll }: { title: string; onSeeAll: () => void }) {
+  return (
+    <View style={s.rowBetween}>
+      <Text style={s.sectionHeader}>{title}</Text>
+      <TouchableOpacity onPress={onSeeAll}>
+        <Text style={s.seeAll}>See All</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+// ── Placeholder shown while the first load is in flight ────────
+function HomeSkeleton() {
+  return (
+    <>
+      <View style={s.section}>
+        <View style={s.skelBar} />
+        <View style={{ flexDirection: 'row' }}><View style={s.skelCard} /></View>
+      </View>
+      <View style={s.section}>
+        <View style={s.skelBar} />
+        <View style={{ flexDirection: 'row', gap: 12 }}>
+          <View style={s.skelCardSm} /><View style={s.skelCardSm} />
+        </View>
+      </View>
+    </>
+  );
+}
+
+// ── All the horizontal sections. Memoized on its data only, so opening
+// the notification list or a background poll never re-renders these. ──
+const HomeSections = memo(function HomeSections({
+  suggested, products, services, packages, events,
+}: { suggested: any[]; products: any[]; services: any[]; packages: any[]; events: any[] }) {
+  const router = useRouter();
+
+  const openSpot = useCallback((spot: any) =>
+    router.navigate({ pathname: '/(tourist)/spots/[id]', params: { id: String(spot.id) } } as any), [router]);
+  const openProduct = useCallback((p: any) => router.push(`/(tourist)/products/${p.id}` as any), [router]);
+  const openService = useCallback((sv: any) => router.push(`/(tourist)/services/${sv.id}` as any), [router]);
+  const openPackage = useCallback((pk: any) => router.push(`/(tourist)/packages/${pk.id}` as any), [router]);
+  const openEvent = useCallback((ev: any) =>
+    router.push({ pathname: '/(tourist)/events/[id]', params: { id: String(ev.id) } } as any), [router]);
+
+  const renderSpot    = useCallback(({ item }: { item: any }) => <SpotCard spot={item} onPress={openSpot} />, [openSpot]);
+  const renderProduct = useCallback(({ item }: { item: any }) => <ProductCard product={item} onPress={openProduct} />, [openProduct]);
+  const renderService = useCallback(({ item }: { item: any }) => <ServiceCard service={item} onPress={openService} />, [openService]);
+  const renderPackage = useCallback(({ item }: { item: any }) => <PackageCard pkg={item} onPress={openPackage} />, [openPackage]);
+  const renderEvent   = useCallback(({ item }: { item: any }) => <EventCard ev={item} onPress={openEvent} />, [openEvent]);
+
+  const eventList = useMemo(() => events.slice(0, 7), [events]);
+
+  return (
+    <>
+      {suggested.length > 0 && (
+        <View style={s.section}>
+          <SectionHead title="⭐ Suggested for You" onSeeAll={() => router.push('/(tourist)/spots' as any)} />
+          <HList data={suggested} renderItem={renderSpot} />
+        </View>
+      )}
+
+      {products.length > 0 && (
+        <View style={s.section}>
+          <SectionHead title="🛍️ Local Products" onSeeAll={() => router.push('/(tourist)/browse?tab=products' as any)} />
+          <HList data={products} renderItem={renderProduct} />
+        </View>
+      )}
+
+      {services.length > 0 && (
+        <View style={s.section}>
+          <SectionHead title="🔧 Local Services" onSeeAll={() => router.push('/(tourist)/browse?tab=services' as any)} />
+          <HList data={services} renderItem={renderService} />
+        </View>
+      )}
+
+      {packages.length > 0 && (
+        <View style={s.section}>
+          <SectionHead title="🗺️ Tour Packages" onSeeAll={() => router.push('/(tourist)/bookings/PackageBookingScreen' as any)} />
+          <HList data={packages} renderItem={renderPackage} />
+        </View>
+      )}
+
+      {/* Events & Activities - always rendered, with a placeholder when empty.
+          Finished events drop off by themselves: the server filters on
+          end_date >= now() for scope=upcoming. */}
+      <View style={s.section}>
+        <SectionHead title="🎉 Events & Activities" onSeeAll={() => router.push('/(tourist)/events' as any)} />
+        {eventList.length > 0 ? (
+          <HList data={eventList} renderItem={renderEvent} />
+        ) : (
+          <View style={s.eventsEmptyCard}>
+            <Text style={{ fontSize: 30 }}>📅</Text>
+            <Text style={s.eventsEmptyTitle}>No events right now</Text>
+            <Text style={s.eventsEmptySub}>Check back soon — you'll be notified when a new event or activity is added.</Text>
+          </View>
+        )}
+      </View>
+    </>
+  );
 });
 
 // ── Main Home Screen ──────────────────────────────────────────
@@ -154,66 +463,120 @@ export default function HomeScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [notifModal, setNotifModal] = useState(false);
   const [notifs, setNotifs]         = useState<any[]>([]);
-  const [hasUnread, setHasUnread]   = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    await Promise.allSettled([
-      spotsApi.list({ per_page: 8 }).then(res => {
-        const data = res.data?.data ?? res.data ?? [];
-        setSuggested(Array.isArray(data) ? data : []);
-      }).catch(() => {}),
-      productsApi.list({ per_page: 6 }).then(res => {
-        const data = res.data?.data ?? res.data ?? [];
-        setProducts(Array.isArray(data) ? data : []);
-      }).catch(() => {}),
-      servicesApi.list({ per_page: 5 }).then(res => {
-        const data = res.data?.data ?? res.data ?? [];
-        setServices(Array.isArray(data) ? data : []);
-      }).catch(() => {}),
-      packagesApi.list({ per_page: 6 }).then(res => {
-        const data = res.data?.data ?? res.data ?? [];
-        setPackages(Array.isArray(data) ? data : []);
-      }).catch(() => {}),
-      eventsApi.list({ scope: 'upcoming', per_page: 7 }).then(res => {
-        const data = res.data?.data ?? res.data ?? [];
-        setEvents(Array.isArray(data) ? data : []);
-      }).catch(() => {}),
-    ]);
-    try {
-      const statsRes = await visitsApi.stats();
-      setStats(statsRes.data);
-    } catch {}
-    setLoading(false);
-    setRefreshing(false);
+  // Red-dot count comes from a tiny server endpoint, not from downloading the list.
+  const [unread, setUnread]               = useState(0);
+  const [notifPage, setNotifPage]         = useState(1);
+  const [notifLastPage, setNotifLastPage] = useState(1);
+  const [notifLoading, setNotifLoading]   = useState(false);
+  const [notifMore, setNotifMore]         = useState(false);
+  const hasUnread = unread > 0;
+
+  const applyStats = useCallback((data: any) => {
+    setStats((prev: any) => (sameJson(prev, data) ? prev : data));
   }, []);
 
-  const loadNotifs = useCallback(async () => {
+  // Everything now loads in parallel (stats used to wait for the five lists
+  // to finish first). A failed request just leaves that section as it was.
+  // fresh=true (pull-to-refresh) skips the short API cache.
+  const load = useCallback(async (fresh: boolean = false) => {
+    const opt = fresh ? { fresh: true } : undefined;
+    await Promise.allSettled([
+      spotsApi.list({ per_page: 8 }, opt).then(res => setSuggested(pickList(res))),
+      productsApi.list({ per_page: 6 }, opt).then(res => setProducts(pickList(res))),
+      servicesApi.list({ per_page: 5 }, opt).then(res => setServices(pickList(res))),
+      packagesApi.list({ per_page: 6 }, opt).then(res => setPackages(pickList(res))),
+      eventsApi.list({ scope: 'upcoming', per_page: 7 }, opt).then(res => setEvents(pickList(res))),
+      visitsApi.stats().then(res => applyStats(res.data)),
+    ]);
+    setLoading(false);
+    setRefreshing(false);
+  }, [applyStats]);
+
+  // Background check: a few bytes instead of the whole list.
+  const refreshUnread = useCallback(async () => {
     try {
-      const res = await notificationsApi.list();
-      const list = res.data.data ?? res.data ?? [];
-      setNotifs(list);
-      setHasUnread(list.some((n: any) => !(n.read_at || n.is_read)));
+      const res = await notificationsApi.unreadCount();
+      const c = Number(res.data?.count ?? 0);
+      setUnread(prev => (prev === c ? prev : c));
+    } catch (e: any) {
+      // Server not updated yet (no /unread-count route): fall back to the list.
+      if (e?.response?.status === 404) {
+        try {
+          const r = await notificationsApi.list(1);
+          const l = r.data?.data ?? [];
+          setUnread(l.filter((n: any) => !(n.read_at || n.is_read)).length);
+        } catch {}
+      }
+    }
+  }, []);
+
+  // Full list, one page at a time - only fetched when the window is opened
+  // (page 1) and as you scroll down (page 2+).
+  const loadNotifs = useCallback(async (page: number = 1) => {
+    try {
+      const res = await notificationsApi.list(page);
+      const list: any[] = res.data?.data ?? res.data ?? [];
+      const meta = res.data?.meta;
+      setNotifs(prev =>
+        page === 1 ? list : [...prev, ...list.filter(n => !prev.some(p => p.id === n.id))]
+      );
+      setNotifPage(meta?.current_page ?? page);
+      setNotifLastPage(meta?.last_page ?? page);
+      if (page === 1 && meta?.unread_count != null) setUnread(Number(meta.unread_count));
     } catch {}
   }, []);
+
+  const loadMoreNotifs = useCallback(async () => {
+    if (notifMore || notifLoading || notifPage >= notifLastPage) return;
+    setNotifMore(true);
+    await loadNotifs(notifPage + 1);
+    setNotifMore(false);
+  }, [notifMore, notifLoading, notifPage, notifLastPage, loadNotifs]);
 
   useEffect(() => {
     load();
-    loadNotifs();
+    refreshUnread();
   }, []);
 
   // ── Background refresh ─────────────────────────────────────
-  useEffect(() => {
-    const interval = setInterval(() => {
-      visitsApi.stats().then(res => setStats(res.data)).catch(() => {});
-      loadNotifs();
-    }, POLL_INTERVAL_MS);
-    return () => clearInterval(interval);
-  }, [loadNotifs]);
+  // Only while Home is the focused tab and the app is in the foreground
+  // (tabs stay mounted, so this used to keep polling from other tabs and
+  // from the background). Refreshes straight away when coming back.
+  const firstFocus = useRef(true);
+  useFocusEffect(
+    useCallback(() => {
+      let timer: ReturnType<typeof setInterval> | null = null;
+      const tick = () => {
+        visitsApi.stats().then(res => applyStats(res.data)).catch(() => {});
+        refreshUnread();
+      };
+      const start = () => { if (!timer) timer = setInterval(tick, POLL_INTERVAL_MS); };
+      const stop  = () => { if (timer) { clearInterval(timer); timer = null; } };
 
+      if (firstFocus.current) firstFocus.current = false; else tick();
+      start();
+
+      const sub = AppState.addEventListener('change', (st) => {
+        if (st === 'active') { tick(); start(); } else { stop(); }
+      });
+      return () => { stop(); sub.remove(); };
+    }, [applyStats, refreshUnread])
+  );
+
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    load(true);
+    refreshUnread();
+  }, [load, refreshUnread]);
+
+  // Opens instantly, then fills in the latest page.
   const openNotifs = async () => {
-    await loadNotifs();
     setNotifModal(true);
+    setNotifLoading(true);
+    await loadNotifs(1);
+    setNotifLoading(false);
   };
 
   const handleDeleteOne = async (id: string) => {
@@ -223,11 +586,11 @@ export default function HomeScreen() {
         text: 'Delete', style: 'destructive',
         onPress: async () => {
           try {
+            const was = notifs.find(n => n.id === id);
             await notificationsApi.delete(id);
-            const updated = notifs.filter(n => n.id !== id);
-            setNotifs(updated);
-            setHasUnread(updated.some(n => !(n.read_at || n.is_read)));
-            if (expandedId === id) setExpandedId(null);
+            if (was && !(was.read_at || was.is_read)) setUnread(u => Math.max(0, u - 1));
+            setNotifs(prev => prev.filter(n => n.id !== id));
+            setExpandedId(cur => (cur === id ? null : cur));
           } catch {
             Alert.alert('Error', 'Could not delete notification');
           }
@@ -245,8 +608,8 @@ export default function HomeScreen() {
         onPress: async () => {
           try {
             await notificationsApi.deleteAll();
+            setUnread(0);
             setNotifs([]);
-            setHasUnread(false);
             setExpandedId(null);
           } catch {
             Alert.alert('Error', 'Could not delete all notifications');
@@ -259,32 +622,24 @@ export default function HomeScreen() {
   const handleMarkAsRead = async (id: string) => {
     try {
       await notificationsApi.markRead(id);
-      const updated = notifs.map(n => n.id === id ? { ...n, is_read: 1, read_at: new Date().toISOString() } : n);
-      setNotifs(updated);
-      setHasUnread(updated.some(n => !(n.read_at || n.is_read)));
+      setUnread(u => Math.max(0, u - 1));
+      setNotifs(prev => prev.map(n => n.id === id ? { ...n, is_read: 1, read_at: new Date().toISOString() } : n));
     } catch {}
   };
 
   const handleReview = (item: any) => {
     if (item.type === 'checkin' && item.related_id) {
       setNotifModal(false);
-      // Using navigate() (not push()) here specifically because 'spots' is
-      // a hidden shared tab (see app/(tourist)/_layout.tsx) with its own
-      // persistent stack that survives switching away to other tabs.
-      // push() from Home would keep stacking a fresh entry onto that
-      // tab's stack on every single visit, so pressing "back" later could
-      // walk through spots opened long ago instead of returning to Home —
-      // navigate() reuses/settles into the target instead of accumulating.
+      // navigate() (not push()) because 'spots' is a hidden shared tab with
+      // its own persistent stack - push() would keep stacking entries on it.
       if (item.visit_id) {
         router.navigate({
           pathname: '/(tourist)/spots/[id]',
           params: { id: String(item.related_id), autoReview: 'true', visitId: String(item.visit_id) },
         } as any);
       } else {
-        // Older notifications created before visit_id existed on this
-        // table won't have one — still let them open the spot, just
-        // without forcing the review prompt (they can review manually
-        // from there if a recent, unreviewed visit exists).
+        // Older notifications created before visit_id existed: open the spot
+        // without forcing the review prompt.
         router.navigate({ pathname: '/(tourist)/spots/[id]', params: { id: String(item.related_id) } } as any);
       }
     }
@@ -314,12 +669,6 @@ export default function HomeScreen() {
 
   const firstName = user?.full_name?.split(' ')[0] ?? 'Explorer';
 
-  if (loading) return (
-    <View style={s.center}>
-      <ActivityIndicator size="large" color={T.coral} />
-    </View>
-  );
-
   return (
     <>
       <StatusBar barStyle="light-content" />
@@ -330,12 +679,12 @@ export default function HomeScreen() {
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() => { setRefreshing(true); load(); loadNotifs(); }}
+            onRefresh={onRefresh}
             tintColor={T.coral}
           />
         }
       >
-        {/* ── Header ── */}
+        {/* ── Header (shows immediately; only the cards below wait) ── */}
         <LinearGradient
           colors={['#7a1a1a', '#c73e2f']}
           style={[s.header, { paddingTop: insets.top + 12 }]}
@@ -379,281 +728,17 @@ export default function HomeScreen() {
         <View style={s.body}>
           <WeatherWidget />
 
-          {/* ── Suggested Spots ── */}
-          {suggested.length > 0 && (
-            <View style={s.section}>
-              <View style={s.rowBetween}>
-                <Text style={s.sectionHeader}>⭐ Suggested for You</Text>
-                <TouchableOpacity onPress={() => router.push('/(tourist)/spots' as any)}>
-                  <Text style={s.seeAll}>See All</Text>
-                </TouchableOpacity>
-              </View>
-              <FlatList
-                data={suggested}
-                keyExtractor={item => String(item.id)}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                scrollEnabled
-                nestedScrollEnabled
-                contentContainerStyle={{ gap: 12, paddingRight: 16 }}
-                renderItem={({ item: spot }) => {
-                  const spotImgUri = storageUrl(spot.image_url);
-                  return (
-                  <TouchableOpacity
-                    style={s.spotCard}
-                    onPress={() => router.navigate({ pathname: '/(tourist)/spots/[id]', params: { id: String(spot.id) } } as any)}
-                    activeOpacity={0.9}
-                  >
-                    {spotImgUri
-                      ? <Image source={{ uri: spotImgUri }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
-                      : <View style={s.imgPlaceholder}><Text style={{ fontSize: 40 }}>🏖️</Text></View>
-                    }
-                    <LinearGradient colors={['transparent', 'rgba(0,0,0,0.75)']} locations={[0.35, 1]} style={StyleSheet.absoluteFillObject} />
-                    {Number(spot.average_rating) > 0 && (
-                      <View style={s.ratingBadge}>
-                        <Ionicons name="star" size={10} color="#fbbf24" />
-                        <Text style={s.ratingText}>{Number(spot.average_rating).toFixed(1)}</Text>
-                      </View>
-                    )}
-                    {spot.entrance_fee > 0 && (
-                      <View style={s.feeBadge}>
-                        <Text style={s.feeText}>₱{spot.entrance_fee}</Text>
-                      </View>
-                    )}
-                    <View style={s.spotBottom}>
-                      <Text style={s.spotName} numberOfLines={1}>{spot.name}</Text>
-                      <Text style={s.spotLoc} numberOfLines={1}>📍 {spot.barangay}</Text>
-                    </View>
-                  </TouchableOpacity>
-                  );
-                }}
-              />
-            </View>
+          {loading ? (
+            <HomeSkeleton />
+          ) : (
+            <HomeSections
+              suggested={suggested}
+              products={products}
+              services={services}
+              packages={packages}
+              events={events}
+            />
           )}
-
-          {/* ── Local Products ── */}
-          {products.length > 0 && (
-            <View style={s.section}>
-              <View style={s.rowBetween}>
-                <Text style={s.sectionHeader}>🛍️ Local Products</Text>
-                <TouchableOpacity onPress={() => router.push('/(tourist)/browse?tab=products' as any)}>
-                  <Text style={s.seeAll}>See All</Text>
-                </TouchableOpacity>
-              </View>
-              <FlatList
-                data={products}
-                keyExtractor={item => String(item.id)}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                scrollEnabled
-                nestedScrollEnabled
-                contentContainerStyle={{ gap: 12, paddingRight: 16 }}
-                renderItem={({ item: product }) => {
-                  const productImgUri = storageUrl(product.image_url);
-                  return (
-                  <TouchableOpacity
-                    style={s.serviceCard}
-                    onPress={() => router.push(`/(tourist)/products/${product.id}` as any)}
-                    activeOpacity={0.9}
-                  >
-                    {productImgUri
-                      ? <Image source={{ uri: productImgUri }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
-                      : <View style={s.imgPlaceholder}><Text style={{ fontSize: 28 }}>📦</Text></View>
-                    }
-                    <LinearGradient colors={['transparent', 'rgba(0,0,0,0.75)']} locations={[0.3, 1]} style={StyleSheet.absoluteFillObject} />
-                    <View style={s.serviceBottom}>
-                      <Text style={s.serviceName} numberOfLines={1}>{product.name}</Text>
-                      <Text style={s.serviceLoc} numberOfLines={1}>📍 {product.barangay}</Text>
-                      {(product.price ?? product.price_min) > 0 && (
-                        <Text style={s.servicePrice}>
-                          ₱{product.price
-                            ? parseFloat(product.price).toLocaleString()
-                            : parseFloat(product.price_min).toLocaleString()}
-                        </Text>
-                      )}
-                    </View>
-                  </TouchableOpacity>
-                  );
-                }}
-              />
-            </View>
-          )}
-
-          {/* ── Local Services ── */}
-          {services.length > 0 && (
-            <View style={s.section}>
-              <View style={s.rowBetween}>
-                <Text style={s.sectionHeader}>🔧 Local Services</Text>
-                <TouchableOpacity onPress={() => router.push('/(tourist)/browse?tab=services' as any)}>
-                  <Text style={s.seeAll}>See All</Text>
-                </TouchableOpacity>
-              </View>
-              <FlatList
-                data={services}
-                keyExtractor={item => String(item.id)}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                scrollEnabled
-                nestedScrollEnabled
-                contentContainerStyle={{ gap: 12, paddingRight: 16 }}
-                renderItem={({ item: service }) => {
-                  const serviceImgUri = storageUrl(service.image_url);
-                  return (
-                  <TouchableOpacity
-                    style={s.serviceCard}
-                    onPress={() => router.push(`/(tourist)/services/${service.id}` as any)}
-                    activeOpacity={0.9}
-                  >
-                    {serviceImgUri
-                      ? <Image source={{ uri: serviceImgUri }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
-                      : <View style={s.imgPlaceholder}><Text style={{ fontSize: 28 }}>🛠️</Text></View>
-                    }
-                    <LinearGradient colors={['transparent', 'rgba(0,0,0,0.75)']} locations={[0.3, 1]} style={StyleSheet.absoluteFillObject} />
-                    {/* FIX: ServiceApiController::format() already computes
-                        average_rating/review_count for every service in the
-                        list response (a lightweight AVG/COUNT aggregate) —
-                        this screen simply never read it, unlike the
-                        identical badge already shown on Suggested Spots
-                        cards above using the same average_rating field. */}
-                    {Number(service.average_rating) > 0 && (
-                      <View style={s.ratingBadge}>
-                        <Ionicons name="star" size={10} color="#fbbf24" />
-                        <Text style={s.ratingText}>{Number(service.average_rating).toFixed(1)}</Text>
-                      </View>
-                    )}
-                    <View style={s.serviceBottom}>
-                      <Text style={s.serviceName} numberOfLines={1}>{service.name}</Text>
-                      <Text style={s.serviceLoc} numberOfLines={1}>📍 {service.barangay}</Text>
-                      {(service.price_min > 0 || service.price_max > 0) && (
-                        <Text style={s.servicePrice}>
-                          ₱{parseFloat(service.price_min).toLocaleString()} – ₱{parseFloat(service.price_max).toLocaleString()}
-                        </Text>
-                      )}
-                    </View>
-                  </TouchableOpacity>
-                  );
-                }}
-              />
-            </View>
-          )}
-
-          {/* ── Tour Packages ── */}
-          {packages.length > 0 && (
-            <View style={s.section}>
-              <View style={s.rowBetween}>
-                <Text style={s.sectionHeader}>🗺️ Tour Packages</Text>
-                <TouchableOpacity onPress={() => router.push('/(tourist)/bookings/PackageBookingScreen' as any)}>
-                  <Text style={s.seeAll}>See All</Text>
-                </TouchableOpacity>
-              </View>
-              <FlatList
-                data={packages}
-                keyExtractor={item => String(item.id)}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                scrollEnabled
-                nestedScrollEnabled
-                contentContainerStyle={{ gap: 12, paddingRight: 16 }}
-                renderItem={({ item: pkg }) => {
-                  // FIX: pkg.image_url is a raw storage-relative path
-                  // (e.g. "packages/abc.jpg"), not a full URL — passing it
-                  // straight to <Image> silently fails to load. storageUrl()
-                  // prepends the storage host, same fix already applied in
-                  // PackageBookingScreen.tsx for this exact field.
-                  const pkgImgUri = storageUrl(pkg.image_url);
-                  return (
-                  <TouchableOpacity
-                    style={s.spotCard}
-                    onPress={() => router.push(`/(tourist)/packages/${pkg.id}` as any)}
-                    activeOpacity={0.9}
-                  >
-                    {pkgImgUri
-                      ? <Image source={{ uri: pkgImgUri }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
-                      : <View style={s.imgPlaceholder}><Text style={{ fontSize: 40 }}>🗺️</Text></View>
-                    }
-                    <LinearGradient colors={['transparent', 'rgba(0,0,0,0.75)']} locations={[0.35, 1]} style={StyleSheet.absoluteFillObject} />
-                    {(pkg.spots?.length ?? pkg.spot_ids?.length ?? 0) > 0 && (
-                      <View style={s.ratingBadge}>
-                        <Ionicons name="location-outline" size={10} color="#fbbf24" />
-                        <Text style={s.ratingText}>{pkg.spots?.length ?? pkg.spot_ids?.length} spots</Text>
-                      </View>
-                    )}
-                    {pkg.duration_days > 0 && (
-                      <View style={s.feeBadge}>
-                        <Text style={s.feeText}>{pkg.duration_days}d</Text>
-                      </View>
-                    )}
-                    <View style={s.spotBottom}>
-                      <Text style={s.spotName} numberOfLines={1}>{pkg.name}</Text>
-                      <Text style={s.spotLoc} numberOfLines={1}>₱{Number(pkg.price ?? 0).toLocaleString()} / pax</Text>
-                    </View>
-                  </TouchableOpacity>
-                  );
-                }}
-              />
-            </View>
-          )}
-
-          {/* ── Events & Activities ──
-               Always rendered (unlike Tour Packages, which hides
-               entirely when empty) — an explicit placeholder with a
-               reminder is shown instead of just disappearing, since
-               "no events right now" is itself useful information here,
-               not a state worth hiding. Finished events drop off this
-               list automatically: eventsApi.list({{ scope: 'upcoming' }})
-               filters server-side on end_date >= now(), evaluated fresh
-               on every request, so nothing extra is needed here for
-               that — a done event just stops being returned. ── */}
-          <View style={s.section}>
-            <View style={s.rowBetween}>
-              <Text style={s.sectionHeader}>🎉 Events & Activities</Text>
-              <TouchableOpacity onPress={() => router.push('/(tourist)/events' as any)}>
-                <Text style={s.seeAll}>See All</Text>
-              </TouchableOpacity>
-            </View>
-            {events.length > 0 ? (
-              <FlatList
-                data={events.slice(0, 7)}
-                keyExtractor={item => String(item.id)}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                scrollEnabled
-                nestedScrollEnabled
-                contentContainerStyle={{ gap: 12, paddingRight: 16 }}
-                renderItem={({ item: ev }) => (
-                  <TouchableOpacity
-                    style={s.spotCard}
-                    onPress={() => router.push({ pathname: '/(tourist)/events/[id]', params: { id: String(ev.id) } } as any)}
-                    activeOpacity={0.9}
-                  >
-                    {ev.poster_url
-                      ? <Image source={{ uri: ev.poster_url }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
-                      : <View style={s.imgPlaceholder}><Text style={{ fontSize: 40 }}>🎉</Text></View>
-                    }
-                    <LinearGradient colors={['transparent', 'rgba(0,0,0,0.75)']} locations={[0.35, 1]} style={StyleSheet.absoluteFillObject} />
-                    <View style={s.ratingBadge}>
-                      <Text style={s.ratingText}>{ev.type_label ?? (ev.type === 'activity' ? 'Activity' : 'Event')}</Text>
-                    </View>
-                    <View style={s.feeBadge}>
-                      <Text style={s.feeText}>
-                        {new Date(ev.start_date).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })}
-                      </Text>
-                    </View>
-                    <View style={s.spotBottom}>
-                      <Text style={s.spotName} numberOfLines={1}>{ev.name}</Text>
-                      <Text style={s.spotLoc} numberOfLines={1}>📍 {ev.location ?? 'Opol'}</Text>
-                    </View>
-                  </TouchableOpacity>
-                )}
-              />
-            ) : (
-              <View style={s.eventsEmptyCard}>
-                <Text style={{ fontSize: 30 }}>📅</Text>
-                <Text style={s.eventsEmptyTitle}>No events right now</Text>
-                <Text style={s.eventsEmptySub}>Check back soon — you'll be notified when a new event or activity is added.</Text>
-              </View>
-            )}
-          </View>
 
           <View style={s.footer}>
             <Image
@@ -669,7 +754,7 @@ export default function HomeScreen() {
       </ScrollView>
 
       {/* ── Notification Modal ── */}
-      <Modal visible={notifModal} transparent animationType="slide">
+      <Modal visible={notifModal} transparent animationType="slide" onRequestClose={() => setNotifModal(false)}>
         <View style={s.modalOverlay}>
           <View style={s.modalCard}>
             <View style={s.modalHeader}>
@@ -686,7 +771,9 @@ export default function HomeScreen() {
               </View>
             </View>
 
-            {notifs.length === 0 ? (
+            {notifs.length === 0 && notifLoading ? (
+              <View style={s.notifEmpty}><ActivityIndicator size="small" color={T.coral} /></View>
+            ) : notifs.length === 0 ? (
               <View style={s.notifEmpty}>
                 <Ionicons name="notifications-off-outline" size={48} color={T.ink3} />
                 <Text style={s.notifEmptyText}>No notifications yet</Text>
@@ -695,8 +782,13 @@ export default function HomeScreen() {
             ) : (
               <FlatList
                 data={notifs}
-                keyExtractor={item => item.id}
+                keyExtractor={item => String(item.id)}
                 contentContainerStyle={{ paddingBottom: 20 }}
+                initialNumToRender={8}
+                windowSize={7}
+                onEndReached={loadMoreNotifs}
+                onEndReachedThreshold={0.4}
+                ListFooterComponent={notifMore ? <ActivityIndicator size="small" color={T.coral} style={{ marginVertical: 12 }} /> : null}
                 renderItem={({ item }) => {
                   const isUnread   = !(item.read_at || item.is_read);
                   const isExpanded = expandedId === item.id;
@@ -769,6 +861,9 @@ export default function HomeScreen() {
 
 const s = StyleSheet.create({
   container:        { flex: 1, backgroundColor: T.bg },
+  skelBar:          { height: 16, width: 150, borderRadius: 8, backgroundColor: T.border, marginBottom: 12 },
+  skelCard:         { width: CARD_W, height: CARD_H, borderRadius: 16, backgroundColor: T.sand },
+  skelCardSm:       { width: ITEM_W, height: 160, borderRadius: 16, backgroundColor: T.sand },
   center:           { flex: 1, justifyContent: 'center', alignItems: 'center' },
   header:           { paddingHorizontal: 20, paddingBottom: 20 },
   headerTop:        { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },

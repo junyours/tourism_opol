@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   ActivityIndicator, RefreshControl, Modal, FlatList, Alert,
@@ -57,6 +57,12 @@ const POLL_MS = 30000;   // how often the home quietly checks for new bookings w
 // Formats an ISO date/timestamp (e.g. "2026-07-11T00:00:00.000000Z") into
 // a short readable form like "Jul 11". Falls back to the raw string if it
 // isn't a parseable date, so it never renders blank.
+// "Oct 7 – Nov 28" for a tour that spans several days (null for a one-day tour).
+function tourRange(b: any): string | null {
+  const start = ymd(b.booking_date), end = ymd(b.end_date);
+  return start && end && end > start ? `${formatTourDate(start)} – ${formatTourDate(end)}` : null;
+}
+
 function formatTourDate(dateStr?: string | null): string {
   if (!dateStr) return '—';
   const d = new Date(dateStr);
@@ -114,48 +120,68 @@ export default function GuideHomeScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [notifModal, setNotifModal] = useState(false);
   const [notifs, setNotifs]         = useState<any[]>([]);
-  const [hasUnread, setHasUnread]   = useState(false);
+  // Derived from the list, so it can never disagree with it.
+  const hasUnread = useMemo(() => notifs.some((n: any) => !(n.read_at || n.is_read)), [notifs]);
+  const [dayKey, setDayKey] = useState(localToday);   // today's date; refreshed whenever the screen comes into view
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
+  const alive = useRef(true);
+  const busy  = useRef(false);   // one full load at a time
+  const bkSig = useRef('');      // what the bookings looked like last time — an unchanged answer redraws nothing
+  const ntSig = useRef('');
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
+  const applyBookings = useCallback((raw: any) => {
+    const list = Array.isArray(raw) ? raw : [];
+    const sig  = list.map((b: any) => `${b.id}|${b.status}|${b.updated_at ?? ''}|${b.guide_respond_by ?? ''}`).join(',');
+    if (sig === bkSig.current) return;
+    bkSig.current = sig;
+    setBookings(list);
+  }, []);
+
   const load = useCallback(async () => {
+    if (busy.current) { if (alive.current) setRefreshing(false); return; }
+    busy.current = true;
     try {
       const [bookingsRes, earningsRes] = await Promise.allSettled([
         guideApi.getBookings(),
         guideApi.getEarnings(),   // the guide's real share per month — same numbers as the Earnings screen
       ]);
-      if (bookingsRes.status === 'fulfilled') {
-        const data = bookingsRes.value.data?.data ?? bookingsRes.value.data ?? [];
-        setBookings(Array.isArray(data) ? data : []);
-      }
-      if (earningsRes.status === 'fulfilled') {
-        setEarnings(earningsRes.value.data);
-      }
+      if (!alive.current) return;
+      if (bookingsRes.status === 'fulfilled') applyBookings(bookingsRes.value.data?.data ?? bookingsRes.value.data ?? []);
+      if (earningsRes.status === 'fulfilled') setEarnings(earningsRes.value.data);
     } catch {}
-    setLoading(false);
-    setRefreshing(false);
-  }, []);
+    finally {
+      busy.current = false;
+      if (alive.current) { setLoading(false); setRefreshing(false); }
+    }
+  }, [applyBookings]);
 
   const loadNotifs = useCallback(async () => {
     try {
       const res  = await notificationsApi.list();
-      const list = res.data.data ?? res.data ?? [];
+      const raw  = res.data.data ?? res.data ?? [];
+      const list = Array.isArray(raw) ? raw : [];
+      const sig  = list.map((n: any) => `${n.id}|${n.read_at ?? n.is_read ?? ''}`).join(',');
+      if (!alive.current || sig === ntSig.current) return;
+      ntSig.current = sig;
       setNotifs(list);
-      setHasUnread(list.some((n: any) => !(n.read_at || n.is_read)));
     } catch {}
   }, []);
 
   // A booking you just answered must leave "New" the moment you are back here, so this reloads every
   // time the screen comes into view, then quietly checks again every 30 seconds while it is in front.
   const quietRefresh = useCallback(async () => {
+    if (busy.current) return;
     try {
-      const res  = await guideApi.getBookings();
-      const data = res.data?.data ?? res.data ?? [];
-      setBookings(Array.isArray(data) ? data : []);
+      const res = await guideApi.getBookings();
+      if (alive.current) applyBookings(res.data?.data ?? res.data ?? []);
     } catch {}
     loadNotifs();
-  }, [loadNotifs]);
+  }, [applyBookings, loadNotifs]);
 
   useFocusEffect(useCallback(() => {
+    setDayKey(localToday());
     load();
     loadNotifs();
     const t = setInterval(quietRefresh, POLL_MS);
@@ -172,11 +198,7 @@ export default function GuideHomeScreen() {
     try {
       await notificationsApi.markRead(item.id);
     } catch {}
-    setNotifs(prev => {
-      const updated = prev.map(n => (n.id === item.id ? { ...n, is_read: 1, read_at: new Date().toISOString() } : n));
-      setHasUnread(updated.some((n: any) => !(n.read_at || n.is_read)));
-      return updated;
-    });
+    setNotifs(prev => prev.map(n => (n.id === item.id ? { ...n, is_read: 1, read_at: new Date().toISOString() } : n)));
   };
 
   const viewNotifBooking = (item: any) => {
@@ -201,11 +223,7 @@ export default function GuideHomeScreen() {
         onPress: async () => {
           try {
             await notificationsApi.delete(id);
-            setNotifs(prev => {
-              const updated = prev.filter(n => n.id !== id);
-              setHasUnread(updated.some((n: any) => !(n.read_at || n.is_read)));
-              return updated;
-            });
+            setNotifs(prev => prev.filter(n => n.id !== id));
             if (expandedId === id) setExpandedId(null);
           } catch { Alert.alert('Error', 'Could not delete notification'); }
         },
@@ -228,7 +246,6 @@ export default function GuideHomeScreen() {
               await notificationsApi.deleteAll();
             } catch {}
             setNotifs([]);
-            setHasUnread(false);
           },
         },
       ],
@@ -249,7 +266,11 @@ export default function GuideHomeScreen() {
 
   // "New" = what needs this guide's action — the same rule as the Bookings tab's New filter, most
   // recently active first, so this preview matches what "See All" opens.
-  const needsActionList = bookings.filter(needsAction).sort((a, b) => activityMs(b) - activityMs(a));
+  // Worked out once per change of bookings (or of the day), not on every redraw.
+  const needsActionList = useMemo(
+    () => bookings.filter(needsAction).sort((a, b) => activityMs(b) - activityMs(a)),
+    [bookings, dayKey],
+  );
   const newCount        = needsActionList.length;
   const requestCount    = needsActionList.filter(isRequest).length;
 
@@ -265,15 +286,15 @@ export default function GuideHomeScreen() {
 
   // Today's tours: confirmed (paid) or finished tours whose dates include today — a multi-day tour
   // shows on every day of the trip. Cancelled / declined / unanswered bookings are not on the schedule.
-  const today = localToday();
-  const todayList = bookings
+  const today = dayKey;
+  const todayList = useMemo(() => bookings
     .filter(b => ['paid', 'completed'].includes(b.status) && ymd(b.booking_date) <= today && today <= (ymd(b.end_date) || ymd(b.booking_date)))
-    .sort((a, b) => String(a.start_time ?? '').localeCompare(String(b.start_time ?? '')));
+    .sort((a, b) => String(a.start_time ?? '').localeCompare(String(b.start_time ?? ''))), [bookings, today]);
 
   const thisMonth = today.slice(0, 7);
-  const completedThisMonth = bookings
+  const completedThisMonth = useMemo(() => bookings
     .filter(b => b.status === 'completed' && ymd(b.booking_date).slice(0, 7) === thisMonth)
-    .sort((a, b) => ymd(b.booking_date).localeCompare(ymd(a.booking_date)));
+    .sort((a, b) => ymd(b.booking_date).localeCompare(ymd(a.booking_date))), [bookings, thisMonth]);
 
   // What the guide has earned THIS month (by payment month) — the same figure as the Earnings screen.
   const earnedThisMonth = Number((earnings?.months ?? []).find((m: any) => m.month === thisMonth)?.sub_total ?? 0);
@@ -376,8 +397,8 @@ export default function GuideHomeScreen() {
                 activeOpacity={0.88}
               >
                 <View style={s.bookingLeft}>
-                  <Text style={s.bookingTime}>{booking.start_time ?? '—'}</Text>
-                  <View style={s.bookingLine} />
+                  <Text style={s.bookingTime}>{booking.start_time ?? 'All day'}</Text>
+                  <Text style={s.bookingTypeIcon}>{booking.booking_type === 'package' ? '📦' : booking.booking_type === 'custom' ? '🗺️' : '🔧'}</Text>
                 </View>
                 <View style={s.bookingRight}>
                   <View style={s.bookingHeader}>
@@ -386,6 +407,7 @@ export default function GuideHomeScreen() {
                   </View>
                   <Text style={s.bookingMeta}>
                     <Ionicons name="people-outline" size={11} color={T.ink3} /> {booking.group_size} pax
+                    {tourRange(booking) ? `  ·  ${tourRange(booking)}` : ''}
                     {booking.meeting_point ? `  ·  📍 ${booking.meeting_point}` : ''}
                   </Text>
                 </View>
@@ -514,6 +536,8 @@ export default function GuideHomeScreen() {
                 data={notifs}
                 keyExtractor={item => item.id}
                 contentContainerStyle={{ paddingBottom: 20 }}
+                initialNumToRender={8}
+                windowSize={5}
                 renderItem={({ item }) => {
                   const isUnread  = !(item.read_at || item.is_read);
                   const isBooking = item.type === 'booking';
@@ -587,9 +611,9 @@ const s = StyleSheet.create({
   emptyTitle:      { fontSize: 15, fontWeight: '700', color: T.ink, marginTop: 10 },
   emptySub:        { fontSize: 12, color: T.ink3, textAlign: 'center', marginTop: 6, lineHeight: 18 },
   bookingCard:     { flexDirection: 'row', backgroundColor: T.white, borderRadius: 14, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: T.border, gap: 12 },
-  bookingLeft:     { alignItems: 'center', width: 48 },
-  bookingTime:     { fontSize: 12, fontWeight: '700', color: T.coral, textAlign: 'center' },
-  bookingLine:     { flex: 1, width: 2, backgroundColor: T.border, marginTop: 6, borderRadius: 1 },
+  bookingLeft:     { alignItems: 'center', width: 54 },
+  bookingTime:     { fontSize: 12, fontWeight: '800', color: T.coral, textAlign: 'center' },
+  bookingTypeIcon: { fontSize: 20, marginTop: 8, textAlign: 'center' },
   bookingRight:    { flex: 1 },
   bookingHeader:   { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
   bookingName:     { fontSize: 14, fontWeight: '700', color: T.ink, flex: 1, marginRight: 8 },

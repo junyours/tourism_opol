@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet,
   ScrollView, ActivityIndicator, Modal, Alert, TextInput,
@@ -243,27 +243,30 @@ export default function ServiceBookingScreen() {
   const stepIndex = { services: 0, datetime: 1, summary: 2 }[step];
   // Only offers dates that already meet the 3-day minimum — see
   // MIN_LEAD_DAYS above.
-  const dates = getAvailableDates(30).filter(d => {
+  const dates = useMemo(() => getAvailableDates(30).filter(d => {
     const diffDays = Math.ceil((d.getTime() - Date.now()) / 86400000);
     return diffDays >= MIN_LEAD_DAYS;
-  });
+  }), []);
 
   // Distinct categories actually present in the loaded services, in
   // the order first seen — "All" is always prepended separately below.
-  const categories = Array.from(new Set(services.map(s => s.category).filter((c): c is string => !!c)));
-  // Distinct vehicle types actually present among transportation
-  // services, in the fixed VEHICLE_TYPE_LABELS order rather than
-  // first-seen order — a stable, predictable chip order matters more
-  // here than for the general category list above, since there are
-  // only ever 4 possible values.
-  const vehicleTypesAvailable = Object.keys(VEHICLE_TYPE_LABELS).filter(vt =>
-    services.some(s => s.category === 'Transportation' && s.vehicle_type === vt)
+  const categories = useMemo(
+    () => Array.from(new Set(services.map(s => s.category).filter((c): c is string => !!c))),
+    [services],
   );
-  const filteredServices = services.filter(s => {
+  // Distinct vehicle types actually present among transportation
+  // services, in the fixed VEHICLE_TYPE_LABELS order.
+  const vehicleTypesAvailable = useMemo(
+    () => Object.keys(VEHICLE_TYPE_LABELS).filter(vt =>
+      services.some(s => s.category === 'Transportation' && s.vehicle_type === vt)
+    ),
+    [services],
+  );
+  const filteredServices = useMemo(() => services.filter(s => {
     if (categoryFilter && s.category !== categoryFilter) return false;
     if (categoryFilter === 'Transportation' && vehicleTypeFilter && s.vehicle_type !== vehicleTypeFilter) return false;
     return true;
-  });
+  }), [services, categoryFilter, vehicleTypeFilter]);
 
   // Transportation needs a departure time (a tricycle/boat leaves at a
   // specific time); accommodation and most other types don't (a hotel
@@ -520,6 +523,7 @@ export default function ServiceBookingScreen() {
   // `dates` array itself is recomputed fresh every render and isn't a
   // stable dependency).
   const selectedServiceIds = selectedServices.map(s => s.id).join(',');
+  const selectedIdSet = useMemo(() => new Set(selectedServices.map(s => s.id)), [selectedServices]);
   useEffect(() => {
     if (selectedServices.length === 0) { setBlockedDates(new Set()); return; }
     let cancelled = false;
@@ -878,6 +882,10 @@ export default function ServiceBookingScreen() {
       keyExtractor={s => s.id}
       contentContainerStyle={s2.list}
       showsVerticalScrollIndicator={false}
+      initialNumToRender={8}
+      maxToRenderPerBatch={8}
+      windowSize={7}
+      removeClippedSubviews
       ListHeaderComponent={
         <View>
           {categories.length > 0 && (
@@ -934,7 +942,7 @@ export default function ServiceBookingScreen() {
         </View>
       }
       renderItem={({ item }) => {
-        const isSelected = !!selectedServices.find(s => s.id === item.id);
+        const isSelected = selectedIdSet.has(item.id);
         return (
           <TouchableOpacity
             style={[s2.svcCard, isSelected && s2.svcCardActive]}
@@ -942,7 +950,7 @@ export default function ServiceBookingScreen() {
             activeOpacity={0.85}
           >
             {item.image_url
-              ? <Image source={{ uri: item.image_url }} style={s2.svcImg} contentFit="cover" />
+              ? <Image source={{ uri: item.image_url }} style={s2.svcImg} contentFit="cover" cachePolicy="memory-disk" recyclingKey={item.id} />
               : <View style={[s2.svcImg, s2.svcImgPlaceholder]}><Text style={{ fontSize: 28 }}>🛠️</Text></View>
             }
             <View style={s2.svcBody}>
@@ -1466,7 +1474,7 @@ export default function ServiceBookingScreen() {
 
   return (
     <View style={s2.root}>
-      <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={[s2.header, { paddingTop: insets.top + 12 }]}>
+      <LinearGradient colors={[T.coral, T.coralDark]} style={[s2.header, { paddingTop: insets.top + 12 }]}>
         <TouchableOpacity
           onPress={() => {
             // In resubmit mode, 'services' was never a real step at all
@@ -1508,7 +1516,7 @@ export default function ServiceBookingScreen() {
             </TouchableOpacity>
             <ScrollView>
               {previewService?.image_url && (
-                <Image source={{ uri: previewService.image_url }} style={md.heroImg} contentFit="cover" />
+                <Image source={{ uri: previewService.image_url }} style={md.heroImg} contentFit="cover" cachePolicy="memory-disk" />
               )}
               <View style={md.body}>
                 <Text style={md.title}>{previewService?.name}</Text>

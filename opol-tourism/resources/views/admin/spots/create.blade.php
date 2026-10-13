@@ -791,6 +791,8 @@ spotNameInput.addEventListener('input', function () {
 
 // ─── Submit ───────────────────────────────────────────────────────────────────
 function handleSubmit(btn) {
+    // Wait for in-browser photo shrinking to finish before submitting
+    if (window.__imgBusy > 0) { setTimeout(() => handleSubmit(btn), 200); return; }
     if (!nameCheckSpinner.classList.contains('d-none')) { setTimeout(() => handleSubmit(btn), 300); return; }
     if (!nameIsValid) {
         spotNameInput.focus();
@@ -814,6 +816,33 @@ function handleSubmit(btn) {
 (function () {
     const MAX = 11;
     let files = [];
+    window.__imgBusy = 0;
+
+    // ── Shrink a photo in the browser before it is uploaded ──────────────────
+    // Longest side capped at 1600 px, re-encoded as JPEG (~82%). The server
+    // still resizes to its own sizes, so saved photos look the same — this only
+    // makes the upload small. On ANY failure the original file is used.
+    const SHRINK_MAX_SIDE = 1600, SHRINK_QUALITY = 0.82, SHRINK_SKIP_BELOW = 400 * 1024;
+    async function shrink(file) {
+        try {
+            if (file.size < SHRINK_SKIP_BELOW || !window.createImageBitmap) return file;
+            const bmp   = await createImageBitmap(file, { imageOrientation: 'from-image' });
+            const scale = Math.min(1, SHRINK_MAX_SIDE / Math.max(bmp.width, bmp.height));
+            const w = Math.round(bmp.width * scale), h = Math.round(bmp.height * scale);
+            const canvas = document.createElement('canvas');
+            canvas.width = w; canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#fff';           // PNG transparency -> white (server saves JPEG anyway)
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(bmp, 0, 0, w, h);
+            if (bmp.close) bmp.close();
+            const blob = await new Promise(res => canvas.toBlob(res, 'image/jpeg', SHRINK_QUALITY));
+            if (!blob || blob.size >= file.size) return file;   // not smaller -> keep original
+            return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg', lastModified: Date.now() });
+        } catch (e) {
+            return file;
+        }
+    }
 
     const dropZone   = document.getElementById('imgDropZone');
     const hasImages  = document.getElementById('imgHasImages');
@@ -857,16 +886,19 @@ function handleSubmit(btn) {
         tmp.accept   = 'image/jpeg,image/jpg,image/png';
         tmp.multiple = false;
         tmp.onchange = e => {
-            const f = e.target.files[0];
-            if (!f || !f.type.startsWith('image/')) return;
-            // Revoke old URL only at replacement time
-            if (files[0] && files[0]._url) {
-                URL.revokeObjectURL(files[0]._url);
-                files[0]._url = null;
-            }
-            files[0] = f; // Replace only index 0; gallery stays intact
-            render();
-            sync();
+            const orig = e.target.files[0];
+            if (!orig || !orig.type.startsWith('image/')) return;
+            window.__imgBusy++;
+            shrink(orig).then(f => {
+                // Revoke old URL only at replacement time
+                if (files[0] && files[0]._url) {
+                    URL.revokeObjectURL(files[0]._url);
+                    files[0]._url = null;
+                }
+                files[0] = f; // Replace only index 0; gallery stays intact
+                render();
+                sync();
+            }).finally(() => { window.__imgBusy--; });
         };
         tmp.click();
     });
@@ -883,10 +915,17 @@ function handleSubmit(btn) {
     window.imgOpenPicker = openAddPicker;
 
     function addFiles(newFiles) {
-        const slots = MAX - files.length;
-        newFiles.slice(0, slots).forEach(f => { if (f.type.startsWith('image/')) files.push(f); });
-        render();
-        sync();
+        const slots  = MAX - files.length;
+        const picked = newFiles.slice(0, slots).filter(f => f.type.startsWith('image/'));
+        if (!picked.length) return;
+        window.__imgBusy++;
+        countPill.textContent = 'Optimizing photos…';
+        // Shrink all picked photos in parallel, keep their original order
+        Promise.all(picked.map(shrink)).then(small => {
+            small.forEach(f => { if (files.length < MAX) files.push(f); });
+            render();
+            sync();
+        }).finally(() => { window.__imgBusy--; });
     }
 
     // ── Remove ────────────────────────────────────────────────────────────────

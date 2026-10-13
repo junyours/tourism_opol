@@ -11,7 +11,12 @@ class ServiceApiController extends Controller
 {
     public function index(Request $request)
     {
-        $query = Service::with(['category', 'barangay'])
+        // Callers (Browse, booking pickers) ask for per_page up to 100 and
+        // filter client-side. This was hard-coded to 15, silently hiding
+        // everything past the first 15 services. Honour it (capped).
+        $perPage = max(1, min((int) $request->query('per_page', 15), 100));
+
+        $query = Service::with(['category:id,name', 'barangay:id,name'])
             ->where('status', 'approved')
             ->where('is_active', true)
             ->where('is_archived', false);
@@ -20,10 +25,22 @@ class ServiceApiController extends Controller
         if ($request->barangay_id) $query->where('barangay_id', $request->barangay_id);
         if ($request->category_id) $query->where('category_id', $request->category_id);
 
-        $services = $query->orderBy('name')->paginate(15);
+        $services = $query->orderBy('name')->paginate($perPage);
+
+        // ONE grouped query for every rating on this page, instead of one
+        // AVG/COUNT query per service (N+1).
+        $ids  = $services->getCollection()->pluck('id');
+        $aggs = ServiceRating::whereIn('service_id', $ids)
+            ->selectRaw('service_id, AVG(rating) as avg_rating, COUNT(*) as review_count')
+            ->groupBy('service_id')
+            ->get()
+            ->keyBy('service_id');
+        $base = request()->getSchemeAndHttpHost() . '/storage/';
 
         return response()->json([
-            'data' => $services->map(fn($s) => $this->format($s)),
+            'data' => $services->getCollection()
+                ->map(fn($s) => $this->format($s, $base, $aggs->get($s->id) ?? false))
+                ->values(),
             'meta' => [
                 'current_page' => $services->currentPage(),
                 'last_page'    => $services->lastPage(),
@@ -34,29 +51,36 @@ class ServiceApiController extends Controller
 
     public function show($id)
     {
-        $service = Service::with(['category', 'barangay'])
+        $service = Service::with(['category:id,name', 'barangay:id,name'])
             ->where('status', 'approved')
             ->where('is_archived', false)
             ->findOrFail($id);
 
-        return response()->json($this->format($service));
+        return response()->json(
+            $this->format($service, request()->getSchemeAndHttpHost() . '/storage/')
+        );
     }
 
-    private function buildUrl(?string $url): ?string
+    private function buildUrl(?string $url, string $base): ?string
     {
         if (!$url) return null;
         if (str_starts_with($url, 'http')) return $url;
-        return request()->getSchemeAndHttpHost() . '/storage/' . $url;
+        return $base . $url;
     }
 
-    private function format(Service $service): array
+    /**
+     * @param object|false|null $ratingAgg  pre-fetched aggregate row for this
+     *        service; false = "no ratings" (from the batched list query);
+     *        null = not supplied, so look it up (single-item show()).
+     */
+    private function format(Service $service, string $base, $ratingAgg = null): array
     {
         $galleryImages = [];
         if (!empty($service->images)) {
             $raw = is_string($service->images)
                 ? json_decode($service->images, true)
                 : $service->images;
-            $galleryImages = array_map(fn($img) => $this->buildUrl($img), $raw ?? []);
+            $galleryImages = array_map(fn($img) => $this->buildUrl($img, $base), $raw ?? []);
         }
 
         // Safely convert available_until whether it's a Carbon instance or a plain string
@@ -71,9 +95,13 @@ class ServiceApiController extends Controller
         // every item in the main browse list. The full reviews list
         // itself is fetched separately (see reviews() below), only once
         // a tourist actually opens this specific service's details.
-        $ratingAgg = ServiceRating::where('service_id', $service->id)
-            ->selectRaw('AVG(rating) as avg_rating, COUNT(*) as review_count')
-            ->first();
+        if ($ratingAgg === null) {
+            $ratingAgg = ServiceRating::where('service_id', $service->id)
+                ->selectRaw('AVG(rating) as avg_rating, COUNT(*) as review_count')
+                ->first();
+        }
+        $avg   = $ratingAgg ? $ratingAgg->avg_rating : null;
+        $count = $ratingAgg ? (int) $ratingAgg->review_count : 0;
 
         return [
             'id'              => $service->id,
@@ -101,15 +129,15 @@ class ServiceApiController extends Controller
             'unit'            => $service->unit,
             'latitude'        => $service->latitude,
             'longitude'       => $service->longitude,
-            'image_url'       => $this->buildUrl($service->image_url),
+            'image_url'       => $this->buildUrl($service->image_url, $base),
             'images'          => $galleryImages,
             'contact_person'  => $service->contact_person,
             'contact_phone'   => $service->contact_phone,
             'contact_email'   => $service->contact_email,
             'is_active'       => $service->is_active,
             'available_until' => $availableUntil,
-            'average_rating'  => $ratingAgg->avg_rating !== null ? round((float) $ratingAgg->avg_rating, 1) : null,
-            'review_count'    => (int) ($ratingAgg->review_count ?? 0),
+            'average_rating'  => $avg !== null ? round((float) $avg, 1) : null,
+            'review_count'    => $count,
         ];
     }
 

@@ -328,6 +328,13 @@
                                         </button>
                                         @endif
 
+                                        @if($canEdit && in_array($user->id, $lockedIds ?? []))
+                                        <button type="button" class="btn btn-sm btn-light" title="Clear login lock" style="border:1px solid #f0e4dc;color:#e8a13d;"
+                                                onclick="clearLock('{{ $user->id }}','{{ addslashes($user->full_name) }}',this)">
+                                            <i class="bi bi-unlock-fill"></i>
+                                        </button>
+                                        @endif
+
                                         @if($showArchiveBtn)
                                         <button type="button" class="btn btn-sm btn-light" title="Archive" style="border:1px solid #f0e4dc;color:#e85d4f;"
                                                 onclick="confirmArchive('{{ $user->id }}','{{ addslashes($user->full_name) }}',this)">
@@ -372,6 +379,7 @@
 <form method="POST" action="" id="toggleForm"  style="display:none;">@csrf</form>
 <form method="POST" action="" id="archiveForm" style="display:none;">@csrf</form>
 <form method="POST" action="" id="restoreForm" style="display:none;">@csrf</form>
+<form method="POST" action="" id="unlockForm"  style="display:none;">@csrf</form>
 
 <script>
 const CURRENT_USER_ID = '{{ auth()->id() }}';
@@ -420,6 +428,14 @@ function confirmRestore(id, name, btn) {
     } else {
         showRestoreModal();
     }
+}
+
+function clearLock(id, name, btn) {
+    if (!confirm('Clear the login lock for ' + name + '? They will be able to sign in right away.')) return;
+    if (btn) btnSpinner(btn);
+    const f  = document.getElementById('unlockForm');
+    f.action = '{{ url("admin/users") }}/' + id + '/clear-lock';
+    f.submit();
 }
 
 function btnSpinner(btn, label = '') {

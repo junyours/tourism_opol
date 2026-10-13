@@ -242,6 +242,8 @@
     const prevBtn   = document.getElementById('vlmPrev');
     const nextBtn   = document.getElementById('vlmNext');
 
+    function esc(v) { var d = document.createElement('div'); d.textContent = v == null ? '' : v; return d.innerHTML.replace(/"/g, '&quot;'); }
+
     // ── Init slideshow with image array ──────────────────────────────────────
     window.vlmInit = function (images, itemName, category) {
         // Reset
@@ -264,7 +266,7 @@
             var slide = document.createElement('div');
             slide.className = 'vlm-slide' + (i === 0 ? ' active' : '');
             slide.dataset.index = i;
-            slide.innerHTML = '<img src="' + src + '" alt="' + itemName + '">';
+            slide.innerHTML = '<img src="' + esc(src) + '" alt="' + esc(itemName) + '" decoding="async"' + (i > 0 ? ' loading="lazy"' : '') + '>';
             slidesEl.appendChild(slide);
         });
 
@@ -287,7 +289,7 @@
                 var thumb = document.createElement('div');
                 thumb.className = 'vlm-thumb' + (i === 0 ? ' active' : '');
                 thumb.dataset.goto = i;
-                thumb.innerHTML = '<img src="' + src + '" alt="thumb ' + (i+1) + '">';
+                thumb.innerHTML = '<img src="' + esc(src) + '" alt="thumb ' + (i+1) + '" loading="lazy" decoding="async">';
                 thumb.addEventListener('click', function () { vlmGoTo(i); vlmStartAuto(); });
                 thumbsEl.appendChild(thumb);
             });
@@ -329,8 +331,8 @@
         captionEl.classList.remove('on');
         setTimeout(function () {
             captionEl.innerHTML =
-                (s.tag ? '<div class="vlm-caption-kicker">' + s.tag + '</div>' : '') +
-                (s.caption ? '<div class="vlm-caption-title">' + s.caption + '</div>' : '');
+                (s.tag ? '<div class="vlm-caption-kicker">' + esc(s.tag) + '</div>' : '') +
+                (s.caption ? '<div class="vlm-caption-title">' + esc(s.caption) + '</div>' : '');
             captionEl.classList.add('on');
         }, 220);
     }

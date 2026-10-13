@@ -8,6 +8,7 @@ use App\Models\Companion;
 use App\Models\TouristAttraction;
 use App\Models\Category;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -20,12 +21,13 @@ class SpotApiController extends Controller
             ->where('is_active', true)
             ->where('is_archived', false)
             ->whereNull('deleted_at')
-            ->with(['category', 'barangay']);
+            ->with(['category:id,name', 'barangay:id,name']);
 
-        if ($request->search) {
+        $search = trim((string) $request->search);
+        if ($search !== '') {
             $query->where(fn($q) =>
-                $q->where('name', 'like', "%{$request->search}%")
-                  ->orWhere('description', 'like', "%{$request->search}%")
+                $q->where('name', 'like', "%{$search}%")
+                  ->orWhere('description', 'like', "%{$search}%")
             );
         }
 
@@ -48,7 +50,7 @@ class SpotApiController extends Controller
     {
         $spot = TouristAttraction::where('status', 'approved')
             ->whereNull('deleted_at')
-            ->with(['category', 'barangay', 'amenities', 'activities'])
+            ->with(['category:id,name', 'barangay:id,name', 'amenities', 'activities'])
             ->findOrFail($id);
 
         $userId = auth('sanctum')->id();
@@ -65,28 +67,29 @@ class SpotApiController extends Controller
         // flow instead of letting a new visit get its own new review.
         $visitIdParam = $request->query('visit_id');
 
-        $hasVisited = $userId ? DB::table('visit_history')
-            ->where('tourist_id', $userId)
-            ->where('tourist_spot_id', $spot->id)
-            ->exists() : false;
-
-        // Every one of THIS tourist's own visits to this spot, each
-        // flagged with whether it already has a review — lets the mobile
-        // app offer a "which visit would you like to review?" picker when
-        // there are multiple unreviewed visits, instead of only ever being
-        // able to review whichever single visit a notification happened
-        // to link to (or being blocked entirely when navigating here
-        // normally, with no visit_id in the URL at all).
+        // ── This tourist's own data, in two queries instead of seven ──
+        // All of their (non-archived) reviews for this spot come back in ONE
+        // query; has_reviewed / my_review / the personal average / which
+        // visits are already reviewed are all worked out from it in PHP.
+        // has_visited comes from the visits list below (same filter as the
+        // old separate exists() query).
+        $mine     = collect();
         $myVisits = collect();
+
         if ($userId) {
-            $reviewedVisitIds = DB::table('reviews')
+            $mine = DB::table('reviews')
                 ->where('user_id', $userId)
                 ->where('tourist_spot_id', $spot->id)
                 ->where('is_archived', false)
-                ->whereNotNull('visit_id')
-                ->pluck('visit_id')
-                ->all();
+                ->select('id', 'user_id', 'rating', 'comment', 'created_at', 'is_anonymous', 'anonymous_name', 'visit_id')
+                ->orderByDesc('created_at')
+                ->get();
 
+            $reviewedVisitIds = $mine->pluck('visit_id')->filter()->all();
+
+            // Every one of THIS tourist's own visits to this spot, each
+            // flagged with whether it already has a review - powers the
+            // "which visit would you like to review?" picker.
             $myVisits = DB::table('visit_history')
                 ->where('tourist_id', $userId)
                 ->where('tourist_spot_id', $spot->id)
@@ -99,95 +102,38 @@ class SpotApiController extends Controller
                 ]);
         }
 
-        $hasReviewed = $userId ? DB::table('reviews')
-            ->where('user_id', $userId)
-            ->where('tourist_spot_id', $spot->id)
-            ->where('is_archived', false)
-            ->when($visitIdParam, fn($q) => $q->where('visit_id', $visitIdParam))
-            ->exists() : false;
+        $hasVisited = $myVisits->isNotEmpty();
 
-        // The tourist's own review — always shows their real choice
-        // (is_anonymous/anonymous_name) back to THEM, since this is a
-        // private "here's what you posted" view, not the public list.
-        // Scoped to the specific visit when one is given; otherwise falls
-        // back to their most recent review of this spot overall (kept for
-        // any older screens that browse a spot generically, without a
-        // specific visit in context).
-        $myReview = $userId ? DB::table('reviews')
-            ->where('user_id', $userId)
-            ->where('tourist_spot_id', $spot->id)
-            ->where('is_archived', false)
-            ->when($visitIdParam, fn($q) => $q->where('visit_id', $visitIdParam))
-            ->select('id', 'user_id', 'rating', 'comment', 'created_at', 'is_anonymous', 'anonymous_name', 'visit_id')
-            ->orderByDesc('created_at')
-            ->first() : null;
+        // When the app asks about ONE specific visit (?visit_id=...), has_reviewed
+        // and my_review are scoped to it; otherwise they cover the spot overall
+        // (my_review = their most recent one).
+        $scoped      = $visitIdParam ? $mine->where('visit_id', $visitIdParam) : $mine;
+        $hasReviewed = $scoped->isNotEmpty();
+        $myReview    = $scoped->first();
 
-        // FIX: DB::table() (raw query builder) bypasses Eloquent's $casts
-        // entirely, so is_anonymous — a MySQL tinyint(1) — comes back as
-        // the raw PHP integer 0 or 1, not a true boolean. JSON-encoding an
-        // integer 0 produces the NUMBER 0 in the API response, not `false`.
-        // On the mobile side, `{myReview.is_anonymous && <Text>...</Text>}`
-        // then evaluates `0 && <Text>` to the literal number 0 (JS
-        // short-circuit returns the left operand as-is, not coerced to
-        // false) — and React throws "Text strings must be rendered within
-        // a <Text> component" when it tries to render that bare 0 as a
-        // child of a View. Casting here to a real boolean fixes it at the
-        // source for every consumer of this response.
+        // Raw DB::table() rows skip Eloquent casts, so is_anonymous (tinyint)
+        // must be cast to a real boolean before JSON encoding - otherwise the
+        // app gets 0/1 and `{myReview.is_anonymous && <Text/>}` renders a bare 0.
         if ($myReview) {
             $myReview->is_anonymous = (bool) $myReview->is_anonymous;
         }
 
-        // Personal average — across ALL of this tourist's own reviews for
-        // this spot (one per visit, so someone who's checked in and
-        // reviewed 3 times sees their own average across all 3), distinct
-        // from `spot.average_rating` which is the public average across
-        // EVERY tourist's reviews. Always unscoped by visit_id (even when
-        // browsing a specific visit's review) — this is meant to answer
-        // "what's MY overall opinion of this spot", not "what did I think
-        // of this one visit".
-        $myReviewStats = $userId ? DB::table('reviews')
-            ->where('user_id', $userId)
-            ->where('tourist_spot_id', $spot->id)
-            ->where('is_archived', false)
-            ->selectRaw('AVG(rating) as avg_rating, COUNT(*) as review_count')
-            ->first() : null;
-
-        $myAverageRating = $myReviewStats && $myReviewStats->review_count > 0
-            ? round((float) $myReviewStats->avg_rating, 2)
-            : null;
-        $myReviewCount = $myReviewStats->review_count ?? 0;
+        // Personal average across ALL of this tourist's reviews for the spot
+        // (never scoped by visit) - distinct from the public spot average.
+        $myReviewCount   = $mine->count();
+        $myAverageRating = $myReviewCount > 0 ? round((float) $mine->avg('rating'), 2) : null;
 
         // ── Public reviews list (page 1) ────────────────────────
-        // Opt-in model: the tourist explicitly chose, at submission time,
-        // whether to post as themselves or anonymously.
-        //   - is_anonymous = true  → show ONLY the generated tourism-themed
-        //     alias, and hide their real photo (showing a real photo next
-        //     to a fake name isn't actually anonymous).
-        //   - is_anonymous = false → show their real name/photo in full,
-        //     since that's what they explicitly chose — no partial
-        //     masking layered on top of an already-explicit choice.
-        //
-        // Real pagination (10 per page) instead of a flat cap — this
-        // endpoint always returns page 1 for the initial spot load; the
-        // dedicated reviews() method below fetches any other page on
-        // demand, so a spot with many reviews isn't limited to a fixed
-        // ceiling the way a flat ->limit(20) would be.
-        $reviewsPaginated = DB::table('reviews')
-            ->join('profiles', 'reviews.user_id', '=', 'profiles.id')
-            ->where('reviews.tourist_spot_id', $spot->id)
-            ->where('reviews.is_archived', false)
-            ->where('reviews.is_visible', true)
-            ->select('reviews.*', 'profiles.full_name as user_name', 'profiles.avatar_url')
-            ->orderByDesc('reviews.created_at')
-            ->paginate(10, ['*'], 'page', 1);
-
+        // Opt-in anonymity model: see formatReviewRow(). Real pagination
+        // (10 per page); reviews() below serves every other page.
+        $reviewsPaginated = $this->reviewsPage($spot->id, 1);
         $reviews = collect($reviewsPaginated->items())->map(fn($r) => $this->formatReviewRow($r));
 
         $nearby = TouristAttraction::where('status', 'approved')
             ->whereNull('deleted_at')
             ->where('barangay_id', $spot->barangay_id)
             ->where('id', '!=', $spot->id)
-            ->with(['category', 'barangay'])
+            ->with(['category:id,name', 'barangay:id,name'])
             ->limit(3)
             ->get()
             ->map(fn($s) => $this->format($s));
@@ -223,14 +169,7 @@ class SpotApiController extends Controller
 
         $page = max(1, (int) $request->query('page', 1));
 
-        $reviewsPaginated = DB::table('reviews')
-            ->join('profiles', 'reviews.user_id', '=', 'profiles.id')
-            ->where('reviews.tourist_spot_id', $spot->id)
-            ->where('reviews.is_archived', false)
-            ->where('reviews.is_visible', true)
-            ->select('reviews.*', 'profiles.full_name as user_name', 'profiles.avatar_url')
-            ->orderByDesc('reviews.created_at')
-            ->paginate(10, ['*'], 'page', $page);
+        $reviewsPaginated = $this->reviewsPage($spot->id, $page);
 
         $reviews = collect($reviewsPaginated->items())->map(fn($r) => $this->formatReviewRow($r));
 
@@ -242,6 +181,25 @@ class SpotApiController extends Controller
                 'total'        => $reviewsPaginated->total(),
             ],
         ]);
+    }
+
+    // One page (10) of a spot's public reviews. Only the columns the app
+    // actually uses are read, instead of reviews.* + everything joined.
+    private function reviewsPage($spotId, int $page)
+    {
+        return DB::table('reviews')
+            ->join('profiles', 'reviews.user_id', '=', 'profiles.id')
+            ->where('reviews.tourist_spot_id', $spotId)
+            ->where('reviews.is_archived', false)
+            ->where('reviews.is_visible', true)
+            ->select(
+                'reviews.id', 'reviews.user_id', 'reviews.visit_id', 'reviews.rating',
+                'reviews.comment', 'reviews.is_anonymous', 'reviews.anonymous_name',
+                'reviews.created_at',
+                'profiles.full_name as user_name', 'profiles.avatar_url'
+            )
+            ->orderByDesc('reviews.created_at')
+            ->paginate(10, ['*'], 'page', $page);
     }
 
     // Applies the opt-in anonymity display rule to a single raw review
@@ -311,6 +269,10 @@ class SpotApiController extends Controller
         $tourist   = auth()->user();
         $visitType = $request->visit_type ?? 'solo';
         $now       = now();
+        // "Today" as a time range, so the visit_history date index can be used
+        // (whereDate() wraps the column in DATE(), which cannot use an index).
+        $dayStart  = today()->startOfDay();
+        $dayEnd    = today()->endOfDay();
 
         // ── Resolve the final companions list ──────────────────
         // Merge saved-by-id and ad-hoc entries, deduped by name
@@ -320,18 +282,27 @@ class SpotApiController extends Controller
 
         // `country` columns only exist after the country migration has run;
         // until then check-in keeps working exactly as before.
-        $visitHasCountry     = Schema::hasColumn('visit_history', 'country');
-        $companionHasCountry = Schema::hasColumn('companions', 'country');
+        // (Remembered for an hour - the answer only changes when a migration runs.)
+        $visitHasCountry     = Cache::remember('schema:visit_history.country', 3600, fn () => Schema::hasColumn('visit_history', 'country'));
+        $companionHasCountry = Cache::remember('schema:companions.country', 3600, fn () => Schema::hasColumn('companions', 'country'));
         // A country only makes sense for foreign visitors.
         $countryFor = fn ($origin, $country) =>
             ($origin === 'foreign' && is_string($country) && trim($country) !== '') ? trim($country) : null;
 
+        // All saved companions picked for this visit, in ONE query.
+        $savedIds = collect($request->input('companions', []))
+            ->pluck('companion_id')->filter()->unique()->values();
+        $savedMap = $savedIds->isEmpty()
+            ? collect()
+            : Companion::whereIn('id', $savedIds)
+                ->where('tourist_id', $userId)
+                ->where('type', 'person')
+                ->get()
+                ->keyBy('id');
+
         foreach ($request->input('companions', []) as $c) {
             if (!empty($c['companion_id'])) {
-                $saved = Companion::where('id', $c['companion_id'])
-                    ->where('tourist_id', $userId)
-                    ->where('type', 'person')
-                    ->first();
+                $saved = $savedMap->get($c['companion_id']);
                 if ($saved) {
                     $resolved->push([
                         'name'         => $saved->name,
@@ -377,7 +348,7 @@ class SpotApiController extends Controller
             $existingVisit = DB::table('visit_history')
                 ->where('tourist_id', $userId)
                 ->where('tourist_spot_id', $spot->id)
-                ->whereDate('visited_at', today())
+                ->whereBetween('visited_at', [$dayStart, $dayEnd])
                 ->first();
 
             if ($existingVisit) {
@@ -420,7 +391,7 @@ class SpotApiController extends Controller
             $companionAlreadyToday = DB::table('visit_history')
                 ->where('tourist_spot_id', $spot->id)
                 ->where('companion_name', $companion['name'])
-                ->whereDate('visited_at', today())
+                ->whereBetween('visited_at', [$dayStart, $dayEnd])
                 ->exists();
 
             if ($companionAlreadyToday) {
@@ -628,11 +599,14 @@ class SpotApiController extends Controller
         ]);
     }
 
+    private ?string $host = null;
+
     private function buildUrl(?string $imageUrl): ?string
     {
         if (!$imageUrl) return null;
         if (str_starts_with($imageUrl, 'http')) return $imageUrl;
-        return request()->getSchemeAndHttpHost() . '/storage/' . $imageUrl;
+        $this->host ??= request()->getSchemeAndHttpHost();
+        return $this->host . '/storage/' . $imageUrl;
     }
 
     private function format(TouristAttraction $spot, bool $full = false): array
@@ -653,11 +627,15 @@ class SpotApiController extends Controller
             'category'       => $spot->category?->name,
             'category_id'    => $spot->category_id,
             'entrance_fee'   => $spot->entrance_fee,
+            // Full text on the detail screen; a short ~140-character preview in
+            // lists (the list cards show a 2-line description under the photo).
+            'description'    => $full
+                ? $spot->description
+                : Str::limit(trim(strip_tags((string) $spot->description)), 140),
         ];
 
         if ($full) {
             $base += [
-                'description'     => $spot->description,
                 'amenities'       => $spot->amenities->map(fn($a) => ['id' => $a->id, 'name' => $a->name]),
                 'activities'      => $spot->activities->map(fn($a) => ['id' => $a->id, 'name' => $a->name]),
                 'operating_hours' => $spot->operating_hours,

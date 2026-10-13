@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo, useRef, useEffect, memo } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator,
   RefreshControl, useWindowDimensions,
@@ -10,11 +10,11 @@ import { providerApi } from '../../src/services/providerApi';
 import { COLORS } from '../../src/constants/theme';
 
 const P = {
-  cus: '#0e7490',      // a service on a Custom Booking
+  cus: '#2563eb',      // a service on a Custom Booking
   svc: '#7c3aed',      // a plain Service Booking
-  inSys: '#0d9488',    // 20% — paid through the app
+  inSys: '#c73e2f',    // 20% — paid through the app
   onHand: '#b45309',   // 80% — collected in person
-  teal: '#0d9488',
+  teal: '#c73e2f',
   border: '#eee',
   card: '#ffffff',
   bg: '#f8f9fa',
@@ -47,16 +47,16 @@ function useMonthFilter(months: Month[]) {
   const [year, setYear]   = useState<string>('all');
   const [month, setMonth] = useState<string>('all');
 
-  const years = Array.from(new Set(months.map((m) => m.month.slice(0, 4)))).sort().reverse();
-  const monthsInYear = year === 'all'
+  const years = useMemo(() => Array.from(new Set(months.map((m) => m.month.slice(0, 4)))).sort().reverse(), [months]);
+  const monthsInYear = useMemo(() => year === 'all'
     ? []
-    : months.filter((m) => m.month.slice(0, 4) === year).map((m) => m.month.slice(5, 7)).sort();
+    : months.filter((m) => m.month.slice(0, 4) === year).map((m) => m.month.slice(5, 7)).sort(), [months, year]);
 
-  const filtered = months.filter((m) => {
+  const filtered = useMemo(() => months.filter((m) => {
     if (year !== 'all' && m.month.slice(0, 4) !== year) return false;
     if (month !== 'all' && m.month.slice(5, 7) !== month) return false;
     return true;
-  });
+  }), [months, year, month]);
 
   return { year, setYear, month, setMonth, years, monthsInYear, filtered };
 }
@@ -131,8 +131,8 @@ function Tiles({ n }: { n: Sum }) {
     return (
       <View
         key={kind}
-        style={[s.tile, { backgroundColor: isCus ? 'rgba(14,116,144,0.05)' : 'rgba(124,58,237,0.05)',
-                          borderColor: isCus ? 'rgba(14,116,144,0.22)' : 'rgba(124,58,237,0.22)' }, wide && { flex: 1 }]}
+        style={[s.tile, { backgroundColor: isCus ? 'rgba(37,99,235,0.05)' : 'rgba(124,58,237,0.05)',
+                          borderColor: isCus ? 'rgba(37,99,235,0.22)' : 'rgba(124,58,237,0.22)' }, wide && { flex: 1 }]}
       >
         <View style={s.tileHead}>
           <View style={s.tileTitleRow}>
@@ -160,7 +160,7 @@ function Tiles({ n }: { n: Sum }) {
 //   Custom Booking        Sep 10 – Sep 12, 2026
 //   Van Transfer + Beach Hotel
 //   ₱2,000.00 × 20% = ₱400.00 · 80% = ₱1,600.00
-function BookingRow({ b }: { b: Booking }) {
+const BookingRow = memo(function BookingRow({ b }: { b: Booking }) {
   const isCus = b.booking_type === 'custom';
   const accent = isCus ? P.cus : P.svc;
   const names = (b.services ?? []).map((x) => x.name).join(' + ');
@@ -178,14 +178,15 @@ function BookingRow({ b }: { b: Booking }) {
       </Text>
     </View>
   );
-}
+});
 
-function MonthCard({ m, open, onToggle }: { m: Month; open: boolean; onToggle: () => void }) {
-  const n = sumMonths([m]);
+// memo: opening one month no longer re-renders every other month card (onToggle takes the month key).
+const MonthCard = memo(function MonthCard({ m, open, onToggle }: { m: Month; open: boolean; onToggle: (key: string) => void }) {
+  const n = useMemo(() => sumMonths([m]), [m]);
   const count = n.cusCount + n.svcCount;
   return (
     <View style={s.monthCard}>
-      <TouchableOpacity style={s.monthHead} onPress={onToggle} activeOpacity={0.8}>
+      <TouchableOpacity style={s.monthHead} onPress={() => onToggle(m.month)} activeOpacity={0.8}>
         <View style={[s.chev, open && s.chevOpen]}>
           <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={13} color={open ? '#fff' : COLORS.textMuted} />
         </View>
@@ -226,7 +227,7 @@ function MonthCard({ m, open, onToggle }: { m: Month; open: boolean; onToggle: (
       )}
     </View>
   );
-}
+});
 
 // ── Screen ────────────────────────────────────────────────────────
 export default function ProviderEarningsScreen() {
@@ -237,26 +238,37 @@ export default function ProviderEarningsScreen() {
   const [expanded, setExpanded] = useState<string | null>(null);
   const filter = useMonthFilter(months);
 
+  const loadSeq = useRef(0);   // a slow older reply must never overwrite a newer one
+  const alive   = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
+  // Silent: the spinner only shows on the very first load (`loading` starts true and is never set again).
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     try {
       const res = await providerApi.getEarnings();
-      setMonths(res.data?.months ?? []);
+      if (!alive.current || seq !== loadSeq.current) return;
+      const list = res.data?.months;
+      setMonths(Array.isArray(list) ? list : []);
     } catch (e) {
       console.warn('ProviderEarnings load error', e);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (alive.current && seq === loadSeq.current) { setLoading(false); setRefreshing(false); }
     }
   }, []);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
+  const toggleMonth = useCallback((key: string) => setExpanded(cur => (cur === key ? null : key)), []);
+
+  // (hooks stay above the early return)
+  const shown = filter.filtered;
+  const sum = useMemo(() => sumMonths(shown), [shown]);
+
   if (loading) {
     return <View style={s.center}><ActivityIndicator size="large" color={COLORS.primary} /></View>;
   }
 
-  const shown = filter.filtered;
-  const sum = sumMonths(shown);
   const scope = filter.year === 'all' ? 'All time'
     : filter.month === 'all' ? filter.year
     : `${MONTH_LABELS[filter.month]} ${filter.year}`;
@@ -298,7 +310,7 @@ export default function ProviderEarningsScreen() {
               </View>
               <SplitBar cus={sum.cus} svc={sum.svc} />
               <View style={s.splitRow}>
-                <View style={[s.splitBox, { borderColor: 'rgba(13,148,136,0.25)', backgroundColor: 'rgba(13,148,136,0.06)' }]}>
+                <View style={[s.splitBox, { borderColor: 'rgba(199,62,47,0.25)', backgroundColor: 'rgba(199,62,47,0.06)' }]}>
                   <Text style={[s.splitPct, { color: P.inSys }]}>20% In-System</Text>
                   <Text style={[s.splitVal, { color: P.inSys }]}>{peso(sum.inSystem)}</Text>
                 </View>
@@ -351,7 +363,7 @@ export default function ProviderEarningsScreen() {
               </View>
             )}
             {shown.map((m) => (
-              <MonthCard key={m.month} m={m} open={expanded === m.month} onToggle={() => setExpanded(expanded === m.month ? null : m.month)} />
+              <MonthCard key={m.month} m={m} open={expanded === m.month} onToggle={toggleMonth} />
             ))}
           </>
         )}
@@ -431,7 +443,7 @@ const s = StyleSheet.create({
   legendB: { fontWeight: '800', color: '#1a1a1a' },
   monthBody: { paddingHorizontal: 14, paddingBottom: 14, paddingTop: 10, borderTopWidth: 1, borderTopColor: P.border, borderStyle: 'dashed', backgroundColor: '#fafbfc' },
   sumTotal: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 10,
-              paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, backgroundColor: 'rgba(13,148,136,0.08)', borderWidth: 1, borderColor: 'rgba(13,148,136,0.2)' },
+              paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, backgroundColor: 'rgba(199,62,47,0.08)', borderWidth: 1, borderColor: 'rgba(199,62,47,0.2)' },
   sumTotalLabel: { fontSize: 12, fontWeight: '700', color: P.teal },
   sumTotalVal: { fontSize: 12.5, fontWeight: '600', color: P.teal },
   sec: { fontSize: 10, fontWeight: '800', letterSpacing: 0.8, color: '#9b9b9b', marginTop: 14 },

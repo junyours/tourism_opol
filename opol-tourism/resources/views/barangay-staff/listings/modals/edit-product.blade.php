@@ -281,10 +281,15 @@
         tmp.click();
     }
 
-    function addFiles(files) {
-        const remaining = MAX - epSlots.length;
-        files.slice(0, remaining).forEach(function(f) {
-            if (!f.type.startsWith('image/')) return;
+    // Shrink big phone photos in the browser first, THEN apply the 2 MB check
+    // (window.shrinkImage lives in listings/index.blade.php).
+    async function addFiles(files) {
+        const shrink = window.shrinkImage || function(f) { return Promise.resolve(f); };
+        const picked = files.filter(function(f) { return f.type.startsWith('image/'); })
+                            .slice(0, MAX - epSlots.length);
+        const done   = await Promise.all(picked.map(shrink));
+        done.forEach(function(f) {
+            if (epSlots.length >= MAX) return;
             if (f.size > 2 * 1024 * 1024) { alert(f.name + ' exceeds 2 MB.'); return; }
             const blobUrl = URL.createObjectURL(f);
             epSlots.push({ type: 'new', file: f, preview: blobUrl, _url: blobUrl });
@@ -384,6 +389,7 @@
 
             const img   = document.createElement('img');
             img.alt     = '';
+            img.decoding = 'async';
             img.src     = slot.preview;
             img.onerror = function() { img.style.display = 'none'; div.style.background = '#e9ecef'; };
 
@@ -502,13 +508,15 @@
         tmp.onchange = function(e) {
             const f = e.target.files[0];
             if (!f || !f.type.startsWith('image/')) return;
-            if (f.size > 2 * 1024 * 1024) { alert('Image is too large. Max 2 MB.'); return; }
-            if (epSlots[0] && epSlots[0].type === 'new' && epSlots[0]._url) {
-                URL.revokeObjectURL(epSlots[0]._url);
-            }
-            const blobUrl = URL.createObjectURL(f);
-            epSlots[0] = { type: 'new', file: f, preview: blobUrl, _url: blobUrl };
-            render(); sync();
+            (window.shrinkImage || function(x) { return Promise.resolve(x); })(f).then(function(f2) {
+                if (f2.size > 2 * 1024 * 1024) { alert('Image is too large. Max 2 MB.'); return; }
+                if (epSlots[0] && epSlots[0].type === 'new' && epSlots[0]._url) {
+                    URL.revokeObjectURL(epSlots[0]._url);
+                }
+                const blobUrl = URL.createObjectURL(f2);
+                epSlots[0] = { type: 'new', file: f2, preview: blobUrl, _url: blobUrl };
+                render(); sync();
+            });
         };
         tmp.click();
     });

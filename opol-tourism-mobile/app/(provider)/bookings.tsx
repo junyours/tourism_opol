@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, memo, useEffect } from 'react';
+import { useState, useCallback, useMemo, memo, useEffect, useRef, useSyncExternalStore } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity,
   RefreshControl, ActivityIndicator, Alert, Modal,
@@ -89,14 +89,30 @@ function getTimelineStatus(item: any): 'ongoing' | 'overdue' | null {
 // the same 12h deadline the backend's bookings:auto-cancel-pending
 // command enforces (deadline = created_at + 12h). Re-ticks once a
 // minute, matching the web admin/barangay pages' own timer engine.
-function useCountdown(createdAt: string | null | undefined) {
-  const [now, setNow] = useState(() => Date.now());
+// ONE shared one-minute ticker for every countdown on screen (it used to be a separate interval per
+// card). It only runs while at least one countdown is showing.
+const tickListeners = new Set<() => void>();
+let tickTimer: ReturnType<typeof setInterval> | null = null;
+let tickNow = Date.now();
+function subscribeTick(cb: () => void) {
+  if (tickListeners.size === 0) {
+    tickNow = Date.now();
+    tickTimer = setInterval(() => { tickNow = Date.now(); tickListeners.forEach(f => f()); }, 60000);
+  }
+  tickListeners.add(cb);
+  return () => {
+    tickListeners.delete(cb);
+    if (tickListeners.size === 0 && tickTimer) { clearInterval(tickTimer); tickTimer = null; }
+  };
+}
+const getTick  = () => tickNow;
+const noopSub  = () => () => {};
+const getZero  = () => 0;
 
-  useEffect(() => {
-    if (!createdAt) return;
-    const interval = setInterval(() => setNow(Date.now()), 60000);
-    return () => clearInterval(interval);
-  }, [createdAt]);
+function useCountdown(createdAt: string | null | undefined) {
+  // the shared tick only triggers a re-render each minute; the clock itself is read fresh
+  useSyncExternalStore(createdAt ? subscribeTick : noopSub, createdAt ? getTick : getZero);
+  const now = Date.now();
 
   if (!createdAt) return null;
   const deadlineMs = new Date(createdAt).getTime() + 12 * 60 * 60 * 1000;
@@ -207,17 +223,24 @@ export default function ProviderBookingsScreen() {
   const [rejectingServiceId, setRejectingServiceId] = useState<string | null>(null);
   const [expandedReasonId, setExpandedReasonId] = useState<string | null>(null);
 
+  const loadedOnce = useRef(false);   // spinner only on the very first load — coming back to the tab refreshes silently
+  const loadSeq    = useRef(0);       // a slow older reply must never overwrite a newer one
+  const alive      = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     try {
       const res = await providerApi.getMyBookings();
+      if (!alive.current || seq !== loadSeq.current) return;
       const list = res.data?.data ?? res.data ?? [];
       // an old 'partially_paid' row is a 'paid' booking (the 20% downpayment IS the complete online payment)
       setBookings(Array.isArray(list) ? list.map((b: any) => ({ ...b, status: b.status === 'partially_paid' ? 'paid' : b.status })) : []);
+      loadedOnce.current = true;
     } catch {
-      Alert.alert('Error', 'Failed to load bookings.');
+      if (alive.current && !loadedOnce.current) Alert.alert('Error', 'Failed to load bookings.');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (alive.current && seq === loadSeq.current) { setLoading(false); setRefreshing(false); }
     }
   }, []);
 
@@ -290,7 +313,7 @@ export default function ProviderBookingsScreen() {
     [bookings, statusFilter, typeFilter, needsAction]
   );
   // The number in the header is exactly what the "New" filter lists (the same function).
-  const needsActionCount = bookings.filter(needsAction).length;
+  const needsActionCount = useMemo(() => bookings.filter(needsAction).length, [bookings, needsAction]);
   const filtersActive = statusFilter !== null || typeFilter !== null;
   const clearFilters = () => { setStatusFilter(null); setTypeFilter(null); setFilterOpen(false); setTypeFilterOpen(false); };
 
@@ -299,6 +322,8 @@ export default function ProviderBookingsScreen() {
     setDetailVisible(true);
     Animated.spring(sheetAnim, { toValue: 0, useNativeDriver: true, tension: 65, friction: 11 }).start();
   }, [sheetAnim]);
+
+  const renderCard = useCallback(({ item }: { item: any }) => <BookingCard item={item} onPress={openDetail} />, [openDetail]);
 
   const closeDetail = () => {
     Animated.timing(sheetAnim, { toValue: SH, duration: 260, useNativeDriver: true }).start(() => {
@@ -472,7 +497,7 @@ export default function ProviderBookingsScreen() {
                   )}
                   {detailItem.tourist_email && (
                     <TouchableOpacity
-                      style={[d.contactBtn, { backgroundColor: '#0e9f6e' }]}
+                      style={[d.contactBtn, { backgroundColor: '#c73e2f' }]}
                       onPress={() => Linking.openURL(`mailto:${detailItem.tourist_email}`)}
                     >
                       <Ionicons name="mail" size={16} color="#fff" />
@@ -733,7 +758,7 @@ export default function ProviderBookingsScreen() {
                       </View>
                       <View style={d.totalRow}>
                         <Text style={[d.totalRowLabel, { fontWeight: '700', color: COLORS.text }]}>Collect in Cash</Text>
-                        <Text style={[d.totalRowValue, { color: '#0e9f6e' }]}>{formatPeso(myTotal * 0.8)}</Text>
+                        <Text style={[d.totalRowValue, { color: '#c73e2f' }]}>{formatPeso(myTotal * 0.8)}</Text>
                       </View>
                     </>
                   );
@@ -895,7 +920,7 @@ export default function ProviderBookingsScreen() {
         <FlatList
           data={filteredBookings}
           keyExtractor={item => String(item.id)}
-          renderItem={({ item }) => <BookingCard item={item} onPress={openDetail} />}
+          renderItem={renderCard}
           contentContainerStyle={s.list}
           showsVerticalScrollIndicator={false}
           // Reduces how much work happens in a single render pass when
@@ -905,8 +930,8 @@ export default function ProviderBookingsScreen() {
           // it) specifically correlating with filters that match more
           // bookings (10 for "All", several for "Pending") vs. filters
           // with just 1 match (which never showed the issue).
-          initialNumToRender={6}
-          maxToRenderPerBatch={6}
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
           windowSize={7}
           removeClippedSubviews
           refreshControl={

@@ -3,7 +3,7 @@
 @section('title', 'Hybrid Data Statistics - Opol Tourism')
 
 @push('styles')
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
 <style>
 :root {
     --red:        #b91c1c;
@@ -261,7 +261,7 @@
                     </thead>
                     <tbody id="entriesTableBody">
                         @forelse($entries as $e)
-                        <tr data-entry='@json($e)'>
+                        <tr data-id="{{ $e['id'] }}" data-month="{{ $e['month'] }}" data-year="{{ $e['year'] }}">
                             <td class="hs-period-cell">{{ $e['month_label'] }} {{ $e['year'] }}</td>
                             <td>{{ number_format($e['male_count']) }}</td>
                             <td>{{ number_format($e['female_count']) }}</td>
@@ -273,7 +273,7 @@
                             <td>{{ $e['created_by'] }}</td>
                             <td>{{ $e['updated_at'] }}</td>
                             <td>
-                                <button class="hs-edit-btn" onclick='openEntryModal(@json($e))'>
+                                <button class="hs-edit-btn" onclick="openEntryModal(ENTRIES['{{ $e['id'] }}'])">
                                     <i class="bi bi-pencil"></i> Edit
                                 </button>
                             </td>
@@ -396,6 +396,8 @@
 
 <script>
 const MONTH_NAMES = @json($monthNames);
+// Entries are embedded ONCE (keyed by id) instead of repeated on every row.
+const ENTRIES = @json($entries->keyBy('id'));
 let hsChart = null;
 let currentView = 'monthly';
 
@@ -436,23 +438,35 @@ function switchChartView(view) {
     loadChart();
 }
 
+// Responses are remembered for this page visit, so flipping back to a
+// year/range already viewed is instant. (Saving an entry reloads the page,
+// which naturally clears this.) A request counter drops stale responses
+// if the user changes the selector quickly.
+const chartCache = new Map();
+let chartReq = 0;
+async function fetchChartJson(url) {
+    if (chartCache.has(url)) return chartCache.get(url);
+    const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    chartCache.set(url, data);
+    return data;
+}
+
 async function loadChart() {
+    const myReq = ++chartReq;
     try {
         if (currentView === 'monthly') {
             const year = document.getElementById('chartYear').value;
-            const res  = await fetch(`{{ route('admin.historical-stats.monthly') }}?year=${year}`, {
-                headers: { 'Accept': 'application/json' }
-            });
-            const data = await res.json();
+            const data = await fetchChartJson(`{{ route('admin.historical-stats.monthly') }}?year=${year}`);
+            if (myReq !== chartReq) return;
             renderMultiLineChart(data.months, 'month_label');
             updateSummaryCards(data.months, `${year}`);
         } else {
             const from = document.getElementById('chartFromYear').value;
             const to   = document.getElementById('chartToYear').value;
-            const res  = await fetch(`{{ route('admin.historical-stats.yearly') }}?from=${from}&to=${to}`, {
-                headers: { 'Accept': 'application/json' }
-            });
-            const data = await res.json();
+            const data = await fetchChartJson(`{{ route('admin.historical-stats.yearly') }}?from=${from}&to=${to}`);
+            if (myReq !== chartReq) return;
             // Reuses the same multi-line renderer as Monthly — a year has
             // no single "source" the way a month does (it can span both
             // live and manually-entered months within it), so labelKey
@@ -614,13 +628,12 @@ function checkOriginWarning() {
 function applyTableFilters() {
     const monthFilter = document.getElementById('filterMonth').value;
     const yearFilter  = document.getElementById('filterYear').value;
-    const rows = document.querySelectorAll('#entriesTableBody tr[data-entry]');
+    const rows = document.querySelectorAll('#entriesTableBody tr[data-id]');
     let visibleCount = 0;
 
     rows.forEach(row => {
-        const entry = JSON.parse(row.dataset.entry);
-        const matchesMonth = !monthFilter || String(entry.month) === monthFilter;
-        const matchesYear  = !yearFilter  || String(entry.year)  === yearFilter;
+        const matchesMonth = !monthFilter || row.dataset.month === monthFilter;
+        const matchesYear  = !yearFilter  || row.dataset.year  === yearFilter;
         const matches = matchesMonth && matchesYear;
         row.style.display = matches ? '' : 'none';
         if (matches) visibleCount++;
@@ -787,6 +800,8 @@ document.getElementById('entryModalBd').addEventListener('click', (e) => {
     if (e.target.id === 'entryModalBd') closeEntryModal();
 });
 
-switchChartView('monthly'); // explicitly applies correct visibility state + loads the chart
+// Chart.js is loaded with `defer`, so start once the document (and the
+// deferred script) are ready.
+document.addEventListener('DOMContentLoaded', () => switchChartView('monthly'));
 </script>
 @endsection

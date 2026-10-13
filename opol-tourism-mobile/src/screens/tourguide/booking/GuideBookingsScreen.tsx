@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity,
   ActivityIndicator, RefreshControl, Modal, TextInput,
@@ -267,6 +267,147 @@ const dm = StyleSheet.create({
   cancelBtnTxt:     { color: T.ink3, fontWeight: '600', fontSize: 14 },
 });
 
+// One booking card. memo: switching tabs or answering one booking only redraws the cards that changed.
+const BookingCard = memo(function BookingCard({ booking, onOpen, onDecline }: {
+  booking: any; onOpen: (b: any) => void; onDecline: (b: any) => void;
+}) {
+  const isPaid      = booking.status === 'paid';
+  const isAccepted  = booking.status === 'accepted';
+  const isDeclined  = booking.status === 'rejected';
+  const isPackage   = booking.booking_type === 'package';
+  const canComplete = isPaid || isAccepted;
+
+  const isReassigningPackage = isDeclined && isPackage;
+
+  const bookingDateObj = booking.booking_date ? new Date(booking.booking_date) : null;
+  const todayObj = new Date();
+  todayObj.setHours(0, 0, 0, 0);
+  if (bookingDateObj) bookingDateObj.setHours(0, 0, 0, 0);
+  const isBeforeTourDate = !!(bookingDateObj && todayObj < bookingDateObj);
+  // A custom tour can't be declined once paid (the guide answers BEFORE
+  // payment) — the server refuses it, so don't offer the button.
+  const canDecline = isPackage
+    ? (canComplete && isBeforeTourDate)
+    : (isPaid && booking.booking_type !== 'custom');
+
+  return (
+    <TouchableOpacity
+      style={[s.card, isNewBooking(booking) && s.cardNew]}
+      onPress={() => onOpen(booking)}
+      activeOpacity={0.88}
+    >
+      {isNewBooking(booking) && (
+        <View style={s.newDot}>
+          <View style={s.newDotInner} />
+        </View>
+      )}
+
+      <View style={s.cardHeader}>
+        <View style={{ flex: 1 }}>
+          <Text style={s.cardLabel} numberOfLines={1}>{booking.label ?? '—'}</Text>
+          <Text style={s.cardType}>
+            {booking.booking_type === 'package' ? '📦 Package'
+              : booking.booking_type === 'custom' ? '🗺️ Custom Tour'
+              : '🔧 Service'}
+          </Text>
+        </View>
+        <StatusBadge
+          status={
+            isReassigningPackage ? 'reassigning'
+            : isDueToComplete(booking) ? 'to_complete'
+            : booking.status
+          }
+        />
+      </View>
+
+      <View style={s.cardDetails}>
+        <View style={s.detailRow}>
+          <Ionicons name="calendar-outline" size={12} color={T.ink3} />
+          <Text style={s.detailTxt} numberOfLines={1}>
+            {booking.booking_date
+              ? (() => {
+                  const startLabel = new Date(booking.booking_date).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
+                  // A multi-day custom booking has its own
+                  // end_date, distinct from booking_date —
+                  // showing only the start date here would make
+                  // a 7-day trip look like a single-day one.
+                  // Package/service_only bookings have no
+                  // end_date at all, so they fall through to
+                  // the plain single-date label unchanged.
+                  if (booking.end_date && booking.end_date !== booking.booking_date) {
+                    const endLabel = new Date(booking.end_date).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
+                    return `${startLabel} – ${endLabel}`;
+                  }
+                  return startLabel;
+                })()
+              : '—'}
+          </Text>
+          <Text style={s.detailDot}>·</Text>
+          <Ionicons name="people-outline" size={12} color={T.ink3} />
+          <Text style={s.detailTxt} numberOfLines={1}>{booking.group_size} pax</Text>
+          {!!booking.meeting_point && (
+            <>
+              <Text style={s.detailDot}>·</Text>
+              <Ionicons name="location-outline" size={12} color={T.ink3} />
+              <Text style={[s.detailTxt, { flex: 1 }]} numberOfLines={1}>{booking.meeting_point}</Text>
+            </>
+          )}
+        </View>
+
+        <View style={s.detailRow}>
+          <Ionicons name="pricetag-outline" size={12} color={T.ink3} />
+          <Text style={[s.detailTxt, { flex: 1 }]} numberOfLines={1}>Ref: {booking.id}</Text>
+        </View>
+
+        {booking.booking_type === 'custom' && booking.status === 'pending' && !!booking.guide_respond_by && (
+          <RespondBy iso={booking.guide_respond_by} />
+        )}
+
+        {isDeclined && booking.rejection_reason && (
+          <View style={[s.detailRow, s.reasonRow, isReassigningPackage && s.reassignRow]}>
+            <Ionicons
+              name={isReassigningPackage ? 'sync-outline' : 'information-circle-outline'}
+              size={12}
+              color={isReassigningPackage ? T.warning : T.coral}
+            />
+            <Text style={[s.reasonTxt, isReassigningPackage && { color: '#92610a' }]} numberOfLines={1}>
+              {isReassigningPackage
+                ? `Reassigning — your note: ${booking.rejection_reason}`
+                : `Reason: ${booking.rejection_reason}`}
+            </Text>
+          </View>
+        )}
+      </View>
+
+      <View style={s.cardFooter}>
+        <Text style={s.cardPrice}>₱{parseFloat(booking.total_price ?? 0).toLocaleString()}</Text>
+
+        <View style={s.cardActions}>
+          <TouchableOpacity
+            style={s.viewBtn}
+            onPress={() => onOpen(booking)}
+            activeOpacity={0.8}
+          >
+            <Text style={s.viewBtnTxt}>View</Text>
+            <Ionicons name="chevron-forward" size={13} color={T.coral} />
+          </TouchableOpacity>
+
+          {canDecline && (
+            <TouchableOpacity
+              style={s.declineBtn}
+              onPress={() => onDecline(booking)}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="close-circle-outline" size={13} color={T.coral} />
+              <Text style={s.declineBtnTxt}>Reassign</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      </View>
+    </TouchableOpacity>
+  );
+});
+
 const VALID_TAB_KEYS = STATUS_TABS.map(t => t.key);
 
 // ── Main Screen ───────────────────────────────────
@@ -290,14 +431,22 @@ export default function GuideBookingsScreen() {
     }
   }, [params.tab, params.t]);   // `t` changes every time the Home asks for a tab, so it jumps there even if the tab hasn't changed
 
+  const alive = useRef(true);
+  const bkSig = useRef('');   // an unchanged answer from the server redraws nothing
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
   const load = useCallback(async () => {
     try {
       const res  = await guideApi.getBookings();
+      if (!alive.current) return;
       const data = res.data?.data ?? res.data ?? [];
-      setBookings(Array.isArray(data) ? data : []);
+      const list = Array.isArray(data) ? data : [];
+      const sig  = list.map((b: any) => `${b.id}|${b.status}|${b.updated_at ?? ''}|${b.guide_respond_by ?? ''}`).join(',');
+      if (sig !== bkSig.current) { bkSig.current = sig; setBookings(list); }
     } catch (err) {
       console.warn('Failed to load bookings:', err);
     }
+    if (!alive.current) return;
     setLoading(false);
     setRefreshing(false);
   }, []);
@@ -306,56 +455,51 @@ export default function GuideBookingsScreen() {
   // (accepted, declined, completed) is reflected here at once.
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  // FIX: previously the filtered list used whatever order the API
-  // happened to return (effectively random/insertion order from the
-  // tourist's perspective) — a guide with several New bookings had no
-  // reliable way to tell which one came in most recently without opening
-  // each one individually. Now explicitly sorted, latest-first, using the
-  // most relevant date for each tab: submission time for New (when did
-  // the tourist book/pay), tour date for Completed (which tour happened
-  // most recently) and Reassigning (which needs the most urgent
-  // attention), and submission time as a sensible default everywhere
-  // else.
-  // A paid/accepted booking whose tour date has arrived or already
-  // passed, but the guide hasn't marked it completed yet — these need
-  // attention distinct from a genuinely upcoming "New" booking.
-  const isOverdueForCompletion = (b: any) => isDueToComplete(b);   // one definition, so New and "To Complete" can't disagree
+  // Tab counts, worked out in ONE pass over the bookings (they used to be six separate filters on every redraw).
+  const counts = useMemo(() => {
+    const c: Record<string, number> = { all: bookings.length, reassigning: 0, rejected: 0, to_complete: 0, paid_upcoming: 0, paid: 0, accepted: 0, completed: 0 };
+    for (const b of bookings) {
+      if (isReassigningBooking(b)) c.reassigning++;
+      if (isPlainRejectedBooking(b)) c.rejected++;
+      const due = isDueToComplete(b);
+      if (due) c.to_complete++;
+      if (b.status === 'paid' && !due) c.paid_upcoming++;
+      if (isNewBooking(b)) c.paid++;
+      if (b.status === 'accepted') c.accepted++;
+      if (b.status === 'completed') c.completed++;
+    }
+    return c;
+  }, [bookings]);
 
-  const filtered = (
+  // Sorted latest-first by the most relevant date for each tab (see the comments on each branch).
+  const filtered = useMemo(() => (
     activeTab === 'all'          ? bookings :
     activeTab === 'reassigning'  ? bookings.filter(isReassigningBooking) :
     activeTab === 'rejected'     ? bookings.filter(isPlainRejectedBooking) :
-    // 'To Complete' — paid/accepted bookings overdue for completion.
-    activeTab === 'to_complete'  ? bookings.filter(isOverdueForCompletion) :
-    // 'Paid' — genuinely upcoming paid bookings only (tour date hasn't
-    // arrived yet). A separate tab from 'New', which is unchanged below.
-    activeTab === 'paid_upcoming'? bookings.filter(b => b.status === 'paid' && !isOverdueForCompletion(b)) :
-    // 'New' (key: 'paid') — custom tour requests waiting for the guide's answer, plus
-    // tours that are due to be marked completed (see isNewBooking).
+    // 'To Complete' — paid bookings whose last day has arrived and aren't completed yet.
+    activeTab === 'to_complete'  ? bookings.filter(isDueToComplete) :
+    // 'Paid' — genuinely upcoming paid bookings only (the tour date hasn't arrived yet).
+    activeTab === 'paid_upcoming'? bookings.filter(b => b.status === 'paid' && !isDueToComplete(b)) :
+    // 'New' (key: 'paid') — custom tour requests waiting for the guide's answer, plus tours due to be completed.
     activeTab === 'paid'         ? bookings.filter(isNewBooking) :
     bookings.filter(b => b.status === activeTab)
   ).slice().sort((a, b) => {
-    // 'To Complete' — oldest overdue first, since those have been
-    // waiting longest and are the most urgent to address.
+    // 'To Complete' — oldest overdue first, since those have been waiting longest.
     if (activeTab === 'to_complete') {
       return new Date(a.booking_date ?? 0).getTime() - new Date(b.booking_date ?? 0).getTime();
     }
-
     // 'New' lists the most recently active booking first (the same on every screen).
     if (activeTab === 'paid') {
       const t = (x: any) => Math.max(new Date(x.created_at ?? 0).getTime(), new Date(x.updated_at ?? 0).getTime());
       return t(b) - t(a);
     }
-
-    const dateField = (activeTab === 'completed' || activeTab === 'reassigning')
-      ? 'booking_date'
-      : 'created_at';
+    const dateField = (activeTab === 'completed' || activeTab === 'reassigning') ? 'booking_date' : 'created_at';
     return new Date(b[dateField] ?? 0).getTime() - new Date(a[dateField] ?? 0).getTime();
-  });
+  }), [bookings, activeTab]);
 
   const navigatingRef = useRef(false);
 
-  const openDetail = (booking: any) => {
+  const openDetail = useCallback((booking: any) => {
     if (navigatingRef.current) return;
     navigatingRef.current = true;
     router.push({
@@ -363,12 +507,16 @@ export default function GuideBookingsScreen() {
       params: { booking: JSON.stringify(booking) },
     });
     setTimeout(() => { navigatingRef.current = false; }, 800);
-  };
+  }, [router]);
 
-  const handleDecline = (booking: any) => {
+  const handleDecline = useCallback((booking: any) => {
     setSelectedBooking(booking);
     setDeclineModal(true);
-  };
+  }, []);
+
+  const renderItem = useCallback(({ item }: { item: any }) => (
+    <BookingCard booking={item} onOpen={openDetail} onDecline={handleDecline} />
+  ), [openDetail, handleDecline]);
 
   const confirmDecline = async (reason: string) => {
     if (!selectedBooking) return;
@@ -392,9 +540,9 @@ export default function GuideBookingsScreen() {
     }
   };
 
-  const newCount       = bookings.filter(isNewBooking).length;   // = the "New" tab's number
-  const acceptedCount  = bookings.filter(b => b.status === 'accepted').length;
-  const completedCount = bookings.filter(b => b.status === 'completed').length;
+  const newCount       = counts.paid;   // = the "New" tab's number
+  const acceptedCount  = counts.accepted;
+  const completedCount = counts.completed;
   const totalCount     = bookings.length;
 
   if (loading) return (
@@ -464,14 +612,7 @@ export default function GuideBookingsScreen() {
           contentContainerStyle={s.tabsWrap}
         >
           {STATUS_TABS.map(tab => {
-            const count =
-              tab.key === 'all'          ? bookings.length :
-              tab.key === 'reassigning'  ? bookings.filter(isReassigningBooking).length :
-              tab.key === 'rejected'     ? bookings.filter(isPlainRejectedBooking).length :
-              tab.key === 'to_complete'  ? bookings.filter(isOverdueForCompletion).length :
-              tab.key === 'paid_upcoming'? bookings.filter(b => b.status === 'paid' && !isOverdueForCompletion(b)).length :
-              tab.key === 'paid'         ? bookings.filter(isNewBooking).length :
-              bookings.filter(b => b.status === tab.key).length;
+            const count = counts[tab.key] ?? 0;
             const isActive = activeTab === tab.key;
             return (
               <TouchableOpacity
@@ -528,143 +669,11 @@ export default function GuideBookingsScreen() {
             </Text>
           </View>
         }
-        renderItem={({ item: booking }) => {
-          const isPaid      = booking.status === 'paid';
-          const isAccepted  = booking.status === 'accepted';
-          const isDeclined  = booking.status === 'rejected';
-          const isPackage   = booking.booking_type === 'package';
-          const canComplete = isPaid || isAccepted;
-
-          const isReassigningPackage = isDeclined && isPackage;
-
-          const bookingDateObj = booking.booking_date ? new Date(booking.booking_date) : null;
-          const todayObj = new Date();
-          todayObj.setHours(0, 0, 0, 0);
-          if (bookingDateObj) bookingDateObj.setHours(0, 0, 0, 0);
-          const isBeforeTourDate = !!(bookingDateObj && todayObj < bookingDateObj);
-          // A custom tour can't be declined once paid (the guide answers BEFORE
-          // payment) — the server refuses it, so don't offer the button.
-          const canDecline = isPackage
-            ? (canComplete && isBeforeTourDate)
-            : (isPaid && booking.booking_type !== 'custom');
-
-          return (
-            <TouchableOpacity
-              style={[s.card, isNewBooking(booking) && s.cardNew]}
-              onPress={() => openDetail(booking)}
-              activeOpacity={0.88}
-            >
-              {isNewBooking(booking) && (
-                <View style={s.newDot}>
-                  <View style={s.newDotInner} />
-                </View>
-              )}
-
-              <View style={s.cardHeader}>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.cardLabel} numberOfLines={1}>{booking.label ?? '—'}</Text>
-                  <Text style={s.cardType}>
-                    {booking.booking_type === 'package' ? '📦 Package'
-                      : booking.booking_type === 'custom' ? '🗺️ Custom Tour'
-                      : '🔧 Service'}
-                  </Text>
-                </View>
-                <StatusBadge
-                  status={
-                    isReassigningPackage ? 'reassigning'
-                    : isOverdueForCompletion(booking) ? 'to_complete'
-                    : booking.status
-                  }
-                />
-              </View>
-
-              <View style={s.cardDetails}>
-                <View style={s.detailRow}>
-                  <Ionicons name="calendar-outline" size={12} color={T.ink3} />
-                  <Text style={s.detailTxt} numberOfLines={1}>
-                    {booking.booking_date
-                      ? (() => {
-                          const startLabel = new Date(booking.booking_date).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
-                          // A multi-day custom booking has its own
-                          // end_date, distinct from booking_date —
-                          // showing only the start date here would make
-                          // a 7-day trip look like a single-day one.
-                          // Package/service_only bookings have no
-                          // end_date at all, so they fall through to
-                          // the plain single-date label unchanged.
-                          if (booking.end_date && booking.end_date !== booking.booking_date) {
-                            const endLabel = new Date(booking.end_date).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
-                            return `${startLabel} – ${endLabel}`;
-                          }
-                          return startLabel;
-                        })()
-                      : '—'}
-                  </Text>
-                  <Text style={s.detailDot}>·</Text>
-                  <Ionicons name="people-outline" size={12} color={T.ink3} />
-                  <Text style={s.detailTxt} numberOfLines={1}>{booking.group_size} pax</Text>
-                  {!!booking.meeting_point && (
-                    <>
-                      <Text style={s.detailDot}>·</Text>
-                      <Ionicons name="location-outline" size={12} color={T.ink3} />
-                      <Text style={[s.detailTxt, { flex: 1 }]} numberOfLines={1}>{booking.meeting_point}</Text>
-                    </>
-                  )}
-                </View>
-
-                <View style={s.detailRow}>
-                  <Ionicons name="pricetag-outline" size={12} color={T.ink3} />
-                  <Text style={[s.detailTxt, { flex: 1 }]} numberOfLines={1}>Ref: {booking.id}</Text>
-                </View>
-
-                {booking.booking_type === 'custom' && booking.status === 'pending' && !!booking.guide_respond_by && (
-                  <RespondBy iso={booking.guide_respond_by} />
-                )}
-
-                {isDeclined && booking.rejection_reason && (
-                  <View style={[s.detailRow, s.reasonRow, isReassigningPackage && s.reassignRow]}>
-                    <Ionicons
-                      name={isReassigningPackage ? 'sync-outline' : 'information-circle-outline'}
-                      size={12}
-                      color={isReassigningPackage ? T.warning : T.coral}
-                    />
-                    <Text style={[s.reasonTxt, isReassigningPackage && { color: '#92610a' }]} numberOfLines={1}>
-                      {isReassigningPackage
-                        ? `Reassigning — your note: ${booking.rejection_reason}`
-                        : `Reason: ${booking.rejection_reason}`}
-                    </Text>
-                  </View>
-                )}
-              </View>
-
-              <View style={s.cardFooter}>
-                <Text style={s.cardPrice}>₱{parseFloat(booking.total_price ?? 0).toLocaleString()}</Text>
-
-                <View style={s.cardActions}>
-                  <TouchableOpacity
-                    style={s.viewBtn}
-                    onPress={() => openDetail(booking)}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={s.viewBtnTxt}>View</Text>
-                    <Ionicons name="chevron-forward" size={13} color={T.coral} />
-                  </TouchableOpacity>
-
-                  {canDecline && (
-                    <TouchableOpacity
-                      style={s.declineBtn}
-                      onPress={() => handleDecline(booking)}
-                      activeOpacity={0.8}
-                    >
-                      <Ionicons name="close-circle-outline" size={13} color={T.coral} />
-                      <Text style={s.declineBtnTxt}>Reassign</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-              </View>
-            </TouchableOpacity>
-          );
-        }}
+        renderItem={renderItem}
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={7}
+        removeClippedSubviews
       />
 
       <DeclineModal

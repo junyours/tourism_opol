@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useMemo, useCallback, memo } from 'react';
 import {
   View, Text, ScrollView, StyleSheet, ActivityIndicator,
   TouchableOpacity, Alert, Modal, Dimensions, Animated,
@@ -6,6 +6,7 @@ import {
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { profileApi } from '../services/api';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
@@ -18,7 +19,7 @@ const HERO_H = SH * 0.36;
 const T = {
   coral:     '#e85d4f',
   coralDark: '#c73e2f',
-  teal:      '#2d6a4f',
+  teal:      '#c73e2f',   // was green; accent is now deep coral
   ink:       '#2d1f1c',
   ink2:      '#5c4038',
   ink3:      '#9b7b6e',
@@ -32,7 +33,7 @@ const T = {
 };
 
 // ── Star Rating ───────────────────────────────────────────────
-function StarRating({ rating, size = 14 }: { rating: number; size?: number }) {
+const StarRating = memo(function StarRating({ rating, size = 14 }: { rating: number; size?: number }) {
   return (
     <View style={{ flexDirection: 'row', gap: 2 }}>
       {[1, 2, 3, 4, 5].map(s => (
@@ -45,7 +46,7 @@ function StarRating({ rating, size = 14 }: { rating: number; size?: number }) {
       ))}
     </View>
   );
-}
+});
 
 // ── Full-screen Image Viewer ──────────────────────────────────
 function ImageViewerModal({ uri, visible, onClose }: { uri: string | null; visible: boolean; onClose: () => void }) {
@@ -56,7 +57,7 @@ function ImageViewerModal({ uri, visible, onClose }: { uri: string | null; visib
         <TouchableOpacity style={iv.closeBtn} onPress={onClose}>
           <Ionicons name="close-circle" size={36} color={T.white} />
         </TouchableOpacity>
-        <Image source={{ uri }} style={iv.image} contentFit="contain" />
+        <Image source={{ uri }} style={iv.image} contentFit="contain" cachePolicy="memory-disk" />
       </View>
     </Modal>
   );
@@ -68,7 +69,7 @@ const iv = StyleSheet.create({
 });
 
 // ── Image Slider ──────────────────────────────────────────────
-function ImageSlider({ images, onTap }: { images: string[]; onTap: (i: number) => void }) {
+const ImageSlider = memo(function ImageSlider({ images, onTap }: { images: string[]; onTap: (i: number) => void }) {
   const scrollRef = useRef<ScrollView>(null);
   const timer     = useRef<ReturnType<typeof setInterval> | null>(null);
   const curr      = useRef(0);
@@ -79,7 +80,7 @@ function ImageSlider({ images, onTap }: { images: string[]; onTap: (i: number) =
   const startProgress = () => {
     progress.setValue(0);
     animRef.current = Animated.timing(progress, {
-      toValue: 1, duration: 4000, useNativeDriver: false,
+      toValue: 1, duration: 4000, useNativeDriver: true,
     });
     animRef.current.start();
   };
@@ -110,7 +111,7 @@ function ImageSlider({ images, onTap }: { images: string[]; onTap: (i: number) =
 
   if (!images.length) {
     return (
-      <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={sl.wrap}>
+      <LinearGradient colors={[T.coral, T.coralDark]} style={sl.wrap}>
         <Text style={{ fontSize: 48 }}>🏖️</Text>
       </LinearGradient>
     );
@@ -129,7 +130,7 @@ function ImageSlider({ images, onTap }: { images: string[]; onTap: (i: number) =
       >
         {images.map((img, index) => (
           <TouchableOpacity key={`slide-${index}`} activeOpacity={0.9} onPress={() => onTap(index)}>
-            <Image source={{ uri: img }} style={sl.img} contentFit="cover" transition={600} />
+            <Image source={{ uri: img }} style={sl.img} contentFit="cover" transition={300} cachePolicy="memory-disk" priority={index === 0 ? 'high' : 'normal'} />
           </TouchableOpacity>
         ))}
       </ScrollView>
@@ -142,7 +143,7 @@ function ImageSlider({ images, onTap }: { images: string[]; onTap: (i: number) =
       )}
       <View style={sl.progressTrack}>
         <Animated.View style={[sl.progressBar, {
-          width: progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }),
+          transform: [{ translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [-SW, 0] }) }],
         }]} />
       </View>
       {images.length > 1 && (
@@ -153,7 +154,7 @@ function ImageSlider({ images, onTap }: { images: string[]; onTap: (i: number) =
       )}
     </View>
   );
-}
+});
 
 const sl = StyleSheet.create({
   wrap:          { width: SW, height: HERO_H, backgroundColor: T.sand, justifyContent: 'center', alignItems: 'center' },
@@ -161,17 +162,17 @@ const sl = StyleSheet.create({
   dots:          { position: 'absolute', bottom: 20, right: 14, flexDirection: 'column', gap: 5 },
   dot:           { width: 3, height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.35)' },
   dotActive:     { height: 18, backgroundColor: T.coral },
-  progressTrack: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 2, backgroundColor: 'rgba(255,255,255,0.15)' },
-  progressBar:   { height: 2, backgroundColor: T.coral, opacity: 0.85 },
+  progressTrack: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 2, backgroundColor: 'rgba(255,255,255,0.15)', overflow: 'hidden' },
+  progressBar:   { width: SW, height: 2, backgroundColor: T.coral, opacity: 0.85 },
   countBadge:    { position: 'absolute', bottom: 12, left: 14, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
   countTxt:      { color: T.white, fontSize: 11, fontWeight: '700' },
 });
 
 // ── Visit Type Badge ──────────────────────────────────────────
-function VisitTypeBadge({ visitType }: { visitType: string }) {
+const VisitTypeBadge = memo(function VisitTypeBadge({ visitType }: { visitType: string }) {
   const config = {
     solo:              { label: 'Solo Visit',         icon: 'person',          color: T.teal },
-    me_and_companions: { label: 'With Companions',    icon: 'people',          color: T.coral },
+    me_and_companions: { label: 'With Companions',    icon: 'people',          color: '#3b82f6' },
     others_only:       { label: 'Checked in Others',  icon: 'people-outline',  color: '#7c3aed' },
   }[visitType] ?? { label: 'Solo Visit', icon: 'person', color: T.teal };
 
@@ -181,10 +182,10 @@ function VisitTypeBadge({ visitType }: { visitType: string }) {
       <Text style={[fd.visitTypeTxt, { color: config.color }]}>{config.label}</Text>
     </View>
   );
-}
+});
 
 // ── Collapsible Log Card ──────────────────────────────────────
-function LogCard({ log, review }: { log: any; review: any | null }) {
+const LogCard = memo(function LogCard({ log, review }: { log: any; review: any | null }) {
   const [open, setOpen] = useState(false);
   const companions: any[] = log.companions ?? [];
 
@@ -245,7 +246,7 @@ function LogCard({ log, review }: { log: any; review: any | null }) {
                 <View key={i} style={fd.companionRow}>
                   <View style={fd.companionAvatar}>
                     <Text style={fd.companionAvatarTxt}>
-                      {c.companion_name.charAt(0).toUpperCase()}
+                      {String(c.companion_name ?? '?').charAt(0).toUpperCase()}
                     </Text>
                   </View>
                   <View style={{ flex: 1 }}>
@@ -297,10 +298,10 @@ function LogCard({ log, review }: { log: any; review: any | null }) {
       )}
     </TouchableOpacity>
   );
-}
+});
 
 // ── Archived Notice ───────────────────────────────────────────
-function ArchivedNotice({ spotName }: { spotName: string }) {
+const ArchivedNotice = memo(function ArchivedNotice({ spotName }: { spotName: string }) {
   return (
     <View style={fd.archivedBox}>
       <Text style={fd.archivedEmoji}>🏛️</Text>
@@ -315,7 +316,7 @@ function ArchivedNotice({ spotName }: { spotName: string }) {
       </View>
     </View>
   );
-}
+});
 
 // ── Main Modal ────────────────────────────────────────────────
 export default function FootprintDetailModal({
@@ -330,25 +331,37 @@ export default function FootprintDetailModal({
   const [error,        setError]        = useState(false);
   const [galleryIndex, setGalleryIndex] = useState<number | null>(null);
 
+  const insets = useSafeAreaInsets();
+
   useEffect(() => {
-    if (visible && spotId) {
-      setLoading(true);
-      setData(null);
-      setError(false);
-      profileApi.footprint(spotId)
-        .then((res: any) => setData(res.data))
-        .catch(() => setError(true))
-        .finally(() => setLoading(false));
-    }
+    if (!visible || !spotId) return;
+    let cancelled = false;          // ignore a slow reply after close / another spot
+    setLoading(true);
+    setData(null);
+    setError(false);
+    profileApi.footprint(spotId)
+      .then((res: any) => { if (!cancelled) setData(res.data); })
+      .catch(() => { if (!cancelled) setError(true); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
   }, [visible, spotId]);
 
-  const allImages = data
-    ? [data.spot.image_url, ...(data.spot.gallery ?? [])].filter(Boolean)
-    : [];
+  // Memoised: a new array every render restarted the slider (and its timer)
+  // on any state change in this modal.
+  const allImages = useMemo(
+    () => (data ? [data.spot.image_url, ...(data.spot.gallery ?? [])].filter(Boolean) : []),
+    [data],
+  );
 
-  const myAvgRating = data?.my_reviews?.length
-    ? (data.my_reviews.reduce((s: number, r: any) => s + r.rating, 0) / data.my_reviews.length)
-    : 0;
+  const myAvgRating = useMemo(
+    () => (data?.my_reviews?.length
+      ? data.my_reviews.reduce((sum: number, r: any) => sum + r.rating, 0) / data.my_reviews.length
+      : 0),
+    [data],
+  );
+
+  const onTapImage = useCallback((i: number) => setGalleryIndex(i), []);
+  const closeGallery = useCallback(() => setGalleryIndex(null), []);
 
   const isArchived = data?.spot?.is_archived;
 
@@ -357,8 +370,8 @@ export default function FootprintDetailModal({
       <View style={fd.fullContainer}>
 
         <View style={fd.heroWrap}>
-          <ImageSlider images={allImages} onTap={(i) => setGalleryIndex(i)} />
-          <TouchableOpacity style={fd.backBtn} onPress={onClose}>
+          <ImageSlider images={allImages} onTap={onTapImage} />
+          <TouchableOpacity style={[fd.backBtn, { top: insets.top + 8 }]} onPress={onClose}>
             <Ionicons name="arrow-back" size={20} color={T.white} />
           </TouchableOpacity>
         </View>
@@ -472,7 +485,7 @@ export default function FootprintDetailModal({
         <ImageViewerModal
           uri={allImages[galleryIndex]}
           visible={galleryIndex !== null}
-          onClose={() => setGalleryIndex(null)}
+          onClose={closeGallery}
         />
       )}
     </Modal>

@@ -18,7 +18,7 @@
         @foreach($libraryItems as $item)
         <div class="d-flex align-items-center gap-2 p-2" style="border:1px solid #f0e4dc;border-radius:10px;background:#fff;">
             @if($item['media_type'] === 'image')
-                <img src="{{ $item['display_url'] }}" alt="" style="width:44px;height:32px;object-fit:cover;border-radius:6px;flex-shrink:0;">
+                <img src="{{ $item['display_url'] }}" alt="" loading="lazy" decoding="async" style="width:44px;height:32px;object-fit:cover;border-radius:6px;flex-shrink:0;">
             @else
                 <div style="width:44px;height:32px;border-radius:6px;background:#0a1a24;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
                     <i class="bi bi-play-fill" style="color:#2dd4bf;font-size:.8rem;"></i>

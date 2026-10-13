@@ -22,19 +22,11 @@ class ApprovalController extends Controller
     // tabs of the same page rather than merged into one list.
     public function index(Request $request)
     {
-        \Illuminate\Support\Facades\Log::info('MEMTEST start: ' . round(memory_get_usage(true)/1024/1024, 2) . 'MB');
         $staff = Auth::user();
 
-        // FIX: account-detail.blade.php accesses $account->providerDocuments
-        // (for the "Submitted Documents" section) — this relationship was
-        // never eager-loaded here, meaning every single account row
-        // triggered its own separate query for its documents. A classic
-        // N+1 pattern that predates the Services tab work below, but
-        // combined with it pushed this page's total query count/memory
-        // usage past the crash point. Eager-loading it means one extra
-        // query total for every account's documents combined, not one
-        // per account.
-        $accounts = User::with(['barangay', 'providerDocuments'])
+        // Eager-load everything the shared review modal needs (documents,
+        // barangay name) so the page never queries per row.
+        $accounts = User::with(['barangay:id,name', 'providerDocuments'])
             ->where('role', 'local_provider')
             ->where('barangay_id', $staff->barangay_id)
             ->where('is_archived', false)
@@ -43,15 +35,13 @@ class ApprovalController extends Controller
             ->orderBy('created_at', 'desc')
             ->get();
 
-        $accountBase = User::where('role', 'local_provider')
-            ->where('barangay_id', $staff->barangay_id)
-            ->where('is_archived', false)
-            ->whereNull('deleted_at');
-
-        $counts = (object)[
-            'pending'  => (clone $accountBase)->where('approval_status', 'pending')->count(),
-            'approved' => (clone $accountBase)->where('approval_status', 'approved')->count(),
-            'rejected' => (clone $accountBase)->where('approval_status', 'rejected')->count(),
+        // Tab/pill counts come from the rows already in memory — the list
+        // above is exactly the non-archived set, so no extra COUNT queries.
+        $byStatus = $accounts->countBy('approval_status');
+        $counts = (object) [
+            'pending'  => (int) ($byStatus['pending']  ?? 0),
+            'approved' => (int) ($byStatus['approved'] ?? 0),
+            'rejected' => (int) ($byStatus['rejected'] ?? 0),
         ];
 
         $archivedAccounts = User::where('role', 'local_provider')
@@ -62,16 +52,9 @@ class ApprovalController extends Controller
             ->get();
 
         $archivedProviderCount = $archivedAccounts->count();
-        \Illuminate\Support\Facades\Log::info('MEMTEST after accounts: ' . round(memory_get_usage(true)/1024/1024, 2) . 'MB');
 
-
-        // Service credential approvals — transportation services only,
-        // since vehicle_type/license_image/license_expiry/
-        // vehicle_registration_image/vehicle_registration_expiry are
-        // only ever populated for that category (see the migration that
-        // added these columns to `services`). Scoped to this barangay
-        // the same way $accounts is above.
-        $services = Service::with(['provider', 'barangay'])
+        // Service credential approvals — transportation services only.
+        $services = Service::with(['provider:id,full_name', 'barangay:id,name'])
             ->where('category_id', Service::TRANSPORTATION_CATEGORY_ID)
             ->where('barangay_id', $staff->barangay_id)
             ->where('is_archived', false)
@@ -80,17 +63,12 @@ class ApprovalController extends Controller
             ->orderBy('updated_at', 'desc')
             ->get();
 
-        $serviceBase = Service::where('category_id', Service::TRANSPORTATION_CATEGORY_ID)
-            ->where('barangay_id', $staff->barangay_id)
-            ->where('is_archived', false);
-
-        $serviceCounts = (object)[
-            'pending'  => (clone $serviceBase)->where('status', 'pending')->count(),
-            'approved' => (clone $serviceBase)->where('status', 'approved')->count(),
-            'rejected' => (clone $serviceBase)->where('status', 'rejected')->count(),
+        $svcByStatus = $services->countBy('status');
+        $serviceCounts = (object) [
+            'pending'  => (int) ($svcByStatus['pending']  ?? 0),
+            'approved' => (int) ($svcByStatus['approved'] ?? 0),
+            'rejected' => (int) ($svcByStatus['rejected'] ?? 0),
         ];
-
-        \Illuminate\Support\Facades\Log::info('MEMTEST after services, before view: ' . round(memory_get_usage(true)/1024/1024, 2) . 'MB');
 
         return view('barangay-staff.providers.index', compact(
             'accounts', 'counts',

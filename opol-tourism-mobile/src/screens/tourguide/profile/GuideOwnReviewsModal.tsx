@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, memo } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, Modal,
 } from 'react-native';
@@ -26,7 +26,7 @@ const tourLabel = (t?: string | null) =>
 // gets "Read more", while a long-but-narrow one that only wraps to 2
 // lines doesn't.
 const MAX_LINES = 3;
-function ExpandableComment({ text }: { text: string }) {
+const ExpandableComment = memo(function ExpandableComment({ text }: { text: string }) {
   const [expanded, setExpanded]     = useState(false);
   const [isTruncated, setIsTruncated] = useState(false);
   const [measured, setMeasured]     = useState(false);
@@ -52,7 +52,37 @@ function ExpandableComment({ text }: { text: string }) {
       )}
     </View>
   );
-}
+});
+
+// One review. memo: turning a page or expanding one comment doesn't redraw the others.
+const ReviewItem = memo(function ReviewItem({ r }: { r: any }) {
+  const initials = r.tourist_name?.split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase() ?? '?';
+  const date = r.created_at
+    ? new Date(r.created_at).toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' })
+    : '';
+  return (
+    <View style={m.card}>
+      <View style={m.row}>
+        <View style={m.avatar}>
+          <Text style={m.avatarText}>{initials}</Text>
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={m.name}>{r.tourist_name ?? 'Tourist'}</Text>
+          {!!tourLabel(r.booking_type) && <Text style={m.pkg}>{tourLabel(r.booking_type)}</Text>}
+        </View>
+        <View style={{ alignItems: 'flex-end' }}>
+          <View style={{ flexDirection: 'row', gap: 1 }}>
+            {[1,2,3,4,5].map(n => (
+              <Ionicons key={n} name="star" size={12} color={n <= r.rating ? T.gold : '#e5e7eb'} />
+            ))}
+          </View>
+          {!!date && <Text style={m.date}>{date}</Text>}
+        </View>
+      </View>
+      {!!r.comment && <ExpandableComment text={r.comment} />}
+    </View>
+  );
+});
 
 // ── Guide's Own Reviews Modal ────────────────────────────────
 // Shown when a guide taps "See All" on their Profile's Feedback &
@@ -74,6 +104,9 @@ export default function GuideOwnReviewsModal({
   const [loadFailed, setLoadFailed]   = useState(false);
   const reqId     = useRef(0);                         // only the NEWEST request may update the screen
   const scrollRef = useRef<ScrollView>(null);
+
+  // A reply that arrives after the modal is gone is ignored.
+  useEffect(() => () => { reqId.current++; }, []);
 
   const loadReviews = useCallback((page: number, isInitial: boolean) => {
     const mine = ++reqId.current;
@@ -141,34 +174,7 @@ export default function GuideOwnReviewsModal({
               <Text style={m.emptyTxt}>No reviews yet.</Text>
             ) : (
               <View style={{ gap: 10, opacity: pageLoading ? 0.5 : 1, paddingBottom: 12 }}>
-                {reviews.map((r, i) => {
-                  const initials = r.tourist_name?.split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase() ?? '?';
-                  const date = r.created_at
-                    ? new Date(r.created_at).toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' })
-                    : '';
-                  return (
-                    <View key={r.id ?? i} style={m.card}>
-                      <View style={m.row}>
-                        <View style={m.avatar}>
-                          <Text style={m.avatarText}>{initials}</Text>
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <Text style={m.name}>{r.tourist_name ?? 'Tourist'}</Text>
-                          {!!tourLabel(r.booking_type) && <Text style={m.pkg}>{tourLabel(r.booking_type)}</Text>}
-                        </View>
-                        <View style={{ alignItems: 'flex-end' }}>
-                          <View style={{ flexDirection: 'row', gap: 1 }}>
-                            {[1,2,3,4,5].map(n => (
-                              <Ionicons key={n} name="star" size={12} color={n <= r.rating ? T.gold : '#e5e7eb'} />
-                            ))}
-                          </View>
-                          {!!date && <Text style={m.date}>{date}</Text>}
-                        </View>
-                      </View>
-                      {!!r.comment && <ExpandableComment text={r.comment} />}
-                    </View>
-                  );
-                })}
+                {reviews.map((r, i) => <ReviewItem key={r.id ?? i} r={r} />)}
               </View>
             )}
 

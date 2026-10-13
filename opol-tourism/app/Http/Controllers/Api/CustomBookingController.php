@@ -567,42 +567,60 @@ class CustomBookingController extends Controller
         $startDate = Carbon::parse($validated['booking_date'])->startOfDay();
         $endDate   = Carbon::parse($validated['end_date'])->startOfDay();
 
-        $guides = User::where('role', 'tour_guide')
+        $guideRows = User::where('role', 'tour_guide')
             ->where('is_active', true)
             ->where('is_archived', false)
-            ->get()
-            ->filter(function ($guide) use ($startDate, $endDate) {
-                $cursor = $startDate->copy();
-                while ($cursor->lte($endDate)) {
-                    if (!Availability::isAvailable($guide->id, $cursor->toDateString())) {
-                        return false;
-                    }
-                    $cursor->addDay();
-                }
-                return true;
-            })
-            ->map(function ($g) {
-                $avgRating = TourGuideRating::whereHas('booking', fn($q) =>
-                    $q->where('tour_guide_id', $g->id)
-                )->avg('rating');
+            ->get();
 
-                $totalTours = TourGuideBooking::where('tour_guide_id', $g->id)
-                    ->where('status', 'completed')
-                    ->count();
+        // ONE query for every guide blocked on any day in the range (was one
+        // availability query per guide per day), then filter in memory.
+        $blockedIds = Availability::where('status', 'blocked')
+            ->whereBetween('date', [$startDate->toDateString(), $endDate->toDateString()])
+            ->pluck('user_id')
+            ->unique()
+            ->flip();
+        $guideRows = $guideRows->reject(fn ($g) => $blockedIds->has($g->id))->values();
 
-                return [
-                    'id'          => $g->id,
-                    'full_name'   => $g->full_name,
-                    'email'       => $g->email,
-                    'phone'       => $g->phone ?? null,
-                    'bio'         => $g->bio ?? null,
-                    'avatar_url'  => $g->avatar_url ?? null,
-                    'guide_rate'  => (float) ($g->guide_rate ?? 0),
-                    'avg_rating'  => $avgRating ? round($avgRating, 1) : null,
-                    'total_tours' => $totalTours,
-                ];
-            })
-            ->values();
+        $ids = $guideRows->pluck('id');
+
+        // Two grouped queries for ALL guides (was two queries per guide).
+        $bookingModel = new TourGuideBooking;
+        $bookingTable = $bookingModel->getTable();
+        $ratingTable  = (new TourGuideRating)->getTable();
+        $softDeletes  = in_array(
+            \Illuminate\Database\Eloquent\SoftDeletes::class,
+            class_uses_recursive($bookingModel)
+        );
+
+        $ratingQ = TourGuideRating::query()
+            ->join($bookingTable, "$bookingTable.id", '=', "$ratingTable.booking_id")
+            ->whereIn("$bookingTable.tour_guide_id", $ids);
+        if ($softDeletes) $ratingQ->whereNull("$bookingTable.deleted_at");
+        $avgByGuide = $ratingQ
+            ->groupBy("$bookingTable.tour_guide_id")
+            ->selectRaw("$bookingTable.tour_guide_id as gid, AVG($ratingTable.rating) as avg_rating")
+            ->pluck('avg_rating', 'gid');
+
+        $toursByGuide = TourGuideBooking::whereIn('tour_guide_id', $ids)
+            ->where('status', 'completed')
+            ->groupBy('tour_guide_id')
+            ->selectRaw('tour_guide_id, COUNT(*) as c')
+            ->pluck('c', 'tour_guide_id');
+
+        $guides = $guideRows->map(function ($g) use ($avgByGuide, $toursByGuide) {
+            $avgRating = $avgByGuide[$g->id] ?? null;
+            return [
+                'id'          => $g->id,
+                'full_name'   => $g->full_name,
+                'email'       => $g->email,
+                'phone'       => $g->phone ?? null,
+                'bio'         => $g->bio ?? null,
+                'avatar_url'  => $g->avatar_url ?? null,
+                'guide_rate'  => (float) ($g->guide_rate ?? 0),
+                'avg_rating'  => $avgRating ? round((float) $avgRating, 1) : null,
+                'total_tours' => (int) ($toursByGuide[$g->id] ?? 0),
+            ];
+        })->values();
 
         return response()->json(['data' => $guides]);
     }
@@ -615,9 +633,10 @@ class CustomBookingController extends Controller
     {
         $problems = [];
         $rows = BookingServiceStatus::where('booking_id', $booking->id)->get();
+        $servicesById = Service::whereIn('id', $rows->pluck('service_id'))->get()->keyBy('id');
 
         foreach ($rows as $row) {
-            $service = Service::find($row->service_id);
+            $service = $servicesById->get($row->service_id);
             if (!$service || !$service->is_active || $service->status !== 'approved' || $service->is_archived) {
                 $problems[] = ($service?->name ?? 'A service') . ' is no longer available.';
                 continue;
@@ -699,12 +718,14 @@ class CustomBookingController extends Controller
 
         $gStart = Carbon::parse($booking->booking_date)->startOfDay();
         $gEnd   = Carbon::parse($booking->end_date ?? $booking->booking_date)->startOfDay();
-        $taken  = [];
-        for ($d = $gStart->copy(); $d->lte($gEnd); $d->addDay()) {
-            if (!Availability::isAvailable($booking->tour_guide_id, $d->toDateString())) {
-                $taken[] = $d->toDateString();
-            }
-        }
+        // One query for the whole range instead of one per day.
+        $taken = Availability::where('user_id', $booking->tour_guide_id)
+            ->where('status', 'blocked')
+            ->whereBetween('date', [$gStart->toDateString(), $gEnd->toDateString()])
+            ->orderBy('date')
+            ->get(['date'])
+            ->map(fn ($r) => Carbon::parse($r->date)->toDateString())
+            ->unique()->values()->all();
         if (!empty($taken)) {
             return response()->json([
                 'message' => 'Your guide is no longer available on: ' . implode(', ', $taken) . '. Another tourist booked them first — please make a new booking with a different guide or dates.',

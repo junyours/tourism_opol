@@ -15,9 +15,85 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Carbon\Carbon;
+use Intervention\Image\ImageManager;
+use Intervention\Image\Drivers\Gd\Driver;
 
 class TourGuideController extends Controller
 {
+    // Per-request lookup caches, so a screen that works out many guides /
+    // months at once loads each booking's service rows and each service ONCE
+    // instead of once per booking (this was the main source of slowness).
+    private array $statusRowsCache = [];   // bookingId => Collection<BookingServiceStatus> (approved/completed)
+    private array $serviceCache    = [];   // serviceId => Service|null
+    private array $spotNameCache   = [];   // spotId    => name
+
+    private static ?ImageManager $imgManager = null;
+
+    private function imageManager(): ImageManager
+    {
+        return self::$imgManager ??= new ImageManager(new Driver());
+    }
+
+    // Saves an uploaded photo resized (max 1200 px wide, JPEG) instead of the
+    // raw multi-MB original — these images are shown on phones, so a smaller
+    // file means faster screens. Falls back to the plain upload on any problem.
+    private function storeResizedImage($file, string $dir, int $width = 1200, int $quality = 75): string
+    {
+        try {
+            $path = $dir . '/' . Str::uuid() . '.jpg';
+            $img  = $this->imageManager()->read($file)->scaleDown(width: $width);
+            Storage::disk('public')->put($path, $img->toJpeg($quality));
+            return $path;
+        } catch (\Throwable $e) {
+            return $file->store($dir, 'public');
+        }
+    }
+
+    // Load, in 2 queries, everything the custom-booking earnings maths needs
+    // for a whole set of bookings.
+    private function warmEarningsCaches($bookings): void
+    {
+        $customIds = [];
+        foreach ($bookings as $b) {
+            if ($b->booking_type === 'custom' && !array_key_exists($b->id, $this->statusRowsCache)) {
+                $customIds[] = $b->id;
+            }
+        }
+        if (!$customIds) return;
+
+        $rows = \App\Models\BookingServiceStatus::whereIn('booking_id', $customIds)
+            ->whereIn('status', ['approved', 'completed'])
+            ->get()->groupBy('booking_id');
+
+        $serviceIds = [];
+        foreach ($customIds as $id) {
+            $group = $rows->get($id, collect());
+            $this->statusRowsCache[$id] = $group;
+            foreach ($group as $r) {
+                if (!array_key_exists($r->service_id, $this->serviceCache)) $serviceIds[$r->service_id] = true;
+            }
+        }
+        if ($serviceIds) {
+            $found = \App\Models\Service::whereIn('id', array_keys($serviceIds))->get()->keyBy('id');
+            foreach (array_keys($serviceIds) as $sid) {
+                $this->serviceCache[$sid] = $found->get($sid);
+            }
+        }
+    }
+
+    private function statusRowsFor(string $bookingId)
+    {
+        return $this->statusRowsCache[$bookingId] ??= \App\Models\BookingServiceStatus::where('booking_id', $bookingId)
+            ->whereIn('status', ['approved', 'completed'])->get();
+    }
+
+    private function serviceFor($serviceId)
+    {
+        if (!array_key_exists($serviceId, $this->serviceCache)) {
+            $this->serviceCache[$serviceId] = \App\Models\Service::find($serviceId);
+        }
+        return $this->serviceCache[$serviceId];
+    }
 
     // ── Shared: this ONE guide's real earnings for a period ──────
     // Matches the mobile app's own "Salary & Earnings" screen and the
@@ -28,16 +104,33 @@ class TourGuideController extends Controller
     //     approved/completed add-on services' own cost — those belong to
     //     their providers, not the guide).
     // month=0/year=0 means "no filter on that field" (used for all-time).
-    private function computeGuideEarningsBreakdown(string $guideId, int $month = 0, int $year = 0, bool $withDetails = false): array
+    private function computeGuideEarningsBreakdown(string $guideId, int $month = 0, int $year = 0, bool $withDetails = false, $prefetched = null): array
     {
-        $bookings = TourGuideBooking::where('tour_guide_id', $guideId)
-            ->where('status', 'completed')
-            ->whereIn('booking_type', ['package', 'custom'])
-            ->when($month > 0, fn($q) => $q->whereMonth('booking_date', $month))
-            ->when($year > 0, fn($q) => $q->whereYear('booking_date', $year))
-            ->when($withDetails, fn($q) => $q->with(['tourist', 'package']))
-            ->orderBy('booking_date')
-            ->get();
+        // $prefetched: the caller already loaded this guide's completed
+        // package/custom bookings for exactly this period (sorted by date), so
+        // no extra query is needed here.
+        if ($prefetched !== null) {
+            $bookings = $prefetched;
+        } else {
+            $q = TourGuideBooking::where('tour_guide_id', $guideId)
+                ->where('status', 'completed')
+                ->whereIn('booking_type', ['package', 'custom']);
+
+            if ($month > 0 && $year > 0) {
+                // A date range the index can use (YEAR()/MONTH() cannot).
+                $start = Carbon::create($year, $month, 1)->startOfMonth();
+                $q->whereBetween('booking_date', [$start->toDateTimeString(), $start->copy()->endOfMonth()->toDateTimeString()]);
+            } else {
+                $q->when($month > 0, fn($x) => $x->whereMonth('booking_date', $month))
+                  ->when($year > 0, fn($x) => $x->whereYear('booking_date', $year));
+            }
+
+            $bookings = $q->when($withDetails, fn($x) => $x->with(['tourist', 'package']))
+                ->orderBy('booking_date')
+                ->get();
+        }
+
+        $this->warmEarningsCaches($bookings);
 
         $salary = $earning = $inSystem = $onHand = 0.0;
         $packageSales = $salaryRemaining = $servicesTotal = 0.0;
@@ -123,11 +216,9 @@ class TourGuideController extends Controller
         // Custom tour
         $services = [];
         $servicesRaw = 0.0;
-        $rows = \App\Models\BookingServiceStatus::where('booking_id', $b->id)
-            ->whereIn('status', ['approved', 'completed'])
-            ->get();
+        $rows = $this->statusRowsFor($b->id);
         foreach ($rows as $row) {
-            $service = \App\Models\Service::find($row->service_id);
+            $service = $this->serviceFor($row->service_id);
             if (!$service) continue;
             $cost = $this->guideEarningsServiceCost($service, $row);
             $servicesRaw += $cost;
@@ -184,10 +275,13 @@ class TourGuideController extends Controller
             }
             foreach ($this->decodeJsonList($b->spot_ids) as $id) $ids[$id] = true;
         }
-        $names = $ids
-            ? \App\Models\TouristAttraction::whereIn('id', array_keys($ids))->pluck('name', 'id')->all()
-            : [];
-        $nameOf = fn($id) => $names[$id] ?? 'Unknown Spot';
+        // Only look up names we have not already loaded during this request.
+        $missing = array_values(array_filter(array_keys($ids), fn($id) => !array_key_exists($id, $this->spotNameCache)));
+        if ($missing) {
+            $found = \App\Models\TouristAttraction::whereIn('id', $missing)->pluck('name', 'id')->all();
+            foreach ($missing as $id) $this->spotNameCache[$id] = $found[$id] ?? null;
+        }
+        $nameOf = fn($id) => $this->spotNameCache[$id] ?? 'Unknown Spot';
 
         $out = [];
         foreach ($custom as $b) {
@@ -315,14 +409,14 @@ class TourGuideController extends Controller
         try {
             $imageUrl = null;
             if ($request->hasFile('image_url')) {
-                $imageUrl = $request->file('image_url')->store('packages', 'public');
+                $imageUrl = $this->storeResizedImage($request->file('image_url'), 'packages');
             }
 
             $galleryImages = [];
             if ($request->hasFile('images')) {
                 foreach ($request->file('images') as $file) {
                     if ($file->isValid()) {
-                        $galleryImages[] = $file->store('packages/gallery', 'public');
+                        $galleryImages[] = $this->storeResizedImage($file, 'packages/gallery', 1000);
                     }
                 }
             }
@@ -399,14 +493,14 @@ class TourGuideController extends Controller
             $imageUrl = $package->image_url;
             if ($request->hasFile('image_url')) {
                 if ($imageUrl) Storage::disk('public')->delete($imageUrl);
-                $imageUrl = $request->file('image_url')->store('packages', 'public');
+                $imageUrl = $this->storeResizedImage($request->file('image_url'), 'packages');
             }
 
             $galleryImages = $package->images ?? [];
             if ($request->hasFile('images')) {
                 foreach ($request->file('images') as $file) {
                     if ($file->isValid()) {
-                        $galleryImages[] = $file->store('packages/gallery', 'public');
+                        $galleryImages[] = $this->storeResizedImage($file, 'packages/gallery', 1000);
                     }
                 }
             }
@@ -470,24 +564,55 @@ class TourGuideController extends Controller
 
         $paginated = $query->orderBy('full_name')->paginate(10);
 
-        $guides = collect($paginated->items())->map(function ($guide) {
-            $guide->total_bookings = TourGuideBooking::where('tour_guide_id', $guide->id)
-                ->where('status', 'completed')->count();
+        // The page of guides used to cost ~5 queries PER guide plus a per-booking
+        // lookup inside the earnings maths. Everything below is now loaded once
+        // for the whole page.
+        $pageGuides = $paginated->items();
+        $guideIds   = collect($pageGuides)->pluck('id')->all();
 
-            $guide->pending_bookings = TourGuideBooking::where('tour_guide_id', $guide->id)
-                ->where('status', 'pending')->count();
+        $statusCounts = $guideIds
+            ? TourGuideBooking::whereIn('tour_guide_id', $guideIds)
+                ->whereIn('status', ['completed', 'pending'])
+                ->selectRaw('tour_guide_id, status, COUNT(*) as c')
+                ->groupBy('tour_guide_id', 'status')->get()
+                ->groupBy('tour_guide_id')
+            : collect();
 
-            $guide->average_rating = round(
-                TourGuideRating::whereHas('booking', fn($q) =>
-                    $q->where('tour_guide_id', $guide->id)
-                )->avg('rating') ?? 0, 1
-            );
+        $ratingFk = (new TourGuideRating)->booking()->getForeignKeyName();
+        $ratingAvgs = $guideIds
+            ? TourGuideRating::query()
+                ->join((new TourGuideBooking)->getTable() . ' as tgb', 'tgb.id', '=', (new TourGuideRating)->getTable() . '.' . $ratingFk)
+                ->whereIn('tgb.tour_guide_id', $guideIds)
+                ->groupBy('tgb.tour_guide_id')
+                ->selectRaw('tgb.tour_guide_id as gid, AVG(' . (new TourGuideRating)->getTable() . '.rating) as avg_rating')
+                ->pluck('avg_rating', 'gid')
+            : collect();
+
+        // This month's completed package/custom bookings for ALL guides on the page: one query.
+        $monthStart = now()->startOfMonth();
+        $monthBookings = $guideIds
+            ? TourGuideBooking::whereIn('tour_guide_id', $guideIds)
+                ->where('status', 'completed')
+                ->whereIn('booking_type', ['package', 'custom'])
+                ->whereBetween('booking_date', [$monthStart->toDateTimeString(), $monthStart->copy()->endOfMonth()->toDateTimeString()])
+                ->orderBy('booking_date')->get()
+                ->groupBy('tour_guide_id')
+            : collect();
+        $this->warmEarningsCaches($monthBookings->flatten(1));
+
+        $guides = collect($pageGuides)->map(function ($guide) use ($statusCounts, $ratingAvgs, $monthBookings) {
+            $sc = $statusCounts->get($guide->id, collect());
+            $guide->total_bookings   = (int) ($sc->firstWhere('status', 'completed')->c ?? 0);
+            $guide->pending_bookings = (int) ($sc->firstWhere('status', 'pending')->c ?? 0);
+            $guide->average_rating   = round((float) ($ratingAvgs[$guide->id] ?? 0), 1);
 
             // FIX: was a raw SUM(total_price) — the WHOLE booking amount, not the
             // guide's actual cut. Replaced with the same 20%-package /
             // custom-itinerary-split formula the mobile app and admin Reports
             // page both use, so this figure can never disagree with either.
-            $breakdown = $this->computeGuideEarningsBreakdown($guide->id, now()->month, now()->year);
+            $breakdown = $this->computeGuideEarningsBreakdown(
+                $guide->id, now()->month, now()->year, false, $monthBookings->get($guide->id, collect())
+            );
             $guide->this_month_salary   = $breakdown['salary'];
             $guide->this_month_earning  = $breakdown['earning'];
             $guide->this_month_earnings = $breakdown['total'];
@@ -508,50 +633,52 @@ class TourGuideController extends Controller
     {
         $guide = User::where('role', 'tour_guide')->findOrFail($id);
 
-        $avgRating = round(
-            TourGuideRating::whereHas('booking', fn($q) => $q->where('tour_guide_id', $id))->avg('rating') ?? 0,
-            1
-        );
+        $ratingFk = (new TourGuideRating)->booking()->getForeignKeyName();
+        $ratingTbl = (new TourGuideRating)->getTable();
+        $avgRating = round((float) (TourGuideRating::query()
+            ->join((new TourGuideBooking)->getTable() . ' as tgb', 'tgb.id', '=', $ratingTbl . '.' . $ratingFk)
+            ->where('tgb.tour_guide_id', $id)
+            ->avg($ratingTbl . '.rating') ?? 0), 1);
 
-        // FIX: was a raw SUM(total_price) — see computeGuideEarningsBreakdown()
-        // docblock for why that overstates a guide's real cut.
-        $allTimeBreakdown  = $this->computeGuideEarningsBreakdown($id, 0, 0);
+        $totalBookings = TourGuideBooking::where('tour_guide_id', $id)->count();
+
+        // Every completed package/custom tour this guide has ever done, loaded
+        // ONCE (with the tourist and package the detail rows show). The all-time
+        // totals and each month's breakdown below are all worked out from this
+        // one list in memory. Before, each of up to 12 months re-queried the
+        // bookings and then looked up every booking's services one by one.
+        $allDone = TourGuideBooking::where('tour_guide_id', $id)
+            ->where('status', 'completed')
+            ->whereIn('booking_type', ['package', 'custom'])
+            ->with(['tourist', 'package'])
+            ->orderBy('booking_date')
+            ->get();
+
+        $allTimeBreakdown  = $this->computeGuideEarningsBreakdown($id, 0, 0, false, $allDone);
         $totalEarnings     = $allTimeBreakdown['total'];
         $totalSalary       = $allTimeBreakdown['salary'];
         $totalEarningOnly  = $allTimeBreakdown['earning'];
 
-        // FIX: previously counted the already-limit(20) bookings
-        // collection instead of the real total — any guide with more
-        // than 20 bookings showed a wrong (capped-at-20) stat here.
-        $totalBookings = TourGuideBooking::where('tour_guide_id', $id)->count();
+        // Group by (year, month), newest first, keep the latest 12 — same as before.
+        $byPeriod = $allDone->groupBy(fn($b) => Carbon::parse($b->booking_date)->format('Y-m'))
+            ->sortKeysDesc()->take(12);
 
-        // Which (year, month) pairs actually have a completed package/custom
-        // tour — the corrected breakdown is computed separately, per period,
-        // for each one (a raw GROUP BY SUM can't apply the itinerary-minus-
-        // services formula, which needs its own per-booking service lookup).
-        $periods = TourGuideBooking::where('tour_guide_id', $id)
-            ->where('status', 'completed')
-            ->whereIn('booking_type', ['package', 'custom'])
-            ->selectRaw('YEAR(booking_date) as year, MONTH(booking_date) as month')
-            ->groupByRaw('YEAR(booking_date), MONTH(booking_date)')
-            ->orderByRaw('YEAR(booking_date) DESC, MONTH(booking_date) DESC')
-            ->limit(12)
-            ->get();
+        // Salary-paid flags for all those months in ONE query (was one per month).
+        $salaryItems = DB::table('salary_request_items as si')
+            ->join('salary_requests as sr', 'si.salary_request_id', '=', 'sr.id')
+            ->where('si.tour_guide_id', $id)
+            ->select('sr.year', 'sr.month', 'si.is_paid', 'si.paid_at')
+            ->get()
+            ->keyBy(fn($r) => sprintf('%04d-%02d', $r->year, $r->month));
 
-        $monthlyStats = $periods->map(function ($p) use ($id) {
-            $breakdown = $this->computeGuideEarningsBreakdown($id, (int) $p->month, (int) $p->year, true);
-
-            $salaryItem = DB::table('salary_request_items as si')
-                ->join('salary_requests as sr', 'si.salary_request_id', '=', 'sr.id')
-                ->where('si.tour_guide_id', $id)
-                ->where('sr.month', $p->month)
-                ->where('sr.year', $p->year)
-                ->select('si.is_paid', 'si.paid_at')
-                ->first();
+        $monthlyStats = $byPeriod->map(function ($bookings, $key) use ($id, $salaryItems) {
+            [$year, $month] = array_map('intval', explode('-', $key));
+            $breakdown  = $this->computeGuideEarningsBreakdown($id, $month, $year, true, $bookings->values());
+            $salaryItem = $salaryItems->get($key);
 
             return (object) [
-                'year'           => $p->year,
-                'month'          => $p->month,
+                'year'           => $year,
+                'month'          => $month,
                 'total_bookings' => $breakdown['tours_completed'],
                 'salary'         => $breakdown['salary'],
                 'earning'        => $breakdown['earning'],
@@ -566,9 +693,9 @@ class TourGuideController extends Controller
                 'bookings'          => $breakdown['bookings'],
                 'is_paid'        => $salaryItem?->is_paid ?? false,
                 'paid_at'        => $salaryItem?->paid_at ?? null,
-                'month_name'     => Carbon::create($p->year, $p->month)->format('F Y'),
+                'month_name'     => Carbon::create($year, $month)->format('F Y'),
             ];
-        });
+        })->values();
 
         // ratings/bookings are no longer included here — see
         // guideRatingsJson()/guideBookingsJson() below, which now serve
@@ -690,12 +817,23 @@ class TourGuideController extends Controller
         $items  = [];
         $total  = 0;
 
+        // All guides' completed bookings for the month in ONE query, instead of
+        // one query per guide (plus per-booking service lookups).
+        $start = Carbon::create($request->year, $request->month, 1)->startOfMonth();
+        $monthBookings = TourGuideBooking::whereIn('tour_guide_id', $guides->pluck('id')->all())
+            ->where('status', 'completed')
+            ->whereIn('booking_type', ['package', 'custom'])
+            ->whereBetween('booking_date', [$start->toDateTimeString(), $start->copy()->endOfMonth()->toDateTimeString()])
+            ->orderBy('booking_date')->get()->groupBy('tour_guide_id');
+
         foreach ($guides as $guide) {
             // FIX: was $bookings->sum('total_price') — the whole booking
             // amount, not the guide's actual 20%/itinerary cut. This is the
             // number admins actually pay guides against, so it's the most
             // important place this was wrong.
-            $breakdown = $this->computeGuideEarningsBreakdown($guide->id, $request->month, $request->year);
+            $breakdown = $this->computeGuideEarningsBreakdown(
+                $guide->id, (int) $request->month, (int) $request->year, false, $monthBookings->get($guide->id, collect())
+            );
             if ($breakdown['tours_completed'] === 0) continue;
 
             $total += $breakdown['total'];
@@ -764,7 +902,7 @@ class TourGuideController extends Controller
     // ── Ratings ───────────────────────────────────────────────
     public function ratings(Request $request)
     {
-        $query = TourGuideRating::with('tourist', 'booking.tourGuide')
+        $query = TourGuideRating::with('tourist', 'booking.tourGuide', 'booking.package')
             ->whereHas('booking');
 
         if ($request->filled('search')) {

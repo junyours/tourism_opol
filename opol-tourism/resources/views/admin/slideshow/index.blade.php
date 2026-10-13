@@ -286,7 +286,7 @@
                                     <div id="heroImageField" class="mt-3 {{ ($hero['media_type'] ?? '') === 'image' ? '' : 'd-none' }}">
                                         @if(!empty($hero['display_url']) && ($hero['media_type'] ?? '') === 'image')
                                             <div class="hero-current-photo">
-                                                <img src="{{ $hero['display_url'] }}" alt="Current hero photo">
+                                                <img src="{{ $hero['display_url'] }}" loading="lazy" decoding="async" alt="Current hero photo">
                                                 <span><i class="bi bi-check-circle-fill"></i> Current photo</span>
                                             </div>
                                         @endif
@@ -1825,6 +1825,73 @@ document.querySelectorAll('.music-rename-btn').forEach(btn => {
         bar.classList.remove('visible');
         current = null;
     });
+})();
+
+// ═══════════════════════════════════════════════════════════
+//  Photo shrinking before upload
+//  Phone/camera photos are often 5–20 MB. The server resizes them anyway
+//  (and re-encodes to JPEG), so the browser does the same first: longest
+//  side capped at 2400 px, JPEG quality 0.85. The upload becomes a small
+//  fraction of the size and the server has far less to decode. Applies to
+//  EVERY photo input on this page (name="image"): slides, hero, section
+//  backgrounds and highlights. Small files are left alone, and if anything
+//  goes wrong the original file is uploaded unchanged.
+// ═══════════════════════════════════════════════════════════
+(function () {
+    const MAX_SIDE = 2400, QUALITY = 0.85, SKIP_UNDER = 600 * 1024;
+    let busy = 0;
+    let waitingForm = null;
+
+    async function shrink(file) {
+        if (!file || !file.type.startsWith('image/') || file.size < SKIP_UNDER) return file;
+        if (typeof createImageBitmap !== 'function') return file;
+        try {
+            const bmp = await createImageBitmap(file);
+            const scale = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
+            const w = Math.round(bmp.width * scale), h = Math.round(bmp.height * scale);
+            const canvas = document.createElement('canvas');
+            canvas.width = w; canvas.height = h;
+            canvas.getContext('2d').drawImage(bmp, 0, 0, w, h);
+            if (bmp.close) bmp.close();
+            const blob = await new Promise(res => canvas.toBlob(res, 'image/jpeg', QUALITY));
+            if (!blob || blob.size >= file.size) return file;   // not smaller → keep original
+            return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg', lastModified: Date.now() });
+        } catch (e) {
+            return file;
+        }
+    }
+
+    document.addEventListener('change', async function (e) {
+        const input = e.target;
+        if (!(input instanceof HTMLInputElement) || input.type !== 'file' || input.name !== 'image') return;
+        const original = input.files && input.files[0];
+        if (!original) return;
+        busy++;
+        try {
+            const small = await shrink(original);
+            if (small !== original && input.files[0] === original) {
+                const dt = new DataTransfer();
+                dt.items.add(small);
+                input.files = dt.files;
+            }
+        } finally {
+            busy--;
+            if (busy === 0 && waitingForm) {
+                const f = waitingForm; waitingForm = null;
+                f.requestSubmit();
+            }
+        }
+    }, true);
+
+    // If someone hits Save while a photo is still being shrunk, hold the
+    // submit for a moment and send it as soon as the file is ready.
+    document.addEventListener('submit', function (e) {
+        if (busy > 0) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            waitingForm = e.target;
+        }
+    }, true);
 })();
 </script>
 @endpush

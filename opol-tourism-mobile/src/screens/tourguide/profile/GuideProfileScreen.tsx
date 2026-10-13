@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef, memo } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet,
   Alert, ActivityIndicator, RefreshControl, Modal,
@@ -118,7 +118,7 @@ const iv = StyleSheet.create({
 });
 
 // ── Star bar row ──────────────────────────────────────────────
-function StarRow({ rating, count, total }: { rating: number; count: number; total: number }) {
+const StarRow = memo(function StarRow({ rating, count, total }: { rating: number; count: number; total: number }) {
   const pct = total > 0 ? (count / total) * 100 : 0;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
@@ -130,10 +130,10 @@ function StarRow({ rating, count, total }: { rating: number; count: number; tota
       <Text style={{ fontSize: 12, color: T.ink3, width: 20, textAlign: 'right' }}>{count}</Text>
     </View>
   );
-}
+});
 
 // ── Review card ───────────────────────────────────────────────
-function ReviewCard({ item }: { item: Review }) {
+const ReviewCard = memo(function ReviewCard({ item }: { item: Review }) {
   const initials = item.tourist_name?.split(' ').map(n => n[0]).slice(0, 2).join('').toUpperCase() ?? '?';
   const date = new Date(item.created_at).toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' });
   return (
@@ -158,7 +158,7 @@ function ReviewCard({ item }: { item: Review }) {
       {item.comment ? <Text style={rv.comment}>"{item.comment}"</Text> : null}
     </View>
   );
-}
+});
 const rv = StyleSheet.create({
   card:       { backgroundColor: '#f8fafc', borderRadius: RADIUS.md, padding: SPACING.sm, marginBottom: SPACING.sm },
   row:        { flexDirection: 'row', alignItems: 'flex-start', gap: SPACING.sm, marginBottom: 6 },
@@ -207,6 +207,7 @@ function ChangePasswordModal({ visible, user, onClose }: { visible: boolean; use
   }, [countdown, step]);
 
   const handleSelectMethod = async (m: 'otp' | 'current') => {
+    if (loading) return;
     setMethod(m);
     if (m === 'otp') {
       setLoading(true);
@@ -220,6 +221,7 @@ function ChangePasswordModal({ visible, user, onClose }: { visible: boolean; use
   };
 
   const handleVerifyCurrent = async () => {
+    if (loading) return;
     if (!currentPass.trim()) { Alert.alert('Required', 'Please enter your current password.'); return; }
     setLoading(true);
     try {
@@ -240,6 +242,7 @@ function ChangePasswordModal({ visible, user, onClose }: { visible: boolean; use
   };
 
   const handleVerifyOtp = async () => {
+    if (loading) return;
     const code = otp.join('');
     if (code.length < 6) { Alert.alert('Incomplete', 'Please enter the complete 6-digit OTP.'); return; }
     setLoading(true);
@@ -266,6 +269,7 @@ function ChangePasswordModal({ visible, user, onClose }: { visible: boolean; use
   };
 
   const handleSavePassword = async () => {
+    if (loading) return;
     if (!newPass || !confirmPass) { Alert.alert('Required', 'Please fill in all fields.'); return; }
     if (!isPasswordValid(newPass)) { Alert.alert('Weak Password', 'Your password needs at least 8 characters, one capital letter, one number and one special character.'); return; }
     if (newPass !== confirmPass) { Alert.alert('Mismatch', 'Passwords do not match.'); return; }
@@ -513,7 +517,8 @@ function EditProfileModal({ visible, user, onClose, onSaved }: {
       setAvatarUri(resolveAvatar(user.avatar_url));
       setAvatarAsset(null);
     }
-  }, [visible, user]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible]);
 
   const handlePickAvatar = async () => {
     const asset = await pickImage();
@@ -523,6 +528,7 @@ function EditProfileModal({ visible, user, onClose, onSaved }: {
   };
 
   const handleSave = async () => {
+    if (saving) return;
     if (!fullName.trim()) { Alert.alert('Required', 'Full name cannot be empty.'); return; }
     setSaving(true);
     try {
@@ -565,7 +571,7 @@ function EditProfileModal({ visible, user, onClose, onSaved }: {
                   <View style={em.avatarSection}>
                     <TouchableOpacity style={em.avatarWrap} onPress={handlePickAvatar} activeOpacity={0.8}>
                       {avatarUri
-                        ? <Image source={{ uri: avatarUri }} style={em.avatarImg} contentFit="cover" />
+                        ? <Image source={{ uri: avatarUri }} style={em.avatarImg} contentFit="cover" cachePolicy="memory-disk" />
                         : <LinearGradient colors={['#c73e2f', '#e85d4f']} style={em.avatarFallback}>
                             <Text style={em.avatarInitials}>{initials}</Text>
                           </LinearGradient>}
@@ -665,13 +671,22 @@ export default function GuideProfileScreen() {
   const avatarUrl = resolveAvatar(user?.avatar_url);
   const initials  = user?.full_name?.split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase() ?? '?';
 
+  const alive = useRef(true);
+  const busy  = useRef(false);   // one load at a time
+  const bkSig = useRef('');      // an unchanged answer from the server redraws nothing
+  const rtSig = useRef('');
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
   const load = useCallback(async () => {
+    if (busy.current) { if (alive.current) setRefreshing(false); return; }
+    busy.current = true;
     try {
       const [bkRes, earnRes, ratRes] = await Promise.allSettled([
         guideApi.getBookings(),
         guideApi.getEarnings(),      // the same endpoint (and numbers) as the Earnings screen
         guideApi.getMyRatings(),
       ]);
+      if (!alive.current) return;
       if (bkRes.status === 'fulfilled') {
         const list     = bkRes.value.data?.data ?? bkRes.value.data ?? [];
         const bookings = Array.isArray(list) ? list : [];
@@ -681,13 +696,23 @@ export default function GuideProfileScreen() {
           (earnRes.value.data?.months ?? []).forEach((m: any) =>
             (m.bookings ?? []).forEach((b: any) => earned.set(String(b.id), Number(b.salary ?? b.earning ?? 0))));
         }
-        setCompletedTotal(bookings.filter(b => b.status === 'completed').length);
-        setHistory(monthlyHistory(bookings, earned));
+        const done = bookings.filter(b => b.status === 'completed').length;
+        const hist = monthlyHistory(bookings, earned);
+        const sig  = JSON.stringify([done, hist]);
+        if (sig !== bkSig.current) { bkSig.current = sig; setCompletedTotal(done); setHistory(hist); }
       }
-      if (ratRes.status === 'fulfilled') setRatingsData(ratRes.value.data ?? null);
+      if (ratRes.status === 'fulfilled') {
+        const rd  = ratRes.value.data ?? null;
+        const sig = JSON.stringify(rd);
+        if (sig !== rtSig.current) { rtSig.current = sig; setRatingsData(rd); }
+      }
     } catch {}
-    finally { setLoading(false); setRefreshing(false); }
+    finally {
+      busy.current = false;
+      if (alive.current) { setLoading(false); setRefreshing(false); }
+    }
   }, []);
+  const onRefresh = useCallback(() => { setRefreshing(true); load(); }, [load]);
 
   // Reload every time the screen comes back into view, so the numbers reflect tours you just completed.
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -721,7 +746,7 @@ export default function GuideProfileScreen() {
       <ScrollView
         style={s.container}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={T.teal} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={T.teal} />}
       >
         {/* ── Header (compact) ── */}
         <LinearGradient colors={['#c73e2f', '#e85d4f']} style={[s.header, { paddingTop: insets.top + 10 }]}>
@@ -731,7 +756,7 @@ export default function GuideProfileScreen() {
                 <View style={s.avatarCircle}><ActivityIndicator color={T.white} /></View>
               ) : avatarUrl ? (
                 <TouchableOpacity onPress={() => setViewerVisible(true)} activeOpacity={0.85}>
-                  <Image source={{ uri: avatarUrl }} style={s.avatarImg} contentFit="cover" />
+                  <Image source={{ uri: avatarUrl }} style={s.avatarImg} contentFit="cover" cachePolicy="memory-disk" />
                 </TouchableOpacity>
               ) : (
                 <View style={s.avatarCircle}>

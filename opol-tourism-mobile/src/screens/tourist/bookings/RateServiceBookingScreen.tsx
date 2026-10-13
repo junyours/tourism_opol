@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, ScrollView,
   ActivityIndicator, Alert, TextInput, KeyboardAvoidingView, Platform,
@@ -30,6 +30,12 @@ export default function RateServiceBookingScreen() {
   const [loading,    setLoading]    = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [alreadyRated, setAlreadyRated] = useState(false);
+  // Set once a rating was sent — stops a refocus-triggered reload from
+  // popping the "Already Rated" alert on top of the Thank-you one, and lets
+  // us cancel the pending timer if the screen unmounts first.
+  const submittedRef = useRef(false);
+  const thanksTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (thanksTimer.current) clearTimeout(thanksTimer.current); }, []);
   const [celebrate, setCelebrate] = useState(false);   // soft chime + gentle confetti after submitting
 
   // A CUSTOM tour's services are rated here too (the guide is rated on its own
@@ -49,12 +55,18 @@ export default function RateServiceBookingScreen() {
   const [anonymousName, setAnonymousName] = useState('');
   const [shuffling, setShuffling]         = useState(false);
 
-  const ratedIds = new Set<string>((booking?.my_service_ratings ?? []).map((r: any) => r.service_id));
-  const services: any[] = (booking?.services ?? []).filter((svc: any) => !isCustom || !ratedIds.has(svc.id));
-  const allRated = services.length > 0 && services.every(svc => (ratings[svc.id] ?? 0) > 0);
+  const services: any[] = useMemo(() => {
+    const ratedIds = new Set<string>((booking?.my_service_ratings ?? []).map((r: any) => r.service_id));
+    return (booking?.services ?? []).filter((svc: any) => !isCustom || !ratedIds.has(svc.id));
+  }, [booking, isCustom]);
+  const allRated = useMemo(
+    () => services.length > 0 && services.every(svc => (ratings[svc.id] ?? 0) > 0),
+    [services, ratings],
+  );
 
   const load = useCallback(async () => {
     try {
+      if (submittedRef.current) return;
       const res = await bookingApi.mine();
       const all = res.data?.data ?? [];
       const found = all.find((b: any) => b.id === id);
@@ -123,9 +135,10 @@ export default function RateServiceBookingScreen() {
         is_anonymous:   isAnonymous,
         anonymous_name: isAnonymous ? anonymousName : null,
       });
+      submittedRef.current = true;
       setCelebrate(true);
       // Let the chime and confetti play before the dialog covers the screen.
-      setTimeout(() => {
+      thanksTimer.current = setTimeout(() => {
         Alert.alert('Thank You! 🌟', 'Your ratings have been submitted.', [
           { text: 'OK', onPress: () => goBack() },
         ]);
@@ -170,7 +183,7 @@ export default function RateServiceBookingScreen() {
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={s.root}>
         {celebrate && <PaymentCelebration variant="review" onDone={() => setCelebrate(false)} />}
-        <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={[s.header, { paddingTop: insets.top + 12 }]}>
+        <LinearGradient colors={[T.coral, T.coralDark]} style={[s.header, { paddingTop: insets.top + 12 }]}>
           <TouchableOpacity onPress={() => router.back()} style={s.backBtn}>
             <Ionicons name="arrow-back" size={22} color={T.white} />
           </TouchableOpacity>

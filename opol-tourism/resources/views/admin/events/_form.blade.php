@@ -285,6 +285,33 @@
     // (featured) first. Empty array on Create, nothing to seed.
     let items = @json($eventImgSeedItems);
 
+    // ── In-browser photo shrinking (NEW photos only) ─────────────────────
+    // Longest side 1600 px, JPEG ~82%. Saved photos are never touched.
+    // On ANY failure the original file is used. Defined once per page.
+    window.__evtShrink = window.__evtShrink || async function (file) {
+        try {
+            if (file.size < 400 * 1024 || !window.createImageBitmap) return file;
+            const bmp   = await createImageBitmap(file, { imageOrientation: 'from-image' });
+            const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+            const w = Math.round(bmp.width * scale), h = Math.round(bmp.height * scale);
+            const canvas = document.createElement('canvas');
+            canvas.width = w; canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(bmp, 0, 0, w, h);
+            if (bmp.close) bmp.close();
+            const blob = await new Promise(res => canvas.toBlob(res, 'image/jpeg', 0.82));
+            if (!blob || blob.size >= file.size) return file;
+            return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg', lastModified: Date.now() });
+        } catch (e) { return file; }
+    };
+    let busy = 0, submitWaiting = false;
+    function doneBusy() {
+        busy--;
+        if (busy === 0 && submitWaiting) { submitWaiting = false; formEl.requestSubmit(); }
+    }
+
     // Index currently being dragged, if any — plain JS variable rather
     // than dataTransfer.setData(), since everything happens within the
     // same page/tab and this avoids the serialization overhead/quirks
@@ -301,12 +328,15 @@
     }
 
     function addFiles(newFiles) {
-        const slots = MAX - items.length;
-        newFiles.slice(0, slots).forEach(f => {
-            if (f.type.startsWith('image/')) items.push({ type: 'new', file: f });
-        });
-        render();
-        sync();
+        const slots  = MAX - items.length;
+        const picked = newFiles.slice(0, slots).filter(f => f.type.startsWith('image/'));
+        if (!picked.length) return;
+        busy++;
+        Promise.all(picked.map(window.__evtShrink)).then(small => {
+            small.forEach(f => { if (items.length < MAX) items.push({ type: 'new', file: f }); });
+            render();
+            sync();
+        }).finally(doneBusy);
     }
 
     function removeItem(idx) {
@@ -459,13 +489,16 @@
         tmp.type = 'file';
         tmp.accept = 'image/jpeg,image/jpg,image/png';
         tmp.onchange = e => {
-            const f = e.target.files[0];
-            if (!f || !f.type.startsWith('image/')) return;
-            if (items[0]?._url) URL.revokeObjectURL(items[0]._url);
-            if (items.length === 0) items.push({ type: 'new', file: f });
-            else items[0] = { type: 'new', file: f };
-            render();
-            sync();
+            const orig = e.target.files[0];
+            if (!orig || !orig.type.startsWith('image/')) return;
+            busy++;
+            window.__evtShrink(orig).then(f => {
+                if (items[0]?._url) URL.revokeObjectURL(items[0]._url);
+                if (items.length === 0) items.push({ type: 'new', file: f });
+                else items[0] = { type: 'new', file: f };
+                render();
+                sync();
+            }).finally(doneBusy);
         };
         tmp.click();
     }
@@ -498,6 +531,8 @@
     const warning = formEl.querySelector('.event-img-required-warning');
     const imgCard = formEl.querySelector('.event-img-card');
     formEl.addEventListener('submit', function (e) {
+        // A photo is still being shrunk: hold the submit, resend when ready.
+        if (busy > 0) { e.preventDefault(); submitWaiting = true; return; }
         if (items.length === 0) {
             e.preventDefault();
             warning.classList.remove('d-none');
@@ -507,7 +542,15 @@
         }
     });
 
-    render();
+    // Don't build the thumbnails (and download every saved photo) for all
+    // the per-row Edit modals when the list page loads — only when a modal
+    // is actually opened. sync() is cheap and runs right away so the hidden
+    // inputs are always correct.
+    let rendered = false;
+    function ensureRendered() { if (rendered) return; rendered = true; render(); }
+    const modalEl = formEl.closest('.modal');
+    if (modalEl) modalEl.addEventListener('show.bs.modal', ensureRendered, { once: true });
+    else ensureRendered();
     sync();
 })();
 </script>

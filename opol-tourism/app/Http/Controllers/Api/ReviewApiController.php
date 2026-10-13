@@ -115,15 +115,7 @@ class ReviewApiController extends Controller
             ]);
         }
 
-        // Update average rating
-        $avg = DB::table('reviews')
-            ->where('tourist_spot_id', $request->tourist_spot_id)
-            ->where('is_archived', false)
-            ->avg('rating');
-
-        DB::table('tourist_attractions')
-            ->where('id', $request->tourist_spot_id)
-            ->update(['average_rating' => round($avg, 2)]);
+        $this->refreshSpotRating($request->tourist_spot_id);
 
         // Get spot name for notification
         $spot = DB::table('tourist_attractions')
@@ -190,6 +182,7 @@ class ReviewApiController extends Controller
         $review = DB::table('reviews')
             ->where('id', $id)
             ->where('user_id', auth()->id())
+            ->where('is_archived', false)
             ->first();
 
         if (!$review) return response()->json(['message' => 'Review not found.'], 404);
@@ -216,6 +209,10 @@ class ReviewApiController extends Controller
             'updated_at'     => now(),
         ]);
 
+        // The rating may have changed — keep the spot's average in sync
+        // (this was missing, so edits left a stale average).
+        $this->refreshSpotRating($review->tourist_spot_id);
+
         return response()->json(['message' => 'Review updated.']);
     }
 
@@ -225,6 +222,7 @@ class ReviewApiController extends Controller
         $review = DB::table('reviews')
             ->where('id', $id)
             ->where('user_id', auth()->id())
+            ->where('is_archived', false)
             ->first();
 
         if (!$review) return response()->json(['message' => 'Review not found.'], 404);
@@ -234,15 +232,7 @@ class ReviewApiController extends Controller
             'updated_at'  => now(),
         ]);
 
-        // Recalculate average rating after deletion
-        $avg = DB::table('reviews')
-            ->where('tourist_spot_id', $review->tourist_spot_id)
-            ->where('is_archived', false)
-            ->avg('rating');
-
-        DB::table('tourist_attractions')
-            ->where('id', $review->tourist_spot_id)
-            ->update(['average_rating' => round($avg ?? 0, 2)]);
+        $this->refreshSpotRating($review->tourist_spot_id);
 
         return response()->json(['message' => 'Review deleted.']);
     }
@@ -263,6 +253,7 @@ class ReviewApiController extends Controller
                 'tourist_attractions.image_url as spot_image'
             )
             ->orderByDesc('reviews.created_at')
+            ->limit(200)
             ->get()
             // FIX: raw DB::table() results bypass Eloquent's $casts, so
             // is_anonymous (a tinyint) comes back as PHP int 0/1, which
@@ -276,6 +267,19 @@ class ReviewApiController extends Controller
             });
 
         return response()->json(['data' => $reviews]);
+    }
+
+    // One aggregate query + one update; used after every create/edit/delete.
+    private function refreshSpotRating(string $spotId): void
+    {
+        $avg = DB::table('reviews')
+            ->where('tourist_spot_id', $spotId)
+            ->where('is_archived', false)
+            ->avg('rating');
+
+        DB::table('tourist_attractions')
+            ->where('id', $spotId)
+            ->update(['average_rating' => round($avg ?? 0, 2)]);
     }
 
     // Generates a tourism-themed anonymous alias (e.g. "CoastalWanderer482")

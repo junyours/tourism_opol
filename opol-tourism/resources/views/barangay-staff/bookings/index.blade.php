@@ -248,116 +248,23 @@
                 </thead>
                 <tbody>
                     @forelse($bookings as $booking)
-                    @php
-                        $paymentRef = $booking->payment_reference ?? $booking->paymongo_link_id;
-
-                        $typeCls = $booking->booking_type === 'custom' ? 'type-custom' : 'type-service';
-                        $typeIcon = $booking->booking_type === 'custom' ? 'map' : 'tools';
-                        $typeLabel = $booking->booking_type === 'custom' ? 'Custom Tour' : 'Service Only';
-
-                        $serviceNamesLabel = $booking->booking_type === 'service_only'
-                            ? \App\Models\Service::whereIn('id', $booking->services ?? [])->pluck('name')->implode(' + ')
-                            : null;
-
-                        $meetingDisplay = null;
-                        if ($booking->meeting_point) {
-                            $decoded = json_decode($booking->meeting_point, true);
-                            $meetingDisplay = (is_array($decoded) && isset($decoded['distance_km']))
-                                ? number_format($decoded['distance_km'], 1) . ' km route'
-                                : $booking->meeting_point;
-                        }
-
-                        // Custom tour (read-only monitor view): the per-day itinerary and
-                        // each add-on service's status and schedule — no prices, no actions.
-                        $itinB64 = '';
-                        $svcB64  = '';
-                        if ($booking->booking_type === 'custom') {
-                            // Decoded here because, if the model doesn't cast 'itinerary'
-                            // to an array, it arrives as raw JSON text.
-                            $bItinRaw = $booking->itinerary;
-                            if (is_string($bItinRaw)) $bItinRaw = json_decode($bItinRaw, true);
-                            if (!empty($bItinRaw)) {
-                                $bSpotIds   = collect($bItinRaw)->pluck('spot_ids')->flatten()->unique()->values()->all();
-                                $bSpotNames = \App\Models\TouristAttraction::whereIn('id', $bSpotIds)->pluck('name', 'id');
-                                $bDays = collect($bItinRaw)->map(fn($day) => [
-                                    'date'  => $day['date'] ?? null,
-                                    'spots' => collect($day['spot_ids'] ?? [])->map(fn($sid) => $bSpotNames->get($sid, 'Unknown Spot'))->values(),
-                                ])->values();
-                                $itinB64 = base64_encode(json_encode(['days' => $bDays]));
-                            }
-                            if (!empty($booking->services)) {
-                                $bSvcModels = \App\Models\Service::whereIn('id', $booking->services)->get()->keyBy('id');
-                                $bSvc = \App\Models\BookingServiceStatus::where('booking_id', $booking->id)->get()->map(function ($row) use ($bSvcModels) {
-                                    $svc = $bSvcModels->get($row->service_id);
-                                    if (!$svc) return null;
-                                    $isTransport = $svc->base_fare !== null || $svc->price_per_km !== null;
-                                    $isAcc = (int) $svc->category_id === 23;
-                                    if ($isAcc) {
-                                        $when = $row->service_check_in
-                                            ? \Carbon\Carbon::parse($row->service_check_in)->format('M d, Y') . ($row->service_check_out ? ' → ' . \Carbon\Carbon::parse($row->service_check_out)->format('M d, Y') : '')
-                                            : '—';
-                                    } else {
-                                        $when = $row->service_date ? \Carbon\Carbon::parse($row->service_date)->format('M d, Y') : '—';
-                                        if ($isTransport && $row->service_time) {
-                                            $when .= ' · ' . \Carbon\Carbon::createFromFormat('H:i', substr($row->service_time, 0, 5))->format('g:i A');
-                                        }
-                                        if ($isTransport && $row->service_distance_km !== null) {
-                                            $when .= ' · ' . number_format((float) $row->service_distance_km, 1) . ' km';
-                                        }
-                                    }
-                                    return [
-                                        'name'   => $svc->name,
-                                        'kind'   => $isTransport ? 'transport' : ($isAcc ? 'stay' : 'other'),
-                                        'status' => $row->status,
-                                        'reason' => $row->rejection_reason,
-                                        'when'   => $when,
-                                    ];
-                                })->filter()->values();
-                                $svcB64 = base64_encode(json_encode(['services' => $bSvc]));
-                            }
-                        }
-
-                        $badgeClass = match($booking->status) {
-                            'paid'                 => 'badge-paid',
-                            'partially_paid'       => 'badge-paid',
-                            'accepted'             => 'badge-accepted',
-                            'approved'             => 'badge-accepted',
-                            'rejected'             => 'badge-cancelled',
-                            'cancelled'            => 'badge-cancelled',
-                            'completed'            => 'badge-completed',
-                            'pending'              => 'badge-pending',
-                            'pending_confirmation' => 'badge-confirming',
-                            default                => 'badge-cancelled',
-                        };
-                        $badgeLabel = match($booking->status) {
-                            'rejected'             => 'Rejected',
-                            'cancelled'            => 'Cancelled',
-                            'paid', 'partially_paid' => 'Paid',
-                            'approved'             => 'Approved',
-                            'pending_confirmation' => 'Confirming',
-                            default                => ucfirst($booking->status),
-                        };
-                    @endphp
+                    @php $vm = $booking->vm; @endphp
                     <tr class="{{ $booking->is_archived ? 'archived-row' : '' }}">
                         <td>
                             <div class="truncate-cell" style="font-weight:700;" title="{{ $booking->tourist?->full_name ?? '—' }}">{{ $booking->tourist?->full_name ?? '—' }}</div>
                         </td>
                         <td>
-                            <span class="type-badge {{ $typeCls }}">
-                                <i class="bi bi-{{ $typeIcon }}"></i> {{ $typeLabel }}
+                            <span class="type-badge {{ $vm['typeCls'] }}">
+                                <i class="bi bi-{{ $vm['typeIcon'] }}"></i> {{ $vm['typeLabel'] }}
                             </span>
-                            <div class="ts-sub" style="margin-top:2px;">
-                                {{ $serviceNamesLabel ?? ($booking->package?->name ?? 'Custom Tour') }}
-                            </div>
-                            @if($meetingDisplay)
-                            <div class="ts-sub truncate-cell" style="margin-top:2px;" title="{{ $meetingDisplay }}">
-                                <i class="bi bi-geo-alt me-1"></i>{{ $meetingDisplay }}
+                            <div class="ts-sub" style="margin-top:2px;">{{ $vm['pkgName'] }}</div>
+                            @if($vm['meeting'])
+                            <div class="ts-sub truncate-cell" style="margin-top:2px;" title="{{ $vm['meeting'] }}">
+                                <i class="bi bi-geo-alt me-1"></i>{{ $vm['meeting'] }}
                             </div>
                             @endif
-                            {{-- Auto-cancel countdown — service_only pending only.
-                                 Same mechanic as the admin bookings page. --}}
-                            @if($booking->booking_type === 'service_only' && $booking->status === 'pending')
-                            <div class="timer-chip" data-deadline="{{ \Carbon\Carbon::parse($booking->created_at)->addHours(12)->toIso8601String() }}">
+                            @if($vm['deadline'])
+                            <div class="timer-chip" data-deadline="{{ $vm['deadline'] }}">
                                 <i class="bi bi-hourglass-split"></i> <span class="timer-text">—</span>
                             </div>
                             @endif
@@ -373,53 +280,22 @@
                             @endif
                         </td>
                         @endif
+                        <td><div class="ts-tour">{{ $vm['bookingDate'] }}</div></td>
                         <td>
-                            <div class="ts-tour">{{ \Carbon\Carbon::parse($booking->booking_date)->format('M d, Y') }}</div>
-                        </td>
-                        <td>
-                            <div class="ts-sub">{{ \Carbon\Carbon::parse($booking->created_at)->format('M d, Y') }}</div>
-                            <div class="ts-sub">{{ \Carbon\Carbon::parse($booking->created_at)->diffForHumans() }}</div>
+                            <div class="ts-sub">{{ $vm['createdDate'] }}</div>
+                            <div class="ts-sub">{{ $vm['createdAgo'] }}</div>
                         </td>
                         <td>{{ $booking->group_size }} pax</td>
                         <td style="font-weight:700;color:var(--red);">₱{{ number_format($booking->total_price, 2) }}</td>
                         <td>
-                            <span class="badge {{ $badgeClass }}">{{ $badgeLabel }}</span>
+                            <span class="badge {{ $vm['badgeClass'] }}">{{ $vm['badgeLabel'] }}</span>
                             @if($booking->is_archived)
                             <span class="badge badge-archived" style="margin-top:3px;display:inline-flex;"><i class="bi bi-archive"></i> Archived</span>
                             @endif
                         </td>
                         <td class="text-end">
-                            <button
-                                type="button"
-                                class="btn-icon"
-                                title="View details"
-                                onclick="openView(
-                                    '{{ addslashes($booking->tourist?->full_name ?? '—') }}',
-                                    '{{ addslashes($booking->tourist?->email ?? '') }}',
-                                    '{{ addslashes($typeLabel) }}',
-                                    '{{ addslashes($serviceNamesLabel ?? ($booking->package?->name ?? 'Custom Tour')) }}',
-                                    '{{ addslashes($meetingDisplay ?? '') }}',
-                                    '{{ addslashes($booking->tourGuide?->full_name ?? '') }}',
-                                    '{{ addslashes($booking->tourGuide?->email ?? '') }}',
-                                    '{{ ($booking->booking_type === 'custom' && $booking->end_date && \Carbon\Carbon::parse($booking->end_date)->ne(\Carbon\Carbon::parse($booking->booking_date)))
-                                        ? \Carbon\Carbon::parse($booking->booking_date)->format('M d, Y') . ' – ' . \Carbon\Carbon::parse($booking->end_date)->format('M d, Y')
-                                        : \Carbon\Carbon::parse($booking->booking_date)->format('M d, Y') }}',
-                                    '{{ \Carbon\Carbon::parse($booking->created_at)->format('M d, Y') }}',
-                                    '{{ $booking->group_size }}',
-                                    '{{ number_format($booking->total_price, 2) }}',
-                                    '{{ addslashes($badgeLabel) }}',
-                                    '{{ $badgeClass }}',
-                                    '{{ (in_array($booking->status, ['rejected', 'cancelled']) || ($booking->booking_type === 'custom' && ($booking->guide_status ?? '') === 'rejected')) ? addslashes($booking->rejection_reason ?? '') : '' }}',
-                                    '{{ addslashes($booking->notes ?? '') }}',
-                                    '{{ $booking->id }}',
-                                    '{{ addslashes($paymentRef ?? '') }}',
-                                    '{{ $booking->booking_type }}',
-                                    '{{ ($booking->booking_type === 'service_only' && $booking->status === 'pending') ? \Carbon\Carbon::parse($booking->created_at)->addHours(12)->toIso8601String() : '' }}',
-                                    '{{ $svcB64 }}',
-                                    '{{ $itinB64 }}',
-                                    '{{ ($booking->booking_type === 'custom' && in_array($booking->status, ['pending', 'accepted', 'rejected'])) ? ($booking->guide_status ?? 'pending') : (($booking->booking_type === 'custom' && $booking->status === 'paid' && ($booking->guide_status ?? '') === 'completed') ? 'completed' : $booking->status) }}'
-                                )"
-                            ><i class="bi bi-eye"></i></button>
+                            <button type="button" class="btn-icon js-view" title="View details"
+                                data-b="{{ json_encode($vm['modal'], JSON_UNESCAPED_UNICODE) }}"><i class="bi bi-eye"></i></button>
                         </td>
                     </tr>
                     @empty
@@ -537,7 +413,19 @@
 </div>
 
 <script>
-function openView(touristName, touristEmail, typeLabel, packageName, meetingPoint, guideName, guideEmail, tourDate, submitted, pax, total, statusLabel, statusClass, rejectionReason, notes, bookingRef, paymentRef, bookingType, autoCancelDeadline, serviceDetailsB64, itineraryB64, guideKey) {
+const esc = (s) => { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; };
+
+// One delegated click handler for every row's eye button (was an inline 22-argument onclick per row)
+document.addEventListener('click', e => {
+    const btn = e.target.closest('.js-view');
+    if (!btn) return;
+    try { openView(JSON.parse(btn.dataset.b)); } catch (err) { console.error(err); }
+});
+
+function openView(d) {
+    const { touristName, touristEmail, typeLabel, packageName, meetingPoint, guideName, guideEmail,
+            tourDate, submitted, pax, total, statusLabel, statusClass, rejection: rejectionReason, notes,
+            bookingRef, paymentRef, bookingType, deadline: autoCancelDeadline, guideKey } = d;
     document.getElementById('viewSubtitle').textContent = `${touristName} · ${packageName} · ${tourDate}`;
     document.getElementById('viewTouristName').textContent = touristName || '—';
     document.getElementById('viewTouristEmail').textContent = touristEmail || '';
@@ -608,15 +496,13 @@ function openView(touristName, touristEmail, typeLabel, packageName, meetingPoin
     }
 
     // Custom tour: itinerary + add-on services (read-only)
-    const esc = (s) => { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; };
-
     const itinSection = document.getElementById('viewItinerarySection');
     const itinList = document.getElementById('viewItineraryList');
     itinList.innerHTML = '';
     itinSection.style.display = 'none';
-    if (itineraryB64) {
+    if ((d.days || []).length) {
         try {
-            const days = JSON.parse(atob(itineraryB64)).days ?? [];
+            const days = d.days;
             days.forEach((day, i) => {
                 const row = document.createElement('div');
                 row.style.cssText = i > 0 ? 'padding-top:8px;margin-top:6px;border-top:1px solid var(--border);' : '';
@@ -633,9 +519,9 @@ function openView(touristName, touristEmail, typeLabel, packageName, meetingPoin
     const svcList = document.getElementById('viewServicesList');
     svcList.innerHTML = '';
     svcSection.style.display = 'none';
-    if (serviceDetailsB64) {
+    if ((d.services || []).length) {
         try {
-            const services = JSON.parse(atob(serviceDetailsB64)).services ?? [];
+            const services = d.services;
             const colors = { approved: '#15803d', rejected: '#b91c1c', pending: '#b45309', completed: '#7c3aed' };
             const icons = { transport: '🚗', stay: '🏨', other: '🛎️' };
             services.forEach((svc, i) => {
@@ -691,6 +577,7 @@ document.addEventListener('keydown', e => {
 });
 </script>
 
+
 {{-- ── Countdown timer engine — updates every timer-chip element (both
      the table rows and the View Details modal) once per minute.
      Deadline is created_at + 12h, computed server-side in PHP so this
@@ -723,7 +610,10 @@ function tickAllTimers() {
     document.querySelectorAll('.timer-chip[data-deadline]').forEach(updateTimerChip);
 }
 
-tickAllTimers();
-setInterval(tickAllTimers, 60000);
+if (document.querySelector('.timer-chip[data-deadline]')) {
+    tickAllTimers();
+    // one tick a minute, skipped while the tab is hidden
+    setInterval(() => { if (!document.hidden) tickAllTimers(); }, 60000);
+}
 </script>
 @endsection

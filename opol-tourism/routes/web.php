@@ -175,6 +175,8 @@ Route::middleware(['auth', 'role:admin'])
         Route::post('/{user}/restore',        [AdminUserController::class, 'restore'])->name('restore');
         Route::delete('/{user}',              [AdminUserController::class, 'destroy'])->name('destroy');
         Route::post('/{user}/reset-password', [AdminUserController::class, 'resetPassword'])->name('resetPassword');
+        // Clears a user's login lock (3 wrong passwords) — works for the mobile app and the web login
+        Route::post('/{user}/clear-lock',     [AdminUserController::class, 'clearLock'])->name('clearLock');
     });
 
     // ── Tour Guides & Packages ────────────────────────────────

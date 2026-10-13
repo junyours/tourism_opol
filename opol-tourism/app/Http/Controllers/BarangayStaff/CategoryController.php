@@ -10,32 +10,24 @@ class CategoryController extends Controller
 {
     public function store(Request $request)
     {
-        $request->validate([
+        $data = $request->validate([
             'name' => 'required|string|max:255',
             'type' => 'required|in:product,service',
         ]);
 
-        $existing = Category::where('name', $request->name)
-            ->where('type', $request->type)
-            ->first();
+        $name = trim($data['name']);
 
-        if ($existing) {
-            return response()->json([
-                'success'  => true,
-                'category' => $existing,
-                'message'  => 'Category already exists.',
-            ]);
-        }
-
-        $category = Category::create([
-            'name'      => $request->name,
-            'type'      => $request->type,
-            'is_active' => true,
-        ]);
+        // One lookup-or-create instead of a SELECT followed by an INSERT
+        // (also safe if two staff add the same category at the same moment).
+        $category = Category::firstOrCreate(
+            ['name' => $name, 'type' => $data['type']],
+            ['is_active' => true]
+        );
 
         return response()->json([
             'success'  => true,
             'category' => $category,
+            'message'  => $category->wasRecentlyCreated ? 'Category added.' : 'Category already exists.',
         ]);
     }
 }

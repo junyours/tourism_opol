@@ -203,7 +203,7 @@
                                             <td>
                                                 <div class="d-flex align-items-center">
                                                     @if($spot->image_url)
-                                                        <img src="{{ $spot->image_url }}" alt="{{ $spot->name }}"
+                                                        <img src="{{ $spot->image_url }}" alt="{{ $spot->name }}" loading="lazy" decoding="async" width="50" height="50"
                                                              style="width:50px;height:50px;object-fit:cover;border-radius:8px;margin-right:10px;">
                                                     @else
                                                         <div style="width:50px;height:50px;background:#f0f0f0;border-radius:8px;margin-right:10px;display:flex;align-items:center;justify-content:center;">
@@ -231,8 +231,8 @@
                                                 </span>
                                             </td>
                                             <td>
-                                                @if($spot->average_rating > 0)
-                                                    ⭐ {{ number_format($spot->average_rating, 1) }}
+                                                @if(($spot->rating_avg ?? 0) > 0)
+                                                    ⭐ {{ number_format(($spot->rating_avg ?? 0), 1) }}
                                                 @else
                                                     <span class="text-muted">No reviews</span>
                                                 @endif

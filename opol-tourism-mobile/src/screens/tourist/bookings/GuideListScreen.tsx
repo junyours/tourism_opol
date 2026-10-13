@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, memo } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet,
   ActivityIndicator, RefreshControl, TextInput, Modal,
@@ -23,14 +23,40 @@ function storageUrl(path?: string | null): string | null {
   return STORAGE_BASE + cleanPath;
 }
 
-function Initials({ name, size = 52 }: { name: string; size?: number }) {
+const Initials = memo(function Initials({ name, size = 52 }: { name: string; size?: number }) {
   const initials = name.split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase();
   return (
     <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: T.teal, justifyContent: 'center', alignItems: 'center' }}>
       <Text style={{ color: T.white, fontWeight: '800', fontSize: size * 0.36 }}>{initials}</Text>
     </View>
   );
-}
+});
+
+// One guide row — memoised so typing in search doesn't redraw every card.
+const GuideCard = memo(function GuideCard({ g, onPress }: { g: any; onPress: (g: any) => void }) {
+  const avatarUri = storageUrl(g.avatar_url);
+  return (
+    <TouchableOpacity style={s.card} onPress={() => onPress(g)} activeOpacity={0.85}>
+      {avatarUri
+        ? <Image source={{ uri: avatarUri }} style={s.avatarImg} contentFit="cover" cachePolicy="memory-disk" recyclingKey={String(g.id)} transition={200} />
+        : <Initials name={g.full_name ?? ''} size={52} />
+      }
+      <View style={{ flex: 1 }}>
+        <Text style={s.name} numberOfLines={1}>{g.full_name}</Text>
+        {g.avg_rating ? (
+          <View style={s.ratingRow}>
+            <Ionicons name="star" size={12} color="#fbbf24" />
+            <Text style={s.ratingTxt}>{Number(g.avg_rating).toFixed(1)} · {g.total_tours ?? 0} tours</Text>
+          </View>
+        ) : (
+          <Text style={s.ratingTxt}>No ratings yet</Text>
+        )}
+        <Text style={s.rate}>{formatPeso(g.guide_rate ?? 0)}/hr</Text>
+      </View>
+      <Ionicons name="chevron-forward" size={18} color={T.ink3} />
+    </TouchableOpacity>
+  );
+});
 
 // ── Meet the Guides ───────────────────────────────
 // Standalone guide directory — browsable independent of any active
@@ -66,11 +92,21 @@ export default function GuideListScreen() {
 
   useEffect(() => { load(); }, [load]);
 
-  const filtered = (
-    search.trim()
-      ? guides.filter(g => g.full_name?.toLowerCase().includes(search.trim().toLowerCase()))
-      : guides
-  ).slice().sort((a, b) => (b.avg_rating ?? 0) - (a.avg_rating ?? 0));
+  // Debounced so filtering + sorting doesn't run on every keystroke.
+  const [query, setQuery] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setQuery(search.trim().toLowerCase()), 200);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const filtered = useMemo(() => {
+    const list = query ? guides.filter(g => g.full_name?.toLowerCase().includes(query)) : guides.slice();
+    return list.sort((a, b) => (b.avg_rating ?? 0) - (a.avg_rating ?? 0));
+  }, [guides, query]);
+
+  const onRefresh = useCallback(() => { setRefreshing(true); load(); }, [load]);
+  const keyExtractor = useCallback((g: any) => g.id, []);
+  const renderItem = useCallback(({ item }: { item: any }) => <GuideCard g={item} onPress={setPreviewGuide} />, []);
 
   if (loading) {
     return (
@@ -109,11 +145,11 @@ export default function GuideListScreen() {
 
       <FlatList
         data={filtered}
-        keyExtractor={g => g.id}
+        keyExtractor={keyExtractor}
         contentContainerStyle={s.list}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={T.coral} />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={T.coral} />
         }
         ListEmptyComponent={
           <View style={s.empty}>
@@ -121,34 +157,12 @@ export default function GuideListScreen() {
             <Text style={s.emptyTitle}>{search ? 'No guides match your search' : 'No guides available'}</Text>
           </View>
         }
-        renderItem={({ item: g }) => {
-          const avatarUri = storageUrl(g.avatar_url);
-          return (
-            <TouchableOpacity
-              style={s.card}
-              onPress={() => setPreviewGuide(g)}
-              activeOpacity={0.85}
-            >
-              {avatarUri
-                ? <Image source={{ uri: avatarUri }} style={s.avatarImg} contentFit="cover" transition={300} />
-                : <Initials name={g.full_name ?? ''} size={52} />
-              }
-              <View style={{ flex: 1 }}>
-                <Text style={s.name} numberOfLines={1}>{g.full_name}</Text>
-                {g.avg_rating ? (
-                  <View style={s.ratingRow}>
-                    <Ionicons name="star" size={12} color="#fbbf24" />
-                    <Text style={s.ratingTxt}>{Number(g.avg_rating).toFixed(1)} · {g.total_tours ?? 0} tours</Text>
-                  </View>
-                ) : (
-                  <Text style={s.ratingTxt}>No ratings yet</Text>
-                )}
-                <Text style={s.rate}>{formatPeso(g.guide_rate ?? 0)}/hr</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={T.ink3} />
-            </TouchableOpacity>
-          );
-        }}
+        renderItem={renderItem}
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={7}
+        removeClippedSubviews
+        keyboardShouldPersistTaps="handled"
       />
 
       {/* Shared modal, in 'booknow' mode — button says "Book Now". Closes

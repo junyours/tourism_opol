@@ -915,6 +915,32 @@
     });
     @endforeach
 
+    // ── Shrink NEW photos in the browser before upload ───────────────────────
+    // Longest side capped at 1600 px, JPEG ~82%. Existing (already saved)
+    // photos are never touched. On ANY failure the original file is used.
+    window.__imgBusy = 0;
+    const SHRINK_MAX_SIDE = 1600, SHRINK_QUALITY = 0.82, SHRINK_SKIP_BELOW = 400 * 1024;
+    async function shrink(file) {
+        try {
+            if (file.size < SHRINK_SKIP_BELOW || !window.createImageBitmap) return file;
+            const bmp   = await createImageBitmap(file, { imageOrientation: 'from-image' });
+            const scale = Math.min(1, SHRINK_MAX_SIDE / Math.max(bmp.width, bmp.height));
+            const w = Math.round(bmp.width * scale), h = Math.round(bmp.height * scale);
+            const canvas = document.createElement('canvas');
+            canvas.width = w; canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(bmp, 0, 0, w, h);
+            if (bmp.close) bmp.close();
+            const blob = await new Promise(res => canvas.toBlob(res, 'image/jpeg', SHRINK_QUALITY));
+            if (!blob || blob.size >= file.size) return file;
+            return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg', lastModified: Date.now() });
+        } catch (e) {
+            return file;
+        }
+    }
+
     // ── DOM refs ──────────────────────────────────────────────────────────────
     const dropZone   = document.getElementById('imgDropZone');
     const hasImages  = document.getElementById('imgHasImages');
@@ -977,11 +1003,14 @@
         const tmp = document.createElement('input');
         tmp.type = 'file'; tmp.accept = 'image/jpeg,image/jpg,image/png'; tmp.multiple = false;
         tmp.onchange = e => {
-            const f = e.target.files[0];
-            if (!f || !f.type.startsWith('image/')) return;
-            if (items[0] && items[0]._url) { URL.revokeObjectURL(items[0]._url); }
-            items[0] = { type: 'new', file: f, role: 'featured' };
-            render(); sync();
+            const orig = e.target.files[0];
+            if (!orig || !orig.type.startsWith('image/')) return;
+            window.__imgBusy++;
+            shrink(orig).then(f => {
+                if (items[0] && items[0]._url) { URL.revokeObjectURL(items[0]._url); }
+                items[0] = { type: 'new', file: f, role: 'featured' };
+                render(); sync();
+            }).finally(() => { window.__imgBusy--; });
         };
         tmp.click();
     });
@@ -996,11 +1025,16 @@
     window.imgOpenPicker = openAddPicker;
 
     function addFiles(newFiles) {
-        const slots = MAX - items.length;
-        newFiles.slice(0, slots).forEach(f => {
-            if (f.type.startsWith('image/')) items.push({ type: 'new', file: f, role: 'gallery' });
-        });
-        render(); sync();
+        const slots  = MAX - items.length;
+        const picked = newFiles.slice(0, slots).filter(f => f.type.startsWith('image/'));
+        if (!picked.length) return;
+        window.__imgBusy++;
+        Promise.all(picked.map(shrink)).then(small => {
+            small.forEach(f => {
+                if (items.length < MAX) items.push({ type: 'new', file: f, role: 'gallery' });
+            });
+            render(); sync();
+        }).finally(() => { window.__imgBusy--; });
     }
 
     // ── Remove ────────────────────────────────────────────────────────────────
@@ -1259,6 +1293,8 @@
 
 // ─── Submit ───────────────────────────────────────────────────────────────────
 function handleSubmit(btn) {
+    // Wait for in-browser photo shrinking to finish before submitting
+    if (window.__imgBusy > 0) { setTimeout(() => handleSubmit(btn), 200); return; }
     btn.disabled  = true;
     btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Saving...';
     document.getElementById('editSpotForm').submit();

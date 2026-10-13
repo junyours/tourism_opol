@@ -19,11 +19,11 @@ import PaymentCelebration from '../../../../components/PaymentCelebration';
 
 const STATUS_COLORS: Record<string, string> = {
   pending:   '#f59e0b',
-  approved:  T.teal,
+  approved:  T.success,
   // A custom tour's status after its GUIDE accepts (still awaiting the
   // services' providers and payment) — was missing, so it fell back to
   // the generic grey with no icon.
-  accepted:  T.teal,
+  accepted:  T.success,
   rejected:  '#ef4444',
   completed: '#6366f1',
   paid:      '#10b981',
@@ -32,7 +32,7 @@ const STATUS_COLORS: Record<string, string> = {
   // remainder settled separately) but full "paid" never applies to
   // them. Falls back to T.ink3 without this entry; added so it gets a
   // real color instead of just the generic fallback.
-  partially_paid: '#0e9f6e',
+  partially_paid: T.blue,
   // Distinct from 'rejected' (confirmed real value from
   // ServiceOnlyBookingController::cancel()) — a provider's decision vs.
   // the booking simply being given up on. Neutral gray, not red.
@@ -45,7 +45,7 @@ const STATUS_COLORS: Record<string, string> = {
 // which also includes completed/partially_paid/paid.
 const SERVICE_STATUS_META: Record<string, { label: string; color: string; bg: string }> = {
   pending:  { label: 'Pending',  color: '#d97706', bg: 'rgba(217,119,6,0.1)' },
-  approved: { label: 'Approved', color: T.teal,     bg: T.teal + '15' },
+  approved: { label: 'Approved', color: T.success,  bg: T.success + '15' },
   rejected: { label: 'Rejected', color: '#dc2626',  bg: 'rgba(220,38,38,0.1)' },
   // A custom tour's service the admin has marked as delivered
   completed: { label: 'Completed', color: '#7c3aed', bg: 'rgba(124,58,237,0.1)' },
@@ -196,13 +196,15 @@ export default function BookingDetailScreen() {
   const payStartedRef  = useRef(false);   // true once the tourist tapped Pay on this screen
   const celebratedRef  = useRef(false);   // guards against celebrating twice
   const lastStatusRef  = useRef<string | null>(null);
+  const celebrateTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const celebratePaid = useCallback(() => {
     if (celebratedRef.current) return;
     celebratedRef.current = true;
     setCelebrate(true);
     // Let the chime and confetti play before the dialog covers the screen.
-    setTimeout(() => Alert.alert('✅ Payment Confirmed!', 'Your booking is now paid.'), 1800);
+    celebrateTimer.current = setTimeout(() => Alert.alert('✅ Payment Confirmed!', 'Your booking is now paid.'), 1800);
   }, []);
+  useEffect(() => () => { if (celebrateTimer.current) clearTimeout(celebrateTimer.current); }, []);
 
   // ── Payment Terms gate ───────────────────────────────────
   // The "Pay 20% Downpayment" / "Proceed to Payment" button below is
@@ -217,9 +219,15 @@ export default function BookingDetailScreen() {
   const [termsAgreed,    setTermsAgreed]    = useState(false);
   const [showTermsModal, setShowTermsModal] = useState(false);
 
+  // Spinner only on the very first load — refocusing the screen (back from
+  // payment, a modal, etc.) refreshes quietly instead of blanking the page.
+  const loadedOnce = useRef(false);
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     try {
       const res = await bookingApi.mine();
+      if (seq !== loadSeq.current) return;   // a newer load already answered
       const all = res.data?.data ?? [];
       const found = all.find((b: any) => b.id === id);
       const before = lastStatusRef.current;
@@ -230,14 +238,14 @@ export default function BookingDetailScreen() {
         celebratePaid();
       }
     } catch (e) { console.warn('BookingDetail load error', e); }
-    finally { setLoading(false); }
+    finally { loadedOnce.current = true; setLoading(false); }
   }, [id, celebratePaid]);
 
   // Refetch every time this screen regains focus (e.g. returning from
   // payment, or navigating back into it), not just on first mount.
   useFocusEffect(
     useCallback(() => {
-      setLoading(true);
+      if (!loadedOnce.current) setLoading(true);
       load();
     }, [load])
   );
@@ -247,7 +255,10 @@ export default function BookingDetailScreen() {
   // this the tourist would sit on the checkout page after the webhook has paid.
   useEffect(() => {
     if (!checkoutUrl) return;
+    let busy = false;
     const timer = setInterval(async () => {
+      if (busy) return;   // don't stack requests on a slow connection
+      busy = true;
       try {
         const res = await bookingApi.mine();
         const found = (res.data?.data ?? []).find((b: any) => b.id === id);
@@ -257,7 +268,7 @@ export default function BookingDetailScreen() {
           setCheckoutUrl(null);
           celebratePaid();
         }
-      } catch {}
+      } catch {} finally { busy = false; }
     }, 4000);
     return () => clearInterval(timer);
   }, [checkoutUrl, id, celebratePaid]);
@@ -550,7 +561,7 @@ export default function BookingDetailScreen() {
   if (checkoutUrl) {
     return (
       <View style={{ flex: 1 }}>
-        <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={[s.header, { paddingTop: insets.top + 12 }]}>
+        <LinearGradient colors={[T.coral, T.coralDark]} style={[s.header, { paddingTop: insets.top + 12 }]}>
           <TouchableOpacity onPress={() => setCheckoutUrl(null)} style={s.backBtn}>
             <Ionicons name="close" size={22} color={T.white} />
           </TouchableOpacity>
@@ -788,7 +799,7 @@ export default function BookingDetailScreen() {
     <View style={s.root}>
       {celebrate && <PaymentCelebration onDone={() => setCelebrate(false)} />}
       {/* Header */}
-      <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={[s.header, { paddingTop: insets.top + 12 }]}>
+      <LinearGradient colors={[T.coral, T.coralDark]} style={[s.header, { paddingTop: insets.top + 12 }]}>
         <TouchableOpacity onPress={handleClose} style={s.backBtn}>
           <Ionicons name="close" size={22} color={T.white} />
         </TouchableOpacity>
@@ -1533,8 +1544,8 @@ export default function BookingDetailScreen() {
               <Text style={s.sectionTitle}>Approvals</Text>
               <View style={s.approvalRow}>
                 <Text style={s.svcName}>Tour guide</Text>
-                <View style={[s.svcStatusBadge, { backgroundColor: guideState === 'accepted' ? T.teal + '15' : guideState === 'rejected' ? 'rgba(220,38,38,0.1)' : 'rgba(217,119,6,0.1)' }]}>
-                  <Text style={[s.svcStatusBadgeTxt, { color: guideState === 'accepted' ? T.teal : guideState === 'rejected' ? '#dc2626' : '#d97706' }]}>
+                <View style={[s.svcStatusBadge, { backgroundColor: guideState === 'accepted' ? T.success + '15' : guideState === 'rejected' ? 'rgba(220,38,38,0.1)' : 'rgba(217,119,6,0.1)' }]}>
+                  <Text style={[s.svcStatusBadgeTxt, { color: guideState === 'accepted' ? T.success : guideState === 'rejected' ? '#dc2626' : '#d97706' }]}>
                     {guideState === 'accepted' ? 'Accepted' : guideState === 'rejected' ? 'Rejected' : 'Pending'}
                   </Text>
                 </View>
@@ -1671,11 +1682,11 @@ export default function BookingDetailScreen() {
                     disabled={payLoading}
                   >
                     {payLoading
-                      ? <View style={[s.actionBtnGrad, { backgroundColor: '#10b981', borderRadius: 14 }]}>
+                      ? <View style={[s.actionBtnGrad, { backgroundColor: T.coral, borderRadius: 14 }]}>
                           <ActivityIndicator color={T.white} />
                           <Text style={s.actionBtnTxt}>Preparing secure payment...</Text>
                         </View>
-                      : <LinearGradient colors={['#10b981', '#059669']} style={s.actionBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
+                      : <LinearGradient colors={[T.coral, T.coralDark]} style={s.actionBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
                           <Ionicons name="card-outline" size={18} color={T.white} />
                           <Text style={s.actionBtnTxt}>
                             {hasDownpayment ? 'Pay 20% Downpayment' : 'Proceed to Payment'}

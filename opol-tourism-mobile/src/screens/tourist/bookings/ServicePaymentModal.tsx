@@ -40,14 +40,24 @@ export default function ServicePaymentModal({ visible, bookingId, onClose, onSuc
   const [paid, setPaid]               = useState(false);
   const doneTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // The parent may pass new onClose/onSuccess functions on every render. Kept
+  // in refs so that can never restart the payment (which would create a second
+  // payment link while the first is still open).
+  const onCloseRef   = useRef(onClose);
+  const onSuccessRef = useRef(onSuccess);
+  onCloseRef.current   = onClose;
+  onSuccessRef.current = onSuccess;
+  const startedFor = useRef<string | null>(null);   // booking a link was already requested for, this open
+  const verifying  = useRef(false);                 // a confirm is already running
+
   // Payment confirmed: show a short success moment (chime + confetti)
   // INSIDE the modal, then hand over to the parent. Calling onSuccess()
   // straight away would close the modal before anything could play.
   const finishPaid = useCallback(() => {
     setPaid(true);
     if (doneTimer.current) clearTimeout(doneTimer.current);
-    doneTimer.current = setTimeout(() => onSuccess(), 2200);
-  }, [onSuccess]);
+    doneTimer.current = setTimeout(() => onSuccessRef.current(), 2200);
+  }, []);
 
   React.useEffect(() => () => { if (doneTimer.current) clearTimeout(doneTimer.current); }, []);
 
@@ -57,22 +67,25 @@ export default function ServicePaymentModal({ visible, bookingId, onClose, onSuc
   // already represents that intent.
   const startPayment = useCallback(async () => {
     if (!bookingId) return;
+    if (startedFor.current === bookingId) return;
+    startedFor.current = bookingId;
     setLoading(true);
     try {
       const res = await bookingApi.createServicePaymentLink(bookingId);
       setDownpayment(res.data?.downpayment ?? null);
       setCheckoutUrl(res.data?.checkout_url ?? null);
     } catch (e: any) {
+      startedFor.current = null;
       Alert.alert('Error', e?.response?.data?.message ?? 'Could not start payment. Please try again.');
-      onClose();
+      onCloseRef.current();
     } finally {
       setLoading(false);
     }
-  }, [bookingId, onClose]);
+  }, [bookingId]);
 
   React.useEffect(() => {
     if (visible && bookingId) startPayment();
-    if (!visible) { setCheckoutUrl(null); setDownpayment(null); setPaid(false); }
+    if (!visible) { setCheckoutUrl(null); setDownpayment(null); setPaid(false); startedFor.current = null; verifying.current = false; }
   }, [visible, bookingId, startPayment]);
 
   // ── X button / Android back while WebView is open ──────────
@@ -80,7 +93,8 @@ export default function ServicePaymentModal({ visible, bookingId, onClose, onSuc
   // reasoning as PackageBookingScreen.tsx: the tourist may have
   // already completed payment right before tapping X.
   const handleWebViewClose = async () => {
-    if (!bookingId) return;
+    if (!bookingId || verifying.current) return;
+    verifying.current = true;
     setCheckoutUrl(null);
     setCheckingPay(true);
     try {
@@ -88,14 +102,15 @@ export default function ServicePaymentModal({ visible, bookingId, onClose, onSuc
       setCheckingPay(false);
       finishPaid();
     } catch (e: any) {
+      verifying.current = false;
       setCheckingPay(false);
       const msg = (e?.response?.data?.message ?? '').toLowerCase();
       if (msg.includes('expired')) {
-        Alert.alert('⏱️ Session Expired', 'Your payment session has expired. You have not been charged.\n\nYou can try again anytime.', [{ text: 'OK', onPress: onClose }]);
+        Alert.alert('⏱️ Session Expired', 'Your payment session has expired. You have not been charged.\n\nYou can try again anytime.', [{ text: 'OK', onPress: () => onCloseRef.current() }]);
       } else if (msg.includes('cancelled') || msg.includes('canceled')) {
-        Alert.alert('❌ Payment Cancelled', 'You cancelled the payment. You have not been charged.', [{ text: 'OK', onPress: onClose }]);
+        Alert.alert('❌ Payment Cancelled', 'You cancelled the payment. You have not been charged.', [{ text: 'OK', onPress: () => onCloseRef.current() }]);
       } else {
-        Alert.alert('💳 Payment Not Completed', 'Your payment was not completed. You have not been charged.\n\nYou can try again anytime.', [{ text: 'OK', onPress: onClose }]);
+        Alert.alert('💳 Payment Not Completed', 'Your payment was not completed. You have not been charged.\n\nYou can try again anytime.', [{ text: 'OK', onPress: () => onCloseRef.current() }]);
       }
     }
   };
@@ -112,6 +127,9 @@ export default function ServicePaymentModal({ visible, bookingId, onClose, onSuc
     const reachedSuccessUrl = url.includes('/payment/success');
     const reachedCancelUrl  = url.includes('/payment/cancel');
     if (!reachedSuccessUrl && !reachedCancelUrl) return;
+    // The checkout can report the redirect more than once — verify only once.
+    if (verifying.current) return;
+    verifying.current = true;
 
     setCheckoutUrl(null);
     setCheckingPay(true);
@@ -135,9 +153,9 @@ export default function ServicePaymentModal({ visible, bookingId, onClose, onSuc
         }
 
         if (msg.includes('expired')) {
-          Alert.alert('⏱️ Session Expired', 'Your payment session has expired. You have not been charged.\n\nPlease try again.', [{ text: 'OK', onPress: onClose }]);
+          Alert.alert('⏱️ Session Expired', 'Your payment session has expired. You have not been charged.\n\nPlease try again.', [{ text: 'OK', onPress: () => onCloseRef.current() }]);
         } else if (msg.includes('cancelled') || msg.includes('canceled')) {
-          Alert.alert('❌ Payment Cancelled', 'You cancelled the payment. You have not been charged.', [{ text: 'OK', onPress: onClose }]);
+          Alert.alert('❌ Payment Cancelled', 'You cancelled the payment. You have not been charged.', [{ text: 'OK', onPress: () => onCloseRef.current() }]);
         } else if (isJustNotConfirmedYet) {
           // Exhausted retries on the SUCCESS path specifically —
           // deliberately does not suggest trying again, since the
@@ -147,22 +165,23 @@ export default function ServicePaymentModal({ visible, bookingId, onClose, onSuc
           Alert.alert(
             '⏳ Still Verifying Your Payment',
             "We're taking a bit longer than usual to confirm your payment. If you completed it, please do NOT pay again — check your bookings in a few minutes, or contact support with your payment reference.",
-            [{ text: 'OK', onPress: onClose }]
+            [{ text: 'OK', onPress: () => onCloseRef.current() }]
           );
         } else {
-          Alert.alert('⚠️ Payment Failed', e?.response?.data?.message ?? 'Your payment was not successful. You have not been charged.', [{ text: 'OK', onPress: onClose }]);
+          Alert.alert('⚠️ Payment Failed', e?.response?.data?.message ?? 'Your payment was not successful. You have not been charged.', [{ text: 'OK', onPress: () => onCloseRef.current() }]);
         }
         break;
       }
     }
+    verifying.current = false;
     setCheckingPay(false);
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={checkoutUrl ? handleWebViewClose : onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={checkoutUrl ? handleWebViewClose : () => onCloseRef.current()}>
       <View style={{ flex: 1, backgroundColor: T.bg }}>
-        <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={[s.header, { paddingTop: insets.top + 12 }]}>
-          <TouchableOpacity onPress={checkoutUrl ? handleWebViewClose : onClose} style={s.backBtn}>
+        <LinearGradient colors={[T.coral, T.coralDark]} style={[s.header, { paddingTop: insets.top + 12 }]}>
+          <TouchableOpacity onPress={checkoutUrl ? handleWebViewClose : () => onCloseRef.current()} style={s.backBtn}>
             <Ionicons name="close" size={22} color={T.white} />
           </TouchableOpacity>
           <Text style={s.headerTitle}>Payment</Text>

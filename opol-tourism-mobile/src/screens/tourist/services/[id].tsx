@@ -8,7 +8,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { servicesApi } from '../../../services/api';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../../constants/theme';
 
@@ -33,12 +33,45 @@ const T = {
   star:      '#fbbf24',
 };
 
+// ── Price text ─────────────────────────────────────────────────
+// ServiceApiController::format() returns `price` (fixed) and, for
+// transportation services, `base_fare` + `price_per_km` — there is no
+// price_min/price_max on services, so the old range text never showed
+// anything. Same wording as the Browse screen.
+function fmtPeso(value: number | string): string {
+  const n = Number(value) || 0;
+  const hasCents = Math.round(n * 100) % 100 !== 0;
+  return n.toLocaleString('en-PH', {
+    minimumFractionDigits: hasCents ? 2 : 0,
+    maximumFractionDigits: 2,
+  });
+}
+
+function getServicePrice(sv: any): string | null {
+  if (!sv) return null;
+  const unit = sv.unit ? ` / ${sv.unit}` : '';
+  if (sv.base_fare != null || sv.price_per_km != null) {
+    const base  = sv.base_fare != null ? Number(sv.base_fare) : null;
+    const perKm = sv.price_per_km != null ? Number(sv.price_per_km) : null;
+    if (base !== null && perKm !== null) return `₱${fmtPeso(base)} + ₱${fmtPeso(perKm)}/km`;
+    if (base !== null)  return `₱${fmtPeso(base)} base fare`;
+    if (perKm !== null) return `₱${fmtPeso(perKm)}/km`;
+  }
+  if (sv.price != null && Number(sv.price) > 0) return `₱${fmtPeso(sv.price)}${unit}`;
+  // Older records that still carry a range.
+  if (Number(sv.price_min) > 0 || Number(sv.price_max) > 0) {
+    return `₱${fmtPeso(sv.price_min ?? 0)}${sv.price_max ? ` – ₱${fmtPeso(sv.price_max)}` : ''}${unit}`;
+  }
+  return null;
+}
+
 // ── Image Slider Hero ──────────────────────────────────────────
 const ServiceImageHero = memo(function ServiceImageHero({
-  images, service, onBack, insetTop, scrollY,
+  images, service, onBack, insetTop, scrollY, focused, priceText,
 }: {
   images: string[]; service: any; onBack: () => void;
   insetTop: number; scrollY: Animated.Value;
+  focused: boolean; priceText: string | null;
 }) {
   const flatRef = useRef<FlatList>(null);
   const timer   = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -49,12 +82,14 @@ const ServiceImageHero = memo(function ServiceImageHero({
 
   const startProgress = () => {
     progress.setValue(0);
-    animRef.current = Animated.timing(progress, { toValue: 1, duration: 4000, useNativeDriver: false });
+    animRef.current = Animated.timing(progress, { toValue: 1, duration: 4000, useNativeDriver: true });
     animRef.current.start();
   };
 
+  // Slides and the progress bar only run while this screen is the one on
+  // top — otherwise they keep ticking under whatever was opened over it.
   useEffect(() => {
-    if (!images.length) return;
+    if (!images.length || !focused) return;
     startProgress();
     if (images.length <= 1) return;
     timer.current = setInterval(() => {
@@ -67,7 +102,7 @@ const ServiceImageHero = memo(function ServiceImageHero({
       if (timer.current) clearInterval(timer.current);
       if (animRef.current) animRef.current.stop();
     };
-  }, [images]);
+  }, [images, focused]);
 
   const onScroll = (e: any) => {
     const idx = Math.round(e.nativeEvent.contentOffset.x / SW);
@@ -85,21 +120,24 @@ const ServiceImageHero = memo(function ServiceImageHero({
             <FlatList
               ref={flatRef} data={images} horizontal pagingEnabled
               showsHorizontalScrollIndicator={false}
+              getItemLayout={(_, index) => ({ length: SW, offset: SW * index, index })}
+              initialNumToRender={1}
+              windowSize={3}
               onMomentumScrollEnd={onScroll}
               keyExtractor={(_, i) => `img-${i}`}
               renderItem={({ item }) => (
                 <View style={{ width: SW, height: HERO_H }}>
-                  <Image source={{ uri: item }} style={StyleSheet.absoluteFillObject} contentFit="cover" transition={600} />
+                  <Image source={{ uri: item }} style={StyleSheet.absoluteFillObject} contentFit="cover" cachePolicy="memory-disk" transition={300} />
                   <LinearGradient colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.15)', 'rgba(0,0,0,0.75)']} locations={[0, 0.45, 1]} style={StyleSheet.absoluteFillObject} />
                 </View>
               )}
             />
             {images.length > 1 && <View style={ih.dots}>{images.map((_, i) => <View key={i} style={[ih.dot, i === dot && ih.dotActive]} />)}</View>}
-            {images.length > 1 && <View style={ih.progressTrack}><Animated.View style={[ih.progressBar, { width: progress.interpolate({ inputRange: [0,1], outputRange: ['0%','100%'] }) }]} /></View>}
+            {images.length > 1 && <View style={ih.progressTrack}><Animated.View style={[ih.progressBar, { transform: [{ translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [-SW, 0] }) }] }]} /></View>}
             {images.length > 1 && <View style={[ih.counterPill, { top: insetTop + 10 }]}><Ionicons name="images-outline" size={11} color="rgba(255,255,255,0.85)" /><Text style={ih.counterTxt}>{dot + 1} / {images.length}</Text></View>}
           </>
         ) : (
-          <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={StyleSheet.absoluteFillObject}>
+          <LinearGradient colors={[T.coral, T.coralDk]} style={StyleSheet.absoluteFillObject}>
             <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}><Text style={{ fontSize: 80 }}>🛎️</Text></View>
             <LinearGradient colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.15)', 'rgba(0,0,0,0.75)']} locations={[0, 0.45, 1]} style={StyleSheet.absoluteFillObject} />
           </LinearGradient>
@@ -128,11 +166,11 @@ const ServiceImageHero = memo(function ServiceImageHero({
             </View>
           )}
         </View>
-        {(service?.price_min > 0 || service?.price_max > 0) && (
+        {priceText ? (
           <View style={s.heroPriceBadge}>
-            <Text style={s.heroPriceTxt}>₱{service.price_min ?? 0}{service.price_max ? ` – ₱${service.price_max}` : ''}</Text>
+            <Text style={s.heroPriceTxt}>{priceText}</Text>
           </View>
-        )}
+        ) : null}
       </View>
     </View>
   );
@@ -149,6 +187,25 @@ function StarRow({ rating, size = 12 }: { rating: number; size?: number }) {
   );
 }
 
+const ReviewCard = memo(function ReviewCard({ r }: { r: any }) {
+  return (
+    <View style={s.reviewCard}>
+      <View style={s.reviewCardHead}>
+        <Text style={s.reviewName} numberOfLines={1}>
+          {r.is_anonymous ? (r.anonymous_name ?? 'Anonymous Traveler') : (r.tourist_name ?? 'Tourist')}
+        </Text>
+        {r.created_at && (
+          <Text style={s.reviewDate}>
+            {new Date(r.created_at).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' })}
+          </Text>
+        )}
+      </View>
+      <StarRow rating={r.rating ?? 0} />
+      {r.comment ? <Text style={s.reviewComment}>{r.comment}</Text> : null}
+    </View>
+  );
+});
+
 export default function ServiceDetailScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -157,6 +214,13 @@ export default function ServiceDetailScreen() {
   const [service, setService] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error,   setError]   = useState(false);
+
+  // True only while this screen is the one being shown (drives the photo slideshow).
+  const [focused, setFocused] = useState(true);
+  useFocusEffect(useCallback(() => {
+    setFocused(true);
+    return () => setFocused(false);
+  }, []));
 
   // ── Reviews ──────────────────────────────────────────────────
   // Fetched separately from the main service load, via the dedicated
@@ -175,6 +239,8 @@ export default function ServiceDetailScreen() {
   const [reviewsPage, setReviewsPage]           = useState(1);
   const [reviewsHasMore, setReviewsHasMore]     = useState(false);
   const [reviewsLoadingMore, setReviewsLoadingMore] = useState(false);
+
+  const goBack = useCallback(() => { router.back(); }, [router]);
 
   const scrollY = useRef(new Animated.Value(0)).current;
   const headerOpacity = scrollY.interpolate({ inputRange: [HERO_H - 100, HERO_H - 30], outputRange: [0, 1], extrapolate: 'clamp' });
@@ -240,6 +306,7 @@ export default function ServiceDetailScreen() {
   const hasPhone     = !!service.contact_phone;
   const hasMap       = !!service.latitude && !!service.longitude;
   const isActive     = service.is_active !== false;
+  const priceText    = getServicePrice(service);
 
   // Prefer the dedicated reviews endpoint's own average/count once loaded
   // (the actual source of truth for the list itself); fall back to the
@@ -262,8 +329,8 @@ export default function ServiceDetailScreen() {
       <StatusBar barStyle="light-content" />
 
       <Animated.View style={[s.stickyHeader, { paddingTop: insets.top, opacity: headerOpacity }]}>
-        <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={StyleSheet.absoluteFillObject} />
-        <TouchableOpacity style={s.stickyBack} onPress={() => router.back()}>
+        <LinearGradient colors={[T.coral, T.coralDk]} style={StyleSheet.absoluteFillObject} />
+        <TouchableOpacity style={s.stickyBack} onPress={goBack}>
           <Ionicons name="arrow-back" size={20} color={T.white} />
         </TouchableOpacity>
         <Text style={s.stickyTitle} numberOfLines={1}>{service.name}</Text>
@@ -276,7 +343,7 @@ export default function ServiceDetailScreen() {
         scrollEventThrottle={16}
         contentContainerStyle={{ paddingBottom: 60 }}
       >
-        <ServiceImageHero images={images} service={service} onBack={() => router.back()} insetTop={insets.top} scrollY={scrollY} />
+        <ServiceImageHero images={images} service={service} onBack={goBack} insetTop={insets.top} scrollY={scrollY} focused={focused} priceText={priceText} />
 
         <View style={s.content}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 16 }} contentContainerStyle={{ gap: 8 }}>
@@ -292,14 +359,12 @@ export default function ServiceDetailScreen() {
                 </Text>
               </View>
             )}
-            {(service.price_min > 0 || service.price_max > 0) && (
+            {priceText ? (
               <View style={[s.pill, { backgroundColor: T.coral + '15' }]}>
                 <Ionicons name="pricetag-outline" size={12} color={T.coral} />
-                <Text style={[s.pillTxt, { color: T.coral }]}>
-                  ₱{service.price_min ?? 0}{service.price_max ? ` – ₱${service.price_max}` : ''}{service.unit ? ` / ${service.unit}` : ''}
-                </Text>
+                <Text style={[s.pillTxt, { color: T.coral }]}>{priceText}</Text>
               </View>
-            )}
+            ) : null}
             {categoryName && (
               <View style={[s.pill, { backgroundColor: '#e0f2fe' }]}>
                 <Ionicons name="grid-outline" size={12} color="#0284c7" />
@@ -326,7 +391,7 @@ export default function ServiceDetailScreen() {
           <View style={s.actionRow}>
             {hasMap && (
               <TouchableOpacity style={s.actionBtn} onPress={handleGetRoute} activeOpacity={0.85}>
-                <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={s.actionBtnInner} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
+                <LinearGradient colors={[T.coral, T.coralDk]} style={s.actionBtnInner} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
                   <Ionicons name="navigate" size={17} color={T.white} />
                   <Text style={s.actionBtnTxt}>Get Route</Text>
                 </LinearGradient>
@@ -352,7 +417,7 @@ export default function ServiceDetailScreen() {
           <View style={s.detailCard}>
             <Text style={s.detailCardTitle}>📋 Details</Text>
             {[
-              { icon: 'pricetag-outline', label: 'Price',    value: (service.price_min || service.price_max) ? `₱${service.price_min ?? 0}${service.price_max ? ` – ₱${service.price_max}` : ''}${service.unit ? ' / ' + service.unit : ''}` : null },
+              { icon: 'pricetag-outline', label: 'Price',    value: priceText },
               { icon: 'grid-outline',     label: 'Category', value: categoryName },
               { icon: 'resize-outline',   label: 'Unit',     value: service.unit },
               { icon: 'location-outline', label: 'Location', value: service.barangay ? `${service.barangay}, Opol` : null },
@@ -402,22 +467,7 @@ export default function ServiceDetailScreen() {
               </View>
             ) : (
               <View style={{ gap: 10 }}>
-                {reviews.map((r: any) => (
-                  <View key={r.id} style={s.reviewCard}>
-                    <View style={s.reviewCardHead}>
-                      <Text style={s.reviewName} numberOfLines={1}>
-                        {r.is_anonymous ? (r.anonymous_name ?? 'Anonymous Traveler') : (r.tourist_name ?? 'Tourist')}
-                      </Text>
-                      {r.created_at && (
-                        <Text style={s.reviewDate}>
-                          {new Date(r.created_at).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' })}
-                        </Text>
-                      )}
-                    </View>
-                    <StarRow rating={r.rating ?? 0} />
-                    {r.comment ? <Text style={s.reviewComment}>{r.comment}</Text> : null}
-                  </View>
-                ))}
+                {reviews.map((r: any) => <ReviewCard key={r.id} r={r} />)}
                 {reviewsHasMore && (
                   <TouchableOpacity
                     style={s.showMoreBtn}
@@ -444,8 +494,8 @@ const ih = StyleSheet.create({
   dots:          { position: 'absolute', bottom: 40, right: 16, flexDirection: 'column', gap: 5 },
   dot:           { width: 3, height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.3)' },
   dotActive:     { height: 18, backgroundColor: T.coral },
-  progressTrack: { position: 'absolute', bottom: 28, left: 0, right: 0, height: 2, backgroundColor: 'rgba(255,255,255,0.1)' },
-  progressBar:   { height: 2, backgroundColor: T.coral, opacity: 0.85 },
+  progressTrack: { position: 'absolute', bottom: 28, left: 0, right: 0, height: 2, backgroundColor: 'rgba(255,255,255,0.1)', overflow: 'hidden' },
+  progressBar:   { width: '100%', height: 2, backgroundColor: T.coral, opacity: 0.85 },
   counterPill:   { position: 'absolute', right: 14, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(0,0,0,0.45)', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5 },
   counterTxt:    { color: 'rgba(255,255,255,0.9)', fontSize: 11, fontWeight: '700' },
 });

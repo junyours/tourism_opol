@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef, memo } from 'react';
 import {
   View, Text, StyleSheet, SectionList, TouchableOpacity,
   ActivityIndicator, RefreshControl, Modal, Alert,
@@ -133,7 +133,7 @@ function buildMonthGrid(monthAnchor: dayjs.Dayjs) {
 }
 
 // ── Calendar Modal ─────────────────────────────────
-function CalendarModal({
+const CalendarModal = memo(function CalendarModal({
   visible,
   onClose,
   bookedDates,
@@ -281,7 +281,7 @@ function CalendarModal({
       </View>
     </Modal>
   );
-}
+});
 
 const cm = StyleSheet.create({
   overlay:       { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
@@ -311,6 +311,56 @@ const cm = StyleSheet.create({
   legendTxt:     { fontSize: 11, color: T.ink3, fontWeight: '600' },
 });
 
+// One scheduled tour on one day. memo: opening the calendar or pull-to-refresh doesn't redraw every card.
+const ScheduleCard = memo(function ScheduleCard({ booking, onOpen }: { booking: any; onOpen: (b: any) => void }) {
+  return (
+    <TouchableOpacity
+      style={s.card}
+      onPress={() => onOpen(booking)}
+      activeOpacity={0.88}
+    >
+      <View style={s.cardTimeCol}>
+        <Text style={s.cardTime}>
+          {booking.start_time ?? 'All day'}
+        </Text>
+        <View style={s.cardTimeDot} />
+      </View>
+
+      <View style={s.cardBody}>
+        <View style={s.cardTopRow}>
+          <Text style={s.cardLabel} numberOfLines={1}>{booking.label ?? '—'}</Text>
+          <StatusBadge status={booking.status} />
+        </View>
+        <Text style={s.cardType}>
+          {booking.booking_type === 'package' ? '📦 Package'
+            : booking.booking_type === 'custom' ? '🗺️ Custom Tour'
+            : '🔧 Service'}
+          {booking.__totalDays > 1 ? `  ·  Day ${booking.__dayNumber} of ${booking.__totalDays}` : ''}
+        </Text>
+
+        <View style={s.cardDetailRow}>
+          <Ionicons name="person-outline" size={13} color={T.ink3} />
+          <Text style={s.cardDetailTxt} numberOfLines={1}>{booking.tourist_name ?? '—'}</Text>
+        </View>
+        <View style={s.cardDetailRow}>
+          <Ionicons name="people-outline" size={13} color={T.ink3} />
+          <Text style={s.cardDetailTxt}>
+            {booking.group_size} {booking.group_size === 1 ? 'person' : 'people'}
+          </Text>
+        </View>
+        {booking.meeting_point && (
+          <View style={s.cardDetailRow}>
+            <Ionicons name="location-outline" size={13} color={T.ink3} />
+            <Text style={s.cardDetailTxt} numberOfLines={1}>{booking.meeting_point}</Text>
+          </View>
+        )}
+      </View>
+
+      <Ionicons name="chevron-forward" size={18} color={T.ink3} />
+    </TouchableOpacity>
+  );
+});
+
 // ── Main Screen ───────────────────────────────────
 export default function GuideScheduleScreen() {
   const insets = useSafeAreaInsets();
@@ -322,6 +372,12 @@ export default function GuideScheduleScreen() {
   const [refreshing, setRefreshing]     = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [savingDate, setSavingDate]     = useState<string | null>(null);
+  const savingRef = useRef(false);
+
+  const alive  = useRef(true);
+  const bkSig  = useRef('');   // an unchanged answer from the server redraws nothing
+  const avSig  = useRef('');
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
   const load = useCallback(async () => {
     try {
@@ -329,17 +385,23 @@ export default function GuideScheduleScreen() {
         guideApi.getBookings(),
         guideApi.getAvailability(),
       ]);
+      if (!alive.current) return;
       if (bookingsRes.status === 'fulfilled') {
         const data = bookingsRes.value.data?.data ?? bookingsRes.value.data ?? [];
-        setBookings(Array.isArray(data) ? data : []);
+        const list = Array.isArray(data) ? data : [];
+        const sig  = list.map((b: any) => `${b.id}|${b.status}|${b.updated_at ?? ''}|${b.booking_date}|${b.end_date ?? ''}`).join(',');
+        if (sig !== bkSig.current) { bkSig.current = sig; setBookings(list); }
       }
       if (availRes.status === 'fulfilled') {
         const data = availRes.value.data ?? [];
-        setAvailability(Array.isArray(data) ? data : []);
+        const list = Array.isArray(data) ? data : [];
+        const sig  = list.map((a: any) => `${a.date}|${a.status}`).join(',');
+        if (sig !== avSig.current) { avSig.current = sig; setAvailability(list); }
       }
     } catch (err) {
       console.warn('Failed to load schedule:', err);
     }
+    if (!alive.current) return;
     setLoading(false);
     setRefreshing(false);
   }, []);
@@ -379,8 +441,9 @@ export default function GuideScheduleScreen() {
     return set;
   }, [availability]);
 
-  const toggleDate = async (dateStr: string) => {
-    if (bookedDates.has(dateStr)) return;
+  const toggleDate = useCallback(async (dateStr: string) => {
+    if (bookedDates.has(dateStr) || savingRef.current) return;   // one change at a time
+    savingRef.current = true;
 
     const isCurrentlyBlocked = unavailableDates.has(dateStr);
     const newStatus: 'available' | 'blocked' = isCurrentlyBlocked ? 'available' : 'blocked';
@@ -388,6 +451,7 @@ export default function GuideScheduleScreen() {
     setSavingDate(dateStr);
     try {
       await guideApi.setAvailability([dateStr], newStatus);
+      if (!alive.current) return;
       setAvailability(prev => {
         const withoutThisDate = prev.filter(a => dayjs(a.date).format('YYYY-MM-DD') !== dateStr);
         return newStatus === 'blocked'
@@ -397,11 +461,12 @@ export default function GuideScheduleScreen() {
     } catch (err: any) {
       Alert.alert('Error', err?.response?.data?.message ?? 'Failed to update availability.');
     } finally {
-      setSavingDate(null);
+      savingRef.current = false;
+      if (alive.current) setSavingDate(null);
     }
-  };
+  }, [bookedDates, unavailableDates]);
 
-  const openDetail = (booking: any) => {
+  const openDetail = useCallback((booking: any) => {
     // Hand the detail screen the real booking, without the per-day fields the
     // schedule adds for display.
     const { __dayISO, __dayNumber, __totalDays, ...original } = booking;
@@ -409,7 +474,19 @@ export default function GuideScheduleScreen() {
       pathname: `/(guide)/bookings/${original.id}` as any,
       params: { booking: JSON.stringify(original) },
     });
-  };
+  }, [router]);
+
+  const renderItem = useCallback(({ item }: { item: any }) => <ScheduleCard booking={item} onOpen={openDetail} />, [openDetail]);
+  const renderSectionHeader = useCallback(({ section }: any) => (
+    <View style={s.sectionHeader}>
+      <Text style={s.sectionHeaderTxt}>{formatSectionHeader(section.dateObj)}</Text>
+      <Text style={s.sectionHeaderSub}>
+        {section.dateObj.toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' })}
+      </Text>
+    </View>
+  ), []);
+  const onRefresh   = useCallback(() => { setRefreshing(true); load(); }, [load]);
+  const closeCal    = useCallback(() => setCalendarOpen(false), []);
 
   if (loading) {
     return (
@@ -451,18 +528,11 @@ export default function GuideScheduleScreen() {
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() => { setRefreshing(true); load(); }}
+            onRefresh={onRefresh}
             tintColor={T.coral}
           />
         }
-        renderSectionHeader={({ section }) => (
-          <View style={s.sectionHeader}>
-            <Text style={s.sectionHeaderTxt}>{formatSectionHeader(section.dateObj)}</Text>
-            <Text style={s.sectionHeaderSub}>
-              {section.dateObj.toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' })}
-            </Text>
-          </View>
-        )}
+        renderSectionHeader={renderSectionHeader}
         ListEmptyComponent={
           <View style={s.empty}>
             <Ionicons name="calendar-outline" size={48} color={T.ink3} />
@@ -472,57 +542,15 @@ export default function GuideScheduleScreen() {
             </Text>
           </View>
         }
-        renderItem={({ item: booking }) => (
-          <TouchableOpacity
-            style={s.card}
-            onPress={() => openDetail(booking)}
-            activeOpacity={0.88}
-          >
-            <View style={s.cardTimeCol}>
-              <Text style={s.cardTime}>
-                {booking.start_time ?? '—'}
-              </Text>
-              <View style={s.cardTimeDot} />
-            </View>
-
-            <View style={s.cardBody}>
-              <View style={s.cardTopRow}>
-                <Text style={s.cardLabel} numberOfLines={1}>{booking.label ?? '—'}</Text>
-                <StatusBadge status={booking.status} />
-              </View>
-              <Text style={s.cardType}>
-                {booking.booking_type === 'package' ? '📦 Package'
-                  : booking.booking_type === 'custom' ? '🗺️ Custom Tour'
-                  : '🔧 Service'}
-                {booking.__totalDays > 1 ? `  ·  Day ${booking.__dayNumber} of ${booking.__totalDays}` : ''}
-              </Text>
-
-              <View style={s.cardDetailRow}>
-                <Ionicons name="person-outline" size={13} color={T.ink3} />
-                <Text style={s.cardDetailTxt} numberOfLines={1}>{booking.tourist_name ?? '—'}</Text>
-              </View>
-              <View style={s.cardDetailRow}>
-                <Ionicons name="people-outline" size={13} color={T.ink3} />
-                <Text style={s.cardDetailTxt}>
-                  {booking.group_size} {booking.group_size === 1 ? 'person' : 'people'}
-                </Text>
-              </View>
-              {booking.meeting_point && (
-                <View style={s.cardDetailRow}>
-                  <Ionicons name="location-outline" size={13} color={T.ink3} />
-                  <Text style={s.cardDetailTxt} numberOfLines={1}>{booking.meeting_point}</Text>
-                </View>
-              )}
-            </View>
-
-            <Ionicons name="chevron-forward" size={18} color={T.ink3} />
-          </TouchableOpacity>
-        )}
+        renderItem={renderItem}
+        initialNumToRender={8}
+        windowSize={7}
+        removeClippedSubviews
       />
 
       <CalendarModal
         visible={calendarOpen}
-        onClose={() => setCalendarOpen(false)}
+        onClose={closeCal}
         bookedDates={bookedDates}
         unavailableDates={unavailableDates}
         onToggleDate={toggleDate}

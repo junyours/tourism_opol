@@ -1,4 +1,4 @@
-import axios from 'axios';
+import axios, { AxiosResponse } from 'axios';
 import * as SecureStore from 'expo-secure-store';
 
 // export const BASE_URL = 'http://192.168.254.105:8000/api'; // ← balay wifi
@@ -7,9 +7,9 @@ import * as SecureStore from 'expo-secure-store';
 // export const BASE_URL = 'http://192.168.254.107:8000/api'; // ← wifi
 // export const BASE_URL = 'http://10.216.129.74:8000/api'; //
 export const BASE_URL = 'https://crust-divisible-savior.ngrok-free.dev/api'; // ← ngrok (live payment testing)
-  // export const BASE_URL =
-  //   process.env.EXPO_PUBLIC_API_URL ?? 'https://suroy-opol.classtrackapp.io/api';
-    console.log('BASE_URL', BASE_URL);
+// export const BASE_URL =
+//   process.env.EXPO_PUBLIC_API_URL ?? 'https://suroy-opol.classtrackapp.io/api';
+
 const api = axios.create({
   baseURL: BASE_URL,
   headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -27,15 +27,85 @@ api.interceptors.response.use(
   async (err) => {
     if (err.response?.status === 401) {
       await SecureStore.deleteItemAsync('auth_token');
+      clearApiCache();
+    }
+
+    // One quiet retry for GET requests that failed because the phone's
+    // connection blipped (no response at all) or the server was briefly
+    // unavailable. GET is safe to repeat; POST/PUT/DELETE are never retried.
+    const cfg: any = err.config;
+    const status = err.response?.status;
+    const blip = (!err.response && err.code === 'ERR_NETWORK') || status === 502 || status === 503 || status === 504;
+    if (cfg && (cfg.method || '').toLowerCase() === 'get' && !cfg.__retried && blip) {
+      cfg.__retried = true;
+      await new Promise((r) => setTimeout(r, 700));
+      return api.request(cfg);
     }
     return Promise.reject(err);
   }
 );
 
+// ── Short-lived GET cache ───────────────────────────────────────────────
+// Public lists (spots, events, packages, guides, categories, barangays)
+// were re-downloaded every time a tab or screen opened. cachedGet() keeps
+// the last answer for a short time and shares one request between screens
+// that ask for the same thing at the same moment.
+//   - Pass { fresh: true } (pull-to-refresh) to skip the cache.
+//   - The cache is wiped on login, logout and any 401, so one account never
+//     sees another account's data.
+//   - Every caller gets its own copy of the data, so editing/sorting the
+//     result can't corrupt the cache.
+type CacheEntry = { at: number; res: AxiosResponse; body: string };
+const cache = new Map<string, CacheEntry>();
+const inflight = new Map<string, Promise<CacheEntry>>();
+
+const stable = (v: any): string =>
+  v && typeof v === 'object'
+    ? JSON.stringify(Object.keys(v).sort().reduce((o: any, k) => { o[k] = v[k]; return o; }, {}))
+    : String(v ?? '');
+
+export function clearApiCache(urlPrefix?: string) {
+  if (!urlPrefix) { cache.clear(); return; }
+  for (const k of Array.from(cache.keys())) if (k.startsWith(urlPrefix)) cache.delete(k);
+}
+
+// Ratings shown on lists change after a review is saved.
+function clearRatingCaches() {
+  clearApiCache('/spots'); clearApiCache('/guides'); clearApiCache('/services'); clearApiCache('/packages');
+}
+
+export function cachedGet(
+  url: string,
+  params?: any,
+  ttlMs: number = 45_000,
+  opts?: { fresh?: boolean },
+): Promise<AxiosResponse<any>> {
+  const key = url + '?' + stable(params);
+  const copy = (e: CacheEntry): AxiosResponse<any> => ({ ...e.res, data: JSON.parse(e.body) });
+
+  const hit = cache.get(key);
+  if (!opts?.fresh && hit && Date.now() - hit.at < ttlMs) return Promise.resolve(copy(hit));
+
+  if (!opts?.fresh) {
+    const pending = inflight.get(key);
+    if (pending) return pending.then(copy);
+  }
+
+  const p = api.get(url, { params }).then((res) => {
+    const entry: CacheEntry = { at: Date.now(), res, body: JSON.stringify(res.data) };
+    cache.set(key, entry);
+    return entry;
+  });
+  inflight.set(key, p);
+  const done = () => { if (inflight.get(key) === p) inflight.delete(key); };
+  p.then(done, done);
+  return p.then(copy);
+}
+
 export const authApi = {
-  login:            (data: { email: string; password: string }) => api.post('/auth/login', data),
-  register:         (data: any)                => api.post('/auth/register', data),
-  logout:           ()                         => api.post('/auth/logout'),
+  login:            (data: { email: string; password: string }) => { clearApiCache(); return api.post('/auth/login', data); },
+  register:         (data: any)                => { clearApiCache(); return api.post('/auth/register', data); },
+  logout:           ()                         => { clearApiCache(); return api.post('/auth/logout').finally(() => clearApiCache()); },
   me:               ()                         => api.get('/auth/me'),
   forgotPassword:   (data: { email: string })  => api.post('/auth/forgot-password', data),
   sendOtp:          (data: { email: string })  => api.post('/auth/send-otp', data),
@@ -51,11 +121,11 @@ export const authApi = {
 };
 
 export const spotsApi = {
-  list:       (params?: any)           => api.get('/spots', { params }),
+  list:       (params?: any, opts?: { fresh?: boolean }) => cachedGet('/spots', params, 45_000, opts),
   show:       (id: string, params?: any)  => api.get(`/spots/${id}`, { params }),
-  checkIn:    (id: string, data?: any) => api.post(`/spots/${id}/checkin`, data),
-  categories: ()                       => api.get('/categories'),
-  barangays:  ()                       => api.get('/barangays'),
+  checkIn:    (id: string, data?: any) => api.post(`/spots/${id}/checkin`, data).then((r) => { clearApiCache('/spots'); return r; }),
+  categories: (opts?: { fresh?: boolean }) => cachedGet('/categories', undefined, 600_000, opts),
+  barangays:  (opts?: { fresh?: boolean }) => cachedGet('/barangays', undefined, 600_000, opts),
   // Fetches any page of a spot's public reviews (page 1 already comes
   // bundled with show(), so this is really only called for page 2+).
   reviews:    (id: string, page: number) => api.get(`/spots/${id}/reviews`, { params: { page } }),
@@ -79,10 +149,10 @@ export const visitsApi = {
 };
 
 export const reviewsApi = {
-  store:  (data: any)             => api.post('/reviews', data),
-  update: (id: string, data: any) => api.put(`/reviews/${id}`, data),
+  store:  (data: any)             => api.post('/reviews', data).then((r) => { clearRatingCaches(); return r; }),
+  update: (id: string, data: any) => api.put(`/reviews/${id}`, data).then((r) => { clearRatingCaches(); return r; }),
   mine:   ()                      => api.get('/reviews/mine'),
-  delete: (id: string)            => api.delete(`/reviews/${id}`),
+  delete: (id: string)            => api.delete(`/reviews/${id}`).then((r) => { clearRatingCaches(); return r; }),
   // Preview/reshuffle a random anonymous alias before submitting — shared
   // by both the spot-review and guide-rating forms.
   randomAnonymousName: () => api.get('/reviews/random-anonymous-name'),
@@ -99,7 +169,7 @@ export const profileApi = {
 };
 
 export const productsApi = {
-  list: (params?: any) => api.get('/products', { params }),
+  list: (params?: any, opts?: { fresh?: boolean }) => cachedGet('/products', params, 45_000, opts),
   show: (id: string)   => api.get(`/products/${id}`),
 };
 
@@ -112,7 +182,7 @@ export const eventsApi = {
   // No params → soonest upcoming/ongoing events first (what the Home
   // screen's EventsBanner uses). Pass { scope: 'past' } for the Past
   // section of the "See All" screen.
-  list: (params?: any) => api.get('/events', { params }),
+  list: (params?: any, opts?: { fresh?: boolean }) => cachedGet('/events', params, 45_000, opts),
   show: (id: string)   => api.get(`/events/${id}`),
   // Which event ids the logged-in tourist is subscribed to — call once
   // per screen load and merge locally; 401s if not logged in (caller
@@ -122,7 +192,10 @@ export const eventsApi = {
 };
 
 export const notificationsApi = {
-  list:        ()           => api.get('/notifications'),
+  // Paged (20 per page). Response also carries meta.unread_count.
+  list:        (page: number = 1) => api.get('/notifications', { params: { page } }),
+  // Tiny { count } response - used by Home's background red-dot check.
+  unreadCount: ()           => api.get('/notifications/unread-count'),
   markRead:    (id: string) => api.post(`/notifications/${id}/read`),
   markAllRead: ()           => api.post('/notifications/read-all'),
   delete:      (id: string) => api.delete(`/notifications/${id}`),
@@ -130,7 +203,7 @@ export const notificationsApi = {
 };
 
 export const servicesApi = {
-  list: (params?: any) => api.get('/services', { params }),
+  list: (params?: any, opts?: { fresh?: boolean }) => cachedGet('/services', params, 45_000, opts),
   show: (id: string)   => api.get(`/services/${id}`),
   // Paginated 10/page (ServiceApiController::reviews()) — matches
   // bookingApi.guideReviews()'s own signature below.
@@ -139,7 +212,7 @@ export const servicesApi = {
 
 // ── Packages (public) ─────────────────────────────────────────
 export const packagesApi = {
-  list: (params?: any) => api.get('/packages', { params }),
+  list: (params?: any, opts?: { fresh?: boolean }) => cachedGet('/packages', params, 45_000, opts),
   show: (id: string)   => api.get(`/packages/${id}`),
   // Range-wide: which dates in [start, end] are blocked for THIS
   // package specifically — because one of its included attractions has
@@ -158,7 +231,7 @@ export const packagesApi = {
 // ── Bookings ──────────────────────────────────────────────────
 export const bookingApi = {
   // Guides
-  guides: () => api.get('/guides'),
+  guides: (opts?: { fresh?: boolean }) => cachedGet('/guides', undefined, 45_000, opts),
 
   // Get blocked dates for a specific guide (used to filter unavailable dates)
   guideBlockedDates: (guideId: string) => api.get(`/guides/${guideId}/blocked-dates`),
@@ -212,7 +285,7 @@ export const bookingApi = {
   // daily charge) — set via the admin's own "Set Custom Tour Daily
   // Rate" button, read here so the booking flow's live price preview
   // reflects the real, current rate rather than a stale hardcoded one.
-  getItineraryRate: () => api.get('/bookings/custom/itinerary-rate'),
+  getItineraryRate: (opts?: { fresh?: boolean }) => cachedGet('/bookings/custom/itinerary-rate', undefined, 300_000, opts),
 
   // Drops a declined/unanswered service from a custom tour and takes its
   // cost off the total — the tourist's way out when a provider says no.

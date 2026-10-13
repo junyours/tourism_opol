@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, memo } from 'react';
+import React, { useEffect, useState, useRef, useMemo, useCallback, memo } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   ActivityIndicator, Linking, Dimensions, Animated, FlatList,
@@ -11,6 +11,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { spotsApi } from '../../../src/services/api';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../../src/constants/theme';
+
+// Provider app: coral instead of the guide colours these screens were copied from.
+const GRAD = ['#e85d4f', '#c73e2f'] as const;
+const DARK = '#c73e2f';
 
 const { width: SW, height: SH } = Dimensions.get('window');
 const HERO_H = SH * 0.48;
@@ -52,8 +56,10 @@ const SpotImageHero = memo(function SpotImageHero({
 
   useEffect(() => {
     if (!images.length) return;
+    curr.current = 0;
+    setDot(0);
     startProgress();
-    if (images.length <= 1) return;
+    if (images.length <= 1) return () => { if (animRef.current) animRef.current.stop(); };
     timer.current = setInterval(() => {
       curr.current = (curr.current + 1) % images.length;
       flatRef.current?.scrollToIndex({ index: curr.current, animated: true });
@@ -87,9 +93,20 @@ const SpotImageHero = memo(function SpotImageHero({
               showsHorizontalScrollIndicator={false}
               onMomentumScrollEnd={onScroll}
               keyExtractor={(_, i) => `img-${i}`}
-              renderItem={({ item }) => (
+              getItemLayout={(_, index) => ({ length: SW, offset: SW * index, index })}
+              initialNumToRender={1}
+              maxToRenderPerBatch={2}
+              windowSize={3}
+              renderItem={({ item, index }) => (
                 <View style={{ width: SW, height: HERO_H }}>
-                  <Image source={{ uri: item }} style={StyleSheet.absoluteFillObject} contentFit="cover" transition={600} />
+                  <Image
+                    source={{ uri: item }}
+                    style={StyleSheet.absoluteFillObject}
+                    contentFit="cover"
+                    cachePolicy="memory-disk"
+                    priority={index === 0 ? 'high' : 'normal'}
+                    transition={300}
+                  />
                   <LinearGradient
                     colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.15)', 'rgba(0,0,0,0.75)']}
                     locations={[0, 0.45, 1]}
@@ -116,7 +133,7 @@ const SpotImageHero = memo(function SpotImageHero({
             )}
           </>
         ) : (
-          <LinearGradient colors={COLORS.guideGradient} style={StyleSheet.absoluteFillObject}>
+          <LinearGradient colors={GRAD} style={StyleSheet.absoluteFillObject}>
             <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
               <Text style={{ fontSize: 72 }}>🏖️</Text>
             </View>
@@ -178,18 +195,31 @@ export default function LocalSpotDetailScreen() {
 
   useEffect(() => {
     if (!id) return;
+    let cancelled = false;   // a reply for a spot you've already left (or swapped) is dropped
+    setLoading(true); setError(false);
     spotsApi.show(id)
       .then(r => {
+        if (cancelled) return;
         const spotData = r.data?.spot ?? r.data?.data ?? r.data;
         setSpot(spotData);
         setReviews(r.data?.reviews ?? []);
         setNearby(r.data?.nearby ?? []);
       })
-      .catch(() => setError(true))
-      .finally(() => setLoading(false));
+      .catch(() => { if (!cancelled) setError(true); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
   }, [id]);
 
-  const handleBack = () => router.back();
+  // Built once per spot. It used to be rebuilt on every render, which handed the hero a new array each time
+  // (re-rendering it and restarting its slideshow timer).
+  const images = useMemo<string[]>(() => {
+    if (!spot) return [];
+    const list: string[] = spot.images?.map((i: any) => i.url ?? i.image_url ?? i).filter((i: any) => typeof i === 'string') ?? [];
+    if (spot.image_url && !list.includes(spot.image_url)) list.unshift(spot.image_url);
+    return list;
+  }, [spot]);
+
+  const handleBack = useCallback(() => router.back(), [router]);
 
   // FIX: was pushing to "/(guide)/map" — wrong app. This screen lives in
   // the provider app, so it needs to navigate within (provider).
@@ -218,7 +248,7 @@ export default function LocalSpotDetailScreen() {
   };
 
   if (loading) return (
-    <View style={s.center}><ActivityIndicator size="large" color={COLORS.primaryDark} /></View>
+    <View style={s.center}><ActivityIndicator size="large" color={DARK} /></View>
   );
 
   if (error || !spot) return (
@@ -230,9 +260,6 @@ export default function LocalSpotDetailScreen() {
       </TouchableOpacity>
     </View>
   );
-
-  const images: string[] = spot.images?.map((i: any) => i.url ?? i.image_url ?? i).filter((i: any) => typeof i === 'string') ?? [];
-  if (spot.image_url && !images.includes(spot.image_url)) images.unshift(spot.image_url);
 
   const rating   = Number(spot.average_rating ?? 0);
   const hasFee   = Number(spot.entrance_fee ?? 0) > 0;
@@ -249,7 +276,7 @@ export default function LocalSpotDetailScreen() {
 
       {/* Sticky Header */}
       <Animated.View style={[s.stickyHeader, { paddingTop: insets.top, opacity: headerOpacity }]}>
-        <LinearGradient colors={COLORS.guideGradient} style={StyleSheet.absoluteFillObject} />
+        <LinearGradient colors={GRAD} style={StyleSheet.absoluteFillObject} />
         <TouchableOpacity style={s.stickyBack} onPress={handleBack}>
           <Ionicons name="arrow-back" size={20} color="#fff" />
         </TouchableOpacity>
@@ -278,7 +305,7 @@ export default function LocalSpotDetailScreen() {
             style={{ marginBottom: 16 }} contentContainerStyle={{ gap: 8 }}>
             {category && (
               <View style={s.pill}>
-                <Ionicons name="pricetag-outline" size={12} color={COLORS.primaryDark} />
+                <Ionicons name="pricetag-outline" size={12} color={DARK} />
                 <Text style={s.pillTxt}>{category}</Text>
               </View>
             )}
@@ -300,7 +327,7 @@ export default function LocalSpotDetailScreen() {
           <View style={s.actionRow}>
             {hasGPS && (
               <TouchableOpacity style={s.actionBtn} onPress={handleViewOnMap} activeOpacity={0.85}>
-                <LinearGradient colors={COLORS.guideGradient} style={s.actionBtnInner}
+                <LinearGradient colors={GRAD} style={s.actionBtnInner}
                   start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
                   <Ionicons name={mapBtnIcon as any} size={17} color="#fff" />
                   <Text style={s.actionBtnTxt}>{mapBtnLabel}</Text>
@@ -310,7 +337,7 @@ export default function LocalSpotDetailScreen() {
             {hasPhone && (
               <TouchableOpacity style={s.actionBtnOutline}
                 onPress={() => Linking.openURL(`tel:${spot.contact_phone}`)} activeOpacity={0.85}>
-                <Ionicons name="call-outline" size={17} color={COLORS.primaryDark} />
+                <Ionicons name="call-outline" size={17} color={DARK} />
                 <Text style={s.actionBtnOutlineTxt}>Call</Text>
               </TouchableOpacity>
             )}
@@ -332,7 +359,7 @@ export default function LocalSpotDetailScreen() {
               <Text style={s.detailCardTitle}>📋 Details</Text>
               {hasFee && (
                 <View style={s.detailRow}>
-                  <View style={s.detailIcon}><Ionicons name="ticket-outline" size={15} color={COLORS.primaryDark} /></View>
+                  <View style={s.detailIcon}><Ionicons name="ticket-outline" size={15} color={DARK} /></View>
                   <View>
                     <Text style={s.detailLabel}>Entrance Fee</Text>
                     <Text style={s.detailValue}>₱{spot.entrance_fee}</Text>
@@ -341,7 +368,7 @@ export default function LocalSpotDetailScreen() {
               )}
               {spot.operating_hours && (
                 <View style={s.detailRow}>
-                  <View style={s.detailIcon}><Ionicons name="time-outline" size={15} color={COLORS.primaryDark} /></View>
+                  <View style={s.detailIcon}><Ionicons name="time-outline" size={15} color={DARK} /></View>
                   <View style={{ flex: 1 }}>
                     <Text style={s.detailLabel}>Operating Hours</Text>
                     {renderHours()}
@@ -350,18 +377,18 @@ export default function LocalSpotDetailScreen() {
               )}
               {hasPhone && (
                 <View style={s.detailRow}>
-                  <View style={s.detailIcon}><Ionicons name="call-outline" size={15} color={COLORS.primaryDark} /></View>
+                  <View style={s.detailIcon}><Ionicons name="call-outline" size={15} color={DARK} /></View>
                   <View>
                     <Text style={s.detailLabel}>Contact</Text>
                     <TouchableOpacity onPress={() => Linking.openURL(`tel:${spot.contact_phone}`)}>
-                      <Text style={[s.detailValue, { color: COLORS.primaryDark }]}>{spot.contact_phone}</Text>
+                      <Text style={[s.detailValue, { color: DARK }]}>{spot.contact_phone}</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
               )}
               {spot.contact_email && (
                 <View style={s.detailRow}>
-                  <View style={s.detailIcon}><Ionicons name="mail-outline" size={15} color={COLORS.primaryDark} /></View>
+                  <View style={s.detailIcon}><Ionicons name="mail-outline" size={15} color={DARK} /></View>
                   <View>
                     <Text style={s.detailLabel}>Email</Text>
                     <Text style={s.detailValue}>{spot.contact_email}</Text>
@@ -378,7 +405,7 @@ export default function LocalSpotDetailScreen() {
               <View style={s.tagRow}>
                 {spot.amenities.map((a: any, i: number) => (
                   <View key={i} style={s.tag}>
-                    <Ionicons name="checkmark" size={11} color={COLORS.primaryDark} />
+                    <Ionicons name="checkmark" size={11} color={DARK} />
                     <Text style={s.tagTxt}>{typeof a === 'object' ? a.name : a}</Text>
                   </View>
                 ))}
@@ -392,8 +419,8 @@ export default function LocalSpotDetailScreen() {
               <Text style={s.sectionTitle}>🎯 Activities</Text>
               <View style={s.tagRow}>
                 {spot.activities.map((a: any, i: number) => (
-                  <View key={i} style={[s.tag, { backgroundColor: COLORS.primaryDark + '12' }]}>
-                    <Text style={[s.tagTxt, { color: COLORS.primaryDark }]}>{typeof a === 'object' ? a.name : a}</Text>
+                  <View key={i} style={[s.tag, { backgroundColor: DARK + '12' }]}>
+                    <Text style={[s.tagTxt, { color: DARK }]}>{typeof a === 'object' ? a.name : a}</Text>
                   </View>
                 ))}
               </View>
@@ -415,8 +442,8 @@ export default function LocalSpotDetailScreen() {
                   activeOpacity={0.85}
                 >
                   {n.image_url
-                    ? <Image source={{ uri: n.image_url }} style={s.nearbyImg} contentFit="cover" />
-                    : <View style={[s.nearbyImg, { backgroundColor: COLORS.primaryDark + '15', justifyContent: 'center', alignItems: 'center' }]}>
+                    ? <Image source={{ uri: n.image_url }} style={s.nearbyImg} contentFit="cover" cachePolicy="memory-disk" />
+                    : <View style={[s.nearbyImg, { backgroundColor: DARK + '15', justifyContent: 'center', alignItems: 'center' }]}>
                         <Text style={{ fontSize: 22 }}>🏖️</Text>
                       </View>
                   }
@@ -494,9 +521,9 @@ export default function LocalSpotDetailScreen() {
 const ih = StyleSheet.create({
   dots:          { position: 'absolute', bottom: 40, right: 16, flexDirection: 'column', gap: 5 },
   dot:           { width: 3, height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.3)' },
-  dotActive:     { height: 18, backgroundColor: COLORS.primaryDark },
+  dotActive:     { height: 18, backgroundColor: DARK },
   progressTrack: { position: 'absolute', bottom: 28, left: 0, right: 0, height: 2, backgroundColor: 'rgba(255,255,255,0.1)' },
-  progressBar:   { height: 2, backgroundColor: COLORS.primaryDark, opacity: 0.85 },
+  progressBar:   { height: 2, backgroundColor: DARK, opacity: 0.85 },
   counterPill:   { position: 'absolute', right: 14, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(0,0,0,0.45)', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5 },
   counterTxt:    { color: 'rgba(255,255,255,0.9)', fontSize: 11, fontWeight: '700' },
 });
@@ -505,7 +532,7 @@ const s = StyleSheet.create({
   root:    { flex: 1, backgroundColor: '#f5f0eb' },
   center:  { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 10 },
   errTitle:{ fontSize: 18, fontWeight: '700', color: COLORS.text },
-  errBtn:  { marginTop: 12, backgroundColor: COLORS.primaryDark, borderRadius: 999, paddingHorizontal: 28, paddingVertical: 11 },
+  errBtn:  { marginTop: 12, backgroundColor: DARK, borderRadius: 999, paddingHorizontal: 28, paddingVertical: 11 },
   errBtnTxt:{ color: '#fff', fontWeight: '700', fontSize: 14 },
 
   stickyHeader:   { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 99, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingBottom: 12 },
@@ -525,15 +552,15 @@ const s = StyleSheet.create({
 
   content:        { backgroundColor: '#f5f0eb', borderTopLeftRadius: 28, borderTopRightRadius: 28, marginTop: -20, paddingHorizontal: 16, paddingTop: 20 },
 
-  pill:           { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: COLORS.primaryDark + '12', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
-  pillTxt:        { color: COLORS.primaryDark, fontSize: 11, fontWeight: '700' },
+  pill:           { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: DARK + '12', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
+  pillTxt:        { color: DARK, fontSize: 11, fontWeight: '700' },
 
   actionRow:          { flexDirection: 'row', gap: 10, marginBottom: 4 },
   actionBtn:          { flex: 1, borderRadius: 14, overflow: 'hidden' },
   actionBtnInner:     { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 13 },
   actionBtnTxt:       { color: '#fff', fontWeight: '700', fontSize: 13 },
-  actionBtnOutline:   { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 22, paddingVertical: 13, borderRadius: 14, borderWidth: 1.5, borderColor: COLORS.primaryDark + '60' },
-  actionBtnOutlineTxt:{ color: COLORS.primaryDark, fontWeight: '700', fontSize: 13 },
+  actionBtnOutline:   { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 22, paddingVertical: 13, borderRadius: 14, borderWidth: 1.5, borderColor: DARK + '60' },
+  actionBtnOutlineTxt:{ color: DARK, fontWeight: '700', fontSize: 13 },
 
   divider:        { height: 1, backgroundColor: COLORS.border, marginVertical: 20 },
   section:        { marginBottom: 24 },
@@ -544,13 +571,13 @@ const s = StyleSheet.create({
   detailCard:      { backgroundColor: '#fff', borderRadius: 18, padding: 16, marginBottom: 24, gap: 14, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 10, elevation: 3 },
   detailCardTitle: { fontSize: 14, fontWeight: '700', color: COLORS.text, marginBottom: 4 },
   detailRow:       { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
-  detailIcon:      { width: 36, height: 36, borderRadius: 10, backgroundColor: COLORS.primaryDark + '12', justifyContent: 'center', alignItems: 'center' },
+  detailIcon:      { width: 36, height: 36, borderRadius: 10, backgroundColor: DARK + '12', justifyContent: 'center', alignItems: 'center' },
   detailLabel:     { color: COLORS.textMuted, fontSize: 11, fontWeight: '600', marginBottom: 2 },
   detailValue:     { color: COLORS.text, fontSize: 13, fontWeight: '600', marginTop: 1 },
 
   tagRow:  { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  tag:     { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: COLORS.primaryDark + '10', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
-  tagTxt:  { fontSize: 12, color: COLORS.primaryDark, fontWeight: '600' },
+  tag:     { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: DARK + '10', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
+  tagTxt:  { fontSize: 12, color: DARK, fontWeight: '600' },
 
   nearbyCard:  { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#fff', borderRadius: 16, padding: 12, marginBottom: 10, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 6, elevation: 2 },
   nearbyImg:   { width: 60, height: 60, borderRadius: 12 },
@@ -562,7 +589,7 @@ const s = StyleSheet.create({
 
   reviewCard:    { backgroundColor: '#fff', borderRadius: 16, padding: 14, marginBottom: 10, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2 },
   reviewHeader:  { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
-  avatar:        { width: 38, height: 38, borderRadius: 19, backgroundColor: COLORS.primaryDark, justifyContent: 'center', alignItems: 'center' },
+  avatar:        { width: 38, height: 38, borderRadius: 19, backgroundColor: DARK, justifyContent: 'center', alignItems: 'center' },
   avatarTxt:     { color: '#fff', fontWeight: '800', fontSize: 12 },
   reviewerName:  { fontWeight: '700', fontSize: 13, color: COLORS.text, marginBottom: 3 },
   reviewDate:    { color: COLORS.textMuted, fontSize: 11 },

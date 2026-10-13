@@ -7,6 +7,7 @@ use App\Models\TouristAttraction;
 use App\Models\Category;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -19,6 +20,53 @@ use App\Models\Activity;
 
 class AdminSpotsController extends Controller
 {
+    private static ?bool $hasCountryCol = null;
+
+    private function hasCountryColumn(): bool
+    {
+        return self::$hasCountryCol ??= Cache::rememberForever(
+            'schema:visit_history.country',
+            fn () => Schema::hasColumn('visit_history', 'country')
+        );
+    }
+
+    private function imageManager(): ImageManager
+    {
+        static $m = null;
+        return $m ??= new ImageManager(new Driver());
+    }
+
+    // Dropdown lists change rarely; cache briefly and bust on write.
+    private function barangayOptions()
+    {
+        return Cache::remember('opts:barangays', 600, fn () =>
+            DB::table('barangays')->where('is_active', true)->orderBy('display_order')->get(['id', 'name']));
+    }
+
+    private function spotCategories(bool $activeOnly)
+    {
+        return Cache::remember('opts:spot-cats:' . (int) $activeOnly, 600, fn () =>
+            Category::where('type', 'tourist_spot')
+                ->when($activeOnly, fn ($q) => $q->where('is_active', true))
+                ->orderBy('name')->get());
+    }
+
+    private function amenityOptions()
+    {
+        return Cache::remember('opts:amenities', 300, fn () => Amenity::active()->ordered()->get());
+    }
+
+    private function activityOptions()
+    {
+        return Cache::remember('opts:activities', 300, fn () => Activity::active()->ordered()->get());
+    }
+
+    private function flushSpotCache(): void
+    {
+        Cache::forget('spots:index_summary');
+        Cache::forget('spots:live_visits');
+    }
+
     private function getImageUrl($path)
     {
         if (!$path) return null;
@@ -40,12 +88,14 @@ class AdminSpotsController extends Controller
     public function index(Request $request)
     {
         if ($request->filled('live_visits') && $request->wantsJson()) {
-            $totalVisits = DB::table('visit_history')->count();
-            $spotVisits  = DB::table('visit_history')
-                ->select('tourist_spot_id', DB::raw('COUNT(*) as count'))
-                ->groupBy('tourist_spot_id')
-                ->pluck('count', 'tourist_spot_id');
-            return response()->json(['totalVisits' => $totalVisits, 'spotVisits' => $spotVisits]);
+            // Polled every 30 s per open tab: cache 15 s so many tabs = one query.
+            return response()->json(Cache::remember('spots:live_visits', 15, function () {
+                $spotVisits = DB::table('visit_history')
+                    ->select('tourist_spot_id', DB::raw('COUNT(*) as count'))
+                    ->groupBy('tourist_spot_id')
+                    ->pluck('count', 'tourist_spot_id');
+                return ['totalVisits' => (int) $spotVisits->sum(), 'spotVisits' => $spotVisits];
+            }));
         }
 
         $query = TouristAttraction::with(['category', 'creator', 'barangay'])
@@ -55,6 +105,12 @@ class AdminSpotsController extends Controller
                     ->selectRaw('COUNT(*)')
                     ->whereColumn('tourist_spot_id', 'tourist_attractions.id'),
                 'visits_count'
+            )
+            ->selectSub(
+                DB::table('reviews')
+                    ->selectRaw('AVG(rating)')
+                    ->whereColumn('tourist_spot_id', 'tourist_attractions.id'),
+                'rating_avg'
             )
             ->where('is_archived', false);
 
@@ -72,32 +128,60 @@ class AdminSpotsController extends Controller
         }
 
         $categories = Category::where('type', 'tourist_spot')->orderBy('name')->get();
-        $barangays  = DB::table('barangays')->where('is_active', true)->orderBy('display_order')->get(['id', 'name']);
+        $barangays  = $this->barangayOptions();
 
-        $stats = [
-            'total'    => TouristAttraction::where('is_archived', false)->count(),
-            'approved' => TouristAttraction::where('is_archived', false)->where('status', 'approved')->count(),
-            'pending'  => TouristAttraction::where('is_archived', false)->where('status', 'pending')->count(),
-            'archived' => TouristAttraction::where('is_archived', true)->count(),
-        ];
+        // Header cards: identical for every filter/page, so cache 60 s.
+        $summary = Cache::remember('spots:index_summary', 60, function () {
+            // 4 counts -> 1 query
+            $c = TouristAttraction::selectRaw(
+                "SUM(is_archived = 0) as total,
+                 SUM(is_archived = 0 AND status = 'approved') as approved,
+                 SUM(is_archived = 0 AND status = 'pending') as pending,
+                 SUM(is_archived = 1) as archived"
+            )->first();
 
-        $totalVisits   = DB::table('visit_history')->count();
-        $averageRating = DB::table('reviews')->avg('rating') ?? 0;
-        $totalReviews  = DB::table('reviews')->count();
+            // visits / avg rating / review count -> 1 query on reviews, 1 on visits
+            $r = DB::table('reviews')->selectRaw('COUNT(*) as n, AVG(rating) as a')->first();
 
-        $mostPopularSpot = TouristAttraction::select('tourist_attractions.id', 'tourist_attractions.name')
-            ->leftJoin('visit_history', 'tourist_attractions.id', '=', 'visit_history.tourist_spot_id')
-            ->selectRaw('COUNT(visit_history.id) as visits_count')
-            ->where('tourist_attractions.is_archived', false)
-            ->groupBy('tourist_attractions.id', 'tourist_attractions.name')
-            ->orderBy('visits_count', 'desc')->first();
+            // Top spot by visits: aggregate visit_history once, take the top row,
+            // instead of joining every spot to every visit.
+            $topVisit = DB::table('visit_history as vh')
+                ->join('tourist_attractions as t', 't.id', '=', 'vh.tourist_spot_id')
+                ->where('t.is_archived', false)
+                ->groupBy('t.id', 't.name')
+                ->orderByRaw('COUNT(*) DESC')
+                ->select('t.id', 't.name', DB::raw('COUNT(*) as visits_count'))
+                ->first();
 
-        $highestRatedSpot = TouristAttraction::select('tourist_attractions.id', 'tourist_attractions.name')
-            ->leftJoin('reviews', 'tourist_attractions.id', '=', 'reviews.tourist_spot_id')
-            ->selectRaw('AVG(reviews.rating) as average_rating')
-            ->where('tourist_attractions.is_archived', false)
-            ->groupBy('tourist_attractions.id', 'tourist_attractions.name')
-            ->orderBy('average_rating', 'desc')->first();
+            $topRated = DB::table('reviews as rv')
+                ->join('tourist_attractions as t', 't.id', '=', 'rv.tourist_spot_id')
+                ->where('t.is_archived', false)
+                ->groupBy('t.id', 't.name')
+                ->orderByRaw('AVG(rv.rating) DESC')
+                ->select('t.id', 't.name', DB::raw('AVG(rv.rating) as average_rating'))
+                ->first();
+
+            return [
+                'stats' => [
+                    'total'    => (int) $c->total,
+                    'approved' => (int) $c->approved,
+                    'pending'  => (int) $c->pending,
+                    'archived' => (int) $c->archived,
+                ],
+                'totalVisits'      => DB::table('visit_history')->count(),
+                'totalReviews'     => (int) $r->n,
+                'averageRating'    => (float) ($r->a ?? 0),
+                'mostPopularSpot'  => $topVisit,
+                'highestRatedSpot' => $topRated,
+            ];
+        });
+
+        $stats            = $summary['stats'];
+        $totalReviews     = $summary['totalReviews'];
+        $averageRating    = $summary['averageRating'];
+        $mostPopularSpot  = $summary['mostPopularSpot'];
+        $highestRatedSpot = $summary['highestRatedSpot'];
+        $totalVisits      = $summary['totalVisits'];
 
         return view('admin.spots.index', compact(
             'spots', 'categories', 'barangays', 'stats',
@@ -131,10 +215,10 @@ class AdminSpotsController extends Controller
 
     public function create()
     {
-        $categories     = Category::where('type', 'tourist_spot')->where('is_active', true)->orderBy('name')->get();
-        $barangays      = DB::table('barangays')->where('is_active', true)->orderBy('display_order')->get(['id', 'name']);
-        $amenitiesList  = Amenity::active()->ordered()->get();
-        $activitiesList = Activity::active()->ordered()->get();
+        $categories     = $this->spotCategories(true);
+        $barangays      = $this->barangayOptions();
+        $amenitiesList  = $this->amenityOptions();
+        $activitiesList = $this->activityOptions();
         // Needed by the location-picker map on this form (search / click / drag pin)
         $mapboxToken    = config('services.mapbox.token', env('MAPBOX_TOKEN', ''));
         return view('admin.spots.create', compact('categories', 'barangays', 'amenitiesList', 'activitiesList', 'mapboxToken'));
@@ -153,6 +237,7 @@ class AdminSpotsController extends Controller
     {
         $validated = $request->validate(['name' => 'required|string|max:100|unique:amenities,name']);
         $amenity   = Amenity::create(['name' => $validated['name'], 'display_order' => Amenity::max('display_order') + 1]);
+        Cache::forget('opts:amenities');
         return response()->json(['success' => true, 'amenity' => $amenity]);
     }
 
@@ -160,6 +245,7 @@ class AdminSpotsController extends Controller
     {
         $validated = $request->validate(['name' => 'required|string|max:100|unique:activities,name']);
         $activity  = Activity::create(['name' => $validated['name'], 'display_order' => Activity::max('display_order') + 1]);
+        Cache::forget('opts:activities');
         return response()->json(['success' => true, 'activity' => $activity]);
     }
 
@@ -168,6 +254,7 @@ class AdminSpotsController extends Controller
         try {
             $spot = TouristAttraction::where('is_archived', false)->findOrFail($id);
             $spot->archive();
+            $this->flushSpotCache();
             if ($request->wantsJson() || $request->ajax()) {
                 return response()->json(['success' => true, 'message' => 'Tourist spot archived successfully!']);
             }
@@ -185,6 +272,7 @@ class AdminSpotsController extends Controller
         try {
             $spot = TouristAttraction::where('is_archived', true)->findOrFail($id);
             $spot->restore();
+            $this->flushSpotCache();
             if ($request->wantsJson() || $request->ajax()) {
                 return response()->json(['success' => true, 'message' => 'Spot restored successfully!']);
             }
@@ -205,6 +293,7 @@ class AdminSpotsController extends Controller
             foreach ($spot->images as $imagePath) Storage::disk('public')->delete($this->toStoragePath($imagePath));
         }
         $spot->forceDelete();
+        $this->flushSpotCache();
         if (request()->wantsJson() || request()->ajax()) {
             return response()->json(['success' => true, 'message' => 'Spot permanently deleted']);
         }
@@ -240,7 +329,7 @@ class AdminSpotsController extends Controller
 
         if ($request->hasFile('featured_image')) {
             $featuredFileName = 'spots/' . $validated['id'] . '/featured.jpg';
-            $manager          = new ImageManager(new Driver());
+            $manager          = $this->imageManager();
             $img              = $manager->read($request->file('featured_image'));
             $img->scale(width: 1000);
             $path = Storage::disk('public')->put($featuredFileName, $img->toJpeg(60));
@@ -255,7 +344,7 @@ class AdminSpotsController extends Controller
         if ($request->hasFile('gallery_images')) {
             foreach ($request->file('gallery_images') as $index => $galleryImage) {
                 $galleryFileName = 'spots/' . $validated['id'] . '/gallery_' . ($index + 1) . '.jpg';
-                $manager         = new ImageManager(new Driver());
+                $manager         = $this->imageManager();
                 $img             = $manager->read($galleryImage);
                 $img->scale(width: 800);
                 $path = Storage::disk('public')->put($galleryFileName, $img->toJpeg(65));
@@ -277,6 +366,7 @@ class AdminSpotsController extends Controller
         if (!isset($validated['is_active'])) $validated['is_active'] = true;
 
         $spot = TouristAttraction::create($validated);
+        $this->flushSpotCache();
         $this->generateQRCode($spot);
 
         $message = $validated['status'] === 'approved'
@@ -294,7 +384,7 @@ class AdminSpotsController extends Controller
     // (same scanner + spot + visited_at), with sex, origin and country.
     private function recentVisitEvents(string $spotId, int $limit = 10)
     {
-        $hasCountry = Schema::hasColumn('visit_history', 'country');
+        $hasCountry = $this->hasCountryColumn();
 
         $main = DB::table('visit_history as vh')
             ->join('profiles as p', 'vh.tourist_id', '=', 'p.id')
@@ -377,22 +467,32 @@ class AdminSpotsController extends Controller
         // Both stats below now exclude archived/soft-deleted reviews so a
         // review an admin took down for being offensive doesn't keep
         // dragging the average or count around after it's gone.
-        $visibleReviews = DB::table('reviews')
-            ->where('tourist_spot_id', $spot->id)
-            ->where('is_archived', false)
-            ->whereNull('deleted_at');
+        // 4 queries -> 2 (one per table). Skipped on AJAX review reloads,
+        // which only need the review list.
+        $isPartial = $request->ajax() || $request->wantsJson();
+        $stats = $recentVisits = null;
 
-        $stats = [
-            'total_visits'    => DB::table('visit_history')->where('tourist_spot_id', $spot->id)->count(),
-            'unique_visitors' => DB::table('visit_history')->where('tourist_spot_id', $spot->id)->distinct('tourist_id')->count('tourist_id'),
-            'total_reviews'   => (clone $visibleReviews)->count(),
-            'average_rating'  => (clone $visibleReviews)->avg('rating') ?? 0,
-        ];
+        if (!$isPartial) {
+            $v = DB::table('visit_history')->where('tourist_spot_id', $spot->id)
+                ->selectRaw('COUNT(*) as total, COUNT(DISTINCT tourist_id) as uniq')->first();
+            $rv = DB::table('reviews')->where('tourist_spot_id', $spot->id)
+                ->where('is_archived', false)->whereNull('deleted_at')
+                ->selectRaw('COUNT(*) as n, AVG(rating) as a')->first();
+
+            $stats = [
+                'total_visits'    => (int) $v->total,
+                'unique_visitors' => (int) $v->uniq,
+                'total_reviews'   => (int) $rv->n,
+                'average_rating'  => (float) ($rv->a ?? 0),
+            ];
+
+            $recentVisits = $this->recentVisitEvents($spot->id, 10);
+        }
 
         // Recent visitors — one row per check-in event (the person who
         // scanned), with the companions they checked in attached, same as
         // the dashboard's Recent Visits.
-        $recentVisits = $this->recentVisitEvents($spot->id, 10);
+        // (recent visits are loaded above, only for full page loads)
 
         // Individual reviews for this spot — the stats above only ever
         // showed the count/average, never the actual review rows, so an
@@ -492,10 +592,10 @@ class AdminSpotsController extends Controller
             $spot->images = collect($spot->images)->map(fn ($img) => $this->getImageUrl($img))->toArray();
         }
 
-        $categories     = Category::where('type', 'tourist_spot')->where('is_active', true)->orderBy('name')->get();
-        $barangays      = DB::table('barangays')->where('is_active', true)->orderBy('display_order')->get(['id', 'name']);
-        $amenitiesList  = Amenity::active()->ordered()->get();
-        $activitiesList = Activity::active()->ordered()->get();
+        $categories     = $this->spotCategories(true);
+        $barangays      = $this->barangayOptions();
+        $amenitiesList  = $this->amenityOptions();
+        $activitiesList = $this->activityOptions();
         // Needed by the location-picker map on this form (search / click / drag pin)
         $mapboxToken    = config('services.mapbox.token', env('MAPBOX_TOKEN', ''));
 
@@ -597,7 +697,7 @@ class AdminSpotsController extends Controller
         if ($request->hasFile('featured_image')) {
 
             $featuredFileName = 'spots/' . $spot->id . '/featured.jpg';
-            $manager = new ImageManager(new Driver());
+            $manager = $this->imageManager();
             $img     = $manager->read($request->file('featured_image'));
             $img->scale(width: 1000);
             $stored  = Storage::disk('public')->put($featuredFileName, $img->toJpeg(60));
@@ -655,7 +755,7 @@ class AdminSpotsController extends Controller
                 if ($promotedExists) {
                     // Step 1: re-encode promoted image → temp featured file
                     $newFeaturedTmp = $spotDir . '/featured_new_' . $ts . '.jpg';
-                    $manager = new ImageManager(new Driver());
+                    $manager = $this->imageManager();
                     $img     = $manager->read(Storage::disk('public')->get($promotedPath));
                     $img->scale(width: 1000);
                     Storage::disk('public')->put($newFeaturedTmp, $img->toJpeg(60));
@@ -812,7 +912,7 @@ class AdminSpotsController extends Controller
         if ($request->hasFile('gallery_images')) {
             foreach ($request->file('gallery_images') as $index => $galleryImage) {
                 $galleryFileName = 'spots/' . $spot->id . '/gallery_' . time() . '_' . ($index + 1) . '.jpg';
-                $manager = new ImageManager(new Driver());
+                $manager = $this->imageManager();
                 $img     = $manager->read($galleryImage);
                 $img->scale(width: 800);
                 $stored  = Storage::disk('public')->put($galleryFileName, $img->toJpeg(65));
@@ -853,6 +953,7 @@ class AdminSpotsController extends Controller
         );
 
         $spot->update($validated);
+        $this->flushSpotCache();
 
         return redirect()->route('admin.spots.show', $spot->id)
             ->with('success', 'Tourist spot "' . $spot->name . '" updated successfully!');

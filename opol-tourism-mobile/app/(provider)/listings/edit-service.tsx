@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, useCallback, memo } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TextInput,
   TouchableOpacity, ActivityIndicator, Alert, Image,
@@ -11,6 +11,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { WebView } from 'react-native-webview';
 import { providerApi, BASE_URL } from '../../../src/services/providerApi';
 import { useAuthStore } from '../../../src/stores/authStore';
+import { getMapboxToken } from '../../../src/services/routeMapShared';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../../src/constants/theme';
 
 // ── Config ────────────────────────────────────────────────────────────────────
@@ -91,7 +92,7 @@ align-items:center;justify-content:center;background:#f1f3f5;font-family:sans-se
   const centerLng = pin?.longitude ?? 124.5975;
   const centerLat = pin?.latitude  ?? 8.5080;
   const markerJs  = pin
-    ? `marker = new mapboxgl.Marker({color:'#6366f1',draggable:true})
+    ? `marker = new mapboxgl.Marker({color:'#e85d4f',draggable:true})
         .setLngLat([${pin.longitude},${pin.latitude}]).addTo(map);
        marker.on('dragend',function(){
          var ll=marker.getLngLat();
@@ -118,7 +119,7 @@ body{width:100vw;height:100vh;overflow:hidden;font-family:-apple-system,sans-ser
 .r-place{font-weight:700}.r-addr{font-size:11px;color:#888;margin-top:2px}
 #toolbar{position:absolute;top:14px;right:14px;display:flex;flex-direction:column;gap:8px;z-index:10}
 .tb-btn{width:44px;height:44px;border-radius:14px;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.96);box-shadow:0 2px 12px rgba(0,0,0,.2);font-size:20px;transition:transform .12s,background .15s;-webkit-tap-highlight-color:transparent}
-.tb-btn:active{transform:scale(.88)}.tb-btn.active{background:#6366f1}
+.tb-btn:active{transform:scale(.88)}.tb-btn.active{background:#e85d4f}
 #zoom-ctrl{position:absolute;bottom:64px;right:14px;display:flex;flex-direction:column;z-index:10;border-radius:14px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,.2)}
 .z-btn{width:44px;height:44px;border:none;cursor:pointer;background:rgba(255,255,255,.96);font-size:24px;font-weight:300;color:#333;display:flex;align-items:center;justify-content:center;-webkit-tap-highlight-color:transparent}
 .z-btn:active{background:#e9e9e9}.z-sep{height:1px;background:rgba(0,0,0,.1)}
@@ -149,7 +150,7 @@ var map=new mapboxgl.Map({container:'map',style:STYLES.streets,center:[${centerL
 map.touchZoomRotate.enableRotation();
 ${markerJs}
 map.on('click',function(e){var lat=e.lngLat.lat,lng=e.lngLat.lng;placeMarker(lat,lng);updatePill(lat,lng);window.ReactNativeWebView.postMessage(JSON.stringify({lat:lat.toFixed(7),lng:lng.toFixed(7)}));});
-function placeMarker(lat,lng){if(marker){marker.setLngLat([lng,lat]);}else{marker=new mapboxgl.Marker({color:'#6366f1',draggable:true}).setLngLat([lng,lat]).addTo(map);marker.on('dragend',function(){var ll=marker.getLngLat();updatePill(ll.lat,ll.lng);window.ReactNativeWebView.postMessage(JSON.stringify({lat:ll.lat.toFixed(7),lng:ll.lng.toFixed(7)}));});}}
+function placeMarker(lat,lng){if(marker){marker.setLngLat([lng,lat]);}else{marker=new mapboxgl.Marker({color:'#e85d4f',draggable:true}).setLngLat([lng,lat]).addTo(map);marker.on('dragend',function(){var ll=marker.getLngLat();updatePill(ll.lat,ll.lng);window.ReactNativeWebView.postMessage(JSON.stringify({lat:ll.lat.toFixed(7),lng:ll.lng.toFixed(7)}));});}}
 function updatePill(lat,lng){document.getElementById('pill').textContent=parseFloat(lat).toFixed(6)+',  '+parseFloat(lng).toFixed(6);}
 function showToast(msg){var t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');setTimeout(function(){t.classList.remove('show');},2000);}
 function toggleStyle(){styleIdx=(styleIdx+1)%styleCycle.length;var s=styleCycle[styleIdx];map.setStyle(STYLES[s]);document.getElementById('style-badge').textContent=styleLabels[s];document.getElementById('btn-satellite').textContent=styleIcons[s];document.getElementById('btn-satellite').classList.toggle('active',s!=='streets');map.once('styledata',function(){if(marker){var ll=marker.getLngLat();marker.remove();marker=null;placeMarker(ll.lat,ll.lng);}});showToast(styleLabels[s]+' view');}
@@ -264,7 +265,8 @@ const ms = StyleSheet.create({
 });
 
 // ── Photo Grid ────────────────────────────────────────────────────────────────
-function PhotoGrid({
+// memo: typing in a text field no longer redraws the whole photo gallery.
+const PhotoGrid = memo(function PhotoGrid({
   images, onReorder, onRemove, onAdd,
 }: {
   images: string[]; onReorder: (from: number, to: number) => void;
@@ -332,12 +334,12 @@ function PhotoGrid({
       )}
     </View>
   );
-}
+});
 
 const pg = StyleSheet.create({
   featuredWrap:      { width: '100%', height: FEATURED_H, borderRadius: RADIUS.lg, overflow: 'hidden', backgroundColor: '#e9ecef', ...SHADOW },
   featuredImg:       { width: '100%', height: '100%', resizeMode: 'cover' },
-  featuredBadge:     { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: 'rgba(13,110,253,.82)', paddingVertical: 7, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+  featuredBadge:     { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: 'rgba(232,93,79,.82)', paddingVertical: 7, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   featuredBadgeText: { color: '#fff', fontSize: 12, fontWeight: '700' },
   featuredRemove:    { position: 'absolute', top: 8, right: 8 },
   emptyFeatured:     { width: '100%', height: FEATURED_H, borderRadius: RADIUS.lg, borderWidth: 1.5, borderColor: COLORS.primary, borderStyle: 'dashed', backgroundColor: COLORS.primary + '08', alignItems: 'center', justifyContent: 'center', gap: 8 },
@@ -347,7 +349,7 @@ const pg = StyleSheet.create({
   thumb:             { width: THUMB_SIZE, height: THUMB_SIZE, borderRadius: RADIUS.md, overflow: 'hidden', backgroundColor: '#dee2e6', borderWidth: 2, borderColor: 'transparent' },
   thumbFeatured:     { borderColor: COLORS.primary },
   thumbImg:          { width: '100%', height: '100%', resizeMode: 'cover' },
-  thumbStarBadge:    { position: 'absolute', top: 3, left: 3, backgroundColor: 'rgba(13,110,253,.85)', borderRadius: 6, padding: 3 },
+  thumbStarBadge:    { position: 'absolute', top: 3, left: 3, backgroundColor: 'rgba(232,93,79,.85)', borderRadius: 6, padding: 3 },
   thumbMakeFeat:     { position: 'absolute', top: 3, left: 3, backgroundColor: 'rgba(0,0,0,.5)', borderRadius: 6, padding: 3 },
   thumbRemove:       { position: 'absolute', top: 1, right: 1 },
   thumbArrows:       { position: 'absolute', bottom: 2, left: 0, right: 0, flexDirection: 'row', justifyContent: 'center', gap: 4 },
@@ -364,6 +366,8 @@ export default function EditServiceScreen() {
   const { user }       = useAuthStore();
   const webViewRef     = useRef<any>(null);
   const mapHtml        = useRef('');
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
   const [categories, setCategories]   = useState<any[]>([]);
   const [loading, setLoading]         = useState(true);
@@ -416,12 +420,9 @@ export default function EditServiceScreen() {
 
   const goBack = () => router.replace('/(provider)/listings' as any);
 
+  // The Mapbox token is fetched once per app run (shared cache), not on every open of this screen.
   useEffect(() => {
-    const configUrl = BASE_URL.replace(/\/api.*$/, '') + '/api/config';
-    fetch(configUrl)
-      .then(r => r.json())
-      .then(data => setMapboxToken(data?.mapbox_token ?? ''))
-      .catch(() => {});
+    getMapboxToken().then(t => { if (alive.current) setMapboxToken(t); });
   }, []);
 
   useEffect(() => {
@@ -431,6 +432,7 @@ export default function EditServiceScreen() {
           providerApi.getService(id),
           providerApi.getCategories('service'),
         ]);
+        if (!alive.current) return;   // left the screen while loading
         const s       = serviceRes.data;
         const catData = catRes.data;
         const cats    = Array.isArray(catData) ? catData : catData?.data ?? [];
@@ -492,30 +494,36 @@ export default function EditServiceScreen() {
           if (n) setVehicleRegImage(n);
         }
       } catch {
+        if (!alive.current) return;
         Alert.alert('Error', 'Failed to load service.');
         goBack();
       } finally {
-        setLoading(false);
+        if (alive.current) setLoading(false);
       }
     };
     load();
   }, [id]);
 
-  const pickImages = async () => {
+  // pickImages / removeImage / reorderImages are stable (they read the latest list through a ref), so the
+  // memoised PhotoGrid only redraws when the photos themselves change.
+  const imagesRef = useRef<string[]>([]);
+  imagesRef.current = images;
+
+  const pickImages = useCallback(async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) { Alert.alert('Permission needed', 'Please allow photo library access in Settings.'); return; }
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'], allowsMultipleSelection: true,
-      selectionLimit: MAX_IMAGES - images.length, quality: 0.85,
+      selectionLimit: MAX_IMAGES - imagesRef.current.length, quality: 0.85,
     });
     if (!result.canceled)
       setImages(prev => [...prev, ...result.assets.map(a => a.uri)].slice(0, MAX_IMAGES));
-  };
+  }, []);
 
-  const removeImage   = (idx: number) => setImages(prev => prev.filter((_, i) => i !== idx));
-  const reorderImages = (from: number, to: number) => {
+  const removeImage   = useCallback((idx: number) => setImages(prev => prev.filter((_, i) => i !== idx)), []);
+  const reorderImages = useCallback((from: number, to: number) => {
     setImages(prev => { const arr = [...prev]; const item = arr.splice(from, 1)[0]; arr.splice(to, 0, item); return arr; });
-  };
+  }, []);
 
   // Single-document pickers for the two transportation credentials —
   // one file each, not a gallery, so these are separate from pickImages()
@@ -618,6 +626,7 @@ export default function EditServiceScreen() {
 
   // ── Submit ──────────────────────────────────────────────────────────────────
   const handleSubmit = async () => {
+    if (submitting) return;   // a double tap can't send the form twice
     if (!form.name.trim())                 return Alert.alert('Required', 'Service name is required.');
     if (!form.latitude || !form.longitude) return Alert.alert('Required', 'Please set a location.');
     if (showTransportFields) {

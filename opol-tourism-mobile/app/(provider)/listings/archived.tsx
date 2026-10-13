@@ -1,14 +1,17 @@
-import { useCallback, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity,
-  ActivityIndicator, Alert, Image, Modal, ScrollView,
+  ActivityIndicator, Alert, Modal, ScrollView,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { providerApi, BASE_URL } from '../../../src/services/providerApi';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../../src/constants/theme';
+
+const CORAL_DK = '#c73e2f';   // restore actions (was green)
 
 const normalizeImageUrl = (url: string | null | undefined): string | null => {
   if (!url) return null;
@@ -33,6 +36,56 @@ function formatServicePrice(svc: any): string {
   return `₱${svc.price ?? '0'}`;
 }
 
+// ── List card ─────────────────────────────────────────────────────────────
+const ArchivedCard = memo(function ArchivedCard({ item, busy, onOpen, onRestore }: {
+  item: any;
+  busy: boolean;
+  onOpen: (item: any) => void;
+  onRestore: (id: string, name: string) => void;
+}) {
+  const imageUri = normalizeImageUrl(item.image_url);
+  const archivedDate = item.archived_at
+    ? new Date(item.archived_at).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric' })
+    : null;
+
+  return (
+    <TouchableOpacity style={styles.card} activeOpacity={0.8} onPress={() => onOpen(item)}>
+      {/* Thumbnail */}
+      {imageUri ? (
+        <Image source={{ uri: imageUri }} style={styles.thumb} contentFit="cover" cachePolicy="memory-disk" recyclingKey={String(item.id)} transition={120} />
+      ) : (
+        <View style={styles.thumbPlaceholder}>
+          <Ionicons name="construct-outline" size={20} color={COLORS.textMuted} />
+        </View>
+      )}
+
+      {/* Name + category + date */}
+      <View style={styles.cardInfo}>
+        <Text style={styles.cardName} numberOfLines={1}>{item.name}</Text>
+        {item.category ? (
+          <View style={styles.categoryChip}>
+            <Text style={styles.categoryChipText}>{item.category}</Text>
+          </View>
+        ) : null}
+        {archivedDate ? <Text style={styles.cardDate}>Archived {archivedDate}</Text> : null}
+      </View>
+
+      {/* Restore icon button */}
+      <TouchableOpacity
+        style={[styles.restoreIconBtn, busy && { opacity: 0.5 }]}
+        onPress={e => { e.stopPropagation?.(); onRestore(String(item.id), item.name); }}
+        disabled={busy}
+        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+      >
+        {busy
+          ? <ActivityIndicator size="small" color={CORAL_DK} />
+          : <Ionicons name="refresh-outline" size={18} color={CORAL_DK} />
+        }
+      </TouchableOpacity>
+    </TouchableOpacity>
+  );
+});
+
 export default function ArchivedScreen() {
   const router  = useRouter();
   const insets  = useSafeAreaInsets();
@@ -47,44 +100,61 @@ export default function ArchivedScreen() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [modalOpen,     setModalOpen]     = useState(false);
 
+  const loadedOnce = useRef(false);   // spinner only on the first load; coming back refreshes silently
+  const loadSeq    = useRef(0);
+  const detailSeq  = useRef(0);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const alive      = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; if (closeTimer.current) clearTimeout(closeTimer.current); };
+  }, []);
+
   const load = useCallback(async () => {
-    setLoading(true);
+    const seq = ++loadSeq.current;
     try {
       const res = await providerApi.getArchivedServices();
-      setServices(res.data?.data ?? res.data ?? []);
+      if (!alive.current || seq !== loadSeq.current) return;
+      const list = res.data?.data ?? res.data ?? [];
+      setServices(Array.isArray(list) ? list : []);
+      loadedOnce.current = true;
     } catch {
-      Alert.alert('Error', 'Failed to load archived services.');
+      if (alive.current && !loadedOnce.current) Alert.alert('Error', 'Failed to load archived services.');
     } finally {
-      setLoading(false);
+      if (alive.current && seq === loadSeq.current) setLoading(false);
     }
   }, []);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  const openDetail = async (item: any) => {
+  const openDetail = useCallback(async (item: any) => {
     // Show modal immediately with list data so it feels instant
+    if (closeTimer.current) { clearTimeout(closeTimer.current); closeTimer.current = null; }
+    const seq = ++detailSeq.current;
     setSelected(item);
     setFullDetail(null);
     setModalOpen(true);
 
-    // Then fetch full details in the background
+    // Then fetch full details in the background (a reply for a service you've since left is dropped)
     setDetailLoading(true);
     try {
       const res = await providerApi.getService(String(item.id));
-      setFullDetail(res.data?.data ?? res.data);
+      if (alive.current && seq === detailSeq.current) setFullDetail(res.data?.data ?? res.data);
     } catch {
       // Non-fatal — modal still shows with list data
     } finally {
-      setDetailLoading(false);
+      if (alive.current && seq === detailSeq.current) setDetailLoading(false);
     }
-  };
+  }, []);
 
-  const closeDetail = () => {
+  const closeDetail = useCallback(() => {
+    detailSeq.current++;
     setModalOpen(false);
-    setTimeout(() => { setSelected(null); setFullDetail(null); }, 300);
-  };
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    closeTimer.current = setTimeout(() => { setSelected(null); setFullDetail(null); setDetailLoading(false); }, 300);
+  }, []);
 
-  const handleRestore = (id: string, name: string, fromModal = false) => {
+  const handleRestore = useCallback((id: string, name: string, fromModal = false) => {
     Alert.alert(
       'Restore Service',
       `Restore "${name}"? It will become visible to tourists again.`,
@@ -107,64 +177,11 @@ export default function ArchivedScreen() {
         },
       ]
     );
-  };
+  }, [closeDetail]);
 
-  // ── List card ─────────────────────────────────────────────────────────────
-  const renderItem = ({ item }: { item: any }) => {
-    const imageUri  = normalizeImageUrl(item.image_url);
-    const isLoading = restoring === String(item.id);
-    const archivedDate = item.archived_at
-      ? new Date(item.archived_at).toLocaleDateString('en-PH', {
-          month: 'short', day: 'numeric', year: 'numeric',
-        })
-      : null;
-
-    return (
-      <TouchableOpacity
-        style={styles.card}
-        activeOpacity={0.8}
-        onPress={() => openDetail(item)}
-      >
-        {/* Thumbnail */}
-        {imageUri ? (
-          <Image source={{ uri: imageUri }} style={styles.thumb} />
-        ) : (
-          <View style={styles.thumbPlaceholder}>
-            <Ionicons name="construct-outline" size={20} color={COLORS.textMuted} />
-          </View>
-        )}
-
-        {/* Name + category + date */}
-        <View style={styles.cardInfo}>
-          <Text style={styles.cardName} numberOfLines={1}>{item.name}</Text>
-          {item.category ? (
-            <View style={styles.categoryChip}>
-              <Text style={styles.categoryChipText}>{item.category}</Text>
-            </View>
-          ) : null}
-          {archivedDate ? (
-            <Text style={styles.cardDate}>Archived {archivedDate}</Text>
-          ) : null}
-        </View>
-
-        {/* Restore icon button */}
-        <TouchableOpacity
-          style={[styles.restoreIconBtn, isLoading && { opacity: 0.5 }]}
-          onPress={e => {
-            e.stopPropagation?.();
-            handleRestore(String(item.id), item.name);
-          }}
-          disabled={isLoading}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-        >
-          {isLoading
-            ? <ActivityIndicator size="small" color={COLORS.success} />
-            : <Ionicons name="refresh-outline" size={18} color={COLORS.success} />
-          }
-        </TouchableOpacity>
-      </TouchableOpacity>
-    );
-  };
+  const renderItem = useCallback(({ item }: { item: any }) => (
+    <ArchivedCard item={item} busy={restoring === String(item.id)} onOpen={openDetail} onRestore={handleRestore} />
+  ), [restoring, openDetail, handleRestore]);
 
   // ── Detail modal content ──────────────────────────────────────────────────
   const renderDetailModal = () => {
@@ -212,7 +229,7 @@ export default function ArchivedScreen() {
               {/* Hero image */}
               <View style={styles.modalHero}>
                 {imageUri ? (
-                  <Image source={{ uri: imageUri }} style={styles.modalHeroImage} />
+                  <Image source={{ uri: imageUri }} style={styles.modalHeroImage} contentFit="cover" cachePolicy="memory-disk" />
                 ) : (
                   <View style={styles.modalHeroPlaceholder}>
                     <Ionicons name="construct-outline" size={40} color={COLORS.textMuted} />
@@ -350,6 +367,11 @@ export default function ArchivedScreen() {
           data={services}
           keyExtractor={item => String(item.id)}
           renderItem={renderItem}
+          extraData={restoring}
+          initialNumToRender={10}
+          maxToRenderPerBatch={8}
+          windowSize={7}
+          removeClippedSubviews
           contentContainerStyle={
             services.length === 0
               ? styles.listEmpty
@@ -429,8 +451,8 @@ const styles = StyleSheet.create({
   restoreIconBtn: {
     width: 36, height: 36,
     borderRadius: 18,
-    borderWidth: 1, borderColor: COLORS.success + '40',
-    backgroundColor: COLORS.success + '0C',
+    borderWidth: 1, borderColor: CORAL_DK + '40',
+    backgroundColor: CORAL_DK + '0C',
     justifyContent: 'center', alignItems: 'center',
     flexShrink: 0,
   },
@@ -528,7 +550,7 @@ const styles = StyleSheet.create({
   modalActions: { gap: 10 },
   modalRestoreBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-    backgroundColor: COLORS.success,
+    backgroundColor: CORAL_DK,
     borderRadius: RADIUS.lg,
     paddingVertical: 14,
   },

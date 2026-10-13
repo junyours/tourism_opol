@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use App\Models\TouristAttraction;
@@ -16,19 +17,7 @@ class ProfileApiController extends Controller
     {
         $user = $request->user()->load('barangay');
 
-        $stats = [
-            'visited_spots'      => DB::table('visit_history')
-                ->join('tourist_attractions', 'visit_history.tourist_spot_id', '=', 'tourist_attractions.id')
-                ->where('visit_history.tourist_id', $user->id)
-                ->where('tourist_attractions.is_active', true)
-                ->whereNull('tourist_attractions.deleted_at')
-                ->distinct()
-                ->count('visit_history.tourist_spot_id'),
-            'total_visits'       => DB::table('visit_history')->where('tourist_id', $user->id)->count(),
-            'total_reviews'      => DB::table('reviews')->where('user_id', $user->id)->where('is_archived', false)->count(),
-            'total_spots'        => DB::table('tourist_attractions')->where('is_active', true)->whereNull('deleted_at')->count(),
-            'completion_percent' => 0,
-        ];
+        $stats = $this->visitStats($user->id) + ['completion_percent' => 0];
 
         $stats['completion_percent'] = $stats['total_spots'] > 0
             ? (int) round(($stats['visited_spots'] / $stats['total_spots']) * 100)
@@ -74,6 +63,26 @@ class ProfileApiController extends Controller
         ]);
     }
 
+    // The four headline numbers, with the two visit counts worked out in ONE
+    // query (was two) and the whole-island spot total remembered for a few
+    // minutes (it is the same for every tourist and rarely changes).
+    private function visitStats(string $userId): array
+    {
+        $agg = DB::table('visit_history as vh')
+            ->leftJoin('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
+            ->where('vh.tourist_id', $userId)
+            ->selectRaw('COUNT(*) as total_visits, COUNT(DISTINCT CASE WHEN ta.is_active = 1 AND ta.deleted_at IS NULL THEN vh.tourist_spot_id END) as visited_spots')
+            ->first();
+
+        return [
+            'visited_spots' => (int) ($agg->visited_spots ?? 0),
+            'total_visits'  => (int) ($agg->total_visits ?? 0),
+            'total_reviews' => DB::table('reviews')->where('user_id', $userId)->where('is_archived', false)->count(),
+            'total_spots'   => Cache::remember('profile:total_spots', 300, fn () =>
+                DB::table('tourist_attractions')->where('is_active', true)->whereNull('deleted_at')->count()),
+        ];
+    }
+
     public function logs(Request $request)
     {
         $user = $request->user();
@@ -107,49 +116,47 @@ class ProfileApiController extends Controller
                 'tourist_attractions.deleted_at'
             )
             ->orderByDesc(DB::raw('MAX(visit_history.visited_at)'))
-            ->get()
-            ->map(function ($spot) use ($user) {
-                if ($spot->image_url && !str_starts_with($spot->image_url, 'http')) {
-                    $spot->image_url = url('storage/' . $spot->image_url);
-                }
+            ->get();
 
-                $visits = DB::table('visit_history')
-                    ->where('tourist_id', $user->id)
-                    ->where('tourist_spot_id', $spot->spot_id)
-                    ->orderByDesc('visited_at')
-                    ->get(['id', 'visited_at', 'visit_type', 'check_in_method']);
+        // Every visit and every companion row for this tourist, in TWO queries,
+        // then handed out to the right spot / day in PHP (was one query per
+        // spot, plus two more per visit).
+        $visitsBySpot = DB::table('visit_history')
+            ->where('tourist_id', $user->id)
+            ->orderByDesc('visited_at')
+            ->get(['id', 'tourist_spot_id', 'visited_at', 'visit_type', 'check_in_method'])
+            ->groupBy('tourist_spot_id');
 
-                $spot->visits = $visits->map(function ($visit) use ($user) {
-                    $companions = DB::table('visit_history')
-                        ->where('scanned_by', $user->id)
-                        ->where('tourist_spot_id', DB::table('visit_history')->where('id', $visit->id)->value('tourist_spot_id'))
-                        ->whereDate('visited_at', date('Y-m-d', strtotime($visit->visited_at)))
-                        ->whereNotNull('companion_name')
-                        ->get(['companion_name', 'sex', 'origin']);
+        $companionsByDay = DB::table('visit_history')
+            ->where('scanned_by', $user->id)
+            ->whereNotNull('companion_name')
+            ->get(['tourist_spot_id', 'visited_at', 'companion_name', 'sex', 'origin'])
+            ->groupBy(fn ($row) => $row->tourist_spot_id . '|' . substr((string) $row->visited_at, 0, 10));
 
-                    $visit->companions = $companions;
-                    return $visit;
-                });
+        $spots = $spots->map(function ($spot) use ($visitsBySpot, $companionsByDay) {
+            if ($spot->image_url && !str_starts_with($spot->image_url, 'http')) {
+                $spot->image_url = url('storage/' . $spot->image_url);
+            }
 
-                return $spot;
-            });
+            $spot->visits = ($visitsBySpot->get($spot->spot_id) ?? collect())->map(function ($visit) use ($spot, $companionsByDay) {
+                $key = $spot->spot_id . '|' . substr((string) $visit->visited_at, 0, 10);
+                return (object) [
+                    'id'              => $visit->id,
+                    'visited_at'      => $visit->visited_at,
+                    'visit_type'      => $visit->visit_type,
+                    'check_in_method' => $visit->check_in_method,
+                    'companions'      => ($companionsByDay->get($key) ?? collect())->map(fn ($c) => [
+                        'companion_name' => $c->companion_name,
+                        'sex'            => $c->sex,
+                        'origin'         => $c->origin,
+                    ])->values(),
+                ];
+            })->values();
 
-        $stats = [
-            'total_visits'  => DB::table('visit_history')->where('tourist_id', $user->id)->count(),
-            // Only count active spots
-            'visited_spots' => DB::table('visit_history')
-                ->join('tourist_attractions', 'visit_history.tourist_spot_id', '=', 'tourist_attractions.id')
-                ->where('visit_history.tourist_id', $user->id)
-                ->where('tourist_attractions.is_active', true)
-                ->whereNull('tourist_attractions.deleted_at')
-                ->distinct()
-                ->count('visit_history.tourist_spot_id'),
-            'total_spots'   => DB::table('tourist_attractions')
-                ->where('is_active', true)
-                ->whereNull('deleted_at')
-                ->count(),
-            'total_reviews' => DB::table('reviews')->where('user_id', $user->id)->where('is_archived', false)->count(),
-        ];
+            return $spot;
+        });
+
+        $stats = $this->visitStats($user->id);
 
         return response()->json([
             'spots' => $spots,
@@ -177,7 +184,9 @@ class ProfileApiController extends Controller
             'name'         => $spot->name,
             'description'  => $spot->description,
             'address'      => $spot->address,
-            'image_url'    => $spot->image_url ? url('storage/' . $spot->image_url) : null,
+            'image_url'    => $spot->image_url
+                ? (str_starts_with($spot->image_url, 'http') ? $spot->image_url : url('storage/' . $spot->image_url))
+                : null,
             'entrance_fee' => $spot->entrance_fee,
             'barangay_name'=> $spot->barangay?->name,
             'category_name'=> $spot->category?->name,
@@ -191,19 +200,27 @@ class ProfileApiController extends Controller
             ->values()
             ->all();
 
+        // All companions checked in at this spot, ONE query, sorted into days here
+        // (was one query per visit).
+        $companionsByDay = DB::table('visit_history')
+            ->where('scanned_by', $user->id)
+            ->where('tourist_spot_id', $spotId)
+            ->whereNotNull('companion_name')
+            ->get(['visited_at', 'companion_name', 'sex', 'origin'])
+            ->groupBy(fn ($row) => substr((string) $row->visited_at, 0, 10));
+
         $logs = VisitHistory::where('tourist_id', $user->id)
             ->where('tourist_spot_id', $spotId)
             ->orderBy('visited_at', 'desc')
             ->get(['id', 'visited_at', 'check_in_method', 'visit_type', 'notes'])
-            ->map(function ($log) use ($user, $spotId) {
-                $companions = DB::table('visit_history')
-                    ->where('scanned_by', $user->id)
-                    ->where('tourist_spot_id', $spotId)
-                    ->whereDate('visited_at', date('Y-m-d', strtotime($log->visited_at)))
-                    ->whereNotNull('companion_name')
-                    ->get(['companion_name', 'sex', 'origin']);
+            ->map(function ($log) use ($companionsByDay) {
+                $day = \Carbon\Carbon::parse($log->visited_at)->toDateString();
 
-                $log->companions  = $companions;
+                $log->companions  = ($companionsByDay->get($day) ?? collect())->map(fn ($c) => [
+                    'companion_name' => $c->companion_name,
+                    'sex'            => $c->sex,
+                    'origin'         => $c->origin,
+                ])->values();
                 $log->visit_label = match($log->visit_type) {
                     'solo'              => 'Solo Visit',
                     'me_and_companions' => 'With Companions',
@@ -219,14 +236,16 @@ class ProfileApiController extends Controller
             ->orderBy('created_at', 'desc')
             ->get(['id', 'rating', 'comment', 'created_at']);
 
-        $avgRating    = Review::where('tourist_spot_id', $spotId)->where('is_archived', false)->avg('rating') ?? 0;
-        $totalRatings = Review::where('tourist_spot_id', $spotId)->where('is_archived', false)->count();
+        $ratingAgg    = Review::where('tourist_spot_id', $spotId)->where('is_archived', false)
+            ->selectRaw('AVG(rating) as avg_rating, COUNT(*) as total')->first();
+        $avgRating    = $ratingAgg->avg_rating ?? 0;
+        $totalRatings = (int) ($ratingAgg->total ?? 0);
 
         return response()->json([
             'spot'          => $spotData,
             'logs'          => $logs,
             'my_reviews'    => $myReviews,
-            'avg_rating'    => round($avgRating, 1),
+            'avg_rating'    => round((float) $avgRating, 1),
             'total_ratings' => $totalRatings,
             'visit_count'   => $logs->count(),
         ]);

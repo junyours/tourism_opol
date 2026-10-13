@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef, memo } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity,
   RefreshControl, ActivityIndicator, Alert, Modal,
@@ -60,12 +60,14 @@ function serviceBadge(item: any, isArchived = false): { label: string; bg: strin
 }
 
 // ── Facebook-style Service Card ───────────────────────────────
-function ServiceCard({ item, onPress, onToggle, onEdit, onArchive }: {
+// memo + handlers that take the item: the parent passes the SAME functions to every card, so a card
+// only re-renders when its own service changes (not when a filter dropdown opens, etc.).
+const ServiceCard = memo(function ServiceCard({ item, onPress, onToggle, onEdit, onArchive }: {
   item: any;
-  onPress: () => void;
-  onToggle: () => void;
-  onEdit: () => void;
-  onArchive: () => void;
+  onPress: (item: any) => void;
+  onToggle: (item: any) => void;
+  onEdit: (item: any) => void;
+  onArchive: (item: any) => void;
 }) {
   // Credential review status — only meaningful for transportation
   // services (see ProviderApiController::storeService()). 'approved' is
@@ -83,15 +85,22 @@ function ServiceCard({ item, onPress, onToggle, onEdit, onArchive }: {
   const imageUri = normalizeImageUrl(item.image_url);
 
   return (
-    <TouchableOpacity style={s.card} onPress={onPress} activeOpacity={0.93}>
+    <TouchableOpacity style={s.card} onPress={() => onPress(item)} activeOpacity={0.93}>
 
       {/* Hero Image */}
       <View style={s.heroWrap}>
         {imageUri ? (
-          <Image source={{ uri: imageUri }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
+          <Image
+            source={{ uri: imageUri }}
+            style={StyleSheet.absoluteFillObject}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+            recyclingKey={String(item.id)}
+            transition={150}
+          />
         ) : (
           <LinearGradient
-            colors={isActive ? ['#0f4c35', '#1d7a52'] : ['#4a3030', '#7a4040']}
+            colors={isActive ? ['#c73e2f', '#e85d4f'] : ['#4a3030', '#7a4040']}
             style={StyleSheet.absoluteFillObject}
           >
             <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
@@ -178,7 +187,7 @@ function ServiceCard({ item, onPress, onToggle, onEdit, onArchive }: {
           ) : (
           <TouchableOpacity
             style={[s.toggleBtn, { backgroundColor: isActive ? 'rgba(239,68,68,0.08)' : 'rgba(14,159,110,0.08)' }]}
-            onPress={(e) => { e.stopPropagation?.(); onToggle(); }}
+            onPress={(e) => { e.stopPropagation?.(); onToggle(item); }}
           >
             <Ionicons
               name={isActive ? 'pause-circle-outline' : 'play-circle-outline'}
@@ -191,10 +200,10 @@ function ServiceCard({ item, onPress, onToggle, onEdit, onArchive }: {
           </TouchableOpacity>
           )}
           <View style={s.iconBtns}>
-            <TouchableOpacity style={s.iconBtn} onPress={(e) => { e.stopPropagation?.(); onEdit(); }}>
+            <TouchableOpacity style={s.iconBtn} onPress={(e) => { e.stopPropagation?.(); onEdit(item); }}>
               <Ionicons name="pencil-outline" size={15} color={COLORS.primary} />
             </TouchableOpacity>
-            <TouchableOpacity style={[s.iconBtn, { borderColor: '#d97706' + '50' }]} onPress={(e) => { e.stopPropagation?.(); onArchive(); }}>
+            <TouchableOpacity style={[s.iconBtn, { borderColor: '#d97706' + '50' }]} onPress={(e) => { e.stopPropagation?.(); onArchive(item); }}>
               <Ionicons name="archive-outline" size={15} color="#d97706" />
             </TouchableOpacity>
           </View>
@@ -202,7 +211,7 @@ function ServiceCard({ item, onPress, onToggle, onEdit, onArchive }: {
       </View>
     </TouchableOpacity>
   );
-}
+});
 
 // ── Main Screen ───────────────────────────────────────────────
 export default function ListingsScreen() {
@@ -251,20 +260,28 @@ export default function ListingsScreen() {
   const [selectedItem, setSelectedItem] = useState<any>(null);
 
   // ── Load ────────────────────────────────────────────────────
+  const loadedOnce = useRef(false);   // spinner only on the very first load; coming back refreshes silently
+  const loadSeq    = useRef(0);       // a slow older reply must never overwrite a newer one
+  const alive      = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     try {
       const [activeRes, archivedRes] = await Promise.all([
         providerApi.getMyServices(),
         providerApi.getArchivedServices(),
       ]);
-      setServices(activeRes.data?.data ?? activeRes.data ?? []);
+      if (!alive.current || seq !== loadSeq.current) return;
+      const act = activeRes.data?.data ?? activeRes.data ?? [];
+      setServices(Array.isArray(act) ? act : []);
       const archived = archivedRes.data?.data ?? archivedRes.data ?? [];
-      setArchivedCount(archived.length);
+      setArchivedCount(Array.isArray(archived) ? archived.length : 0);
+      loadedOnce.current = true;
     } catch {
-      Alert.alert('Error', 'Failed to load services.');
+      if (alive.current && !loadedOnce.current) Alert.alert('Error', 'Failed to load services.');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (alive.current && seq === loadSeq.current) { setLoading(false); setRefreshing(false); }
     }
   }, []);
 
@@ -302,11 +319,11 @@ export default function ListingsScreen() {
   }, [services, categoryFilter, statusFilter]);
 
   // ── Detail sheet ────────────────────────────────────────────
-  const openDetail = (item: any) => {
+  const openDetail = useCallback((item: any) => {
     setDetailItem(item);
     setDetailVisible(true);
     Animated.spring(sheetAnim, { toValue: 0, useNativeDriver: true, tension: 65, friction: 11 }).start();
-  };
+  }, [sheetAnim]);
 
   const closeDetail = (cb?: () => void) => {
     Animated.timing(sheetAnim, { toValue: SH, duration: 260, useNativeDriver: true }).start(() => {
@@ -317,24 +334,33 @@ export default function ListingsScreen() {
   };
 
   // ── Archive ──────────────────────────────────────────────────
-  const handleArchive = (id: string, name: string, fromDetail = false) => {
-    const doArchive = () => Alert.alert(
-      'Archive Service',
-      `Archive "${name}"? It will be hidden from tourists but you can restore it later.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Archive', style: 'destructive',
-          onPress: async () => {
-            try { await providerApi.archiveService(id); load(); }
-            catch { Alert.alert('Error', 'Could not archive service.'); }
-          },
+  const confirmArchive = useCallback((id: string, name: string) => Alert.alert(
+    'Archive Service',
+    `Archive "${name}"? It will be hidden from tourists but you can restore it later.`,
+    [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Archive', style: 'destructive',
+        onPress: async () => {
+          try { await providerApi.archiveService(id); load(); }
+          catch { Alert.alert('Error', 'Could not archive service.'); }
         },
-      ]
-    );
-    if (fromDetail) closeDetail(doArchive);
-    else doArchive();
+      },
+    ]
+  ), [load]);
+
+  const handleArchive = (id: string, name: string, fromDetail = false) => {
+    if (fromDetail) closeDetail(() => confirmArchive(id, name));
+    else confirmArchive(id, name);
   };
+
+  // Stable handlers shared by every card (see ServiceCard).
+  const cardToggle  = useCallback((item: any) => { setSelectedItem(item); setAvailModal(true); }, []);
+  const cardEdit    = useCallback((item: any) => router.push({ pathname: '/(provider)/listings/edit-service', params: { id: item.id } } as any), [router]);
+  const cardArchive = useCallback((item: any) => confirmArchive(item.id, item.name), [confirmArchive]);
+  const renderCard  = useCallback(({ item }: { item: any }) => (
+    <ServiceCard item={item} onPress={openDetail} onToggle={cardToggle} onEdit={cardEdit} onArchive={cardArchive} />
+  ), [openDetail, cardToggle, cardEdit, cardArchive]);
 
   // ── Availability ─────────────────────────────────────────────
   const openAvailModal = (item: any, fromDetail = false) => {
@@ -390,10 +416,10 @@ export default function ListingsScreen() {
             {/* Hero image */}
             <View style={d.heroWrap}>
               {imageUri ? (
-                <Image source={{ uri: imageUri }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
+                <Image source={{ uri: imageUri }} style={StyleSheet.absoluteFillObject} contentFit="cover" cachePolicy="memory-disk" transition={150} />
               ) : (
                 <LinearGradient
-                  colors={isActive ? ['#0f4c35', '#1d7a52'] : ['#4a3030', '#7a4040']}
+                  colors={isActive ? ['#c73e2f', '#e85d4f'] : ['#4a3030', '#7a4040']}
                   style={StyleSheet.absoluteFillObject}
                 >
                   <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
@@ -777,17 +803,13 @@ export default function ListingsScreen() {
         <FlatList
           data={filteredServices}
           keyExtractor={item => String(item.id)}
-          renderItem={({ item }) => (
-            <ServiceCard
-              item={item}
-              onPress={() => openDetail(item)}
-              onToggle={() => openAvailModal(item)}
-              onEdit={() => router.push({ pathname: '/(provider)/listings/edit-service', params: { id: item.id } } as any)}
-              onArchive={() => handleArchive(item.id, item.name)}
-            />
-          )}
+          renderItem={renderCard}
           contentContainerStyle={s.list}
           showsVerticalScrollIndicator={false}
+          initialNumToRender={6}
+          maxToRenderPerBatch={6}
+          windowSize={7}
+          removeClippedSubviews
           refreshControl={
             <RefreshControl
               refreshing={refreshing}

@@ -20,11 +20,14 @@ class ListingController extends Controller
 
     private function getBarangayId(): ?int
     {
+        // The staff user IS the profiles row, so its own barangay_id is the
+        // answer. The profile relation / raw profiles lookup are only a
+        // fallback (they used to run first, costing 1–2 queries per call).
         $user = Auth::user();
 
-        return $user->profile?->barangay_id
+        return $user->barangay_id
+            ?? $user->profile?->barangay_id
             ?? DB::table('profiles')->where('id', $user->id)->value('barangay_id')
-            ?? $user->barangay_id
             ?? null;
     }
 
@@ -73,28 +76,31 @@ class ListingController extends Controller
                 ->with('error', 'You are not assigned to any barangay.');
         }
 
-        $services = Service::with(['category', 'barangay'])
+        // Only the columns the page prints; categories/barangays as id+name.
+        $services = Service::with('category:id,name')
             ->where('barangay_id', $barangayId)
             ->where('is_archived', false)
             ->latest()->get();
 
-        $products = Product::with(['category', 'barangay'])
+        $products = Product::with(['category:id,name', 'barangay:id,name'])
             ->where('barangay_id', $barangayId)
             ->where('is_archived', false)
             ->latest()->get();
 
-        $archivedServices = Service::with('category')
+        $archivedServices = Service::with('category:id,name')
             ->where('barangay_id', $barangayId)
             ->where('is_archived', true)
             ->latest('updated_at')->get();
 
-        $archivedProducts = Product::with('category')
+        $archivedProducts = Product::with('category:id,name')
             ->where('barangay_id', $barangayId)
             ->where('is_archived', true)
             ->latest('updated_at')->get();
 
-        $productCategories = Category::where('is_active', true)->where('type', 'product')->orderBy('name')->get();
-        $serviceCategories = Category::where('is_active', true)->where('type', 'service')->orderBy('name')->get();
+        $productCategories = Category::where('is_active', true)->where('type', 'product')
+            ->orderBy('name')->get(['id', 'name']);
+        $serviceCategories = Category::where('is_active', true)->where('type', 'service')
+            ->orderBy('name')->get(['id', 'name']);
 
         $archivedServiceCount  = $archivedServices->count();
         $archivedProductCount  = $archivedProducts->count();
@@ -196,30 +202,16 @@ class ListingController extends Controller
     {
         $barangayId = $this->getBarangayId();
 
-        $service = Service::with(['category', 'barangay'])
+        $service = Service::with(['category:id,name', 'barangay:id,name', 'provider:id,full_name'])
             ->where('barangay_id', $barangayId)
             ->findOrFail($id);
 
-        $visibleRatings = \App\Models\ServiceRating::where('service_id', $service->id);
-
-        $stats = [
-            'total_bookings' => \App\Models\TourGuideBooking::whereJsonContains('services', $service->id)->count(),
-            'total_reviews'  => (clone $visibleRatings)->count(),
-            'average_rating' => (clone $visibleRatings)->avg('rating') ?? 0,
-        ];
-
-        // ── Recent bookings — searchable + paginated, same shape as
-        // reviews below. Joined to BookingServiceStatus for THIS
-        // specific service's own status within the booking, since a
-        // combined booking's overall status can differ from any one
-        // service's own status inside it (see
-        // ProviderApiController::formatProviderBooking()'s same
-        // per-service status concept). Search matches the tourist's
-        // name via TourGuideBooking's confirmed tourist() relationship.
-        $bookingsQuery = \App\Models\TourGuideBooking::with('tourist')
+        // ── Recent bookings — searchable + paginated.
+        $bookingsQuery = \App\Models\TourGuideBooking::with('tourist:id,full_name')
             ->whereJsonContains('services', $service->id);
 
-        if ($request->filled('bookings_search')) {
+        $bookingSearch = $request->filled('bookings_search');
+        if ($bookingSearch) {
             $term = $request->input('bookings_search');
             $bookingsQuery->whereHas('tourist', fn($q) => $q->where('full_name', 'LIKE', "%{$term}%"));
         }
@@ -229,21 +221,30 @@ class ListingController extends Controller
             ->paginate(10, ['*'], 'bookings_page')
             ->withQueryString();
 
-        $bookings->getCollection()->transform(function ($booking) use ($service) {
-            $myStatus = \App\Models\BookingServiceStatus::where('booking_id', $booking->id)
-                ->where('service_id', $service->id)
-                ->value('status');
-            $booking->service_status = $myStatus ?? $booking->status;
+        // This service's own status inside each booking — ONE query for the
+        // whole page (was one query per booking row).
+        $statusByBooking = \App\Models\BookingServiceStatus::where('service_id', $service->id)
+            ->whereIn('booking_id', $bookings->getCollection()->pluck('id'))
+            ->pluck('status', 'booking_id');
+
+        $bookings->getCollection()->transform(function ($booking) use ($statusByBooking) {
+            $booking->service_status = $statusByBooking->get($booking->id) ?? $booking->status;
             return $booking;
         });
 
-        // ── Reviews — comment/anonymous_name search happens in SQL; the
-        // reviewer's real name (for non-anonymous ratings) is resolved
-        // afterward via each review's booking_id against
-        // TourGuideBooking's confirmed tourist() relationship, batched
-        // into one query rather than N+1 per review, since
-        // ServiceRating itself isn't confirmed to have its own
-        // booking() relationship anywhere in this codebase.
+        // ── Reviews — count + average in ONE aggregate query.
+        $agg = \App\Models\ServiceRating::where('service_id', $service->id)
+            ->selectRaw('COUNT(*) AS c, AVG(rating) AS a')->first();
+
+        $stats = [
+            // Unsearched, the paginator total IS the booking count — skip a second JSON scan.
+            'total_bookings' => $bookingSearch
+                ? \App\Models\TourGuideBooking::whereJsonContains('services', $service->id)->count()
+                : $bookings->total(),
+            'total_reviews'  => (int) ($agg->c ?? 0),
+            'average_rating' => (float) ($agg->a ?? 0),
+        ];
+
         $reviewsQuery = \App\Models\ServiceRating::where('service_id', $service->id);
 
         if ($request->filled('reviews_search')) {
@@ -260,10 +261,12 @@ class ListingController extends Controller
             ->withQueryString();
 
         $bookingIds = $reviews->getCollection()->pluck('booking_id')->filter()->unique();
-        $bookingTourists = \App\Models\TourGuideBooking::with('tourist')
-            ->whereIn('id', $bookingIds)
-            ->get()
-            ->keyBy('id');
+        $bookingTourists = $bookingIds->isEmpty()
+            ? collect()
+            : \App\Models\TourGuideBooking::with('tourist:id,full_name')
+                ->whereIn('id', $bookingIds)
+                ->get()
+                ->keyBy('id');
 
         $reviews->getCollection()->transform(function ($review) use ($bookingTourists) {
             $booking = $bookingTourists->get($review->booking_id);

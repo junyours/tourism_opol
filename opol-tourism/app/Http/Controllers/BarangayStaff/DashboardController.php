@@ -31,12 +31,15 @@ class DashboardController extends Controller
         if ($period === 'monthly') {
             $month = (int) $request->input('month', now()->month);
             $year  = (int) $request->input('year',  now()->year);
-            $query->whereMonth($column, $month)->whereYear($column, $year);
+            // Date range (not MONTH()/YEAR()) so MySQL can use the date index
+            $from = Carbon::create($year, $month, 1)->startOfMonth();
+            $query->whereBetween($column, [$from, $from->copy()->endOfMonth()]);
             return;
         }
 
         if ($period === 'yearly') {
-            $query->whereYear($column, (int) $request->input('year', now()->year));
+            $from = Carbon::create((int) $request->input('year', now()->year), 1, 1)->startOfYear();
+            $query->whereBetween($column, [$from, $from->copy()->endOfYear()]);
             return;
         }
 
@@ -118,7 +121,7 @@ class DashboardController extends Controller
 
         if ($range === '12') {
             $rows = (clone $query)
-                ->whereYear($column, $year)
+                ->whereBetween($column, [Carbon::create($year, 1, 1)->startOfYear(), Carbon::create($year, 12, 31)->endOfYear()])
                 ->selectRaw("MONTH({$column}) as m, COUNT(*) as count")
                 ->groupByRaw("MONTH({$column})")
                 ->pluck('count', 'm');
@@ -180,8 +183,7 @@ class DashboardController extends Controller
             $year  = (int) $request->input('year',  now()->year);
             return (clone $base)
                 ->selectRaw("DATE_FORMAT(vh.visited_at, '%e %b') as month, DAY(vh.visited_at) as month_num, COUNT(*) as count")
-                ->whereMonth('vh.visited_at', $month)
-                ->whereYear('vh.visited_at', $year)
+                ->whereBetween('vh.visited_at', [Carbon::create($year, $month, 1)->startOfMonth(), Carbon::create($year, $month, 1)->endOfMonth()])
                 ->groupByRaw("DAY(vh.visited_at), DATE_FORMAT(vh.visited_at, '%e %b')")
                 ->orderByRaw("DAY(vh.visited_at)")
                 ->get();
@@ -230,8 +232,7 @@ class DashboardController extends Controller
             $year  = (int) $request->input('year',  now()->year);
             return (clone $base)
                 ->selectRaw("DATE_FORMAT(created_at, '%e %b') as month, DAY(created_at) as month_num, COUNT(*) as count")
-                ->whereMonth('created_at', $month)
-                ->whereYear('created_at', $year)
+                ->whereBetween('created_at', [Carbon::create($year, $month, 1)->startOfMonth(), Carbon::create($year, $month, 1)->endOfMonth()])
                 ->groupByRaw("DAY(created_at), DATE_FORMAT(created_at, '%e %b')")
                 ->orderByRaw("DAY(created_at)")
                 ->get();
@@ -370,19 +371,26 @@ class DashboardController extends Controller
 
     private function enrichSpots(\Illuminate\Support\Collection $spots): \Illuminate\Support\Collection
     {
-        return $spots->map(function ($spot) {
+        // One grouped query for every spot that has no rating yet (was 2 queries per spot).
+        $missing = $spots->filter(fn($s) => !isset($s->avg_rating))->pluck('id')->all();
+        $stats   = empty($missing) ? collect() : DB::table('reviews')
+            ->whereIn('tourist_spot_id', $missing)
+            ->where('is_archived', false)
+            ->where('is_visible', true)
+            ->selectRaw('tourist_spot_id, AVG(rating) as avg_rating, COUNT(*) as rating_count')
+            ->groupBy('tourist_spot_id')
+            ->get()
+            ->keyBy('tourist_spot_id');
+
+        return $spots->map(function ($spot) use ($stats) {
             $images    = json_decode($spot->images ?? '[]', true);
             $raw       = $spot->image_url ?? ($images[0] ?? null);
             $spot->img = $raw ? (str_starts_with($raw, 'http') ? $raw : asset('storage/' . $raw)) : null;
 
             if (!isset($spot->avg_rating)) {
-                $rq = DB::table('reviews')
-                    ->where('tourist_spot_id', $spot->id)
-                    ->where('is_archived', false)
-                    ->where('is_visible', true);
-                $avg = $rq->avg('rating');
-                $spot->avg_rating   = $avg ? round((float) $avg, 1) : null;
-                $spot->rating_count = $rq->count();
+                $row = $stats->get($spot->id);
+                $spot->avg_rating   = ($row && $row->avg_rating) ? round((float) $row->avg_rating, 1) : null;
+                $spot->rating_count = $row ? (int) $row->rating_count : 0;
             }
 
             return $spot;
@@ -687,8 +695,8 @@ class DashboardController extends Controller
             ->where('ta.barangay_id', $barangayId)
             ->selectRaw('
                 COUNT(*) as total,
-                SUM(CASE WHEN MONTH(vh.visited_at) = ? AND YEAR(vh.visited_at) = ? THEN 1 ELSE 0 END) as this_month
-            ', [now()->month, now()->year])
+                SUM(CASE WHEN vh.visited_at >= ? AND vh.visited_at <= ? THEN 1 ELSE 0 END) as this_month
+            ', [now()->startOfMonth(), now()->endOfMonth()])
             ->first();
 
         $activeTotal   = $spotStats->active + $serviceStats->active + $productStats->active;
@@ -714,7 +722,7 @@ class DashboardController extends Controller
                 ->unionAll(DB::table('products')->selectRaw("'product' as type, created_at")
                     ->where('barangay_id', $barangayId)->where('is_archived', false));
         }, 'all_listings')
-            ->whereRaw('MONTH(created_at) = ? AND YEAR(created_at) = ?', [now()->month, now()->year])
+            ->whereBetween('created_at', [now()->startOfMonth(), now()->endOfMonth()])
             ->selectRaw('type, COUNT(*) as count')
             ->groupBy('type')
             ->pluck('count', 'type');
@@ -759,7 +767,11 @@ class DashboardController extends Controller
         );
 
         // ── Top Rated Spots (barangay-scoped, 10+ visits) ─────────
-        $topRatedSpots = $this->enrichSpots($this->buildTopRatedSpots($barangayId));
+        // Changes slowly (needs 10+ visits and reviews) — cached for 5 minutes per barangay
+        $topRatedSpots = \Illuminate\Support\Facades\Cache::remember(
+            'barangay.dash.top_rated.' . $barangayId, 300,
+            fn() => $this->enrichSpots($this->buildTopRatedSpots($barangayId))
+        );
 
         // ── Visitor demographics (all-time) ───────────────────────
         $visitorSex = DB::table('visit_history as vh')
@@ -825,7 +837,8 @@ class DashboardController extends Controller
 
         $barangayId = $barangay->id;
 
-        $topSpots = $this->enrichSpots($this->buildTopSpots($request, $barangayId, 3));
+        $topSpots    = $this->enrichSpots($this->buildTopSpots($request, $barangayId, 3));
+        $countryData = $this->buildCountryData($request, $barangayId, 300);
 
         return response()->json([
             'stats' => [
@@ -836,8 +849,8 @@ class DashboardController extends Controller
             'topSpots'            => $topSpots,
             'genderData'          => $this->buildGenderData($request, $barangayId),
             'originData'          => $this->buildOriginData($request, $barangayId),
-            'countryData'         => $this->buildCountryData($request, $barangayId, 300),
-            'countryAll'          => $this->buildCountryData($request, $barangayId, 300),
+            'countryData'         => $countryData,
+            'countryAll'          => $countryData,   // same list — was running the identical query twice
             'label'               => $this->buildLabel($request),
             'trendLabel'          => $this->buildTrendLabel($request),
             'visitsTrendLabel'    => $request->input('period', 'overall') === 'overall'

@@ -1,14 +1,14 @@
-import React, { useEffect, useState, useRef, memo } from 'react';
+import React, { useEffect, useState, useRef, useMemo, useCallback, memo } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   ActivityIndicator, Linking, Dimensions, Animated, FlatList,
-  TextInput, Alert, Modal, StatusBar,
+  TextInput, Alert, Modal, StatusBar, AppState,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { spotsApi, reviewsApi } from '../../../services/api';
 import { useAuthStore } from '../../../stores/authStore';
 import PaymentCelebration from '../../../../components/PaymentCelebration'; // adjust path
@@ -19,8 +19,8 @@ const HERO_H = SH * 0.52;
 const T = {
   coral:    '#e85d4f',
   coralDk:  '#c73e2f',
-  teal:     '#2d6a4f',  
-  tealLight:'#40916c',
+  teal:     '#c73e2f',
+  tealLight:'#e85d4f',
   success:  '#0e9f6e',
   ink:      '#2d1f1c',
   ink2:     '#5c4038',
@@ -79,6 +79,58 @@ function ExpandableComment({ text, expanded, onToggle, style }: {
     </View>
   );
 }
+
+// ── One review in the general list (memoized) ──────────────────
+// Typing in the review box re-renders the whole screen on every keystroke;
+// memoizing each card means the existing reviews are skipped instead of
+// being rebuilt each time.
+const ReviewItem = memo(function ReviewItem({ r, isMine, expanded, onToggle, onMenu }: {
+  r: any; isMine: boolean; expanded: boolean;
+  onToggle: (id: string) => void; onMenu: (r: any) => void;
+}) {
+  return (
+    <TouchableOpacity
+      style={s.reviewCard}
+      activeOpacity={r.comment ? 0.85 : 1}
+      onPress={() => { if (r.comment) onToggle(r.id); }}
+    >
+      <View style={s.reviewHeader}>
+        <View style={[s.avatar, isMine && { backgroundColor: T.coral }]}>
+          <Text style={s.avatarTxt}>{isMine ? 'You' : (r.user_name ?? 'A')[0].toUpperCase()}</Text>
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={s.reviewerName} numberOfLines={1}>
+            {isMine
+              ? (r.is_anonymous ? (r.anonymous_name || 'Anonymous Traveler') : 'Your Review')
+              : (r.user_name ?? 'Anonymous')}
+          </Text>
+          {isMine && r.is_anonymous && (
+            <Text style={s.reviewerNameSub}>(Your review)</Text>
+          )}
+          <StarRating rating={r.rating ?? 0} size={13} />
+        </View>
+        {r.created_at && (
+          <Text style={s.reviewDate}>
+            {new Date(r.created_at).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })}
+          </Text>
+        )}
+        {isMine && (
+          <TouchableOpacity onPress={() => onMenu(r)} style={{ padding: 6 }}>
+            <Ionicons name="ellipsis-vertical" size={16} color={T.ink3} />
+          </TouchableOpacity>
+        )}
+      </View>
+      {r.comment && (
+        <ExpandableComment
+          text={r.comment}
+          expanded={expanded}
+          onToggle={() => onToggle(r.id)}
+          style={s.reviewComment}
+        />
+      )}
+    </TouchableOpacity>
+  );
+});
 
 function ActionSheet({ visible, onClose, onEdit, onDelete }: {
   visible: boolean; onClose: () => void; onEdit: () => void; onDelete: () => void;
@@ -171,58 +223,64 @@ const vp = StyleSheet.create({
 });
 
 // ── Swipeable image hero — same pattern as SlideHero in login ──
+// Memoized, and it only auto-advances while this screen is on top and the
+// app is open (it used to keep ticking - and animating on the JS thread -
+// even after you navigated away). The progress bar now runs on the native
+// thread too.
 const SpotImageHero = memo(function SpotImageHero({
   images,
   spot,
   onBack,
   insetTop,
   scrollY,
+  active,
 }: {
   images: string[];
   spot: any;
-  reviews: any[];
-  rating: number;
   onBack: () => void;
   insetTop: number;
   scrollY: Animated.Value;
+  active: boolean;
 }) {
   const flatRef = useRef<FlatList>(null);
-  const timer   = useRef<ReturnType<typeof setInterval> | null>(null);
   const curr    = useRef(0);
   const [dot, setDot] = useState(0);
   const progress = useRef(new Animated.Value(0)).current;
   const animRef  = useRef<Animated.CompositeAnimation | null>(null);
 
-  const startProgress = () => {
+  const startProgress = useCallback(() => {
+    animRef.current?.stop();
     progress.setValue(0);
     animRef.current = Animated.timing(progress, {
-      toValue: 1, duration: 4000, useNativeDriver: false,
+      toValue: 1, duration: 4000, useNativeDriver: true,
     });
     animRef.current.start();
-  };
+  }, [progress]);
 
   useEffect(() => {
-    if (!images.length) return;
+    if (images.length <= 1 || !active) {
+      animRef.current?.stop();
+      return;
+    }
     startProgress();
-    if (images.length <= 1) return;
-    timer.current = setInterval(() => {
+    const timer = setInterval(() => {
       curr.current = (curr.current + 1) % images.length;
       flatRef.current?.scrollToIndex({ index: curr.current, animated: true });
       setDot(curr.current);
       startProgress();
     }, 4000);
     return () => {
-      if (timer.current) clearInterval(timer.current);
-      if (animRef.current) animRef.current.stop();
+      clearInterval(timer);
+      animRef.current?.stop();
     };
-  }, [images]);
+  }, [images, active, startProgress]);
 
   const onScroll = (e: any) => {
     const idx = Math.round(e.nativeEvent.contentOffset.x / SW);
     if (idx !== curr.current) {
       curr.current = idx;
       setDot(idx);
-      startProgress();
+      if (active && images.length > 1) startProgress();
     }
   };
 
@@ -232,8 +290,7 @@ const SpotImageHero = memo(function SpotImageHero({
     extrapolate: 'clamp',
   });
 
-  const rating   = Number(spot?.average_rating ?? 0);
-  const reviews  = []; // passed via prop in parent render
+  const rating = Number(spot?.average_rating ?? 0);
 
   return (
     <View style={{ height: HERO_H, overflow: 'hidden' }}>
@@ -247,14 +304,19 @@ const SpotImageHero = memo(function SpotImageHero({
               pagingEnabled
               showsHorizontalScrollIndicator={false}
               onMomentumScrollEnd={onScroll}
-              keyExtractor={(_, i) => `img-${i}`}
+              keyExtractor={(uri, i) => `${i}-${uri}`}
+              getItemLayout={(_, index) => ({ length: SW, offset: SW * index, index })}
+              initialNumToRender={1}
+              maxToRenderPerBatch={2}
+              windowSize={3}
               renderItem={({ item }) => (
                 <View style={{ width: SW, height: HERO_H }}>
                   <Image
                     source={{ uri: item }}
                     style={StyleSheet.absoluteFillObject}
                     contentFit="cover"
-                    transition={600}
+                    transition={250}
+                    cachePolicy="memory-disk"
                   />
                   <LinearGradient
                     colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.15)', 'rgba(0,0,0,0.75)']}
@@ -274,11 +336,12 @@ const SpotImageHero = memo(function SpotImageHero({
               </View>
             )}
 
-            {/* Progress bar */}
+            {/* Progress bar (slides in from the left, native-driven) */}
             {images.length > 1 && (
               <View style={ih.progressTrack}>
                 <Animated.View style={[ih.progressBar, {
-                  width: progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }),
+                  width: SW,
+                  transform: [{ translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [-SW, 0] }) }],
                 }]} />
               </View>
             )}
@@ -292,7 +355,7 @@ const SpotImageHero = memo(function SpotImageHero({
             )}
           </>
         ) : (
-          <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={StyleSheet.absoluteFillObject}>
+          <LinearGradient colors={['#e85d4f', '#c73e2f']} style={StyleSheet.absoluteFillObject}>
             <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
               <Text style={{ fontSize: 72 }}>🏖️</Text>
             </View>
@@ -400,14 +463,19 @@ export default function SpotDetailScreen() {
     }
   };
 
-  const toggleCommentExpanded = (reviewId: string) => {
+  const toggleCommentExpanded = useCallback((reviewId: string) => {
     setExpandedComments(prev => {
       const next = new Set(prev);
       if (next.has(reviewId)) next.delete(reviewId);
       else next.add(reviewId);
       return next;
     });
-  };
+  }, []);
+
+  const openReviewMenu = useCallback((r: any) => {
+    setEditingReview(r);
+    setShowActionSheet(true);
+  }, []);
   const [myReview, setMyReview]       = useState<any>(null);
   const [myAverageRating, setMyAverageRating] = useState<number | null>(null);
   const [myReviewCount, setMyReviewCount]     = useState(0);
@@ -442,10 +510,18 @@ export default function SpotDetailScreen() {
     extrapolate: 'clamp',
   });
 
+  // Only the newest load() may update the screen - a slow older response
+  // (e.g. right after submitting a review, or switching spots) can't
+  // overwrite a newer one, and nothing updates after the screen is closed.
+  const reqId = useRef(0);
+  useEffect(() => () => { reqId.current++; }, []);
+
   const load = () => {
     if (!id) return;
+    const my = ++reqId.current;
     spotsApi.show(id, visitId ? { visit_id: visitId } : undefined)
       .then(r => {
+        if (my !== reqId.current) return;
         const spotData = r.data?.spot ?? r.data?.data ?? r.data;
         setSpot(spotData);
         setReviews(r.data?.reviews ?? []);
@@ -477,8 +553,8 @@ export default function SpotDetailScreen() {
           setEditingReview(null);
         }
       })
-      .catch(() => setError(true))
-      .finally(() => setLoading(false));
+      .catch(() => { if (my === reqId.current) setError(true); })
+      .finally(() => { if (my === reqId.current) setLoading(false); });
   };
 
   // If this screen instance gets reused for a second "Review this spot"
@@ -585,7 +661,30 @@ export default function SpotDetailScreen() {
     }
   }, [reviewExpanded, reviewSectionY]);
 
-  const handleBack = () => { router.back(); };
+  // Hero images: de-duplicated list, rebuilt only when the URLs themselves
+  // change (it used to be a new array on every render, which restarted the
+  // hero's slideshow timer on every keystroke in the review box).
+  const imagesKey = spot
+    ? Array.from(new Set(
+        [spot.image_url, ...(spot.images ?? []).map((i: any) => i?.url ?? i?.image_url ?? i)]
+          .filter((u: any) => typeof u === 'string' && u),
+      )).join('\n')
+    : '';
+  const images = useMemo<string[]>(() => (imagesKey ? imagesKey.split('\n') : []), [imagesKey]);
+
+  // The hero only auto-advances while this screen is on top and the app is open.
+  const [focused, setFocused]     = useState(true);
+  const [appActive, setAppActive] = useState(true);
+  useFocusEffect(useCallback(() => {
+    setFocused(true);
+    return () => setFocused(false);
+  }, []));
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', st => setAppActive(st === 'active'));
+    return () => sub.remove();
+  }, []);
+
+  const handleBack = useCallback(() => { router.back(); }, [router]);
 
   const handleViewOnMap = () => {
     if (cameFromMap) {
@@ -748,9 +847,6 @@ export default function SpotDetailScreen() {
     </View>
   );
 
-  const images: string[] = spot.images?.map((i: any) => i.url ?? i.image_url ?? i).filter((i: any) => typeof i === 'string') ?? [];
-  if (spot.image_url && !images.includes(spot.image_url)) images.unshift(spot.image_url);
-
   const rating   = Number(spot.average_rating ?? 0);
   const hasFee   = Number(spot.entrance_fee ?? 0) > 0;
   const hasPhone = !!spot.contact_phone;
@@ -767,7 +863,7 @@ export default function SpotDetailScreen() {
 
       {/* Sticky Header */}
       <Animated.View style={[s.stickyHeader, { paddingTop: insets.top, opacity: headerOpacity }]}>
-        <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={StyleSheet.absoluteFillObject} />
+        <LinearGradient colors={['#e85d4f', '#c73e2f']} style={StyleSheet.absoluteFillObject} />
         <TouchableOpacity style={s.stickyBack} onPress={handleBack}>
           <Ionicons name="arrow-back" size={20} color={T.white} />
         </TouchableOpacity>
@@ -785,11 +881,10 @@ export default function SpotDetailScreen() {
         <SpotImageHero
           images={images}
           spot={spot}
-          reviews={reviews}
-          rating={rating}
           onBack={handleBack}
           insetTop={insets.top}
           scrollY={scrollY}
+          active={focused && appActive}
         />
 
         {/* Content */}
@@ -828,7 +923,7 @@ export default function SpotDetailScreen() {
           <View style={s.actionRow}>
             {hasGPS && (
               <TouchableOpacity style={s.actionBtn} onPress={handleViewOnMap} activeOpacity={0.85}>
-                <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={s.actionBtnInner}
+                <LinearGradient colors={['#e85d4f', '#c73e2f']} style={s.actionBtnInner}
                   start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
                   <Ionicons name={mapBtnIcon} size={17} color={T.white} />
                   <Text style={s.actionBtnTxt}>{mapBtnLabel}</Text>
@@ -937,7 +1032,7 @@ export default function SpotDetailScreen() {
                   onPress={() => router.push({ pathname: '/(tourist)/spots/[id]', params: { id: String(n.id) } } as any)}
                   activeOpacity={0.85}>
                   {n.image_url
-                    ? <Image source={{ uri: n.image_url }} style={s.nearbyImg} contentFit="cover" />
+                    ? <Image source={{ uri: n.image_url }} style={s.nearbyImg} contentFit="cover" cachePolicy="memory-disk" />
                     : <View style={[s.nearbyImg, { backgroundColor: T.sand, justifyContent: 'center', alignItems: 'center' }]}>
                         <Text style={{ fontSize: 22 }}>🏖️</Text>
                       </View>
@@ -1173,61 +1268,18 @@ export default function SpotDetailScreen() {
               </View>
             )}
 
-            {!reviewsPageLoading && otherReviews.map((r: any, i: number) => {
-              // Detect ANY of the tourist's own reviews here (from a
-              // different visit than the one currently loaded as
-              // myReview), not just the single one tied to this specific
-              // visit — so every one of your reviews consistently shows
-              // "You" and the "(Your review)" tag, not just whichever one
-              // happens to match the current visit context.
-              const isMine = !!currentUser?.id && r.user_id === currentUser.id;
-              return (
-                <TouchableOpacity
-                  key={i}
-                  style={s.reviewCard}
-                  activeOpacity={r.comment ? 0.85 : 1}
-                  onPress={() => { if (r.comment) toggleCommentExpanded(r.id); }}
-                >
-                  <View style={s.reviewHeader}>
-                    <View style={[s.avatar, isMine && { backgroundColor: T.coral }]}>
-                      <Text style={s.avatarTxt}>{isMine ? 'You' : (r.user_name ?? 'A')[0].toUpperCase()}</Text>
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.reviewerName} numberOfLines={1}>
-                        {isMine
-                          ? (r.is_anonymous ? (r.anonymous_name || 'Anonymous Traveler') : 'Your Review')
-                          : (r.user_name ?? 'Anonymous')}
-                      </Text>
-                      {isMine && r.is_anonymous && (
-                        <Text style={s.reviewerNameSub}>(Your review)</Text>
-                      )}
-                      <StarRating rating={r.rating ?? 0} size={13} />
-                    </View>
-                    {r.created_at && (
-                      <Text style={s.reviewDate}>
-                        {new Date(r.created_at).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' })}
-                      </Text>
-                    )}
-                    {isMine && (
-                      <TouchableOpacity
-                        onPress={() => { setEditingReview(r); setShowActionSheet(true); }}
-                        style={{ padding: 6 }}
-                      >
-                        <Ionicons name="ellipsis-vertical" size={16} color={T.ink3} />
-                      </TouchableOpacity>
-                    )}
-                  </View>
-                  {r.comment && (
-                    <ExpandableComment
-                      text={r.comment}
-                      expanded={expandedComments.has(r.id)}
-                      onToggle={() => toggleCommentExpanded(r.id)}
-                      style={s.reviewComment}
-                    />
-                  )}
-                </TouchableOpacity>
-              );
-            })}
+            {!reviewsPageLoading && otherReviews.map((r: any, i: number) => (
+              <ReviewItem
+                key={r.id ?? i}
+                r={r}
+                // ANY of the tourist's own reviews (from a different visit than
+                // the one loaded as myReview) shows "You" + the "(Your review)" tag.
+                isMine={!!currentUser?.id && r.user_id === currentUser.id}
+                expanded={expandedComments.has(r.id)}
+                onToggle={toggleCommentExpanded}
+                onMenu={openReviewMenu}
+              />
+            ))}
 
             {reviewsMeta.last_page > 1 && (
               <View style={s.paginationRow}>
@@ -1320,7 +1372,7 @@ const ih = StyleSheet.create({
   dots:         { position: 'absolute', bottom: 40, right: 16, flexDirection: 'column', gap: 5 },
   dot:          { width: 3, height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.3)' },
   dotActive:    { height: 18, backgroundColor: '#e85d4f' },
-  progressTrack:{ position: 'absolute', bottom: 28, left: 0, right: 0, height: 2, backgroundColor: 'rgba(255,255,255,0.1)' },
+  progressTrack:{ position: 'absolute', bottom: 28, left: 0, right: 0, height: 2, backgroundColor: 'rgba(255,255,255,0.1)', overflow: 'hidden' },
   progressBar:  { height: 2, backgroundColor: '#e85d4f', opacity: 0.85 },
   counterPill:  { position: 'absolute', right: 14, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(0,0,0,0.45)', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5 },
   counterTxt:   { color: 'rgba(255,255,255,0.9)', fontSize: 11, fontWeight: '700' },
@@ -1425,7 +1477,7 @@ const s = StyleSheet.create({
   myReviewCard:    { borderRadius: 16, padding: 14, marginBottom: 12, overflow: 'hidden', borderWidth: 1.5, borderColor: T.coral + '30' },
   reviewCard:      { backgroundColor: T.white, borderRadius: 16, padding: 14, marginBottom: 10, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2 },
   reviewHeader:    { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
-  avatar:          { width: 38, height: 38, borderRadius: 19, backgroundColor: T.teal, justifyContent: 'center', alignItems: 'center' },
+  avatar:          { width: 38, height: 38, borderRadius: 19, backgroundColor: T.ink2, justifyContent: 'center', alignItems: 'center' },
   avatarTxt:       { color: T.white, fontWeight: '800', fontSize: 12 },
   reviewerName:    { fontWeight: '700', fontSize: 13, color: T.ink, marginBottom: 3 },
   reviewerNameSub: { fontWeight: '500', fontSize: 11.5, color: T.ink3, marginBottom: 2 },

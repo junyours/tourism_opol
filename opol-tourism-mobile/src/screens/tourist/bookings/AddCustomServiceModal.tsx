@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View, Text, Modal, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, TextInput,
 } from 'react-native';
@@ -55,23 +55,27 @@ export default function AddCustomServiceModal({
     return () => { cancelled = true; };
   }, [visible]);
 
-  const enrich = (s: any) => ({
-    ...s,
-    is_transport: s.base_fare != null || s.price_per_km != null,
-    is_accommodation: Number(s.category_id) === 23,
-  });
-
-  const shown = services
-    .filter(s => !excludeIds.includes(s.id))
-    .filter(s => !q.trim() || String(s.name ?? '').toLowerCase().includes(q.trim().toLowerCase()))
-    .map(enrich)
-    .filter(s => {
-      const k = kindOf(s);
-      if (swapKind) return k === swapKind;          // swap: like for like
-      if (k === 'transport') return !hasTransport;  // add: one ride at most
-      if (k === 'stay') return !hasAccommodation;   // add: one stay at most
-      return true;
-    });
+  // Recomputed only when the inputs change (typing in the search box
+  // shouldn't re-enrich and re-filter on unrelated renders).
+  const shown = useMemo(() => {
+    const exclude = new Set(excludeIds);
+    const needle = q.trim().toLowerCase();
+    return services
+      .filter(s => !exclude.has(s.id))
+      .filter(s => !needle || String(s.name ?? '').toLowerCase().includes(needle))
+      .map(s => ({
+        ...s,
+        is_transport: s.base_fare != null || s.price_per_km != null,
+        is_accommodation: Number(s.category_id) === 23,
+      }))
+      .filter(s => {
+        const k = kindOf(s);
+        if (swapKind) return k === swapKind;          // swap: like for like
+        if (k === 'transport') return !hasTransport;  // add: one ride at most
+        if (k === 'stay') return !hasAccommodation;   // add: one stay at most
+        return true;
+      });
+  }, [services, excludeIds, q, swapKind, hasTransport, hasAccommodation]);
 
   const emptyText = swapKind
     ? `No other ${KIND_LABEL[swapKind]} available to swap in.`

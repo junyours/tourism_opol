@@ -63,7 +63,7 @@
         <div class="sec-image-field {{ ($bg['media_type'] ?? '') === 'image' ? '' : 'd-none' }}">
             @if(!empty($bg['display_url']) && ($bg['media_type'] ?? '') === 'image')
                 <div class="hero-current-photo">
-                    <img src="{{ $bg['display_url'] }}" alt="Current {{ $bgLabel }} background">
+                    <img src="{{ $bg['display_url'] }}" loading="lazy" decoding="async" alt="Current {{ $bgLabel }} background">
                     <span><i class="bi bi-check-circle-fill"></i> Current photo</span>
                 </div>
             @endif

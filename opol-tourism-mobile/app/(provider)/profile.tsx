@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet,
   Alert, ActivityIndicator, RefreshControl, Modal,
@@ -9,7 +9,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import PasswordStrength, { isPasswordValid } from '../../src/components/PasswordStrength';
 import { useAuthStore } from '../../src/stores/authStore';
@@ -98,7 +98,7 @@ function ImageViewerModal({ uri, visible, onClose }: {
         <TouchableOpacity style={iv.closeBtn} onPress={onClose}>
           <Ionicons name="close-circle" size={36} color={T.white} />
         </TouchableOpacity>
-        <Image source={{ uri }} style={iv.image} contentFit="contain" />
+        <Image source={{ uri }} style={iv.image} contentFit="contain" cachePolicy="memory-disk" />
       </View>
     </Modal>
   );
@@ -614,27 +614,43 @@ export default function ProviderProfileScreen() {
   const avatarUrl = resolveAvatar(user?.avatar_url);
   const initials  = user?.full_name?.split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase() ?? '?';
 
+  const loadedOnce = useRef(false);   // spinner only on the first load; coming back to the tab refreshes silently
+  const loadSeq    = useRef(0);
+  const alive      = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     try {
       const [statsRes, servicesRes, bookingsRes] = await Promise.allSettled([
         providerApi.getStats(),
         providerApi.getMyServices(),
         providerApi.getMyBookings(),
       ]);
+      if (!alive.current || seq !== loadSeq.current) return;
       if (statsRes.status === 'fulfilled')    setStats(statsRes.value.data);
-      if (servicesRes.status === 'fulfilled') setServices(servicesRes.value.data?.data ?? servicesRes.value.data ?? []);
+      if (servicesRes.status === 'fulfilled') {
+        const sv = servicesRes.value.data?.data ?? servicesRes.value.data ?? [];
+        setServices(Array.isArray(sv) ? sv : []);
+      }
       // FIX: ProviderApiController::myBookings() returns { data: [...] },
       // not a bare array — this previously read bookingsRes.value.data
       // directly, which set `bookings` state to an object instead of an
       // array, causing bookings.slice() to crash. Same defensive
       // ?? fallback pattern as the services line just above, in case
       // the shape is ever a bare array instead.
-      if (bookingsRes.status === 'fulfilled') setBookings(bookingsRes.value.data?.data ?? bookingsRes.value.data ?? []);
+      if (bookingsRes.status === 'fulfilled') {
+        const bk = bookingsRes.value.data?.data ?? bookingsRes.value.data ?? [];
+        setBookings(Array.isArray(bk) ? bk : []);
+      }
+      loadedOnce.current = true;
     } catch {}
-    finally { setLoading(false); setRefreshing(false); }
+    finally {
+      if (alive.current && seq === loadSeq.current) { setLoading(false); setRefreshing(false); }
+    }
   }, []);
 
-  useEffect(() => { load(); }, []);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const handleProfileSaved = (updatedUser: any) => { updateUser(updatedUser); };
 
@@ -662,6 +678,7 @@ export default function ProviderProfileScreen() {
     <View style={p.center}><ActivityIndicator size="large" color={T.teal} /></View>
   );
 
+  // (these two are computed after the early return below, so they are plain slices — cheap, 3 rows)
   const recentServices = services.slice(0, 3);
   const recentBookings = bookings.slice(0, 3);
 
@@ -679,7 +696,7 @@ export default function ProviderProfileScreen() {
               <View style={p.avatarCircle}><ActivityIndicator color={T.white} /></View>
             ) : avatarUrl ? (
               <TouchableOpacity onPress={() => setViewerVisible(true)} activeOpacity={0.85}>
-                <Image source={{ uri: avatarUrl }} style={p.avatarImg} contentFit="cover" />
+                <Image source={{ uri: avatarUrl }} style={p.avatarImg} contentFit="cover" cachePolicy="memory-disk" />
               </TouchableOpacity>
             ) : (
               <View style={p.avatarCircle}>
@@ -750,7 +767,7 @@ export default function ProviderProfileScreen() {
                   >
                     <View style={p.imgWrap}>
                       {imgUrl
-                        ? <Image source={{ uri: imgUrl }} style={p.img} contentFit="cover" cachePolicy="memory-disk" />
+                        ? <Image source={{ uri: imgUrl }} style={p.img} contentFit="cover" cachePolicy="memory-disk" recyclingKey={String(item.id)} />
                         : <LinearGradient colors={[T.coralDark, T.coral]} style={p.imgFallback}>
                             <Text style={{ fontSize: 20 }}>🛎️</Text>
                           </LinearGradient>}

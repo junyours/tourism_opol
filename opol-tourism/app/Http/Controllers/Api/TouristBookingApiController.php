@@ -37,31 +37,54 @@ class TouristBookingApiController extends Controller
     // ── GET /api/guides ───────────────────────────────────────
     public function guides()
     {
-        $guides = User::where('role', 'tour_guide')
+        $guideRows = User::where('role', 'tour_guide')
             ->where('is_active', true)
             ->where('is_archived', false)
-            ->get()
-            ->map(function ($g) {
-                $avgRating = TourGuideRating::whereHas('booking', fn($q) =>
-                    $q->where('tour_guide_id', $g->id)
-                )->avg('rating');
+            ->get();
 
-                $totalTours = TourGuideBooking::where('tour_guide_id', $g->id)
-                    ->where('status', 'completed')
-                    ->count();
+        $ids = $guideRows->pluck('id');
 
-                return [
-                    'id'          => $g->id,
-                    'full_name'   => $g->full_name,
-                    'email'       => $g->email,
-                    'phone'       => $g->phone ?? null,
-                    'bio'         => $g->bio ?? null,
-                    'avatar_url'  => $g->avatar_url ?? null,
-                    'guide_rate'  => (float) ($g->guide_rate ?? 0),
-                    'avg_rating'  => $avgRating ? round($avgRating, 1) : null,
-                    'total_tours' => $totalTours,
-                ];
-            });
+        // Two grouped queries for ALL guides, instead of two queries per
+        // guide (N+1). Same numbers as before: average of the ratings left
+        // on each guide's bookings, and their count of completed tours.
+        $bookingModel = new TourGuideBooking;
+        $bookingTable = $bookingModel->getTable();
+        $ratingTable  = (new TourGuideRating)->getTable();
+        $softDeletes  = in_array(
+            \Illuminate\Database\Eloquent\SoftDeletes::class,
+            class_uses_recursive($bookingModel)
+        );
+
+        $ratingQ = TourGuideRating::query()
+            ->join($bookingTable, "$bookingTable.id", '=', "$ratingTable.booking_id")
+            ->whereIn("$bookingTable.tour_guide_id", $ids);
+        if ($softDeletes) $ratingQ->whereNull("$bookingTable.deleted_at");
+        $avgByGuide = $ratingQ
+            ->groupBy("$bookingTable.tour_guide_id")
+            ->selectRaw("$bookingTable.tour_guide_id as gid, AVG($ratingTable.rating) as avg_rating")
+            ->pluck('avg_rating', 'gid');
+
+        $toursByGuide = TourGuideBooking::whereIn('tour_guide_id', $ids)
+            ->where('status', 'completed')
+            ->groupBy('tour_guide_id')
+            ->selectRaw('tour_guide_id, COUNT(*) as c')
+            ->pluck('c', 'tour_guide_id');
+
+        $guides = $guideRows->map(function ($g) use ($avgByGuide, $toursByGuide) {
+            $avgRating = $avgByGuide[$g->id] ?? null;
+
+            return [
+                'id'          => $g->id,
+                'full_name'   => $g->full_name,
+                'email'       => $g->email,
+                'phone'       => $g->phone ?? null,
+                'bio'         => $g->bio ?? null,
+                'avatar_url'  => $g->avatar_url ?? null,
+                'guide_rate'  => (float) ($g->guide_rate ?? 0),
+                'avg_rating'  => $avgRating ? round((float) $avgRating, 1) : null,
+                'total_tours' => (int) ($toursByGuide[$g->id] ?? 0),
+            ];
+        })->values();
 
         return response()->json(['data' => $guides]);
     }
@@ -107,14 +130,24 @@ class TouristBookingApiController extends Controller
         $paginated = TourGuideRating::whereHas('booking', fn($q) =>
                 $q->where('tour_guide_id', $guideId)
             )
-            ->with(['tourist', 'booking.package', 'booking.service'])
+            ->with(['tourist', 'booking.package:id,name'])
             ->orderByDesc('created_at')
             ->paginate(10);
 
-        $mapped = collect($paginated->items())->map(function ($r) {
+        // One lookup for every service name used by this page's
+        // service-only reviews (was one query per review).
+        $serviceIds = collect($paginated->items())
+            ->filter(fn($r) => $r->booking?->booking_type === 'service_only')
+            ->flatMap(fn($r) => (array) ($r->booking?->services ?? []))
+            ->unique()->values();
+        $serviceNames = $serviceIds->isEmpty()
+            ? collect()
+            : Service::whereIn('id', $serviceIds)->orderBy('id')->pluck('name', 'id');
+
+        $mapped = collect($paginated->items())->map(function ($r) use ($serviceNames) {
             $serviceOnlyLabelReview = 'Service';
             if ($r->booking?->booking_type === 'service_only') {
-                $names = Service::whereIn('id', $r->booking?->services ?? [])->pluck('name');
+                $names = $serviceNames->only((array) ($r->booking?->services ?? []))->values();
                 if ($names->isNotEmpty()) {
                     $serviceOnlyLabelReview = $names->implode(' + ');
                 }
@@ -177,10 +210,14 @@ class TouristBookingApiController extends Controller
     // not a temporary unavailability.
     public function packages()
     {
-        $packages = Package::where('is_archived', false)
+        $rows = Package::where('is_archived', false)
             ->orderBy('created_at', 'desc')
-            ->get()
-            ->map(fn($p) => $this->formatPackage($p));
+            ->get();
+
+        // Load every package's attractions in ONE query (was one per package).
+        $pool = $this->spotPoolFor($rows);
+
+        $packages = $rows->map(fn($p) => $this->formatPackage($p, $pool))->values();
 
         return response()->json(['data' => $packages]);
     }
@@ -979,10 +1016,16 @@ class TouristBookingApiController extends Controller
             ->with(['tourGuide', 'package', 'service', 'rating'])
             ->orderByDesc('created_at')   // newest booking first (it used to sort by trip date)
             ->orderByDesc('booking_date')
-            ->get()
-            ->map(fn($b) => $this->formatBooking($b));
+            ->get();
 
-        return response()->json(['data' => $bookings]);
+        // Everything formatBooking() would otherwise look up one booking at
+        // a time (services, per-service statuses, ratings, attraction
+        // names, package attractions) is fetched once for the whole list.
+        $ctx = $this->bookingContext($bookings);
+
+        return response()->json([
+            'data' => $bookings->map(fn($b) => $this->formatBooking($b, $ctx))->values(),
+        ]);
     }
 
     // ── POST /api/bookings/{id}/confirm ───────────────────────
@@ -1285,10 +1328,74 @@ class TouristBookingApiController extends Controller
 
     // ── Format helpers ────────────────────────────────────────
 
-    private function computeServiceOnlyAmounts(TourGuideBooking $b)
+    // ── Batch prefetch for the My Bookings list ────────────────
+    private function bookingContext($bookings): array
     {
-        $services = Service::whereIn('id', $b->services ?? [])
-            ->get(['id', 'name', 'price', 'base_fare', 'price_per_km', 'category_id']);
+        $ids = $bookings->pluck('id');
+
+        $statuses = $ids->isEmpty() ? collect()
+            : BookingServiceStatus::whereIn('booking_id', $ids)->get()->groupBy('booking_id');
+        $ratings = $ids->isEmpty() ? collect()
+            : ServiceRating::whereIn('booking_id', $ids)->get()->groupBy('booking_id');
+
+        $serviceIds = $bookings
+            ->filter(fn($b) => in_array($b->booking_type, ['service_only', 'custom'], true))
+            ->flatMap(fn($b) => (array) ($b->services ?? []))
+            ->merge($statuses->flatten(1)->pluck('service_id'))
+            ->filter()->unique()->values();
+        $services = $serviceIds->isEmpty() ? collect()
+            : Service::whereIn('id', $serviceIds)->get()->keyBy('id');
+
+        $spotIds = collect();
+        foreach ($bookings as $b) {
+            if ($b->booking_type !== 'custom') continue;
+            $raw = $b->itinerary;
+            if (is_string($raw)) $raw = json_decode($raw, true);
+            if (!empty($raw)) {
+                $spotIds = $spotIds->merge(collect($raw)->pluck('spot_ids')->flatten());
+            } elseif (!empty($b->spot_ids)) {
+                $spotIds = $spotIds->merge((array) $b->spot_ids);
+            }
+        }
+        $spotIds   = $spotIds->filter()->unique()->values();
+        $spotNames = $spotIds->isEmpty() ? collect()
+            : TouristAttraction::whereIn('id', $spotIds)->pluck('name', 'id');
+
+        return [
+            'statuses'  => $statuses,
+            'ratings'   => $ratings,
+            'services'  => $services,
+            'spotNames' => $spotNames,
+            'spotPool'  => $this->spotPoolFor($bookings->pluck('package')->filter()),
+        ];
+    }
+
+    // The services attached to a booking (prefetched when $ctx is given).
+    private function servicesOf(TourGuideBooking $b, ?array $ctx)
+    {
+        if ($ctx) {
+            return $ctx['services']->only((array) ($b->services ?? []))->values();
+        }
+        return Service::whereIn('id', $b->services ?? [])->get();
+    }
+
+    private function statusRowsOf(TourGuideBooking $b, ?array $ctx)
+    {
+        return $ctx
+            ? $ctx['statuses']->get($b->id, collect())
+            : BookingServiceStatus::where('booking_id', $b->id)->get();
+    }
+
+    private function serviceRatingsOf(TourGuideBooking $b, ?array $ctx)
+    {
+        return $ctx
+            ? $ctx['ratings']->get($b->id, collect())
+            : ServiceRating::where('booking_id', $b->id)->get();
+    }
+
+    private function computeServiceOnlyAmounts(TourGuideBooking $b, ?array $ctx = null)
+    {
+        $services = $this->servicesOf($b, $ctx);
 
         $nights = 1;
         if ($b->end_date) {
@@ -1335,12 +1442,12 @@ class TouristBookingApiController extends Controller
     // CustomBookingController::store() charged with: price x nights for
     // accommodation, base fare + per-km x the picked route's distance
     // for transport, plain price otherwise.
-    private function computeCustomServiceDetails(TourGuideBooking $b): array
+    private function computeCustomServiceDetails(TourGuideBooking $b, ?array $ctx = null): array
     {
         if (empty($b->services)) return [];
 
-        $rows     = BookingServiceStatus::where('booking_id', $b->id)->get();
-        $services = Service::whereIn('id', $b->services ?? [])->get()->keyBy('id');
+        $rows     = $this->statusRowsOf($b, $ctx);
+        $services = $this->servicesOf($b, $ctx)->keyBy('id');
         $toDate   = fn($v) => $v ? \Carbon\Carbon::parse($v)->toDateString() : null;
 
         return $rows->map(function ($row) use ($services, $toDate) {
@@ -1416,7 +1523,7 @@ class TouristBookingApiController extends Controller
         ];
     }
 
-    private function formatBooking(TourGuideBooking $b): array
+    private function formatBooking(TourGuideBooking $b, ?array $ctx = null): array
     {
         // service_only always shows the computed estimate. A custom
         // booking pays the same 20% downpayment + QR Ph fee, so it gets
@@ -1433,7 +1540,7 @@ class TouristBookingApiController extends Controller
         // to the total the tourist is actually charged, even if the
         // admin later changes the daily rate.
         $customServiceDetails = $b->booking_type === 'custom'
-            ? $this->computeCustomServiceDetails($b)
+            ? $this->computeCustomServiceDetails($b, $ctx)
             : [];
         $customPricing = null;
         if ($b->booking_type === 'custom') {
@@ -1451,7 +1558,7 @@ class TouristBookingApiController extends Controller
 
         $serviceOnlyLabel = '—';
         if ($b->booking_type === 'service_only') {
-            $names = Service::whereIn('id', $b->services ?? [])->pluck('name');
+            $names = $this->servicesOf($b, $ctx)->pluck('name');
             if ($names->isNotEmpty()) {
                 $serviceOnlyLabel = $names->implode(' + ');
             }
@@ -1475,7 +1582,9 @@ class TouristBookingApiController extends Controller
         if (is_string($rawItinerary)) $rawItinerary = json_decode($rawItinerary, true);
         if ($b->booking_type === 'custom' && !empty($rawItinerary)) {
             $allSpotIds = collect($rawItinerary)->pluck('spot_ids')->flatten()->unique()->values()->all();
-            $spotNames  = TouristAttraction::whereIn('id', $allSpotIds)->pluck('name', 'id');
+            $spotNames  = $ctx
+                ? $ctx['spotNames']
+                : TouristAttraction::whereIn('id', $allSpotIds)->pluck('name', 'id');
 
             $itinerary = collect($rawItinerary)->map(function ($day) use ($spotNames) {
                 return [
@@ -1489,7 +1598,9 @@ class TouristBookingApiController extends Controller
 
         $flatSpots = null;
         if ($b->booking_type === 'custom' && empty($itinerary) && !empty($b->spot_ids)) {
-            $names = TouristAttraction::whereIn('id', $b->spot_ids)->pluck('name', 'id');
+            $names = $ctx
+                ? $ctx['spotNames']
+                : TouristAttraction::whereIn('id', $b->spot_ids)->pluck('name', 'id');
             $flatSpots = collect($b->spot_ids)
                 ->map(fn($id) => ['id' => $id, 'name' => $names->get($id, 'Unknown Spot')])
                 ->values();
@@ -1499,7 +1610,7 @@ class TouristBookingApiController extends Controller
             'id'                 => $b->id,
             'booking_type'       => $b->booking_type,
             'label'              => $label,
-            'package'            => $b->package ? $this->formatPackage($b->package) : null,
+            'package'            => $b->package ? $this->formatPackage($b->package, $ctx['spotPool'] ?? null) : null,
             'service'            => $b->service ? ['id' => $b->service->id, 'name' => $b->service->name] : null,
             'spot_ids'           => $b->spot_ids ?? [],
             'itinerary'          => $itinerary,
@@ -1524,11 +1635,10 @@ class TouristBookingApiController extends Controller
             'ride_group_size'    => $b->ride_group_size ?? null,
             'meeting_point'      => $b->meeting_point,
             'already_rated'      => $b->booking_type === 'service_only'
-                ? ServiceRating::where('booking_id', $b->id)->exists()
+                ? $this->serviceRatingsOf($b, $ctx)->isNotEmpty()
                 : null,
             'my_service_ratings' => in_array($b->booking_type, ['service_only', 'custom'], true)
-                ? ServiceRating::where('booking_id', $b->id)
-                    ->get()
+                ? $this->serviceRatingsOf($b, $ctx)
                     ->map(fn($r) => [
                         'service_id'     => $r->service_id,
                         'rating'         => $r->rating,
@@ -1538,14 +1648,13 @@ class TouristBookingApiController extends Controller
                 : [],
             'notes'              => $b->notes,
             'services'           => $b->booking_type === 'service_only'
-                ? $this->computeServiceOnlyAmounts($b)
+                ? $this->computeServiceOnlyAmounts($b, $ctx)
                 : ($b->booking_type === 'custom' ? $customServiceDetails : ($b->services ?? [])),
             'custom_pricing'     => $customPricing,
             'service_statuses'   => in_array($b->booking_type, ['service_only', 'custom'], true)
-                ? BookingServiceStatus::where('booking_id', $b->id)
-                    ->get()
-                    ->map(function ($row) {
-                        $service = Service::find($row->service_id);
+                ? $this->statusRowsOf($b, $ctx)
+                    ->map(function ($row) use ($ctx) {
+                        $service = $ctx ? $ctx['services']->get($row->service_id) : Service::find($row->service_id);
                         return [
                             'service_id'       => $row->service_id,
                             'service_name'     => $service?->name ?? 'Service',
@@ -1612,14 +1721,33 @@ class TouristBookingApiController extends Controller
             : null;
     }
 
-    private function formatPackage(Package $p): array
+    // All non-archived attractions used by the given packages, keyed by id,
+    // loaded in a single query.
+    private function spotPoolFor($packages)
+    {
+        $ids = collect($packages)
+            ->flatMap(function ($p) {
+                $x = $p->spot_ids;
+                if (is_string($x)) $x = json_decode($x, true);
+                return is_array($x) ? $x : [];
+            })
+            ->unique()->values();
+
+        if ($ids->isEmpty()) return collect();
+
+        return TouristAttraction::whereIn('id', $ids)
+            ->where('is_archived', false)
+            ->with(['category', 'barangay'])
+            ->get()
+            ->keyBy('id');
+    }
+
+    private function formatPackage(Package $p, $spotPool = null): array
     {
         $spots = collect();
         if (!empty($p->spot_ids)) {
-            $spots = TouristAttraction::whereIn('id', $p->spot_ids)
-                ->where('is_archived', false)
-                ->with(['category', 'barangay'])
-                ->get()
+            $pool = $spotPool ?? $this->spotPoolFor([$p]);
+            $spots = $pool->only((array) $p->spot_ids)
                 ->map(fn($spot) => [
                     'id'               => $spot->id,
                     'name'             => $spot->name,

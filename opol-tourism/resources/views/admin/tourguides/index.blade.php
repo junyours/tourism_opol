@@ -496,8 +496,9 @@
                                 // happens to have an end_date for other reasons".
                                 $nightsDisplay = null;
                                 if ($booking->booking_type === 'service_only' && $booking->end_date) {
-                                    $hasAccommodation = \App\Models\Service::whereIn('id', $booking->services ?? [])
-                                        ->whereNull('base_fare')->whereNull('price_per_km')->exists();
+                                    $hasAccommodation = collect($booking->services ?? [])
+                                        ->map(fn ($sid) => $serviceMap->get($sid))->filter()
+                                        ->contains(fn ($sv) => $sv->base_fare === null && $sv->price_per_km === null);
                                     if ($hasAccommodation) {
                                         $nights = max(1, \Carbon\Carbon::parse($booking->booking_date)->diffInDays(\Carbon\Carbon::parse($booking->end_date)));
                                         $nightsDisplay = $nights . ' night' . ($nights !== 1 ? 's' : '');
@@ -586,7 +587,7 @@
                                 // services array (every service_id in this
                                 // booking), not the legacy single relation.
                                 $serviceNamesLabel = $booking->booking_type === 'service_only'
-                                    ? \App\Models\Service::whereIn('id', $booking->services ?? [])->pluck('name')->implode(' + ')
+                                    ? collect($booking->services ?? [])->map(fn ($sid) => $serviceMap->get($sid)?->name)->filter()->implode(' + ')
                                     : null;
                                 // Richer per-service breakdown — same
                                 // Accommodation/Transportation split already
@@ -596,8 +597,8 @@
                                 // just a joined name string with no detail.
                                 $serviceDetailsJson = null;
                                 if ($booking->booking_type === 'service_only') {
-                                    $svcModels = \App\Models\Service::whereIn('id', $booking->services ?? [])->get()->keyBy('id');
-                                    $statusRows = \App\Models\BookingServiceStatus::where('booking_id', $booking->id)->get()->keyBy('service_id');
+                                    $svcModels = collect($booking->services ?? [])->map(fn ($sid) => $serviceMap->get($sid))->filter()->keyBy('id');
+                                    $statusRows = ($statusMap->get($booking->id) ?? collect())->keyBy('service_id');
                                     // Same amount formula the mobile provider
                                     // app already uses — base_fare +
                                     // price_per_km * distance for transport,
@@ -660,8 +661,8 @@
                                 // derived from the stored total so the lines always add up
                                 // to what was actually charged.
                                 if ($booking->booking_type === 'custom' && !empty($booking->services)) {
-                                    $cSvcModels = \App\Models\Service::whereIn('id', $booking->services)->get()->keyBy('id');
-                                    $cRows = \App\Models\BookingServiceStatus::where('booking_id', $booking->id)->get();
+                                    $cSvcModels = collect($booking->services)->map(fn ($sid) => $serviceMap->get($sid))->filter()->keyBy('id');
+                                    $cRows = $statusMap->get($booking->id) ?? collect();
                                     $cServices = $cRows->map(function ($row) use ($cSvcModels) {
                                         $svc = $cSvcModels->get($row->service_id);
                                         if (!$svc) return null;
@@ -724,7 +725,7 @@
                                 if (is_string($itinRaw)) $itinRaw = json_decode($itinRaw, true);
                                 if ($booking->booking_type === 'custom' && !empty($itinRaw)) {
                                     $allItinerarySpotIds = collect($itinRaw)->pluck('spot_ids')->flatten()->unique()->values()->all();
-                                    $itinerarySpotNames = \App\Models\TouristAttraction::whereIn('id', $allItinerarySpotIds)->pluck('name', 'id');
+                                    $itinerarySpotNames = $spotNames; // preloaded for the whole page by the controller
                                     $itineraryDays = collect($itinRaw)->map(function ($day) use ($itinerarySpotNames) {
                                         return [
                                             'date'  => $day['date'] ?? null,

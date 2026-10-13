@@ -7,6 +7,7 @@
 <meta name="description" content="Opol Tourism — coastal barangays, hinterland trails, and living culture in Misamis Oriental.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
 <style>
@@ -485,7 +486,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
          preload="auto" so it's ready to play the moment autoplay is
          attempted, without waiting on a user interaction to even start
          fetching it. --}}
-    <audio id="bgMusicPlayer" src="{{ $music['url'] }}" loop preload="auto" style="display:none;"></audio>
+    <audio id="bgMusicPlayer" src="{{ $music['url'] }}" loop preload="none" style="display:none;"></audio>
 @endif
 
 <nav class="nav" id="mainNav">
@@ -549,7 +550,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 @endif
 @if($heroVideoIsBackground)
     <div class="hero-sticky-media">
-        <video class="hero-bg-video" src="{{ $videoUrl($hero['media_url']) }}" autoplay muted loop playsinline></video>
+        <video class="hero-bg-video" src="{{ $videoUrl($hero['media_url']) }}" autoplay muted loop playsinline preload="auto" data-hero-video></video>
         <div class="hero-bg-video-overlay"></div>
     </div>
 @endif
@@ -635,7 +636,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 @endif
 @if($eventsMedia['isVideoBg'])
     <div class="hero-sticky-media" style="z-index:2;">
-        <video class="section-bg-video" src="{{ $eventsMedia['url'] }}" autoplay muted loop playsinline></video>
+        <video class="section-bg-video" src="{{ $eventsMedia['url'] }}" muted loop playsinline preload="none" data-lazy-video></video>
         <div class="section-bg-video-overlay-flat"></div>
     </div>
 @endif
@@ -662,7 +663,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
                 @foreach($events as $i => $ev)
                 <div class="carousel-card" data-index="{{ $i }}" onclick="eventsCardClick({{ $i }})">
                     @if($ev['poster_url'])
-                        <img src="{{ $ev['poster_url'] }}" alt="{{ $ev['name'] }}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';">
+                        <img src="{{ $ev['poster_url'] }}" alt="{{ $ev['name'] }}" loading="lazy" decoding="async" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';">
                         <div class="carousel-fallback" style="display:none;"><i class="bi bi-calendar-event"></i></div>
                     @else
                         <div class="carousel-fallback"><i class="bi bi-calendar-event"></i></div>
@@ -701,7 +702,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 @endif
 @if($aboutMedia['isVideoBg'])
     <div class="hero-sticky-media" style="z-index:3;">
-        <video class="section-bg-video" src="{{ $aboutMedia['url'] }}" autoplay muted loop playsinline></video>
+        <video class="section-bg-video" src="{{ $aboutMedia['url'] }}" muted loop playsinline preload="none" data-lazy-video></video>
         <div class="section-bg-video-overlay-flat"></div>
     </div>
 @endif
@@ -743,7 +744,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 @endif
 @if($highlightsMedia['isVideoBg'])
     <div class="hero-sticky-media" style="z-index:4;">
-        <video class="section-bg-video" src="{{ $highlightsMedia['url'] }}" autoplay muted loop playsinline></video>
+        <video class="section-bg-video" src="{{ $highlightsMedia['url'] }}" muted loop playsinline preload="none" data-lazy-video></video>
         <div class="section-bg-video-overlay-flat"></div>
     </div>
 @endif
@@ -784,7 +785,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
                 <div class="carousel-card" data-index="{{ $i }}"
                      onclick="carouselCardClick({{ $i }}, {{ $item['media_type'] === 'video' ? 'true' : 'false' }}, '{{ $item['url'] }}', '{{ addslashes($item['title']) }}')">
                     @if($item['thumb']['type'] === 'image')
-                        <img src="{{ $item['thumb']['src'] }}" alt="{{ $item['title'] }}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';">
+                        <img src="{{ $item['thumb']['src'] }}" alt="{{ $item['title'] }}" loading="lazy" decoding="async" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';">
                         <div class="carousel-fallback" style="display:none;"><i class="bi bi-image"></i></div>
                     @elseif($item['thumb']['type'] === 'video-frame')
                         <video src="{{ $item['thumb']['src'] }}" preload="metadata" muted playsinline></video>
@@ -824,7 +825,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 @endif
 @if($spotsMedia['isVideoBg'])
     <div class="hero-sticky-media" style="z-index:5;">
-        <video class="section-bg-video" src="{{ $spotsMedia['url'] }}" autoplay muted loop playsinline></video>
+        <video class="section-bg-video" src="{{ $spotsMedia['url'] }}" muted loop playsinline preload="none" data-lazy-video></video>
         <div class="section-bg-video-overlay-flat"></div>
     </div>
 @endif
@@ -839,7 +840,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
         @forelse($featuredSpots as $i => $spot)
         <div class="spot-card reveal reveal-delay-{{ min($i, 3) }}">
             @if(!empty($spot->img))
-                <img src="{{ $spot->img }}" alt="{{ $spot->name }}" loading="lazy" onerror="this.closest('.spot-card').style.display='none'">
+                <img src="{{ $spot->img }}" alt="{{ $spot->name }}" loading="lazy" decoding="async" onerror="this.closest('.spot-card').style.display='none'">
             @else
                 <div class="spot-ph">🏝️</div>
             @endif
@@ -873,7 +874,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 @endif
 @if($appBandMedia['isVideoBg'])
     <div class="hero-sticky-media" style="z-index:6;">
-        <video class="section-bg-video" src="{{ $appBandMedia['url'] }}" autoplay muted loop playsinline></video>
+        <video class="section-bg-video" src="{{ $appBandMedia['url'] }}" muted loop playsinline preload="none" data-lazy-video></video>
         <div class="section-bg-video-overlay"></div>
     </div>
 @endif
@@ -885,7 +886,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
         <div class="app-band-card-bg" style="background-image:linear-gradient(155deg, rgba(var(--void-rgb),.35), rgba(var(--void-rgb),.55)),url('{{ $appCardMedia['url'] }}');background-size:cover;background-position:center;"></div>
     @endif
     @if($appCardMedia['isVideoBg'])
-        <video class="app-band-card-bg-video" src="{{ $appCardMedia['url'] }}" autoplay muted loop playsinline></video>
+        <video class="app-band-card-bg-video" src="{{ $appCardMedia['url'] }}" muted loop playsinline preload="none" data-lazy-video></video>
         <div class="app-band-card-bg-overlay"></div>
     @endif
     <div class="app-band-inner">
@@ -1047,7 +1048,7 @@ window.EVENTS_DATA = @json($events);
 
     function startAuto() {
         clearInterval(autoTimer);
-        autoTimer = setInterval(() => carouselMove(1), 4000);
+        autoTimer = setInterval(() => { if (!document.hidden) carouselMove(1); }, 4000);
     }
     function pauseAuto() {
         clearInterval(autoTimer);
@@ -1203,7 +1204,7 @@ document.addEventListener('keydown', e => {
 
     function startAuto() {
         clearInterval(autoTimer);
-        autoTimer = setInterval(() => eventsCarouselMove(1), 4500);
+        autoTimer = setInterval(() => { if (!document.hidden) eventsCarouselMove(1); }, 4500);
     }
     function pauseAuto() {
         clearInterval(autoTimer);
@@ -1443,28 +1444,34 @@ navDropdown.querySelectorAll('a[href^="#"]').forEach(link => {
     // the very next click just unmutes it instantly, rather than
     // needing to start playback from scratch.
     let pendingUnmute = false; // true only in the muted-autoplay-fallback case — the first click should simply unmute, not follow the normal muted -> stopped cycle step, since the visitor never chose to mute it themselves
-    audio.muted = false;
-    const playAttempt = audio.play();
-    if (playAttempt && typeof playAttempt.then === 'function') {
-        playAttempt
-            .then(() => applyState('playing'))
-            .catch(() => {
-                audio.muted = true;
-                const mutedAttempt = audio.play();
-                if (mutedAttempt && typeof mutedAttempt.then === 'function') {
-                    mutedAttempt
-                        .then(() => { pendingUnmute = true; applyState('muted'); })
-                        .catch(() => applyState('stopped')); // even muted autoplay was blocked (rare) — genuinely nothing playing
-                } else {
-                    pendingUnmute = true;
-                    applyState('muted');
-                }
-            });
-    } else {
-        // Very old browsers without a Promise-returning play() — assume
-        // it worked, since there's no reliable way to check otherwise.
-        applyState('playing');
+    // The autoplay attempt waits for the page 'load' event so the mp3 never competes
+    // with the hero video, fonts and first paint for bandwidth.
+    function tryAutoplay() {
+        audio.muted = false;
+        const playAttempt = audio.play();
+        if (playAttempt && typeof playAttempt.then === 'function') {
+            playAttempt
+                .then(() => applyState('playing'))
+                .catch(() => {
+                    audio.muted = true;
+                    const mutedAttempt = audio.play();
+                    if (mutedAttempt && typeof mutedAttempt.then === 'function') {
+                        mutedAttempt
+                            .then(() => { pendingUnmute = true; applyState('muted'); })
+                            .catch(() => applyState('stopped')); // even muted autoplay was blocked (rare) — genuinely nothing playing
+                    } else {
+                        pendingUnmute = true;
+                        applyState('muted');
+                    }
+                });
+        } else {
+            // Very old browsers without a Promise-returning play() — assume
+            // it worked, since there's no reliable way to check otherwise.
+            applyState('playing');
+        }
     }
+    if (document.readyState === 'complete') tryAutoplay();
+    else window.addEventListener('load', tryAutoplay, { once: true });
 
     btn.addEventListener('click', () => {
         if (pendingUnmute) {
@@ -1499,22 +1506,31 @@ navDropdown.querySelectorAll('a[href^="#"]').forEach(link => {
     });
 })();
 
-const stackWraps = Array.from(document.querySelectorAll('.stack-wrap')).slice(0, -1);
+const stackWraps = Array.from(document.querySelectorAll('.stack-wrap')).slice(0, -1).map(wrap => ({
+    wrap, panel: wrap.querySelector('.stack-panel'), scrollable: 0, last: -1
+}));
+
+function measureStack() {
+    const viewportH = window.innerHeight;
+    stackWraps.forEach(w => { w.scrollable = w.wrap.offsetHeight - viewportH; w.last = -1; });
+}
 
 function updateStackDepth() {
-    const viewportH = window.innerHeight;
-    stackWraps.forEach(wrap => {
-        const panel = wrap.querySelector('.stack-panel');
-        if (!panel) return;
-        const scrollableHeight = wrap.offsetHeight - viewportH;
-        if (scrollableHeight <= 0) { panel.style.transform = ''; panel.style.filter = ''; return; }
-        const rect = wrap.getBoundingClientRect();
-        const scrolledPast = -rect.top;
-        const progress = Math.min(Math.max(scrolledPast / scrollableHeight, 0), 1);
-        const scale = 1 - progress * 0.08;
-        const brightness = 1 - progress * 0.35;
-        panel.style.transform = `scale(${scale})`;
-        panel.style.filter = `brightness(${brightness})`;
+    stackWraps.forEach(w => {
+        if (!w.panel) return;
+        if (w.scrollable <= 0) {
+            if (w.last !== 0) { w.panel.style.transform = ''; w.panel.style.filter = ''; w.last = 0; }
+            return;
+        }
+        const top = w.wrap.getBoundingClientRect().top;
+        const progress = Math.min(Math.max(-top / w.scrollable, 0), 1);
+        // Panels that are fully above/below the viewport sit at a constant 0 or 1 -
+        // skip them instead of rewriting transform + filter on every scroll frame.
+        const rounded = Math.round(progress * 200) / 200;
+        if (rounded === w.last) return;
+        w.last = rounded;
+        w.panel.style.transform = `scale(${1 - rounded * 0.08})`;
+        w.panel.style.filter = `brightness(${1 - rounded * 0.35})`;
     });
 }
 
@@ -1524,7 +1540,8 @@ window.addEventListener('scroll', () => {
     stackTicking = true;
     requestAnimationFrame(() => { updateStackDepth(); stackTicking = false; });
 }, { passive: true });
-window.addEventListener('resize', updateStackDepth);
+window.addEventListener('resize', () => { measureStack(); updateStackDepth(); });
+measureStack();
 updateStackDepth();
 
 const nav = document.getElementById('mainNav');
@@ -1573,16 +1590,43 @@ if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     const canvas = document.getElementById('particleField');
     const ctx = canvas.getContext('2d');
     let particles = [];
+    let running = true;
 
+    // The canvas is position:fixed, so it only ever needs to cover the VIEWPORT.
+    // (It used to be as tall as the whole page - several million pixels cleared
+    // and redrawn every frame, almost all of it off screen.)
     function resize() {
         canvas.width = window.innerWidth;
-        canvas.height = document.body.scrollHeight;
+        canvas.height = window.innerHeight;
     }
-    resize();
-    window.addEventListener('resize', resize);
+
+    function colors() {
+        const styles = getComputedStyle(document.documentElement);
+        return {
+            teal:  styles.getPropertyValue('--glow-teal-rgb').trim()  || '232,93,79',
+            coral: styles.getPropertyValue('--glow-coral-rgb').trim() || '199,62,47',
+        };
+    }
+
+    // One pre-rendered glowing dot per colour, drawn with drawImage() - far cheaper
+    // than ctx.shadowBlur on every particle on every frame.
+    function makeSprite(rgb) {
+        const size = 32, c = document.createElement('canvas');
+        c.width = c.height = size;
+        const g = c.getContext('2d');
+        const grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+        grad.addColorStop(0,   `rgba(${rgb},1)`);
+        grad.addColorStop(0.25, `rgba(${rgb},0.55)`);
+        grad.addColorStop(1,   `rgba(${rgb},0)`);
+        g.fillStyle = grad;
+        g.fillRect(0, 0, size, size);
+        return c;
+    }
+    const col = colors();
+    const sprites = { teal: makeSprite(col.teal), coral: makeSprite(col.coral) };
 
     function initParticles() {
-        const count = Math.min(70, Math.floor(window.innerWidth / 22));
+        const count = Math.min(26, Math.max(10, Math.floor(window.innerWidth / 55)));
         particles = Array.from({ length: count }, () => ({
             x: Math.random() * canvas.width,
             y: Math.random() * canvas.height,
@@ -1590,42 +1634,79 @@ if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
             speed: Math.random() * 0.25 + 0.05,
             drift: Math.random() * 0.3 - 0.15,
             alpha: Math.random() * 0.5 + 0.15,
-            isCoral: Math.random() > 0.82,
+            coral: Math.random() > 0.82,
         }));
     }
+    resize();
     initParticles();
-
-    function getParticleColors() {
-        const styles = getComputedStyle(document.documentElement);
-        return {
-            teal:  styles.getPropertyValue('--glow-teal-rgb').trim()  || '232,93,79',
-            coral: styles.getPropertyValue('--glow-coral-rgb').trim() || '199,62,47',
-            isLight: false,
-        };
-    }
+    let resizeTimer = null;
+    window.addEventListener('resize', () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => { resize(); initParticles(); }, 150);
+    });
 
     function draw() {
+        if (!running) return;
         ctx.clearRect(0, 0, canvas.width, canvas.height);
-        const { teal, coral, isLight } = getParticleColors();
-        const blurAmount = isLight ? 3 : 6;
         particles.forEach(p => {
             p.y -= p.speed;
             p.x += p.drift;
             if (p.y < -10) { p.y = canvas.height + 10; p.x = Math.random() * canvas.width; }
-            const hue = p.isCoral ? coral : teal;
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-            ctx.fillStyle = `rgba(${hue},${p.alpha})`;
-            ctx.shadowBlur = blurAmount;
-            ctx.shadowColor = `rgba(${hue},0.8)`;
-            ctx.fill();
+            const size = p.r * 7;
+            ctx.globalAlpha = p.alpha;
+            ctx.drawImage(p.coral ? sprites.coral : sprites.teal, p.x - size / 2, p.y - size / 2, size, size);
         });
+        ctx.globalAlpha = 1;
         requestAnimationFrame(draw);
     }
     draw();
 
+    // No animation frames while the tab is in the background
+    document.addEventListener('visibilitychange', () => {
+        const visible = !document.hidden;
+        if (visible && !running) { running = true; draw(); }
+        else if (!visible) running = false;
+    });
+
     window.updateParticleTheme = () => {};
 }
+
+// ── Section background videos: load + play only while on screen ─────────
+// Only the hero video starts immediately. Every other background video has
+// preload="none" and is started when it scrolls near the viewport and paused
+// when it leaves - so the page no longer downloads and decodes six videos at
+// once. Skipped entirely for visitors who asked for reduced motion or Data Saver.
+(function () {
+    const lazyVideos = Array.from(document.querySelectorAll('video[data-lazy-video]'));
+    const heroVideo  = document.querySelector('video[data-hero-video]');
+    // Only Data Saver stops the muted background videos. (Windows "Show
+    // animations: off" reports reduced-motion, and that used to silently
+    // stop every video, so it is deliberately not checked here.)
+    const saver  = navigator.connection && navigator.connection.saveData;
+
+    // Hero: always start it (autoplay can be blocked until the file is ready).
+    if (heroVideo && !saver) {
+        const startHero = () => { heroVideo.muted = true; heroVideo.play().catch(() => {}); };
+        startHero();
+        heroVideo.addEventListener('canplay', startHero, { once: true });
+        window.addEventListener('load', startHero, { once: true });
+    }
+
+    if (saver) {
+        lazyVideos.forEach(v => { v.pause(); v.preload = 'none'; });
+        return;
+    }
+    if (!('IntersectionObserver' in window)) { lazyVideos.forEach(v => { v.muted = true; v.play().catch(() => {}); }); return; }
+
+    const io = new IntersectionObserver(entries => {
+        entries.forEach(entry => {
+            const v = entry.target;
+            if (entry.isIntersecting) { v.muted = true; v.play().catch(() => {}); }
+            else v.pause();
+        });
+    }, { rootMargin: '300px 0px', threshold: 0 });
+    lazyVideos.forEach(v => io.observe(v));
+})();
 </script>
 
 </body>

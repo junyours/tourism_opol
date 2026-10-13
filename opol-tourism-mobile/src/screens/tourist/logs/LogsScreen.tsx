@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo, useRef } from 'react';
 import {
   View, Text, FlatList, StyleSheet, ActivityIndicator,
   TouchableOpacity, RefreshControl,
@@ -7,7 +7,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { profileApi } from '../../../services/api';
 import FootprintDetailModal from '../../../components/FootprintDetailModal';
 import dayjs from 'dayjs';
@@ -16,7 +16,7 @@ dayjs.extend(relativeTime);
 
 const T = {
   coral:     '#e85d4f',
-  teal:      '#2d6a4f',
+  coralDark: '#c73e2f',
   ink:       '#2d1f1c',
   ink3:      '#9b7b6e',
   warmWhite: '#fefcf8',
@@ -28,13 +28,13 @@ const T = {
   bg:        '#f5f0eb',
 };
 
-function SpotCard({ item, onPress }: { item: any; onPress: () => void }) {
+const SpotCard = React.memo(function SpotCard({ item, onPress }: { item: any; onPress: (id: string) => void }) {
   const isArchived = item.is_archived || !item.is_active;
 
   return (
     <TouchableOpacity
       style={[l.footprintCard, isArchived && l.footprintCardArchived]}
-      onPress={onPress}
+      onPress={() => onPress(String(item.spot_id))}
       activeOpacity={0.82}
     >
       <View style={l.imgWrap}>
@@ -44,9 +44,11 @@ function SpotCard({ item, onPress }: { item: any; onPress: () => void }) {
             style={[l.img, isArchived && { opacity: 0.5 }]}
             contentFit="cover"
             cachePolicy="memory-disk"
+            recyclingKey={String(item.spot_id)}
+            transition={120}
           />
         ) : (
-          <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={l.imgFallback}>
+          <LinearGradient colors={[T.coral, T.coralDark]} style={l.imgFallback}>
             <Text style={{ fontSize: 20 }}>🏖️</Text>
           </LinearGradient>
         )}
@@ -89,7 +91,7 @@ function SpotCard({ item, onPress }: { item: any; onPress: () => void }) {
       )}
     </TouchableOpacity>
   );
-}
+});
 
 export default function LogsScreen() {
   const insets = useSafeAreaInsets();
@@ -101,25 +103,28 @@ export default function LogsScreen() {
   const [footprintSpotId, setFootprintSpotId]   = useState<string | null>(null);
   const [footprintVisible, setFootprintVisible] = useState(false);
 
-  const openFootprint = (spotId: string) => {
+  const openFootprint = useCallback((spotId: string) => {
     setFootprintSpotId(spotId);
     setFootprintVisible(true);
-  };
+  }, []);
 
-  const closeFootprint = () => {
+  const closeFootprint = useCallback(() => {
     setFootprintVisible(false);
     setFootprintSpotId(null);
-  };
+  }, []);
 
-  const goBack = () => {
+  const goBack = useCallback(() => {
     router.replace('/(tourist)/profile' as any);
-  };
+  }, [router]);
+
+  const lastLoadAt = useRef(0);
 
   const load = useCallback(async () => {
     try {
       const res = await profileApi.logs();
       setSpots(res.data.spots ?? []);
-      setStats(res.data.stats); // ← active-only filtered stats from controller
+      setStats(res.data.stats); // active-only stats from controller
+      lastLoadAt.current = Date.now();
     } catch (err) {
       console.error('Failed to load logs:', err);
     } finally {
@@ -128,14 +133,28 @@ export default function LogsScreen() {
     }
   }, []);
 
-  useEffect(() => { load(); }, []);
+  // Load on first focus; refresh when returning only if data is >30s old
+  useFocusEffect(useCallback(() => {
+    if (Date.now() - lastLoadAt.current > 30000) load();
+  }, [load]));
+
+  const onRefresh = useCallback(() => { setRefreshing(true); load(); }, [load]);
 
   const visited    = stats?.visited_spots ?? 0;
   const total      = stats?.total_spots   ?? 0;
   const completion = total > 0 ? Math.min(100, Math.round((visited / total) * 100)) : 0;
 
-  const activeSpots   = spots.filter(s => !s.is_archived && s.is_active);
-  const archivedSpots = spots.filter(s => s.is_archived || !s.is_active);
+  const { activeCount, archivedCount } = useMemo(() => {
+    let archived = 0;
+    for (const s of spots) if (s.is_archived || !s.is_active) archived++;
+    return { activeCount: spots.length - archived, archivedCount: archived };
+  }, [spots]);
+
+  const renderItem = useCallback(
+    ({ item }: { item: any }) => <SpotCard item={item} onPress={openFootprint} />,
+    [openFootprint],
+  );
+  const keyExtractor = useCallback((item: any) => String(item.spot_id), []);
 
   if (loading) return (
     <View style={l.center}>
@@ -146,7 +165,7 @@ export default function LogsScreen() {
   return (
     <View style={l.container}>
       <LinearGradient
-        colors={['#1a3a2a', '#2d5a40']}
+        colors={[T.coral, T.coralDark]}
         style={[l.header, { paddingTop: insets.top + 12 }]}
       >
         <View style={l.headerTop}>
@@ -156,7 +175,7 @@ export default function LogsScreen() {
           <View style={l.headerBrand}>
             <Text style={l.brandLine}>
               <Text style={{ fontWeight: '800', color: T.white }}>Spot </Text>
-              <Text style={{ fontStyle: 'italic', color: T.coral }}>Footprints.</Text>
+              <Text style={{ fontStyle: 'italic', color: '#ffe3dc' }}>Footprints.</Text>
             </Text>
             <Text style={l.brandSub}>Every place you've explored in Opol</Text>
           </View>
@@ -181,7 +200,7 @@ export default function LogsScreen() {
           <View style={l.progressWrap}>
             <View style={l.progressTrack}>
               <LinearGradient
-                colors={[T.coral, T.teal]}
+                colors={['#ffe0b2', '#ffffff']}
                 style={[l.progressFill, { width: `${Math.max(completion > 0 ? 2 : 0, completion)}%` as any }]}
                 start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
               >
@@ -199,13 +218,18 @@ export default function LogsScreen() {
 
       <FlatList
         data={spots}
-        keyExtractor={item => String(item.spot_id)}
+        keyExtractor={keyExtractor}
+        renderItem={renderItem}
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={7}
+        removeClippedSubviews
         contentContainerStyle={[l.list, { paddingBottom: insets.bottom + 32 }]}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() => { setRefreshing(true); load(); }}
+            onRefresh={onRefresh}
             tintColor={T.coral}
           />
         }
@@ -213,13 +237,13 @@ export default function LogsScreen() {
           spots.length > 0 ? (
             <View style={l.sectionHeader}>
               <Text style={l.sectionTitle}>
-                👣 {activeSpots.length} Spot{activeSpots.length !== 1 ? 's' : ''} Visited
+                👣 {activeCount} Spot{activeCount !== 1 ? 's' : ''} Visited
               </Text>
-              {archivedSpots.length > 0 && (
+              {archivedCount > 0 && (
                 <View style={l.archivedCountBadge}>
                   <Ionicons name="archive-outline" size={11} color={T.warning} />
                   <Text style={l.archivedCountTxt}>
-                    {archivedSpots.length} archived
+                    {archivedCount} archived
                   </Text>
                 </View>
               )}
@@ -237,7 +261,7 @@ export default function LogsScreen() {
               activeOpacity={0.85}
             >
               <LinearGradient
-                colors={[T.coral, T.teal]}
+                colors={[T.coral, T.coralDark]}
                 style={l.exploreBtnInner}
                 start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
               >
@@ -247,9 +271,6 @@ export default function LogsScreen() {
             </TouchableOpacity>
           </View>
         }
-        renderItem={({ item }) => (
-          <SpotCard item={item} onPress={() => openFootprint(String(item.spot_id))} />
-        )}
       />
 
       <FootprintDetailModal
@@ -278,7 +299,7 @@ const l = StyleSheet.create({
   progressWrap:         { marginTop: 12 },
   progressTrack:        { height: 10, backgroundColor: 'rgba(255,255,255,0.2)', borderRadius: 999, overflow: 'hidden', marginBottom: 6 },
   progressFill:         { height: '100%', borderRadius: 999, justifyContent: 'center', alignItems: 'center', minWidth: 20 },
-  progressLabel:        { color: T.white, fontSize: 8, fontWeight: '700' },
+  progressLabel:        { color: T.coralDark, fontSize: 8, fontWeight: '700' },
   progressHint:         { fontSize: 11, color: 'rgba(255,255,255,0.75)', textAlign: 'center', fontWeight: '600' },
   sectionHeader:        { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 4, paddingTop: 16, paddingBottom: 8 },
   sectionTitle:         { fontWeight: '700', fontSize: 16, color: T.ink },

@@ -8,61 +8,7 @@ import { WebView } from 'react-native-webview';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Location from 'expo-location';
-import { BASE_URL, spotsApi, servicesApi, productsApi } from '../../../services/api';
-
-// Headers required so ngrok free-tier tunnels don't return their HTML
-// warning interstitial instead of the actual image bytes — same as
-// MapScreen.tsx.
-const IMAGE_FETCH_HEADERS = { 'ngrok-skip-browser-warning': 'true' };
-
-// Same color/icon scheme as MapScreen.tsx, for visual consistency
-// between the two maps.
-const PIN_CFG = {
-  spot:    { color: '#0e9f6e', icon: '🏖️' },
-  service: { color: '#f59e0b', icon: '🛎️' },
-  product: { color: '#0e9f6e', icon: '🛍️' },
-} as const;
-
-// Same normalization MapScreen.tsx uses — API responses may return
-// either a relative storage path or a stale-host absolute URL, neither
-// of which can be used directly.
-function normalizeImageUrl(url: string | null | undefined): string | null {
-  if (!url) return null;
-  if (url.startsWith('http')) {
-    const apiHost = BASE_URL.replace(/\/api.*$/, '');
-    return url.replace(/^https?:\/\/[^/]+/, apiHost);
-  }
-  return `${BASE_URL.replace(/\/api.*$/, '')}/storage/${url}`;
-}
-
-// Fetches an image with the ngrok bypass header and converts it to a
-// base64 data URI — same reasoning as MapScreen.tsx: CSS
-// background-image inside the WebView has no way to attach custom
-// headers, so a plain URL request to an ngrok host would hit the
-// warning interstitial instead of the real image bytes.
-async function fetchImageAsDataUri(url: string): Promise<string | null> {
-  try {
-    const res = await fetch(url, { headers: IMAGE_FETCH_HEADERS });
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    return await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(reader.result as string);
-      reader.onerror = reject;
-      reader.readAsDataURL(blob);
-    });
-  } catch {
-    return null;
-  }
-}
-
-function extractList(result: PromiseSettledResult<any>): any[] {
-  if (result.status !== 'fulfilled') return [];
-  const data = result.value?.data;
-  if (Array.isArray(data)) return data;
-  if (Array.isArray(data?.data)) return data.data;
-  return [];
-}
+import { IMAGE_FETCH_HEADERS, getMapboxToken, loadLandmarkPins, resolvePinImages } from './routeMapShared';
 
 interface RouteResult {
   pickup: { lat: number; lng: number };
@@ -427,11 +373,9 @@ export default function TransportRoutePickerModal({ visible, onClose, onConfirm,
   const [mapboxToken, setMapboxToken] = useState('');
   const [loading, setLoading]         = useState(true);
   const [contextPins, setContextPins] = useState<any[]>([]);
-  // Cache of resolved image_url -> base64 data URI, so re-renders
-  // (e.g. from search/filter changes) don't re-fetch/re-encode images
-  // already resolved — same pattern as MapScreen.tsx.
-  const dataUriCache = useRef<Map<string, string>>(new Map());
-  const [resolvedImageMap, setResolvedImageMap] = useState<Map<string, string>>(new Map());
+  // True once the current WebView finished loading — pin photos are only
+  // injected after that, otherwise cached photos would arrive too early.
+  const [webReady, setWebReady]       = useState(false);
   const [pickup, setPickup]           = useState<{ lat: number; lng: number } | null>(null);
   const [destination, setDestination] = useState<{ lat: number; lng: number } | null>(null);
   const [routeInfo, setRouteInfo]     = useState<{ distance: number; duration: number } | null>(null);
@@ -457,68 +401,23 @@ export default function TransportRoutePickerModal({ visible, onClose, onConfirm,
   const [search, setSearch]           = useState('');
   const [typeFilter, setTypeFilter]   = useState<'all' | 'spot' | 'service' | 'product'>('all');
 
+  // Token + landmark pins come from module-level caches (see
+  // routeMapShared), so reopening the picker is instant instead of
+  // re-downloading config + three 200-row lists every time.
   useEffect(() => {
-    if (!visible) return;
-    setLoading(true);
-
-    Promise.allSettled([
-      fetch(`${BASE_URL}/config`).then(r => r.json()),
-      spotsApi.list({ per_page: 200 }),
-      servicesApi.list({ per_page: 200 }),
-      productsApi.list({ per_page: 200 }),
-    ]).then(([cfgR, spotsR, svcR, prodR]) => {
-      if (cfgR.status === 'fulfilled') setMapboxToken(cfgR.value?.mapbox_token ?? '');
-
-      const spots    = extractList(spotsR).map((x: any) => ({ ...x, kind: 'spot' }));
-      const services = extractList(svcR).map((x: any)   => ({ ...x, kind: 'service' }));
-      const products = extractList(prodR).map((x: any)  => ({ ...x, kind: 'product' }));
-
-      const pins = [...spots, ...services, ...products]
-        .filter(p => p.latitude && p.longitude)
-        .map(p => ({
-          id: `${p.kind}-${p.id}`,
-          name: p.name,
-          kind: p.kind,
-          description: p.description ?? null,
-          barangay: p.barangay ?? null,
-          image_url: normalizeImageUrl(p.image_url),
-          lat: p.latitude, lng: p.longitude,
-          color: PIN_CFG[p.kind as keyof typeof PIN_CFG].color,
-          icon: PIN_CFG[p.kind as keyof typeof PIN_CFG].icon,
-        }));
-      setContextPins(pins);
-    }).finally(() => setLoading(false));
+    if (!visible) { setWebReady(false); return; }
+    let alive = true;
+    if (!mapboxToken || contextPins.length === 0) setLoading(true);
+    Promise.all([getMapboxToken(), loadLandmarkPins()])
+      .then(([token, pins]) => {
+        if (!alive) return;
+        setMapboxToken(token);
+        setContextPins(prev => (prev === pins ? prev : pins));
+      })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
-
-  // Resolves each context pin's image to a base64 data URI, same
-  // pattern as MapScreen.tsx. Pins render with the emoji fallback
-  // immediately, then upgrade to real photos as each resolves.
-  useEffect(() => {
-    const urlsToResolve = contextPins
-      .map(p => p.image_url)
-      .filter((u): u is string => !!u && !dataUriCache.current.has(u));
-
-    if (urlsToResolve.length === 0) return;
-
-    let cancelled = false;
-    (async () => {
-      const uniqueUrls = Array.from(new Set(urlsToResolve));
-      const results = await Promise.all(
-        uniqueUrls.map(async url => {
-          const dataUri = await fetchImageAsDataUri(url);
-          return [url, dataUri] as const;
-        }),
-      );
-      if (cancelled) return;
-
-      results.forEach(([url, dataUri]) => {
-        if (dataUri) dataUriCache.current.set(url, dataUri);
-      });
-      setResolvedImageMap(new Map(dataUriCache.current));
-    })();
-
-    return () => { cancelled = true; };
-  }, [contextPins]);
 
   const inject = useCallback((obj: object) => {
     const json = JSON.stringify(JSON.stringify(obj));
@@ -547,22 +446,19 @@ export default function TransportRoutePickerModal({ visible, onClose, onConfirm,
     inject({ type: 'updateVisibility', visibleIds });
   }, [search, typeFilter, contextPins, inject]);
 
-  // Pushes newly-resolved pin photos into the already-loaded WebView
-  // as they arrive, keyed by pin id — never touches the WebView's
-  // source/HTML itself, so this can't trigger a reload that would
-  // wipe out pins the tourist has already placed.
+  // Resolves pin photos a few at a time (shared cache) and pushes each
+  // chunk into the already-loaded WebView — never touches its source, so
+  // pins the tourist already placed are not wiped.
   useEffect(() => {
-    if (resolvedImageMap.size === 0) return;
-    const images: Record<string, string> = {};
-    contextPins.forEach(p => {
-      if (p.image_url && resolvedImageMap.has(p.image_url)) {
-        images[p.id] = resolvedImageMap.get(p.image_url)!;
-      }
-    });
-    if (Object.keys(images).length > 0) {
-      inject({ type: 'updatePinImages', images });
-    }
-  }, [resolvedImageMap, contextPins, inject]);
+    if (!visible || !webReady || contextPins.length === 0) return;
+    let cancelled = false;
+    resolvePinImages(
+      contextPins,
+      (images: Record<string, string>) => inject({ type: 'updatePinImages', images }),
+      () => cancelled,
+    );
+    return () => { cancelled = true; };
+  }, [visible, webReady, contextPins, inject]);
 
   // Memoized deliberately — this was previously called inline in the
   // WebView's source prop, meaning it re-ran on EVERY render, including
@@ -666,7 +562,7 @@ export default function TransportRoutePickerModal({ visible, onClose, onConfirm,
           <Ionicons
             name={!pickup ? 'radio-button-on' : !destination ? 'radio-button-on' : 'checkmark-circle'}
             size={16}
-            color={!pickup ? '#0e9f6e' : !destination ? '#dc2626' : '#0e9f6e'}
+            color={!pickup ? '#0e9f6e' : !destination ? '#dc2626' : '#e85d4f'}
           />
           <Text style={s.instructionTxt}>
             {!pickup
@@ -712,7 +608,7 @@ export default function TransportRoutePickerModal({ visible, onClose, onConfirm,
 
         <View style={{ flex: 1 }}>
           {loading ? (
-            <View style={s.center}><ActivityIndicator size="large" color="#0e9f6e" /></View>
+            <View style={s.center}><ActivityIndicator size="large" color="#e85d4f" /></View>
           ) : mapboxToken ? (
             <>
               <WebView
@@ -720,13 +616,14 @@ export default function TransportRoutePickerModal({ visible, onClose, onConfirm,
                 source={{ html: routePickerHtml }}
                 style={{ flex: 1 }}
                 onMessage={handleMessage}
+                onLoadEnd={() => setWebReady(true)}
                 javaScriptEnabled
                 domStorageEnabled
               />
               <TouchableOpacity style={s.myLocationBtn} onPress={handleMyLocation} disabled={locating} activeOpacity={0.85}>
                 {locating
-                  ? <ActivityIndicator size="small" color="#0e9f6e" />
-                  : <Ionicons name="locate" size={20} color="#0e9f6e" />
+                  ? <ActivityIndicator size="small" color="#e85d4f" />
+                  : <Ionicons name="locate" size={20} color="#e85d4f" />
                 }
               </TouchableOpacity>
               <TouchableOpacity
@@ -734,14 +631,14 @@ export default function TransportRoutePickerModal({ visible, onClose, onConfirm,
                 onPress={() => inject({ type: 'toggleSatellite', shouldBeSatellite: !isSatellite })}
                 activeOpacity={0.85}
               >
-                <Ionicons name={isSatellite ? 'map' : 'globe-outline'} size={20} color={isSatellite ? '#fff' : '#0e9f6e'} />
+                <Ionicons name={isSatellite ? 'map' : 'globe-outline'} size={20} color={isSatellite ? '#fff' : '#e85d4f'} />
               </TouchableOpacity>
               <TouchableOpacity
                 style={s.recenterBtn}
                 onPress={() => inject({ type: 'centerOnOpol' })}
                 activeOpacity={0.85}
               >
-                <Ionicons name="home-outline" size={20} color="#0e9f6e" />
+                <Ionicons name="home-outline" size={20} color="#e85d4f" />
               </TouchableOpacity>
             </>
           ) : (
@@ -755,7 +652,7 @@ export default function TransportRoutePickerModal({ visible, onClose, onConfirm,
         {routeInfo && (
           <View style={s.routeCard}>
             <View style={s.routeCardRow}>
-              <Ionicons name="navigate-outline" size={18} color="#0e9f6e" />
+              <Ionicons name="navigate-outline" size={18} color="#e85d4f" />
               <Text style={s.routeCardTxt}>
                 {(routeInfo.distance / 1000).toFixed(1)} km · {Math.ceil(routeInfo.duration / 60)} min
               </Text>
@@ -776,6 +673,7 @@ export default function TransportRoutePickerModal({ visible, onClose, onConfirm,
                   source={{ uri: selectedPin.image_url, headers: IMAGE_FETCH_HEADERS }}
                   style={s.pinCardImg}
                   contentFit="cover"
+                  cachePolicy="memory-disk"
                   transition={200}
                 />
               ) : (
@@ -853,34 +751,34 @@ const s = StyleSheet.create({
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 8 },
   errTxt: { color: '#94a3b8', fontSize: 13 },
 
-  header:      { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingBottom: 14, backgroundColor: '#1a3a2a' },
+  header:      { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingBottom: 14, backgroundColor: '#e85d4f' },
   closeBtn:    { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.15)', justifyContent: 'center', alignItems: 'center' },
   headerTitle: { color: '#fff', fontWeight: '800', fontSize: 16 },
 
-  instructionBar: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#f0fdf4', paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#dcfce7' },
-  instructionTxt: { flex: 1, fontSize: 13, color: '#166534', fontWeight: '600' },
+  instructionBar: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#fff5f3', paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#fde0dc' },
+  instructionTxt: { flex: 1, fontSize: 13, color: '#c73e2f', fontWeight: '600' },
 
   searchRow:   { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f8fafc', borderRadius: 12, marginHorizontal: 16, marginTop: 10, paddingHorizontal: 12, paddingVertical: 9, gap: 8, borderWidth: 1, borderColor: '#e5e7eb' },
   searchInput: { flex: 1, fontSize: 14, color: '#1e293b', paddingVertical: 0 },
 
   filterRow:       { flexGrow: 0, paddingVertical: 10 },
   filterChip:      { paddingHorizontal: 13, paddingVertical: 7, borderRadius: 999, backgroundColor: '#f8fafc', borderWidth: 1.5, borderColor: '#e5e7eb' },
-  filterChipActive:{ backgroundColor: '#0e9f6e', borderColor: '#0e9f6e' },
+  filterChipActive:{ backgroundColor: '#e85d4f', borderColor: '#e85d4f' },
   filterChipTxt:      { fontSize: 12, fontWeight: '700', color: '#64748b' },
   filterChipTxtActive:{ color: '#fff' },
 
-  routeCard:    { backgroundColor: '#f0fdf4', marginHorizontal: 16, marginTop: 10, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: '#dcfce7' },
+  routeCard:    { backgroundColor: '#fff5f3', marginHorizontal: 16, marginTop: 10, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: '#fde0dc' },
   routeCardRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  routeCardTxt: { fontSize: 14, fontWeight: '700', color: '#166534' },
+  routeCardTxt: { fontSize: 14, fontWeight: '700', color: '#c73e2f' },
 
   footer:    { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#e5e7eb' },
   resetBtn:    { paddingHorizontal: 20, paddingVertical: 14, borderRadius: 14, borderWidth: 1.5, borderColor: '#e5e7eb', justifyContent: 'center' },
   resetBtnTxt: { fontSize: 14, fontWeight: '700', color: '#64748b' },
-  calcBtn:     { flex: 1, backgroundColor: '#0e9f6e', borderRadius: 14, justifyContent: 'center', alignItems: 'center', paddingVertical: 14 },
+  calcBtn:     { flex: 1, backgroundColor: '#e85d4f', borderRadius: 14, justifyContent: 'center', alignItems: 'center', paddingVertical: 14 },
   calcBtnTxt:  { color: '#fff', fontWeight: '800', fontSize: 14 },
   myLocationBtn: { position: 'absolute', top: 16, right: 16, width: 44, height: 44, borderRadius: 22, backgroundColor: '#fff', justifyContent: 'center', alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.2, shadowRadius: 6, elevation: 5 },
   satelliteBtn:  { position: 'absolute', top: 68, right: 16, width: 44, height: 44, borderRadius: 22, backgroundColor: '#fff', justifyContent: 'center', alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.2, shadowRadius: 6, elevation: 5 },
-  satelliteBtnActive: { backgroundColor: '#0e9f6e' },
+  satelliteBtnActive: { backgroundColor: '#e85d4f' },
   recenterBtn: { position: 'absolute', top: 120, right: 16, width: 44, height: 44, borderRadius: 22, backgroundColor: '#fff', justifyContent: 'center', alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.2, shadowRadius: 6, elevation: 5 },
 
   pinModalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },

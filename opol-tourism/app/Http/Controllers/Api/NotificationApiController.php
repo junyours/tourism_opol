@@ -8,12 +8,17 @@ use Illuminate\Support\Facades\Auth;
 
 class NotificationApiController extends Controller
 {
+    // Full list, 20 per page, newest first. meta.unread_count is included so
+    // the app's red dot can be corrected whenever the list is opened.
     public function index()
     {
+        $uid = Auth::id();
+
         $notifications = DB::table('notifications')
-            ->where('user_id', Auth::id())
+            ->where('user_id', $uid)
             ->select('id', 'title', 'message', 'type', 'related_id', 'visit_id', 'read_at', 'created_at')
             ->orderBy('created_at', 'desc')
+            ->orderBy('id', 'desc')
             ->paginate(20);
 
         return response()->json([
@@ -24,12 +29,8 @@ class NotificationApiController extends Controller
                     'body'       => $n->message ?? '',
                     'type'       => $n->type    ?? null,
                     'related_id' => $n->related_id ?? null,
-                    // Carries which SPECIFIC visit a check-in notification
-                    // is about — without this, tapping "Review this spot"
-                    // has no visit to attach the review to, even though the
-                    // column is correctly populated in the database. Was
-                    // missing from both the select() above and this map(),
-                    // silently stripped before ever reaching the app.
+                    // Which SPECIFIC visit a check-in notification is about,
+                    // so "Review this spot" can attach the review to it.
                     'visit_id'   => $n->visit_id ?? null,
                     'read_at'    => $n->read_at,
                     'created_at' => $n->created_at,
@@ -39,8 +40,17 @@ class NotificationApiController extends Controller
                 'current_page' => $notifications->currentPage(),
                 'last_page'    => $notifications->lastPage(),
                 'total'        => $notifications->total(),
+                'unread_count' => $this->unreadFor($uid),
             ],
         ]);
+    }
+
+    // Tiny, fast endpoint for the app's background red-dot check. Uses the
+    // (user_id, read_at) index and returns only a number - the app no longer
+    // downloads the whole list every 15 seconds just to know if anything is new.
+    public function unreadCount()
+    {
+        return response()->json(['count' => $this->unreadFor(Auth::id())]);
     }
 
     public function markRead($id)
@@ -48,6 +58,7 @@ class NotificationApiController extends Controller
         DB::table('notifications')
             ->where('id', $id)
             ->where('user_id', Auth::id())
+            ->whereNull('read_at')
             ->update(['read_at' => now(), 'is_read' => true]);
 
         return response()->json(['message' => 'Notification marked as read.']);
@@ -80,5 +91,13 @@ class NotificationApiController extends Controller
             ->delete();
 
         return response()->json(['message' => 'All notifications deleted.']);
+    }
+
+    private function unreadFor($userId): int
+    {
+        return (int) DB::table('notifications')
+            ->where('user_id', $userId)
+            ->whereNull('read_at')
+            ->count();
     }
 }

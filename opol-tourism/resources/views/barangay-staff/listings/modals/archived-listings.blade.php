@@ -60,7 +60,7 @@
                                     <tr>
                                         <td class="ps-4">
                                             @if($service->image_url)
-                                                <img src="{{ asset('storage/' . $service->image_url) }}"
+                                                <img src="{{ asset('storage/' . $service->image_url) }}" loading="lazy" decoding="async" width="44" height="44" alt=""
                                                      style="width:44px;height:44px;object-fit:cover;
                                                             border-radius:8px;opacity:.65;">
                                             @else
@@ -94,7 +94,8 @@
                                             <form method="POST"
                                                   action="{{ route('barangay.services.forceDelete', $service->id) }}"
                                                   class="d-inline"
-                                                  onsubmit="return confirm('Permanently delete \'{{ addslashes($service->name) }}\'? This cannot be undone.')">
+                                                  data-confirm="Permanently delete &quot;{{ $service->name }}&quot;? This cannot be undone."
+                                                  onsubmit="return confirm(this.dataset.confirm)">
                                                 @csrf @method('DELETE')
                                                 <button type="submit"
                                                         class="btn btn-sm btn-outline-danger">
@@ -135,7 +136,7 @@
                                     <tr>
                                         <td class="ps-4">
                                             @if($product->image_url)
-                                                <img src="{{ asset('storage/' . $product->image_url) }}"
+                                                <img src="{{ asset('storage/' . $product->image_url) }}" loading="lazy" decoding="async" width="44" height="44" alt=""
                                                      style="width:44px;height:44px;object-fit:cover;
                                                             border-radius:8px;opacity:.65;">
                                             @else
@@ -167,7 +168,8 @@
                                             <form method="POST"
                                                   action="{{ route('barangay.products.forceDelete', $product->id) }}"
                                                   class="d-inline"
-                                                  onsubmit="return confirm('Permanently delete \'{{ addslashes($product->name) }}\'? This cannot be undone.')">
+                                                  data-confirm="Permanently delete &quot;{{ $product->name }}&quot;? This cannot be undone."
+                                                  onsubmit="return confirm(this.dataset.confirm)">
                                                 @csrf @method('DELETE')
                                                 <button type="submit"
                                                         class="btn btn-sm btn-outline-danger">

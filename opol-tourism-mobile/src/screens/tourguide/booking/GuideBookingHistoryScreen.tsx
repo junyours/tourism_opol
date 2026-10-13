@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef, memo } from 'react';
 import {
   View, Text, StyleSheet, SectionList, TouchableOpacity,
   ActivityIndicator, RefreshControl, Modal, ScrollView,
@@ -73,6 +73,7 @@ function groupByMonth(bookings: any[]) {
       ...section,
       data: section.data.sort((a, b) => new Date(b.booking_date).getTime() - new Date(a.booking_date).getTime()),
     }))
+    .map(section => ({ ...section, total: sumEarnings(section.data) }))   // worked out once here, not on every redraw
     .sort((a, b) => b.sortTime - a.sortTime);
 }
 
@@ -94,7 +95,7 @@ function groupYears(monthSections: ReturnType<typeof groupByMonth>) {
     .map(([year, months]) => ({
       year,
       months,
-      earnings: sumEarnings(months.flatMap(m => m.data)),
+      earnings: months.reduce((sum, m) => sum + m.total, 0),
     }))
     .sort((a, b) => b.year - a.year);
 }
@@ -111,7 +112,7 @@ function filterLabel(f: FilterMode): string {
 }
 
 // ── Filter dropdown sheet ───────────────────────────────────────
-function FilterSheet({
+const FilterSheet = memo(function FilterSheet({
   visible, onClose, years, current, onSelect,
 }: {
   visible: boolean;
@@ -168,7 +169,7 @@ function FilterSheet({
       </TouchableOpacity>
     </Modal>
   );
-}
+});
 
 const fs = StyleSheet.create({
   overlay:      { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' },
@@ -182,6 +183,34 @@ const fs = StyleSheet.create({
   rowTxtActive: { color: T.coral, fontWeight: '800' },
   yearGroup:    { marginTop: 4 },
   yearTxt:      { fontSize: 14, color: T.ink, fontWeight: '800' },
+});
+
+// One finished tour. memo: changing the period filter only redraws the cards that appear or disappear.
+const HistoryCard = memo(function HistoryCard({ booking, onOpen }: { booking: any; onOpen: (b: any) => void }) {
+  const type = TYPE_CONFIG[booking.booking_type] ?? TYPE_CONFIG.custom;
+  return (
+    <TouchableOpacity
+      style={s.card}
+      onPress={() => onOpen(booking)}
+      activeOpacity={0.85}
+    >
+      <View style={[s.cardIcon, { backgroundColor: type.bg }]}>
+        <Text style={s.cardIconTxt}>{type.icon}</Text>
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={s.cardLabel} numberOfLines={1}>{booking.label ?? '—'}</Text>
+        <Text style={s.cardDate}>{formatTourDate(booking.booking_date)}{booking.end_date && booking.end_date !== booking.booking_date ? ` – ${formatTourDate(booking.end_date)}` : ''}</Text>
+      </View>
+      <View style={s.cardRight}>
+        <Text style={s.cardPrice}>{booking.__share != null ? peso(booking.__share) : '—'}</Text>
+        <Text style={s.shareCap}>your share</Text>
+        <View style={s.viewRow}>
+          <Text style={s.viewTxt}>View</Text>
+          <Ionicons name="chevron-forward" size={12} color={T.ink3} />
+        </View>
+      </View>
+    </TouchableOpacity>
+  );
 });
 
 export default function GuideBookingHistoryScreen() {
@@ -206,11 +235,16 @@ export default function GuideBookingHistoryScreen() {
     if (params.month && params.year) setFilter({ type: 'month', monthKey: `${MONTH_NAMES[Number(params.month) - 1]} ${params.year}` });
   }, [params.month, params.year]);
 
+  const alive = useRef(true);
+  const sig   = useRef('');   // an unchanged answer from the server redraws nothing
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
   const load = useCallback(async () => {
     const [bkRes, earnRes] = await Promise.allSettled([
       guideApi.getBookings('completed'),
       guideApi.getEarnings(),          // the same endpoint (and numbers) as the Earnings screen
     ]);
+    if (!alive.current) return;
     if (bkRes.status === 'fulfilled') {
       const data = bkRes.value.data?.data ?? bkRes.value.data ?? [];
       // what the guide earns from each booking: a package's salary, or a custom tour's earning
@@ -219,7 +253,9 @@ export default function GuideBookingHistoryScreen() {
         (earnRes.value.data?.months ?? []).forEach((m: any) =>
           (m.bookings ?? []).forEach((b: any) => earned.set(String(b.id), Number(b.salary ?? b.earning ?? 0))));
       }
-      setBookings((Array.isArray(data) ? data : []).map((b: any) => ({ ...b, __share: earned.has(String(b.id)) ? earned.get(String(b.id)) : null })));
+      const list = (Array.isArray(data) ? data : []).map((b: any) => ({ ...b, __share: earned.has(String(b.id)) ? earned.get(String(b.id)) : null }));
+      const next = list.map((b: any) => `${b.id}|${b.status}|${b.updated_at ?? ''}|${b.__share}`).join(',');
+      if (next !== sig.current) { sig.current = next; setBookings(list); }
       setLoadFailed(false);
     } else {
       setLoadFailed(true);
@@ -248,12 +284,32 @@ export default function GuideBookingHistoryScreen() {
 
   const totalEarnings   = useMemo(() => sumEarnings(filteredBookings), [filteredBookings]);
 
-  const openDetail = (booking: any) => {
+  const openDetail = useCallback((booking: any) => {
     router.push({
       pathname: `/(guide)/bookings/${booking.id}` as any,
       params: { booking: JSON.stringify(booking) },
     });
-  };
+  }, [router]);
+
+  const renderItem = useCallback(({ item }: { item: any }) => <HistoryCard booking={item} onOpen={openDetail} />, [openDetail]);
+
+  const filterType = filter.type;
+  const renderSectionHeader = useCallback(({ section }: any) => (
+    <View style={s.sectionHeader}>
+      <View style={{ flex: 1 }}>
+        <Text style={s.sectionHeaderTxt}>
+          {filterType === 'year' ? MONTH_NAMES[section.month - 1] : section.monthKey}
+        </Text>
+        <Text style={s.sectionHeaderCount}>
+          {section.data.length} {section.data.length === 1 ? 'tour' : 'tours'}
+        </Text>
+      </View>
+      <Text style={s.sectionHeaderAmt}>{peso(section.total)}</Text>
+    </View>
+  ), [filterType]);
+
+  const closeFilter = useCallback(() => setFilterOpen(false), []);
+  const onRefresh   = useCallback(() => { setRefreshing(true); load(); }, [load]);
 
   if (loading) {
     return (
@@ -300,7 +356,7 @@ export default function GuideBookingHistoryScreen() {
 
       <FilterSheet
         visible={filterOpen}
-        onClose={() => setFilterOpen(false)}
+        onClose={closeFilter}
         years={years}
         current={filter}
         onSelect={setFilter}
@@ -313,23 +369,11 @@ export default function GuideBookingHistoryScreen() {
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() => { setRefreshing(true); load(); }}
+            onRefresh={onRefresh}
             tintColor={T.coral}
           />
         }
-        renderSectionHeader={(filter.type === 'all' || filter.type === 'year') ? ({ section }) => (
-          <View style={s.sectionHeader}>
-            <View style={{ flex: 1 }}>
-              <Text style={s.sectionHeaderTxt}>
-                {filter.type === 'year' ? MONTH_NAMES[section.month - 1] : section.monthKey}
-              </Text>
-              <Text style={s.sectionHeaderCount}>
-                {section.data.length} {section.data.length === 1 ? 'tour' : 'tours'}
-              </Text>
-            </View>
-            <Text style={s.sectionHeaderAmt}>{peso(sumEarnings(section.data))}</Text>
-          </View>
-        ) : undefined}
+        renderSectionHeader={filterType === 'all' || filterType === 'year' ? renderSectionHeader : undefined}
         ListEmptyComponent={
           loadFailed ? (
             <TouchableOpacity style={s.empty} onPress={() => { setLoading(true); load(); }} activeOpacity={0.8}>
@@ -352,32 +396,10 @@ export default function GuideBookingHistoryScreen() {
           )
         }
 
-        renderItem={({ item: booking }) => {
-          const type = TYPE_CONFIG[booking.booking_type] ?? TYPE_CONFIG.custom;
-          return (
-            <TouchableOpacity
-              style={s.card}
-              onPress={() => openDetail(booking)}
-              activeOpacity={0.85}
-            >
-              <View style={[s.cardIcon, { backgroundColor: type.bg }]}>
-                <Text style={s.cardIconTxt}>{type.icon}</Text>
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={s.cardLabel} numberOfLines={1}>{booking.label ?? '—'}</Text>
-                <Text style={s.cardDate}>{formatTourDate(booking.booking_date)}{booking.end_date && booking.end_date !== booking.booking_date ? ` – ${formatTourDate(booking.end_date)}` : ''}</Text>
-              </View>
-              <View style={s.cardRight}>
-                <Text style={s.cardPrice}>{booking.__share != null ? peso(booking.__share) : '—'}</Text>
-                <Text style={s.shareCap}>your share</Text>
-                <View style={s.viewRow}>
-                  <Text style={s.viewTxt}>View</Text>
-                  <Ionicons name="chevron-forward" size={12} color={T.ink3} />
-                </View>
-              </View>
-            </TouchableOpacity>
-          );
-        }}
+        renderItem={renderItem}
+        initialNumToRender={10}
+        windowSize={7}
+        removeClippedSubviews
       />
     </View>
   );

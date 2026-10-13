@@ -10,6 +10,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\RateLimiter;
 
 class UserController extends Controller
 {
@@ -50,13 +52,25 @@ class UserController extends Controller
 
         $users = $query->with('barangay')->orderBy('created_at', 'desc')->paginate(15)->withQueryString();
 
-        // Attach avg_rating to tour guide users
+        // Attach avg_rating to tour guide users — ONE query for the whole page
+        // (was one query per guide).
         if (in_array($tab, ['tour_guide', 'all'])) {
-            $users->getCollection()->transform(function ($user) {
+            $guideIds = $users->getCollection()->where('role', 'tour_guide')->pluck('id')->all();
+            $avgByGuide = [];
+
+            if (!empty($guideIds)) {
+                $ratings = TourGuideRating::whereHas('booking', fn($q) => $q->whereIn('tour_guide_id', $guideIds))
+                    ->with('booking:id,tour_guide_id')
+                    ->get();
+
+                foreach ($ratings->groupBy(fn($r) => $r->booking->tour_guide_id) as $gid => $rows) {
+                    $avgByGuide[$gid] = $rows->avg('rating');
+                }
+            }
+
+            $users->getCollection()->transform(function ($user) use ($avgByGuide) {
                 if ($user->role === 'tour_guide') {
-                    $user->avg_rating = TourGuideRating::whereHas('booking', fn($q) =>
-                        $q->where('tour_guide_id', $user->id)
-                    )->avg('rating') ?? 0;
+                    $user->avg_rating = $avgByGuide[$user->id] ?? 0;
                 }
                 return $user;
             });
@@ -64,13 +78,37 @@ class UserController extends Controller
 
         $allRoleNames = ['admin', 'barangay_staff', 'tour_guide', 'tourist', 'local_provider'];
 
-        $counts = [
-            'all'      => User::where('is_archived', false)->count(),
-            'archived' => User::where('is_archived', true)->count(),
-        ];
-
+        // One grouped query instead of one count per role.
+        $counts = ['all' => 0, 'archived' => 0];
         foreach ($allRoleNames as $roleName) {
-            $counts[$roleName] = User::where('role', $roleName)->where('is_archived', false)->count();
+            $counts[$roleName] = 0;
+        }
+        foreach (User::selectRaw('role, is_archived, COUNT(*) as c')->groupBy('role', 'is_archived')->get() as $row) {
+            if ($row->is_archived === null) continue;
+            if ($row->is_archived) {
+                $counts['archived'] += $row->c;
+            } else {
+                $counts['all'] += $row->c;
+                $counts[$row->role] = ($counts[$row->role] ?? 0) + $row->c;
+            }
+        }
+
+        // Which users on this page are currently locked out of logging in
+        // (3 wrong passwords). One cache read for the page, not one per user.
+        $lockedIds = [];
+        $ipKeys    = [];
+        foreach ($users as $u) {
+            $ipKeys['login-lock-ips:' . strtolower($u->email)] = $u;
+        }
+        foreach (Cache::many(array_keys($ipKeys)) as $key => $ips) {
+            if (empty($ips)) continue;
+            $u = $ipKeys[$key];
+            foreach ($ips as $ip) {
+                if (RateLimiter::tooManyAttempts('login-lock:' . strtolower($u->email) . '|' . $ip, 3)) {
+                    $lockedIds[] = $u->id;
+                    break;
+                }
+            }
         }
 
         $barangays        = DB::table('barangays')->orderBy('display_order')->get(['id', 'name']);
@@ -90,7 +128,7 @@ class UserController extends Controller
         }
 
         return view('admin.users.index', compact(
-            'users', 'counts', 'tab', 'search', 'barangays', 'allowedRoles'
+            'users', 'counts', 'tab', 'search', 'barangays', 'allowedRoles', 'lockedIds'
         ));
     }
 
@@ -225,6 +263,19 @@ class UserController extends Controller
 
     return back()->with('success', "Password reset for {$user->full_name}. Temporary password: {$tempPassword}");
 }
+
+    /**
+     * Clear a user's login lock (3 wrong passwords) so they can sign in again right away.
+     * Works for both the mobile app and the web login.
+     */
+    public function clearLock(User $user)
+    {
+        abort_unless(auth()->user()->isAdmin(), 403);
+
+        \App\Http\Controllers\Api\AuthApiController::clearLoginLock($user->email);
+
+        return back()->with('success', "Login lock cleared for {$user->full_name}. They can sign in again now.");
+    }
 
     /**
      * Get archived users (AJAX).

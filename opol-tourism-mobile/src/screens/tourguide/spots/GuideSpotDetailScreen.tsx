@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, memo } from 'react';
+import React, { useEffect, useState, useRef, memo, useMemo, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   ActivityIndicator, Linking, Dimensions, Animated, FlatList,
@@ -87,9 +87,12 @@ const SpotImageHero = memo(function SpotImageHero({
               showsHorizontalScrollIndicator={false}
               onMomentumScrollEnd={onScroll}
               keyExtractor={(_, i) => `img-${i}`}
+              getItemLayout={(_, index) => ({ length: SW, offset: SW * index, index })}
+              initialNumToRender={1}
+              windowSize={3}
               renderItem={({ item }) => (
                 <View style={{ width: SW, height: HERO_H }}>
-                  <Image source={{ uri: item }} style={StyleSheet.absoluteFillObject} contentFit="cover" transition={600} />
+                  <Image source={{ uri: item }} style={StyleSheet.absoluteFillObject} contentFit="cover" transition={400} cachePolicy="memory-disk" />
                   <LinearGradient
                     colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.15)', 'rgba(0,0,0,0.75)']}
                     locations={[0, 0.45, 1]}
@@ -178,18 +181,29 @@ export default function GuideSpotDetailScreen() {
 
   useEffect(() => {
     if (!id) return;
+    let cancelled = false;   // leaving the screen mid-load no longer updates a dead screen
     spotsApi.show(id)
       .then(r => {
+        if (cancelled) return;
         const spotData = r.data?.spot ?? r.data?.data ?? r.data;
         setSpot(spotData);
         setReviews(r.data?.reviews ?? []);
         setNearby(r.data?.nearby ?? []);
       })
-      .catch(() => setError(true))
-      .finally(() => setLoading(false));
+      .catch(() => { if (!cancelled) setError(true); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
   }, [id]);
 
-  const handleBack = () => router.back();
+  // Built once per spot (it used to be rebuilt — and mutated — on every render, which also
+  // restarted the hero slideshow whenever the screen redrew).
+  const images: string[] = useMemo(() => {
+    const list: string[] = spot?.images?.map((i: any) => i.url ?? i.image_url ?? i).filter((i: any) => typeof i === 'string') ?? [];
+    if (spot?.image_url && !list.includes(spot.image_url)) list.unshift(spot.image_url);
+    return list;
+  }, [spot]);
+
+  const handleBack = useCallback(() => router.back(), [router]);
 
   const handleViewOnMap = () => {
     if (cameFromMap) {
@@ -228,9 +242,6 @@ export default function GuideSpotDetailScreen() {
       </TouchableOpacity>
     </View>
   );
-
-  const images: string[] = spot.images?.map((i: any) => i.url ?? i.image_url ?? i).filter((i: any) => typeof i === 'string') ?? [];
-  if (spot.image_url && !images.includes(spot.image_url)) images.unshift(spot.image_url);
 
   const rating   = Number(spot.average_rating ?? 0);
   const hasFee   = Number(spot.entrance_fee ?? 0) > 0;
@@ -404,12 +415,12 @@ export default function GuideSpotDetailScreen() {
               <Text style={s.sectionTitle}>📍 Nearby Spots</Text>
               {nearby.map((n: any, i: number) => (
                 <TouchableOpacity
-                  key={i} style={s.nearbyCard}
+                  key={n.id ?? i} style={s.nearbyCard}
                   onPress={() => router.push(`/(guide)/spots/${n.id}` as any)}
                   activeOpacity={0.85}
                 >
                   {n.image_url
-                    ? <Image source={{ uri: n.image_url }} style={s.nearbyImg} contentFit="cover" />
+                    ? <Image source={{ uri: n.image_url }} style={s.nearbyImg} contentFit="cover" cachePolicy="memory-disk" />
                     : <View style={[s.nearbyImg, { backgroundColor: COLORS.primaryDark + '15', justifyContent: 'center', alignItems: 'center' }]}>
                         <Text style={{ fontSize: 22 }}>🏖️</Text>
                       </View>

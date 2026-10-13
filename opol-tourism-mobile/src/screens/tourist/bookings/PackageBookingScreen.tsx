@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet,
   ScrollView, ActivityIndicator, Modal, Alert, BackHandler, Linking, Dimensions,
@@ -76,7 +76,7 @@ function SpotImageSlider({ images, height = 220 }: { images: string[]; height?: 
 
   if (images.length === 0) {
     return (
-      <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={{ width: '100%', height, justifyContent: 'center', alignItems: 'center' }}>
+      <LinearGradient colors={[T.coral, T.coralDark]} style={{ width: '100%', height, justifyContent: 'center', alignItems: 'center' }}>
         <Ionicons name="location" size={56} color="rgba(255,255,255,0.5)" />
       </LinearGradient>
     );
@@ -91,7 +91,7 @@ function SpotImageSlider({ images, height = 220 }: { images: string[]; height?: 
         onMomentumScrollEnd={onScrollEnd}
       >
         {images.map((uri, i) => (
-          <Image key={i} source={{ uri }} style={{ width: SW, height }} contentFit="cover" transition={250} />
+          <Image key={i} source={{ uri }} style={{ width: SW, height }} contentFit="cover" cachePolicy="memory-disk" transition={200} />
         ))}
       </ScrollView>
       {images.length > 1 && (
@@ -248,8 +248,8 @@ function PackageDetailModal({
           </TouchableOpacity>
           <ScrollView showsVerticalScrollIndicator={false}>
             {imgUri
-              ? <Image source={{ uri: imgUri }} style={m.heroImg} contentFit="cover" transition={300} />
-              : <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={m.heroPlaceholder}>
+              ? <Image source={{ uri: imgUri }} style={m.heroImg} contentFit="cover" cachePolicy="memory-disk" transition={200} />
+              : <LinearGradient colors={[T.coral, T.coralDark]} style={m.heroPlaceholder}>
                   <Text style={{ fontSize: 64 }}>🗺️</Text>
                 </LinearGradient>
             }
@@ -303,7 +303,7 @@ function PackageDetailModal({
                           activeOpacity={0.85}
                         >
                           {spotImgUri
-                            ? <Image source={{ uri: spotImgUri }} style={m.spotCardImg} contentFit="cover" transition={250} />
+                            ? <Image source={{ uri: spotImgUri }} style={m.spotCardImg} contentFit="cover" cachePolicy="memory-disk" transition={200} />
                             : <View style={[m.spotCardImg, m.spotCardImgPlaceholder]}>
                                 <Ionicons name="image-outline" size={22} color={T.ink3} />
                               </View>
@@ -514,12 +514,14 @@ export default function PackageBookingScreen() {
   const [showTermsModal, setShowTermsModal] = useState(false);
 
   const stepIndex = STEP_ORDER.indexOf(step);
-  const dates     = getAvailableDates(30);
+  const dates     = useMemo(() => getAvailableDates(30), []);   // same list every render (was rebuilt each time)
   const maxPax    = selectedPackage?.max_pax ?? 20;
 
-  const availableGuides = selectedDate
-    ? guides.filter(g => !blockedGuideIds.includes(g.id))
-    : guides;
+  const availableGuides = useMemo(() => {
+    if (!selectedDate) return guides;
+    const blocked = new Set(blockedGuideIds);
+    return guides.filter(g => !blocked.has(g.id));
+  }, [guides, blockedGuideIds, selectedDate]);
 
   // ── Per-date available guide count, from the range-wide fetch ──────
   const availableGuideCountForDate = (dateStr: string): number => {
@@ -556,6 +558,7 @@ export default function PackageBookingScreen() {
     return () => handler.remove();
   }, [stepIndex, previewPackage, previewGuide, previewSpot, checkoutUrl]);
 
+  const loadedOnce = useRef(false);
   const load = useCallback(async () => {
     try {
       const pkgRes = await packagesApi.list();
@@ -563,6 +566,7 @@ export default function PackageBookingScreen() {
     } catch (e) {
       console.warn('PackageBooking load error', e);
     } finally {
+      loadedOnce.current = true;
       setLoading(false);
     }
   }, []);
@@ -645,7 +649,9 @@ export default function PackageBookingScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      setLoading(true);
+      // Spinner only the very first time — coming back (e.g. from a package
+      // detail) refreshes quietly instead of blanking the screen.
+      if (!loadedOnce.current) setLoading(true);
       load();
     }, [load])
   );
@@ -804,7 +810,10 @@ export default function PackageBookingScreen() {
   // ── X button / Android back while WebView is open ────────
   // Checks actual payment status — if paid, goes to receipt.
   // Otherwise shows a clear explanation of what happened.
+  const verifyingPay = useRef(false);   // a payment check is already running
   const handleWebViewClose = async () => {
+    if (verifyingPay.current) return;
+    verifyingPay.current = true;
     setCheckoutUrl(null);
     setCheckingPay(true);
     try {
@@ -834,6 +843,7 @@ export default function PackageBookingScreen() {
         );
       }
     } finally {
+      verifyingPay.current = false;
       setCheckingPay(false);
     }
   };
@@ -870,6 +880,10 @@ export default function PackageBookingScreen() {
     // Still somewhere mid-checkout (PayMongo's own hosted pages, bank
     // authentication steps, etc.) — not a real outcome yet, ignore it.
     if (!reachedSuccessUrl && !reachedCancelUrl) return;
+
+    // The checkout can report the redirect several times — verify only once.
+    if (verifyingPay.current) return;
+    verifyingPay.current = true;
 
     setCheckoutUrl(null);
     setCheckingPay(true);
@@ -945,6 +959,7 @@ export default function PackageBookingScreen() {
       }
     }
 
+    verifyingPay.current = false;
     setCheckingPay(false);
   };
 
@@ -953,7 +968,7 @@ export default function PackageBookingScreen() {
     return (
       <View style={StyleSheet.absoluteFillObject}>
         <View style={{ flex: 1, backgroundColor: T.bg }}>
-          <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={[s.header, { paddingTop: insets.top + 12 }]}>
+          <LinearGradient colors={[T.coral, T.coralDark]} style={[s.header, { paddingTop: insets.top + 12 }]}>
             <TouchableOpacity onPress={handleWebViewClose} style={s.backBtn}>
               <Ionicons name="close" size={22} color={T.white} />
             </TouchableOpacity>
@@ -1081,6 +1096,10 @@ export default function PackageBookingScreen() {
     <FlatList
       data={packages}
       keyExtractor={p => p.id}
+      initialNumToRender={4}
+      maxToRenderPerBatch={4}
+      windowSize={5}
+      removeClippedSubviews
       contentContainerStyle={s.list}
       showsVerticalScrollIndicator={false}
       ListHeaderComponent={
@@ -1103,7 +1122,7 @@ export default function PackageBookingScreen() {
           <View style={[s.pkgCard, selectedPackage?.id === item.id && s.pkgCardActive, !available && s.pkgCardUnavailable]}>
             {imgUri
               ? <Image source={{ uri: imgUri }} style={s.pkgImg} contentFit="cover" cachePolicy="memory-disk" transition={300} />
-              : <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={[s.pkgImg, s.pkgImgPlaceholder]}>
+              : <LinearGradient colors={[T.coral, T.coralDark]} style={[s.pkgImg, s.pkgImgPlaceholder]}>
                   <Text style={{ fontSize: 48 }}>🗺️</Text>
                   <Text style={{ color: 'rgba(255,255,255,0.6)', fontSize: 12, marginTop: 6 }}>No image</Text>
                 </LinearGradient>
@@ -1457,6 +1476,10 @@ export default function PackageBookingScreen() {
       <FlatList
         data={availableGuides}
         keyExtractor={g => g.id}
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={7}
+        removeClippedSubviews
         contentContainerStyle={s.list}
         showsVerticalScrollIndicator={false}
         ListHeaderComponent={
@@ -1503,7 +1526,7 @@ export default function PackageBookingScreen() {
               activeOpacity={0.85}
             >
               {avatarUri
-                ? <Image source={{ uri: avatarUri }} style={{ width: 54, height: 54, borderRadius: 27 }} contentFit="cover" transition={300} />
+                ? <Image source={{ uri: avatarUri }} style={{ width: 54, height: 54, borderRadius: 27 }} contentFit="cover" cachePolicy="memory-disk" transition={200} />
                 : <Initials name={g.full_name} size={54} />
               }
               <View style={{ flex: 1, gap: 2 }}>
@@ -1616,7 +1639,7 @@ export default function PackageBookingScreen() {
         </View>
         <View style={s.summaryGuideRow}>
           {storageUrl(selectedGuide?.avatar_url)
-            ? <Image source={{ uri: storageUrl(selectedGuide?.avatar_url)! }} style={{ width: 40, height: 40, borderRadius: 20 }} contentFit="cover" transition={300} />
+            ? <Image source={{ uri: storageUrl(selectedGuide?.avatar_url)! }} style={{ width: 40, height: 40, borderRadius: 20 }} contentFit="cover" cachePolicy="memory-disk" transition={200} />
             : <Initials name={selectedGuide?.full_name ?? ''} size={40} />
           }
           <View style={{ flex: 1 }}>
@@ -1697,7 +1720,7 @@ export default function PackageBookingScreen() {
   // ── Root render ───────────────────────────────────────────
   return (
     <View style={s.root}>
-      <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={[s.header, { paddingTop: insets.top + 12 }]}>
+      <LinearGradient colors={[T.coral, T.coralDark]} style={[s.header, { paddingTop: insets.top + 12 }]}>
         <TouchableOpacity onPress={goBack} style={s.backBtn}>
           <Ionicons name="arrow-back" size={22} color={T.white} />
         </TouchableOpacity>

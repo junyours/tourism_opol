@@ -159,6 +159,9 @@ export default function ProviderHomeScreen() {
   // The ids of the requests we already know about — so a request that shows up on a later
   // check can be announced once. (The very first load never announces: those are already
   // sitting in the banner.)
+  const busy       = useRef(false);                       // a check is already running — skip overlapping polls
+  const alive      = useRef(true);
+  const bkSig      = useRef<string>('');                  // what the last bookings fetch was based on
   const seen       = useRef<Set<string> | null>(null);
   const seenInbox  = useRef<Set<string> | null>(null);
   const toastAnim  = useRef(new Animated.Value(0)).current;
@@ -177,7 +180,10 @@ export default function ProviderHomeScreen() {
     toastTimer.current = setTimeout(hideToast, 7000);
   }, [toastAnim, hideToast]);
 
-  useEffect(() => () => { if (toastTimer.current) clearTimeout(toastTimer.current); }, []);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; if (toastTimer.current) clearTimeout(toastTimer.current); };
+  }, []);
 
   const isUnread = (n: any) => !n?.is_read && !n?.read_at;
 
@@ -238,9 +244,12 @@ export default function ProviderHomeScreen() {
   // NOTE: `load` has NO changing dependencies on purpose. It used to depend on the previous
   // stats, and every response replaced those stats — which re-created `load`, which re-ran
   // the effect, which asked again, without ever stopping.
-  const load = useCallback(async (): Promise<void> => {
+  const load = useCallback(async (force = false): Promise<void> => {
+    if (busy.current) { if (force) setRefreshing(false); return; }
+    busy.current = true;
     try {
       const res  = await providerApi.getStats();
+      if (!alive.current) return;
       const data = normalizeStats(res.data);
 
       if (seen.current) {
@@ -262,16 +271,21 @@ export default function ProviderHomeScreen() {
       setLoaded(true);
       setLoadFailed(false);
       // The "New" number: the same rule applied to the same list the Bookings tab shows.
-      try {
-        const bk   = await providerApi.getMyBookings();
-        const list = bk.data?.data ?? bk.data ?? [];
-        if (Array.isArray(list)) setNewCount(list.filter(needsAction).length);
-      } catch (_e) { /* keep the last number */ }
+      // The full booking list is the heavy call, so the 30-second check only repeats it when the
+      // dashboard numbers actually changed (or when you arrive / pull to refresh).
+      const sig = `${data.bookings}|${data.new_bookings}|${data.pending_requests}|${data.requests.map((r) => r.id).join(',')}`;
+      if (force || sig !== bkSig.current) {
+        try {
+          const bk   = await providerApi.getMyBookings();
+          const list = bk.data?.data ?? bk.data ?? [];
+          if (Array.isArray(list) && alive.current) { setNewCount(list.filter(needsAction).length); bkSig.current = sig; }
+        } catch (_e) { /* keep the last number */ }
+      }
     } catch (_e) {
-      setLoadFailed(true);
+      if (alive.current) setLoadFailed(true);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      busy.current = false;
+      if (alive.current) { setLoading(false); setRefreshing(false); }
     }
   }, [showToast, loadInbox]);
 
@@ -296,13 +310,13 @@ export default function ProviderHomeScreen() {
   // On arriving: load everything once, then quietly check again every 30 seconds while this
   // screen is in front. Leaving the screen stops the checking.
   useFocusEffect(useCallback(() => {
-    load();
+    load(true);
     loadEarnings();
-    const t = setInterval(load, POLL_MS);
+    const t = setInterval(() => load(), POLL_MS);
     return () => clearInterval(t);
   }, [load, loadEarnings]));
 
-  const onRefresh = () => { setRefreshing(true); load(); loadEarnings(); };
+  const onRefresh = () => { setRefreshing(true); load(true); loadEarnings(); };
 
   // Opens the Bookings tab already on its "New" filter (a fresh `t` makes it jump there even if
   // another filter was chosen before).
@@ -312,17 +326,17 @@ export default function ProviderHomeScreen() {
   };
 
   const waiting = stats.pending_requests;
-  const unreadInbox = inbox.filter(isUnread).length;
+  const unreadInbox = useMemo(() => inbox.filter(isUnread).length, [inbox]);
   const bellCount  = waiting + unreadInbox;   // requests waiting for a yes / no — the bell and its list
 
   // The soonest 12-hour deadline among the requests waiting on you (shown in the banner)
-  const soonest     = stats.requests.map((r) => r.respond_by).filter(Boolean).sort()[0] ?? null;
+  const soonest     = useMemo(() => stats.requests.map((r) => r.respond_by).filter(Boolean).sort()[0] ?? null, [stats.requests]);
   const soonestLeft = timeLeft(soonest, now);
 
   const quickActions = [
     { label: 'Add Service',  icon: 'add-circle-outline', route: '/(provider)/listings/add-service', color: COLORS.secondary },
-    { label: 'Bookings',     icon: 'receipt-outline',    route: '/(provider)/bookings',             color: COLORS.success, badge: newCount, openNew: true },
-    { label: 'Earnings',     icon: 'wallet-outline',     route: '/(provider)/earnings',             color: '#0d9488' },
+    { label: 'Bookings',     icon: 'receipt-outline',    route: '/(provider)/bookings',             color: '#e85d4f', badge: newCount, openNew: true },
+    { label: 'Earnings',     icon: 'wallet-outline',     route: '/(provider)/earnings',             color: '#c73e2f' },
     { label: 'Availability', icon: 'calendar-outline',   route: '/(provider)/availability',         color: '#7c3aed' },
   ];
 
@@ -358,7 +372,7 @@ export default function ProviderHomeScreen() {
         <Ionicons name="cloud-offline-outline" size={52} color={COLORS.textMuted} />
         <Text style={styles.failTitle}>Couldn’t load your dashboard</Text>
         <Text style={styles.failSub}>Check your connection and try again.</Text>
-        <TouchableOpacity style={styles.failBtn} onPress={() => { setLoading(true); load(); loadEarnings(); }} activeOpacity={0.85}>
+        <TouchableOpacity style={styles.failBtn} onPress={() => { setLoading(true); load(true); loadEarnings(); }} activeOpacity={0.85}>
           <Ionicons name="refresh-outline" size={16} color={COLORS.white} />
           <Text style={styles.failBtnTxt}>Try again</Text>
         </TouchableOpacity>
@@ -462,18 +476,18 @@ export default function ProviderHomeScreen() {
               </View>
               <View style={styles.earnGo}>
                 <Text style={styles.earnGoTxt}>Details</Text>
-                <Ionicons name="chevron-forward" size={14} color="#0d9488" />
+                <Ionicons name="chevron-forward" size={14} color="#c73e2f" />
               </View>
             </View>
             {earn.total > 0 ? (
               <>
                 <View style={styles.earnBar}>
-                  <View style={{ flex: Math.max(earn.inSystem, 0.0001), backgroundColor: '#0d9488' }} />
+                  <View style={{ flex: Math.max(earn.inSystem, 0.0001), backgroundColor: '#e85d4f' }} />
                   <View style={{ flex: Math.max(earn.onHand, 0.0001),   backgroundColor: '#b45309' }} />
                 </View>
                 <View style={styles.earnLegend}>
                   <View style={styles.earnLegendItem}>
-                    <View style={[styles.dot, { backgroundColor: '#0d9488' }]} />
+                    <View style={[styles.dot, { backgroundColor: '#e85d4f' }]} />
                     <Text style={styles.earnLegendTxt}>20% In-System <Text style={styles.earnLegendB}>{peso(earn.inSystem)}</Text></Text>
                   </View>
                   <View style={styles.earnLegendItem}>
@@ -615,6 +629,10 @@ export default function ProviderHomeScreen() {
                 keyExtractor={(i) => i.key}
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={{ paddingBottom: 20 }}
+                initialNumToRender={8}
+                maxToRenderPerBatch={8}
+                windowSize={7}
+                removeClippedSubviews
                 renderItem={({ item }) => {
                   if (item.kind === 'info') {
                     return (
@@ -745,12 +763,12 @@ const styles = StyleSheet.create({
   legacyTxt:    { flex: 1, fontSize: FONTS.sizes.sm, color: COLORS.primary, fontWeight: '500' },
 
   // Earnings card
-  earnCard:  { marginHorizontal: SPACING.md, marginTop: SPACING.md, backgroundColor: COLORS.white, borderRadius: 18, padding: SPACING.md, borderWidth: 1, borderColor: '#d1fae5', ...SHADOW },
+  earnCard:  { marginHorizontal: SPACING.md, marginTop: SPACING.md, backgroundColor: COLORS.white, borderRadius: 18, padding: SPACING.md, borderWidth: 1, borderColor: '#fbd5d0', ...SHADOW },
   earnTop:   { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
   earnLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 0.7, color: COLORS.textMuted },
-  earnValue: { fontSize: 26, fontWeight: '900', color: '#0d9488', marginTop: 2, letterSpacing: -0.5 },
-  earnGo:    { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: '#ccfbf1', borderRadius: RADIUS.full, paddingHorizontal: 10, paddingVertical: 5 },
-  earnGoTxt: { fontSize: 11, fontWeight: '800', color: '#0d9488' },
+  earnValue: { fontSize: 26, fontWeight: '900', color: '#c73e2f', marginTop: 2, letterSpacing: -0.5 },
+  earnGo:    { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: '#fde8e5', borderRadius: RADIUS.full, paddingHorizontal: 10, paddingVertical: 5 },
+  earnGoTxt: { fontSize: 11, fontWeight: '800', color: '#c73e2f' },
   earnBar:   { flexDirection: 'row', height: 7, borderRadius: 99, overflow: 'hidden', backgroundColor: '#eef2f1', marginTop: 12, marginBottom: 8 },
   earnLegend:     { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
   earnLegendItem: { flexDirection: 'row', alignItems: 'center' },

@@ -10,7 +10,12 @@ class ProductApiController extends Controller
 {
     public function index(Request $request)
     {
-        $query = Product::with(['category', 'barangay'])
+        // The mobile Browse screen asks for per_page=100 and filters
+        // client-side. This used to be hard-coded to 15, so only the 15
+        // newest products ever showed. Honour per_page (capped).
+        $perPage = max(1, min((int) $request->query('per_page', 15), 100));
+
+        $query = Product::with(['category:id,name', 'barangay:id,name'])
             ->where('is_archived', false)
             ->where('is_active', true)
             ->where('status', 'approved');
@@ -19,10 +24,13 @@ class ProductApiController extends Controller
         if ($request->category_id) $query->where('category_id', $request->category_id);
         if ($request->search)      $query->where('name', 'like', "%{$request->search}%");
 
-        $products = $query->orderBy('created_at', 'desc')->paginate(15);
+        $products = $query->orderBy('created_at', 'desc')->paginate($perPage);
+
+        // Build the base URL once instead of once per product.
+        $base = request()->getSchemeAndHttpHost() . '/storage/';
 
         return response()->json([
-            'data' => $products->map(fn($p) => $this->format($p)),
+            'data' => $products->getCollection()->map(fn ($p) => $this->format($p, $base))->values(),
             'meta' => [
                 'current_page' => $products->currentPage(),
                 'last_page'    => $products->lastPage(),
@@ -33,21 +41,23 @@ class ProductApiController extends Controller
 
     public function show($id)
     {
-        $product = Product::with(['category', 'barangay'])
+        $product = Product::with(['category:id,name', 'barangay:id,name'])
             ->where('is_archived', false)
             ->findOrFail($id);
 
-        return response()->json($this->format($product));
+        return response()->json(
+            $this->format($product, request()->getSchemeAndHttpHost() . '/storage/')
+        );
     }
 
-    private function buildUrl(?string $url): ?string
+    private function buildUrl(?string $url, string $base): ?string
     {
         if (!$url) return null;
         if (str_starts_with($url, 'http')) return $url;
-        return request()->getSchemeAndHttpHost() . '/storage/' . $url;
+        return $base . $url;
     }
 
-    private function format(Product $product): array
+    private function format(Product $product, string $base): array
     {
         return [
             'id'             => $product->id,
@@ -64,7 +74,7 @@ class ProductApiController extends Controller
             'unit'           => $product->unit,
             'latitude'       => $product->latitude,
             'longitude'      => $product->longitude,
-            'image_url'      => $this->buildUrl($product->image_url),
+            'image_url'      => $this->buildUrl($product->image_url, $base),
             'contact_person' => $product->contact_person,
             'contact_phone'  => $product->contact_phone,
             'contact_email'  => $product->contact_email,

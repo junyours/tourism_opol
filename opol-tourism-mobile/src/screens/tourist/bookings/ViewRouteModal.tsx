@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, Modal,
   ActivityIndicator,
@@ -6,18 +6,17 @@ import {
 import { WebView } from 'react-native-webview';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
-import { BASE_URL, spotsApi, servicesApi, productsApi } from '../../../services/api';
 import { COLORS, SPACING, SHADOW } from '../../../constants/theme';
+import {
+  IMAGE_FETCH_HEADERS, getMapboxToken, loadLandmarkPins, resolvePinImages,
+  type LandmarkPin,
+} from './routeMapShared';
 
 // Read-only counterpart to the tourist-facing TransportRoutePickerModal —
 // same Mapbox+WebView pattern for consistency, but no interactive
-// tap-to-place pins, no satellite toggle, no route recalculation. Just
-// shows the two fixed points the tourist already picked, so the
-// provider can inspect the actual route before deciding whether to
-// approve a transportation booking. This tourist-facing copy shows the
-// tourist their own already-picked route, e.g. to double-check it
-// before paying, or just for reference afterward.
-function generateReadOnlyRouteHtml(token: string, pickup: { lat: number; lng: number }, destination: { lat: number; lng: number }, contextPins: any[]) {
+// tap-to-place pins, no satellite toggle, no route recalculation. Shows the
+// two fixed points the tourist already picked.
+function generateReadOnlyRouteHtml(token: string, pickup: { lat: number; lng: number }, destination: { lat: number; lng: number }) {
   const centerLat = (pickup.lat + destination.lat) / 2;
   const centerLng = (pickup.lng + destination.lng) / 2;
 
@@ -71,37 +70,35 @@ function generateReadOnlyRouteHtml(token: string, pickup: { lat: number; lng: nu
       window.ReactNativeWebView.postMessage(JSON.stringify(obj));
     }
 
-    // Nearby spots/services/products, shown only once toggled on — help
-    // the viewer recognize the actual area by known landmarks, rather
-    // than just two bare pins and a line. Hidden by default (see the
-    // .landmark-pin CSS above); window.toggleLandmarks() is called from
-    // React Native via injectJavaScript when the toggle button is tapped.
-    const landmarkPins = ${JSON.stringify(contextPins)};
+    // Landmarks (nearby spots/services/products) are NOT baked into this
+    // HTML — they're fetched lazily the first time the viewer toggles them
+    // on, then pushed in through setLandmarks(). This keeps the HTML string
+    // stable so the WebView never reloads.
     const landmarkMarkersById = {};
     const landmarkEls = [];
-    landmarkPins.forEach(pin => {
-      const el = document.createElement('div');
-      el.className = 'landmark-pin';
-      el.style.backgroundColor = pin.color;
-      el.textContent = pin.icon;
-      el.addEventListener('click', (e) => {
-        e.stopPropagation();
-        sendToRN({ type: 'showPinDetails', pin: pin });
-      });
-      const marker = new mapboxgl.Marker({ element: el }).setLngLat([pin.lng, pin.lat]).addTo(map);
-      landmarkMarkersById[pin.id] = marker;
-      landmarkEls.push(el);
-    });
     let landmarksVisible = false;
-    window.toggleLandmarks = function() {
-      landmarksVisible = !landmarksVisible;
+    function setLandmarks(pins) {
+      if (landmarkEls.length) return;
+      pins.forEach(pin => {
+        const el = document.createElement('div');
+        el.className = 'landmark-pin' + (landmarksVisible ? ' visible' : '');
+        el.style.backgroundColor = pin.color;
+        el.textContent = pin.icon;
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          sendToRN({ type: 'showPinDetails', pin: pin });
+        });
+        const marker = new mapboxgl.Marker({ element: el }).setLngLat([pin.lng, pin.lat]).addTo(map);
+        landmarkMarkersById[pin.id] = marker;
+        landmarkEls.push(el);
+      });
+    }
+    // Explicit state (not a flip) — inject() fires handlers twice.
+    function setLandmarksVisible(v) {
+      landmarksVisible = !!v;
       landmarkEls.forEach(el => el.classList.toggle('visible', landmarksVisible));
-    };
+    }
 
-    // Called from React Native (via inject()) once a landmark's photo
-    // has resolved to a base64 data URI — swaps the emoji fallback for
-    // the real photo in-place. Never touches the WebView's source/HTML
-    // itself, so it can't trigger a reload.
     function updatePinImages(images) {
       Object.keys(images).forEach(id => {
         const marker = landmarkMarkersById[id];
@@ -117,9 +114,9 @@ function generateReadOnlyRouteHtml(token: string, pickup: { lat: number; lng: nu
     function handleRNMessage(event) {
       try {
         const data = JSON.parse(event.data);
-        if (data.type === 'updatePinImages') {
-          updatePinImages(data.images);
-        }
+        if (data.type === 'setLandmarks') setLandmarks(data.pins);
+        else if (data.type === 'setLandmarksVisible') setLandmarksVisible(data.visible);
+        else if (data.type === 'updatePinImages') updatePinImages(data.images);
       } catch {}
     }
     window.addEventListener('message', handleRNMessage);
@@ -169,53 +166,6 @@ function generateReadOnlyRouteHtml(token: string, pickup: { lat: number; lng: nu
 </html>`;
 }
 
-// Same helpers as the tourist-facing route picker, reused as-is so
-// landmark pins look and behave identically from both sides.
-function extractList(result: PromiseSettledResult<any>): any[] {
-  if (result.status !== 'fulfilled') return [];
-  const data = result.value?.data;
-  if (Array.isArray(data)) return data;
-  if (Array.isArray(data?.data)) return data.data;
-  return [];
-}
-
-const IMAGE_FETCH_HEADERS = { 'ngrok-skip-browser-warning': 'true' };
-
-function normalizeImageUrl(url: string | null | undefined): string | null {
-  if (!url) return null;
-  if (url.startsWith('http')) {
-    const apiHost = BASE_URL.replace(/\/api.*$/, '');
-    return url.replace(/^https?:\/\/[^/]+/, apiHost);
-  }
-  return `${BASE_URL.replace(/\/api.*$/, '')}/storage/${url}`;
-}
-
-// Fetches an image with the ngrok bypass header and converts it to a
-// base64 data URI — CSS background-image inside the WebView has no way
-// to attach custom headers, so a plain URL request to an ngrok host
-// would hit the warning interstitial instead of the real image bytes.
-async function fetchImageAsDataUri(url: string): Promise<string | null> {
-  try {
-    const res = await fetch(url, { headers: IMAGE_FETCH_HEADERS });
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    return await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(reader.result as string);
-      reader.onerror = reject;
-      reader.readAsDataURL(blob);
-    });
-  } catch {
-    return null;
-  }
-}
-
-const PIN_CFG: Record<string, { color: string; icon: string }> = {
-  spot:    { color: '#0e9f6e', icon: '🏖️' },
-  service: { color: '#f59e0b', icon: '🛎️' },
-  product: { color: '#0e9f6e', icon: '🛍️' },
-};
-
 interface RouteData {
   pickup: { lat: number; lng: number };
   destination: { lat: number; lng: number };
@@ -223,98 +173,53 @@ interface RouteData {
   duration_min?: number;
 }
 
+function parseRoute(routeData: string | null | undefined): RouteData | null {
+  if (!routeData) return null;
+  try {
+    const p = JSON.parse(routeData);
+    if (p?.pickup && p?.destination) return p;
+    return null;
+  } catch {
+    // Older bookings / plain-text meeting points: no route to show.
+    return null;
+  }
+}
+
 export default function ViewRouteModal({ visible, routeData, onClose }: {
   visible: boolean;
-  // Raw meeting_point string from the booking — parsed here so the
-  // caller doesn't need to know or care about the JSON-in-a-repurposed-
-  // column detail.
+  // Raw meeting_point string from the booking — parsed here.
   routeData: string | null | undefined;
   onClose: () => void;
 }) {
   const [mapboxToken, setMapboxToken] = useState('');
   const [loading, setLoading] = useState(true);
   const webViewRef = useRef<WebView>(null);
-  const [landmarkPins, setLandmarkPins] = useState<any[]>([]);
+  const [webReady, setWebReady] = useState(false);
   const [showLandmarks, setShowLandmarks] = useState(false);
-  // Cache of resolved image_url -> base64 data URI — same pattern as
-  // the tourist-facing route picker, so re-renders don't re-fetch
-  // images already resolved.
-  const dataUriCache = useRef<Map<string, string>>(new Map());
-  const [resolvedImageMap, setResolvedImageMap] = useState<Map<string, string>>(new Map());
-  const [selectedPin, setSelectedPin] = useState<any>(null);
+  const [selectedPin, setSelectedPin] = useState<LandmarkPin | null>(null);
+  const pinsRef = useRef<LandmarkPin[] | null>(null);   // loaded for this open
+  const pinsSentRef = useRef(false);
 
+  const parsed = useMemo(() => parseRoute(routeData), [routeData]);
+
+  // Token comes from a module cache — instant after the first open.
   useEffect(() => {
     if (!visible) return;
-    setLoading(true);
+    let alive = true;
     setShowLandmarks(false);
-    fetch(`${BASE_URL}/config`)
-      .then(r => r.json())
-      .then(cfg => setMapboxToken(cfg?.mapbox_token ?? ''))
-      .catch(() => setMapboxToken(''))
-      .finally(() => setLoading(false));
-
-    // Landmarks are fetched once per modal open, alongside the token —
-    // not lazy-loaded on first toggle, so tapping the button feels
-    // instant rather than waiting on a fresh fetch at that moment.
-    Promise.allSettled([
-      spotsApi.list({ per_page: 200 }),
-      servicesApi.list({ per_page: 200 }),
-      productsApi.list({ per_page: 200 }),
-    ]).then(([spotsR, svcR, prodR]) => {
-      const spots    = extractList(spotsR).map((x: any) => ({ ...x, kind: 'spot' }));
-      const services = extractList(svcR).map((x: any)   => ({ ...x, kind: 'service' }));
-      const products = extractList(prodR).map((x: any)  => ({ ...x, kind: 'product' }));
-      const pins = [...spots, ...services, ...products]
-        .filter((p: any) => p.latitude != null && p.longitude != null)
-        .map((p: any) => ({
-          id: String(p.id),
-          name: p.name,
-          kind: p.kind,
-          description: p.description ?? null,
-          barangay: p.barangay ?? null,
-          image_url: normalizeImageUrl(p.image_url),
-          lat: Number(p.latitude),
-          lng: Number(p.longitude),
-          color: PIN_CFG[p.kind as keyof typeof PIN_CFG].color,
-          icon: PIN_CFG[p.kind as keyof typeof PIN_CFG].icon,
-        }));
-      setLandmarkPins(pins);
+    setWebReady(false);
+    pinsRef.current = null;
+    pinsSentRef.current = false;
+    if (!mapboxToken) setLoading(true);
+    getMapboxToken().then(t => {
+      if (!alive) return;
+      setMapboxToken(t);
+      setLoading(false);
     });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
-  // Resolves each landmark's image to a base64 data URI — pins render
-  // with the emoji fallback immediately, then upgrade to real photos
-  // as each resolves, same pattern as the tourist-facing route picker.
-  useEffect(() => {
-    const urlsToResolve = landmarkPins
-      .map(p => p.image_url)
-      .filter((u): u is string => !!u && !dataUriCache.current.has(u));
-
-    if (urlsToResolve.length === 0) return;
-
-    let cancelled = false;
-    (async () => {
-      const uniqueUrls = Array.from(new Set(urlsToResolve));
-      const results = await Promise.all(
-        uniqueUrls.map(async url => {
-          const dataUri = await fetchImageAsDataUri(url);
-          return [url, dataUri] as const;
-        }),
-      );
-      if (cancelled) return;
-
-      results.forEach(([url, dataUri]) => {
-        if (dataUri) dataUriCache.current.set(url, dataUri);
-      });
-      setResolvedImageMap(new Map(dataUriCache.current));
-    })();
-
-    return () => { cancelled = true; };
-  }, [landmarkPins]);
-
-  // Dispatches a message into the already-loaded WebView — never
-  // touches its source/HTML, so this can't trigger a reload that would
-  // undo anything already toggled (like landmark visibility).
   const inject = useCallback((obj: object) => {
     const json = JSON.stringify(JSON.stringify(obj));
     webViewRef.current?.injectJavaScript(`
@@ -326,31 +231,47 @@ export default function ViewRouteModal({ visible, routeData, onClose }: {
     `);
   }, []);
 
-  // Pushes newly-resolved landmark photos into the map as they arrive,
-  // keyed by pin id.
+  // Landmarks are fetched only when the viewer first toggles them on —
+  // most people never do, so most opens now cost zero extra requests.
   useEffect(() => {
-    if (resolvedImageMap.size === 0) return;
-    const images: Record<string, string> = {};
-    landmarkPins.forEach(p => {
-      if (p.image_url && resolvedImageMap.has(p.image_url)) {
-        images[p.id] = resolvedImageMap.get(p.image_url)!;
-      }
-    });
-    if (Object.keys(images).length > 0) {
-      inject({ type: 'updatePinImages', images });
-    }
-  }, [resolvedImageMap, landmarkPins, inject]);
+    if (!visible || !webReady) return;
+    inject({ type: 'setLandmarksVisible', visible: showLandmarks });
+    if (!showLandmarks || pinsSentRef.current) return;
 
-  let parsed: RouteData | null = null;
-  try {
-    parsed = routeData ? JSON.parse(routeData) : null;
-  } catch {
-    // meeting_point wasn't valid route JSON (e.g. an older booking from
-    // before this feature existed, or a genuine plain-text meeting
-    // point from a different booking type) — treated as "no route to
-    // show" rather than crashing.
-    parsed = null;
-  }
+    let cancelled = false;
+    (async () => {
+      const pins = pinsRef.current ?? await loadLandmarkPins();
+      if (cancelled) return;
+      pinsRef.current = pins;
+      pinsSentRef.current = true;
+      inject({ type: 'setLandmarks', pins });
+      inject({ type: 'setLandmarksVisible', visible: true });
+      resolvePinImages(
+        pins,
+        (images: Record<string, string>) => inject({ type: 'updatePinImages', images }),
+        () => cancelled,
+      );
+    })();
+    return () => { cancelled = true; };
+  }, [showLandmarks, webReady, visible, inject]);
+
+  // Stable string → the WebView only loads once per open instead of
+  // reloading on every state change (toggle, pin tap, etc.).
+  const pLat = parsed?.pickup.lat, pLng = parsed?.pickup.lng;
+  const dLat = parsed?.destination.lat, dLng = parsed?.destination.lng;
+  const html = useMemo(() => {
+    if (!mapboxToken || pLat == null || pLng == null || dLat == null || dLng == null) return '';
+    return generateReadOnlyRouteHtml(mapboxToken, { lat: pLat, lng: pLng }, { lat: dLat, lng: dLng });
+  }, [mapboxToken, pLat, pLng, dLat, dLng]);
+
+  const onWebMessage = useCallback((event: any) => {
+    try {
+      const data = JSON.parse(event.nativeEvent.data);
+      if (data.type === 'showPinDetails') setSelectedPin(data.pin);
+    } catch {}
+  }, []);
+
+  const closePin = useCallback(() => setSelectedPin(null), []);
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -372,7 +293,7 @@ export default function ViewRouteModal({ visible, routeData, onClose }: {
           ) : (
             <>
               <View style={s.mapWrap}>
-                {loading || !mapboxToken ? (
+                {loading || !mapboxToken || !html ? (
                   <View style={s.mapLoading}>
                     <ActivityIndicator size="large" color={COLORS.primary} />
                   </View>
@@ -380,20 +301,11 @@ export default function ViewRouteModal({ visible, routeData, onClose }: {
                   <>
                     <WebView
                       ref={webViewRef}
-                      source={{ html: generateReadOnlyRouteHtml(mapboxToken, parsed.pickup, parsed.destination, landmarkPins) }}
+                      source={{ html }}
                       style={{ flex: 1 }}
-                      onMessage={(event) => {
-                        try {
-                          const data = JSON.parse(event.nativeEvent.data);
-                          if (data.type === 'showPinDetails') {
-                            setSelectedPin(data.pin);
-                          }
-                        } catch {}
-                      }}
+                      onLoadEnd={() => setWebReady(true)}
+                      onMessage={onWebMessage}
                     />
-                    {/* Recenters the map on both pins in one tap — useful
-                        after panning/zooming away, to quickly get back
-                        to a view showing the whole route at a glance. */}
                     <TouchableOpacity
                       style={s.fitBtn}
                       onPress={() => webViewRef.current?.injectJavaScript('window.fitRoute && window.fitRoute(); true;')}
@@ -402,16 +314,9 @@ export default function ViewRouteModal({ visible, routeData, onClose }: {
                       <Ionicons name="scan-outline" size={20} color={COLORS.primary} />
                     </TouchableOpacity>
 
-                    {/* Toggles nearby spots/services/products on the map
-                        — helps recognize the actual area by known
-                        landmarks, not just two bare pins and a line.
-                        Hidden by default; tapping again hides them. */}
                     <TouchableOpacity
                       style={[s.fitBtn, s.landmarkBtn, showLandmarks && s.landmarkBtnActive]}
-                      onPress={() => {
-                        setShowLandmarks(v => !v);
-                        webViewRef.current?.injectJavaScript('window.toggleLandmarks && window.toggleLandmarks(); true;');
-                      }}
+                      onPress={() => setShowLandmarks(v => !v)}
                       activeOpacity={0.85}
                     >
                       <Ionicons name={showLandmarks ? 'eye-off-outline' : 'business-outline'} size={19} color={showLandmarks ? '#fff' : COLORS.primary} />
@@ -446,12 +351,9 @@ export default function ViewRouteModal({ visible, routeData, onClose }: {
         </View>
       </View>
 
-      {/* Landmark details — shown when a spot/service/product pin is
-          tapped. Simplified from the tourist-facing route picker's own
-          card: no "Use as Pickup/Destination" actions here, since this
-          is a read-only view here too, not a picker. */}
-      <Modal visible={!!selectedPin} transparent animationType="slide" onRequestClose={() => setSelectedPin(null)}>
-        <TouchableOpacity style={s.pinModalBackdrop} activeOpacity={1} onPress={() => setSelectedPin(null)}>
+      {/* Landmark details — read-only card for a tapped pin. */}
+      <Modal visible={!!selectedPin} transparent animationType="slide" onRequestClose={closePin}>
+        <TouchableOpacity style={s.pinModalBackdrop} activeOpacity={1} onPress={closePin}>
           <TouchableOpacity activeOpacity={1} style={s.pinCard}>
             <View style={s.pinCardHandle} />
 
@@ -460,6 +362,7 @@ export default function ViewRouteModal({ visible, routeData, onClose }: {
                 source={{ uri: selectedPin.image_url, headers: IMAGE_FETCH_HEADERS }}
                 style={s.pinCardImg}
                 contentFit="cover"
+                cachePolicy="memory-disk"
                 transition={200}
               />
             ) : (
@@ -479,7 +382,7 @@ export default function ViewRouteModal({ visible, routeData, onClose }: {
               {selectedPin?.description ? (
                 <Text style={s.pinCardDesc} numberOfLines={4}>{selectedPin.description}</Text>
               ) : null}
-              <TouchableOpacity style={s.pinCardCloseBtn} onPress={() => setSelectedPin(null)}>
+              <TouchableOpacity style={s.pinCardCloseBtn} onPress={closePin}>
                 <Text style={s.pinCardCloseBtnTxt}>Close</Text>
               </TouchableOpacity>
             </View>

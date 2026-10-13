@@ -1,6 +1,6 @@
 import React, {
   useEffect, useState, useRef, useCallback, forwardRef,
-  useImperativeHandle, useMemo,
+  useImperativeHandle, useMemo, memo,
 } from 'react';
 import {
   View, Text, StyleSheet, ActivityIndicator, TouchableOpacity,
@@ -20,12 +20,16 @@ import * as Location from 'expo-location';
 // Previously missing the 'src' segment, which caused "Unable to resolve"
 // bundling errors.
 import { spotsApi, productsApi, servicesApi, BASE_URL } from '../../src/services/api';
+import { getMapboxToken } from '../../src/services/routeMapShared';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../src/constants/theme';
+
+// Provider accent (coral) — replaces the theme's default primary on this screen.
+const PRIMARY = '#e85d4f';
 
 const { width: SW, height: SH } = Dimensions.get('window');
 
 const PIN_CFG = {
-  spot:    { color: COLORS.primary, icon: '🏖️', label: 'Attractions'    },
+  spot:    { color: PRIMARY, icon: '🏖️', label: 'Attractions'    },
   service: { color: '#f59e0b',      icon: '🛎️', label: 'Services' },
   product: { color: COLORS.success, icon: '🛍️', label: 'Products' },
 } as const;
@@ -77,6 +81,11 @@ async function fetchImageAsDataUri(url: string): Promise<string | null> {
     return null;
   }
 }
+
+// Kept for the life of the app so coming back to the map does not download
+// and re-encode every pin photo (or ask for the Mapbox token) again.
+const imageDataUriCache = new Map<string, string>();
+let cachedMapboxToken = '';
 
 function extractList(result: PromiseSettledResult<any>): any[] {
   if (result.status !== 'fulfilled') return [];
@@ -424,38 +433,6 @@ const MapboxWebView = forwardRef(({
   const itemsRef = useRef(items);
   useEffect(() => { itemsRef.current = items; }, [items]);
 
-  const dataUriCache = useRef<Map<string, string>>(new Map());
-  const [resolvedImageMap, setResolvedImageMap] = useState<Map<string, string>>(new Map());
-
-  useEffect(() => {
-    const urlsToResolve = items
-      .map(i => i.image_url)
-      .filter((u): u is string => !!u && !dataUriCache.current.has(u));
-
-    if (urlsToResolve.length === 0) return;
-
-    let cancelled = false;
-
-    (async () => {
-      const uniqueUrls = Array.from(new Set(urlsToResolve));
-      const results = await Promise.all(
-        uniqueUrls.map(async url => {
-          const dataUri = await fetchImageAsDataUri(url);
-          return [url, dataUri] as const;
-        }),
-      );
-      if (cancelled) return;
-
-      results.forEach(([url, dataUri]) => {
-        if (dataUri) dataUriCache.current.set(url, dataUri);
-      });
-
-      setResolvedImageMap(new Map(dataUriCache.current));
-    })();
-
-    return () => { cancelled = true; };
-  }, [items]);
-
   // ── Keeping the page in sync WITHOUT ever reloading it ──────────────
   // `desired` is what the page SHOULD be showing. Every change updates it and, if the page
   // is ready, is sent straight away; if the page isn't ready yet (still loading, or it
@@ -531,16 +508,48 @@ const MapboxWebView = forwardRef(({
     send({ type: 'showUserLocation', lat: userLat, lng: userLng });
   }, [userLat, userLng, send]);
 
-  // Photos finished downloading -> push them into the page.
+  // Pin photos: already-known ones go in straight away; the rest download four at
+  // a time and each is pushed into the page the moment it arrives.
   useEffect(() => {
-    const images: Record<string, string> = {};
+    const byUrl = new Map<string, string[]>();
+    const known: Record<string, string> = {};
     items.forEach((i) => {
-      if (i.image_url && resolvedImageMap.has(i.image_url)) images[`${i.id}|${i.type}`] = resolvedImageMap.get(i.image_url)!;
+      if (!i.image_url || !i.latitude || !i.longitude) return;
+      const key = `${i.id}|${i.type}`;
+      const cached = imageDataUriCache.get(i.image_url);
+      if (cached) { known[key] = cached; return; }
+      const list = byUrl.get(i.image_url) ?? [];
+      list.push(key);
+      byUrl.set(i.image_url, list);
     });
-    if (Object.keys(images).length === 0) return;
-    desired.current.images = images;
-    if (readyRef.current) sendImages(images);
-  }, [resolvedImageMap, items, sendImages]);
+
+    if (Object.keys(known).length > 0) {
+      desired.current.images = { ...(desired.current.images ?? {}), ...known };
+      if (readyRef.current) sendImages(known);
+    }
+    if (byUrl.size === 0) return;
+
+    let cancelled = false;
+    const queue = Array.from(byUrl.keys());
+
+    const worker = async () => {
+      while (queue.length && !cancelled) {
+        const url = queue.shift()!;
+        const dataUri = await fetchImageAsDataUri(url);
+        if (cancelled) return;
+        if (!dataUri) continue;
+        imageDataUriCache.set(url, dataUri);
+        const batch: Record<string, string> = {};
+        (byUrl.get(url) ?? []).forEach((k) => { batch[k] = dataUri; });
+        // Remembered so a page reload can replay it; sent now if the page is up.
+        desired.current.images = { ...(desired.current.images ?? {}), ...batch };
+        if (readyRef.current) inject({ type: 'updatePinImages', images: batch });
+      }
+    };
+    Promise.all([worker(), worker(), worker(), worker()]);
+
+    return () => { cancelled = true; };
+  }, [items, sendImages, inject]);
 
   // The pins baked into the page: position/colour/icon only. NO photos and NO user
   // location in here — those are pushed above, so this only changes if the list itself does.
@@ -591,7 +600,7 @@ const MapboxWebView = forwardRef(({
         startInLoadingState
         renderLoading={() => (
           <View style={[StyleSheet.absoluteFillObject, { justifyContent: 'center', alignItems: 'center', backgroundColor: '#dde8d0' }]}>
-            <ActivityIndicator size="large" color={COLORS.primary} />
+            <ActivityIndicator size="large" color={PRIMARY} />
             <Text style={{ marginTop: 8, color: COLORS.textMuted, fontSize: 13 }}>Loading map…</Text>
           </View>
         )}
@@ -769,9 +778,9 @@ function ItemDetailsSheet({ item, onClose, onDirections }: {
               </View>
             ) : null}
             {price ? (
-              <View style={[d.pill, { backgroundColor: COLORS.primary + '15' }]}>
-                <Ionicons name="pricetag-outline" size={12} color={COLORS.primary} />
-                <Text style={[d.pillTxt, { color: COLORS.primary }]}>{price}</Text>
+              <View style={[d.pill, { backgroundColor: PRIMARY + '15' }]}>
+                <Ionicons name="pricetag-outline" size={12} color={PRIMARY} />
+                <Text style={[d.pillTxt, { color: PRIMARY }]}>{price}</Text>
               </View>
             ) : null}
             {category ? (
@@ -788,7 +797,7 @@ function ItemDetailsSheet({ item, onClose, onDirections }: {
 
           {!isActive && full.available_until ? (
             <View style={d.unavail}>
-              <Ionicons name="time-outline" size={14} color={COLORS.primary} />
+              <Ionicons name="time-outline" size={14} color={PRIMARY} />
               <Text style={d.unavailTxt}>
                 Available again on {new Date(full.available_until).toLocaleDateString('en-PH', { month: 'long', day: 'numeric', year: 'numeric' })}
               </Text>
@@ -799,7 +808,7 @@ function ItemDetailsSheet({ item, onClose, onDirections }: {
           <View style={s.popupActions}>
             {item.latitude && item.longitude ? (
               <TouchableOpacity style={s.actionBtnOutline} onPress={() => onDirections(item)} activeOpacity={0.8}>
-                <Ionicons name="navigate-outline" size={16} color={COLORS.primary} />
+                <Ionicons name="navigate-outline" size={16} color={PRIMARY} />
                 <Text style={s.actionBtnOutlineTxt}>Directions</Text>
               </TouchableOpacity>
             ) : null}
@@ -825,7 +834,7 @@ function ItemDetailsSheet({ item, onClose, onDirections }: {
               <Text style={d.detailCardTitle}>📋 Details</Text>
               {rows.map(r => (
                 <View key={r.label} style={d.detailRow}>
-                  <View style={d.detailIcon}><Ionicons name={r.icon as any} size={15} color={COLORS.primary} /></View>
+                  <View style={d.detailIcon}><Ionicons name={r.icon as any} size={15} color={PRIMARY} /></View>
                   <View style={{ flex: 1 }}>
                     <Text style={d.detailLabel}>{r.label}</Text>
                     <Text style={d.detailValue}>{r.value}</Text>
@@ -848,7 +857,7 @@ function ItemDetailsSheet({ item, onClose, onDirections }: {
                 ) : null}
               </View>
               {rvLoading ? (
-                <ActivityIndicator size="small" color={COLORS.primary} style={{ marginVertical: 18 }} />
+                <ActivityIndicator size="small" color={PRIMARY} style={{ marginVertical: 18 }} />
               ) : reviews.length === 0 ? (
                 <View style={d.reviewsEmpty}>
                   <Ionicons name="chatbubble-ellipses-outline" size={24} color={COLORS.textMuted} />
@@ -874,7 +883,7 @@ function ItemDetailsSheet({ item, onClose, onDirections }: {
                   ))}
                   {rvMore ? (
                     <TouchableOpacity style={d.moreBtn} onPress={() => { if (!rvLoadingMore) loadReviews(rvPage + 1); }} disabled={rvLoadingMore} activeOpacity={0.8}>
-                      {rvLoadingMore ? <ActivityIndicator size="small" color={COLORS.primary} /> : <Text style={d.moreBtnTxt}>Show more reviews</Text>}
+                      {rvLoadingMore ? <ActivityIndicator size="small" color={PRIMARY} /> : <Text style={d.moreBtnTxt}>Show more reviews</Text>}
                     </TouchableOpacity>
                   ) : null}
                 </View>
@@ -898,15 +907,15 @@ const d = StyleSheet.create({
   pillRow:     { gap: 8, paddingBottom: 12 },
   pill:        { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
   pillTxt:     { fontSize: 12, fontWeight: '700' },
-  unavail:     { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: COLORS.primary + '12', borderRadius: 10, padding: 10, marginBottom: 10 },
-  unavailTxt:  { flex: 1, color: COLORS.primary, fontSize: 12.5, fontWeight: '600' },
+  unavail:     { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: PRIMARY + '12', borderRadius: 10, padding: 10, marginBottom: 10 },
+  unavailTxt:  { flex: 1, color: PRIMARY, fontSize: 12.5, fontWeight: '600' },
   section:     { marginTop: 18 },
   sectionTitle:{ fontSize: 16, fontWeight: '800', color: COLORS.text, marginBottom: 8 },
   description: { fontSize: 13.5, lineHeight: 20, color: '#64748b' },
   detailCard:  { marginTop: 18, backgroundColor: '#f8fafc', borderRadius: 14, padding: 14, borderWidth: 1, borderColor: '#eef2f6' },
   detailCardTitle: { fontSize: 14, fontWeight: '800', color: COLORS.text, marginBottom: 10 },
   detailRow:   { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 7 },
-  detailIcon:  { width: 28, height: 28, borderRadius: 8, backgroundColor: COLORS.primary + '12', justifyContent: 'center', alignItems: 'center' },
+  detailIcon:  { width: 28, height: 28, borderRadius: 8, backgroundColor: PRIMARY + '12', justifyContent: 'center', alignItems: 'center' },
   detailLabel: { fontSize: 11, color: COLORS.textMuted, fontWeight: '600' },
   detailValue: { fontSize: 13.5, color: COLORS.text, fontWeight: '600', marginTop: 1 },
   reviewsHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 8 },
@@ -918,8 +927,78 @@ const d = StyleSheet.create({
   reviewName:  { flex: 1, fontSize: 13, fontWeight: '700', color: COLORS.text },
   reviewDate:  { fontSize: 11, color: COLORS.textMuted },
   reviewComment: { fontSize: 13, color: '#475569', lineHeight: 19, marginTop: 2 },
-  moreBtn:     { alignItems: 'center', paddingVertical: 10, borderRadius: 10, borderWidth: 1.5, borderColor: COLORS.primary + '40' },
-  moreBtnTxt:  { color: COLORS.primary, fontWeight: '700', fontSize: 13 },
+  moreBtn:     { alignItems: 'center', paddingVertical: 10, borderRadius: 10, borderWidth: 1.5, borderColor: PRIMARY + '40' },
+  moreBtnTxt:  { color: PRIMARY, fontWeight: '700', fontSize: 13 },
+});
+
+// ─────────────────────────────────────────────────────────────
+// List row (memoised so typing / filtering does not redraw every row)
+// ─────────────────────────────────────────────────────────────
+const listKey = (i: MapItem) => `${i.type}-${i.id}`;
+
+const ListRow = memo(function ListRow({ item, onOpen, onDirections }: {
+  item: MapItem;
+  onOpen: (item: MapItem) => void;
+  onDirections: (item: MapItem) => void;
+}) {
+  const cfg = PIN_CFG[item.type];
+  return (
+    <TouchableOpacity style={s.listCard} onPress={() => onOpen(item)} activeOpacity={0.9}>
+      {item.image_url ? (
+        <Image
+          source={{
+            uri: item.image_url,
+            headers: IMAGE_FETCH_HEADERS,
+          }}
+          style={s.listImg}
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          recyclingKey={`${item.type}-${item.id}`}
+          transition={200}
+        />
+      ) : (
+        <View style={[s.listImgFallback, { backgroundColor: cfg.color + '18' }]}>
+          <Text style={{ fontSize: 28 }}>{cfg.icon}</Text>
+        </View>
+      )}
+
+      <View style={{ flex: 1 }}>
+        <View style={s.listMetaRow}>
+          <View style={[s.listTypeBadge, { backgroundColor: cfg.color + '18' }]}>
+            <Text style={[s.listTypeTxt, { color: cfg.color }]}>{cfg.icon} {cfg.label}</Text>
+          </View>
+        </View>
+        <Text style={s.listName} numberOfLines={1}>{item.name}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
+          <Ionicons name="location-outline" size={11} color={COLORS.textMuted} />
+          <Text style={s.listMeta}>{item.barangay ?? '—'}</Text>
+        </View>
+        {(item.entrance_fee ?? 0) > 0 ? (
+          <Text style={[s.listMeta, { color: PRIMARY, fontWeight: '700', marginTop: 2 }]}>
+            ₱{item.entrance_fee} entrance
+          </Text>
+        ) : null}
+        {(item.price ?? 0) > 0 ? (
+          <Text style={[s.listMeta, { color: PRIMARY, fontWeight: '700', marginTop: 2 }]}>
+            ₱{item.price}
+          </Text>
+        ) : null}
+      </View>
+
+      {!item.latitude || !item.longitude ? (
+        <Text style={[s.listMeta, { color: '#ef4444', fontWeight: '700' }]}>No location</Text>
+      ) : null}
+      {item.latitude ? (
+        <TouchableOpacity
+          style={[s.navBtn, { borderColor: cfg.color + '60' }]}
+          onPress={() => onDirections(item)}
+        >
+          <Ionicons name="navigate" size={15} color={cfg.color} />
+        </TouchableOpacity>
+      ) : null}
+    </TouchableOpacity>
+
+  );
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -934,9 +1013,8 @@ export default function ProviderMapScreen() {
   }>();
 
   const [allItems, setAllItems]         = useState<MapItem[]>([]);
-  const [filtered, setFiltered]         = useState<MapItem[]>([]);
   const [barangays, setBarangays]       = useState<string[]>([]);
-  const [mapboxToken, setMapboxToken]   = useState('');
+  const [mapboxToken, setMapboxToken]   = useState(cachedMapboxToken);
   const [loading, setLoading]           = useState(true);
   const [loadError, setLoadError]       = useState(false);
   const [retryKey, setRetryKey]         = useState(0);
@@ -949,6 +1027,7 @@ export default function ProviderMapScreen() {
   const [typeFilter, setTypeFilter]     = useState<'all' | PinType>('all');
   const [barangayFilter, setBarangayFilter] = useState('all');
   const [search, setSearch]             = useState('');
+  const [query, setQuery]               = useState('');   // debounced search
   const [isSatellite, setIsSatellite]   = useState(false);
   const [routeInfo, setRouteInfo]       = useState<{ distance: number; duration: number; mode: string } | null>(null);
   const [routeDest, setRouteDest]       = useState<{ lat: number; lng: number } | null>(null);
@@ -966,11 +1045,12 @@ export default function ProviderMapScreen() {
 
     (async () => {
       try {
-        const [sR, svR, pR, cfgR] = await Promise.allSettled([
+        const [sR, svR, pR, cfgR, bR] = await Promise.allSettled([
           spotsApi.list({ per_page: 200 }),
           servicesApi.list({ per_page: 200 }),
           productsApi.list({ per_page: 200 }),
-          fetch(`${BASE_URL}/config`, { signal: controller.signal }).then(r => r.json()),
+          getMapboxToken(),   // shared cache: fetched once per app run
+          spotsApi.barangays(),
         ]);
 
         if (controller.signal.aborted) return;
@@ -979,27 +1059,23 @@ export default function ProviderMapScreen() {
         const services = extractList(svR).map((x: any) => ({ ...x, type: 'service' as PinType, image_url: normalizeUrl(x.image_url) }));
         const products = extractList(pR).map((x: any)  => ({ ...x, type: 'product' as PinType, image_url: normalizeUrl(x.image_url) }));
 
-        if (cfgR.status === 'fulfilled') {
-          setMapboxToken(cfgR.value?.mapbox_token ?? '');
-        }
+        if (cfgR.status === 'fulfilled') { const tok = (cfgR.value as string) ?? ''; if (tok) cachedMapboxToken = tok; setMapboxToken(tok); }
 
         const all = [...spots, ...services, ...products];
         if (all.length === 0) {
           setLoadError(true);
         } else {
           setAllItems(all);
-          setFiltered(all);
+        }
+
+        if (bR.status === 'fulfilled') {
+          const bList: { id: number; name: string }[] = (bR.value as any)?.data?.data ?? [];
+          if (bList.length > 0) setBarangays(bList.map((b: any) => b.name).sort());
         }
       } catch (e: any) {
         if (e?.name === 'AbortError') return;
         setLoadError(true);
       }
-
-      try {
-        const bRes = await spotsApi.barangays();
-        const bList: { id: number; name: string }[] = bRes.data?.data ?? [];
-        if (bList.length > 0) setBarangays(bList.map((b: any) => b.name).sort());
-      } catch {}
 
       setLoading(false);
     })();
@@ -1012,7 +1088,13 @@ export default function ProviderMapScreen() {
       try {
         const { status } = await Location.requestForegroundPermissionsAsync();
         if (status !== 'granted') return;
-        const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+        // Show the last known spot straight away, then refine it.
+        const last = await Location.getLastKnownPositionAsync();
+        if (last) {
+          setUserLat(last.coords.latitude);
+          setUserLng(last.coords.longitude);
+        }
+        const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
         setUserLat(loc.coords.latitude);
         setUserLng(loc.coords.longitude);
       } catch {}
@@ -1064,13 +1146,21 @@ export default function ProviderMapScreen() {
     mapWebViewRef.current.requestRoute(userLat, userLng, destLat, destLng, travelMode);
   }, [userLat, userLng, getRoute, lat, lng]);
 
+  // Wait for a pause in typing before filtering.
   useEffect(() => {
+    const t = setTimeout(() => setQuery(search.trim().toLowerCase()), 200);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const filtered = useMemo(() => {
     let r = allItems;
     if (typeFilter !== 'all')     r = r.filter(i => i.type === typeFilter);
     if (barangayFilter !== 'all') r = r.filter(i => i.barangay === barangayFilter);
-    if (search.trim())            r = r.filter(i => i.name.toLowerCase().includes(search.toLowerCase()));
-    setFiltered(r);
+    if (query)                    r = r.filter(i => i.name.toLowerCase().includes(query));
+    return r;
+  }, [allItems, typeFilter, barangayFilter, query]);
 
+  useEffect(() => {
     const vt = {
       spot:    typeFilter === 'all' || typeFilter === 'spot',
       service: typeFilter === 'all' || typeFilter === 'service',
@@ -1078,14 +1168,13 @@ export default function ProviderMapScreen() {
     };
     mapWebViewRef.current?.updateVisibleTypes(vt);
 
-    const needsIdFilter = barangayFilter !== 'all' || search.trim() !== '';
+    const needsIdFilter = barangayFilter !== 'all' || query !== '';
     if (needsIdFilter) {
-      const ids = r.map(i => `${i.id}|${i.type}`);
-      mapWebViewRef.current?.updateFilteredIds(ids);
+      mapWebViewRef.current?.updateFilteredIds(filtered.map(i => `${i.id}|${i.type}`));
     } else {
       mapWebViewRef.current?.updateFilteredIds(null);
     }
-  }, [typeFilter, barangayFilter, search, allItems]);
+  }, [typeFilter, barangayFilter, query, filtered]);
 
   const openPopup = useCallback((item: MapItem) => {
     setSelectedItem(item);
@@ -1164,6 +1253,13 @@ export default function ProviderMapScreen() {
     setRouteDest(null);
   }, []);
 
+  const renderListItem = useCallback(
+    ({ item }: { item: MapItem }) => (
+      <ListRow item={item} onOpen={openPopup} onDirections={openDirections} />
+    ),
+    [openPopup, openDirections]
+  );
+
   const travelModeIcon = (mode: 'driving' | 'walking' | 'cycling') => {
     if (mode === 'driving') return 'car-outline';
     if (mode === 'walking') return 'walk-outline';
@@ -1189,7 +1285,7 @@ export default function ProviderMapScreen() {
 
   if (loading) return (
     <View style={s.center}>
-      <ActivityIndicator size="large" color={COLORS.primary} />
+      <ActivityIndicator size="large" color={PRIMARY} />
       <Text style={s.loadTxt}>Loading map…</Text>
     </View>
   );
@@ -1251,7 +1347,7 @@ export default function ProviderMapScreen() {
             </TouchableOpacity>
           ) : null}
           <TouchableOpacity style={s.listToggle} onPress={() => setShowList(v => !v)}>
-            <Ionicons name={showList ? 'map-outline' : 'list-outline'} size={17} color={COLORS.primary} />
+            <Ionicons name={showList ? 'map-outline' : 'list-outline'} size={17} color={PRIMARY} />
           </TouchableOpacity>
         </View>
 
@@ -1287,11 +1383,11 @@ export default function ProviderMapScreen() {
           onPress={() => setShowBarangayPicker(true)}
           activeOpacity={0.85}
         >
-          <Ionicons name="location-outline" size={14} color={barangayFilter !== 'all' ? COLORS.primary : 'rgba(255,255,255,0.8)'} />
+          <Ionicons name="location-outline" size={14} color={barangayFilter !== 'all' ? PRIMARY : 'rgba(255,255,255,0.8)'} />
           <Text style={[s.barangayBtnTxt, barangayFilter !== 'all' && s.barangayBtnTxtActive]} numberOfLines={1}>
             {barangayLabel}
           </Text>
-          <Ionicons name="chevron-down" size={13} color={barangayFilter !== 'all' ? COLORS.primary : 'rgba(255,255,255,0.8)'} />
+          <Ionicons name="chevron-down" size={13} color={barangayFilter !== 'all' ? PRIMARY : 'rgba(255,255,255,0.8)'} />
         </TouchableOpacity>
 
         {hasFilter ? (
@@ -1326,7 +1422,7 @@ export default function ProviderMapScreen() {
                     <Text style={[s.dropdownRowTxt, isActive && s.dropdownRowTxtActive]}>
                       {b === 'all' ? 'All Barangays' : b}
                     </Text>
-                    {isActive ? <Ionicons name="checkmark-circle" size={16} color={COLORS.primary} /> : null}
+                    {isActive ? <Ionicons name="checkmark-circle" size={16} color={PRIMARY} /> : null}
                   </TouchableOpacity>
                 );
               })}
@@ -1339,7 +1435,11 @@ export default function ProviderMapScreen() {
         <FlatList
           style={{ display: showList ? 'flex' : 'none', flex: 1 }}
           data={filtered}
-          keyExtractor={i => `${i.type}-${i.id}`}
+          keyExtractor={listKey}
+          initialNumToRender={10}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          removeClippedSubviews
           contentContainerStyle={s.listWrap}
           ListEmptyComponent={
             <View style={s.emptyWrap}>
@@ -1352,63 +1452,7 @@ export default function ProviderMapScreen() {
               ) : null}
             </View>
           }
-          renderItem={({ item }) => {
-            const cfg = PIN_CFG[item.type];
-            return (
-              <TouchableOpacity style={s.listCard} onPress={() => openPopup(item)} activeOpacity={0.9}>
-                {item.image_url ? (
-                  <Image
-                    source={{
-                      uri: item.image_url,
-                      headers: IMAGE_FETCH_HEADERS,
-                    }}
-                    style={s.listImg}
-                    contentFit="cover"
-                    transition={300}
-                  />
-                ) : (
-                  <View style={[s.listImgFallback, { backgroundColor: cfg.color + '18' }]}>
-                    <Text style={{ fontSize: 28 }}>{cfg.icon}</Text>
-                  </View>
-                )}
-
-                <View style={{ flex: 1 }}>
-                  <View style={s.listMetaRow}>
-                    <View style={[s.listTypeBadge, { backgroundColor: cfg.color + '18' }]}>
-                      <Text style={[s.listTypeTxt, { color: cfg.color }]}>{cfg.icon} {cfg.label}</Text>
-                    </View>
-                  </View>
-                  <Text style={s.listName} numberOfLines={1}>{item.name}</Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
-                    <Ionicons name="location-outline" size={11} color={COLORS.textMuted} />
-                    <Text style={s.listMeta}>{item.barangay ?? '—'}</Text>
-                  </View>
-                  {(item.entrance_fee ?? 0) > 0 ? (
-                    <Text style={[s.listMeta, { color: COLORS.primary, fontWeight: '700', marginTop: 2 }]}>
-                      ₱{item.entrance_fee} entrance
-                    </Text>
-                  ) : null}
-                  {(item.price ?? 0) > 0 ? (
-                    <Text style={[s.listMeta, { color: COLORS.primary, fontWeight: '700', marginTop: 2 }]}>
-                      ₱{item.price}
-                    </Text>
-                  ) : null}
-                </View>
-
-                {!item.latitude || !item.longitude ? (
-                  <Text style={[s.listMeta, { color: '#ef4444', fontWeight: '700' }]}>No location</Text>
-                ) : null}
-                {item.latitude ? (
-                  <TouchableOpacity
-                    style={[s.navBtn, { borderColor: cfg.color + '60' }]}
-                    onPress={() => openDirections(item)}
-                  >
-                    <Ionicons name="navigate" size={15} color={cfg.color} />
-                  </TouchableOpacity>
-                ) : null}
-              </TouchableOpacity>
-            );
-          }}
+          renderItem={renderListItem}
         />
 
         <View style={{ display: showList ? 'none' : 'flex', flex: 1 }}>
@@ -1435,16 +1479,16 @@ export default function ProviderMapScreen() {
               onPress={toggleSatellite}
               activeOpacity={0.85}
             >
-              <Ionicons name={isSatellite ? 'map' : 'globe-outline'} size={20} color={isSatellite ? '#fff' : COLORS.primary} />
+              <Ionicons name={isSatellite ? 'map' : 'globe-outline'} size={20} color={isSatellite ? '#fff' : PRIMARY} />
             </TouchableOpacity>
 
             <TouchableOpacity style={s.ctrlBtn} onPress={() => mapWebViewRef.current?.fitAll()} activeOpacity={0.85}>
-              <Ionicons name="scan-outline" size={20} color={COLORS.primary} />
+              <Ionicons name="scan-outline" size={20} color={PRIMARY} />
             </TouchableOpacity>
 
             {userLat && userLng ? (
               <TouchableOpacity style={s.ctrlBtn} onPress={centerToUser} activeOpacity={0.85}>
-                <Ionicons name="locate-outline" size={20} color={COLORS.primary} />
+                <Ionicons name="locate-outline" size={20} color={PRIMARY} />
               </TouchableOpacity>
             ) : null}
 
@@ -1453,7 +1497,7 @@ export default function ProviderMapScreen() {
               onPress={() => setTravelDropdownOpen(v => !v)}
               activeOpacity={0.85}
             >
-              <Ionicons name={travelModeIcon(travelMode)} size={20} color={travelDropdownOpen ? '#fff' : COLORS.primary} />
+              <Ionicons name={travelModeIcon(travelMode)} size={20} color={travelDropdownOpen ? '#fff' : PRIMARY} />
             </TouchableOpacity>
           </View>
 
@@ -1466,13 +1510,13 @@ export default function ProviderMapScreen() {
                   onPress={() => handleTravelModeChange(mode)}
                   activeOpacity={0.8}
                 >
-                  <Ionicons name={travelModeIcon(mode)} size={16} color={travelMode === mode ? '#fff' : COLORS.primary} />
+                  <Ionicons name={travelModeIcon(mode)} size={16} color={travelMode === mode ? '#fff' : PRIMARY} />
                   <Text style={[s.travelOptTxt, travelMode === mode && s.travelOptTxtActive]}>
                     {travelModeLabel(mode)}
                   </Text>
                   {routeInfo && travelMode !== mode ? (
                     <View style={s.recalcBadge}>
-                      <Ionicons name="refresh-outline" size={10} color={COLORS.primary} />
+                      <Ionicons name="refresh-outline" size={10} color={PRIMARY} />
                     </View>
                   ) : null}
                 </TouchableOpacity>
@@ -1524,6 +1568,7 @@ export default function ProviderMapScreen() {
                   }}
                   style={s.popupImg}
                   contentFit="cover"
+                  cachePolicy="memory-disk"
                 />
               ) : (
                 <LinearGradient colors={COLORS.gradient} style={s.popupImgFallback}>
@@ -1561,13 +1606,13 @@ export default function ProviderMapScreen() {
 
                 {(selectedItem.entrance_fee ?? 0) > 0 ? (
                   <View style={s.popupPriceRow}>
-                    <Ionicons name="ticket-outline" size={14} color={COLORS.primary} />
+                    <Ionicons name="ticket-outline" size={14} color={PRIMARY} />
                     <Text style={s.popupPrice}>₱{selectedItem.entrance_fee} entrance</Text>
                   </View>
                 ) : null}
                 {(selectedItem.price ?? 0) > 0 ? (
                   <View style={s.popupPriceRow}>
-                    <Ionicons name="cash-outline" size={14} color={COLORS.primary} />
+                    <Ionicons name="cash-outline" size={14} color={PRIMARY} />
                     <Text style={s.popupPrice}>₱{selectedItem.price}</Text>
                   </View>
                 ) : null}
@@ -1575,7 +1620,7 @@ export default function ProviderMapScreen() {
                 <View style={s.popupActions}>
                   {selectedItem.latitude ? (
                     <TouchableOpacity style={s.actionBtnOutline} onPress={() => openDirections(selectedItem)} activeOpacity={0.8}>
-                      <Ionicons name="navigate-outline" size={16} color={COLORS.primary} />
+                      <Ionicons name="navigate-outline" size={16} color={PRIMARY} />
                       <Text style={s.actionBtnOutlineTxt}>Directions</Text>
                     </TouchableOpacity>
                   ) : null}
@@ -1618,7 +1663,7 @@ const s = StyleSheet.create({
   loadTxt:   { marginTop: SPACING.sm, color: COLORS.textMuted, fontSize: FONTS.sizes.sm },
   errTitle:  { fontSize: FONTS.sizes.lg, fontWeight: '700', color: COLORS.text },
   errSub:    { color: COLORS.textMuted, fontSize: FONTS.sizes.sm, textAlign: 'center', paddingHorizontal: SPACING.xl },
-  retryBtn:    { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: COLORS.primary, borderRadius: RADIUS.lg, paddingHorizontal: SPACING.xl, paddingVertical: SPACING.sm, marginTop: SPACING.sm },
+  retryBtn:    { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: PRIMARY, borderRadius: RADIUS.lg, paddingHorizontal: SPACING.xl, paddingVertical: SPACING.sm, marginTop: SPACING.sm },
   retryBtnTxt: { color: '#fff', fontWeight: '700', fontSize: FONTS.sizes.md },
   header: { paddingHorizontal: SPACING.md, paddingBottom: SPACING.sm },
   hRow:   { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: SPACING.sm },
@@ -1634,12 +1679,12 @@ const s = StyleSheet.create({
   typeTab:          { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 7, borderRadius: RADIUS.full, backgroundColor: 'rgba(255,255,255,0.18)', borderWidth: 1.5, borderColor: 'transparent' },
   typeTabActive:    { backgroundColor: '#fff' },
   typeTabTxt:       { fontSize: FONTS.sizes.xs, fontWeight: '600', color: 'rgba(255,255,255,0.85)' },
-  typeTabTxtActive: { color: COLORS.primary },
+  typeTabTxtActive: { color: PRIMARY },
   typeTabDot:       { width: 6, height: 6, borderRadius: 3, marginLeft: 2 },
   barangayBtn:          { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: SPACING.md, paddingVertical: 9, borderRadius: RADIUS.lg, backgroundColor: 'rgba(255,255,255,0.2)', marginTop: 6, borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)' },
-  barangayBtnActive:    { backgroundColor: '#fff', borderColor: COLORS.primary },
+  barangayBtnActive:    { backgroundColor: '#fff', borderColor: PRIMARY },
   barangayBtnTxt:       { flex: 1, fontSize: FONTS.sizes.sm, fontWeight: '600', color: 'rgba(255,255,255,0.9)' },
-  barangayBtnTxtActive: { color: COLORS.primary },
+  barangayBtnTxtActive: { color: PRIMARY },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
   modalSheet:    { backgroundColor: '#1e1e32', borderTopLeftRadius: RADIUS.xl, borderTopRightRadius: RADIUS.xl, paddingBottom: 32, paddingTop: 8 },
   modalHandle:   { width: 40, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.2)', alignSelf: 'center', marginBottom: 12 },
@@ -1654,14 +1699,14 @@ const s = StyleSheet.create({
   resetTxt:     { color: '#fff', fontSize: FONTS.sizes.xs, fontWeight: '700' },
   ctrlStack: { position: 'absolute', right: 14, bottom: 170, alignItems: 'center', gap: 10 },
   ctrlBtn:       { width: 44, height: 44, borderRadius: 22, backgroundColor: '#fff', justifyContent: 'center', alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.18, shadowRadius: 4, elevation: 4, borderWidth: 0.5, borderColor: 'rgba(0,0,0,0.08)' },
-  ctrlBtnActive: { backgroundColor: COLORS.primary },
+  ctrlBtnActive: { backgroundColor: PRIMARY },
   travelDropdown: { position: 'absolute', right: 66, bottom: 170, backgroundColor: '#fff', borderRadius: 12, padding: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.15, shadowRadius: 8, elevation: 6, borderWidth: 0.5, borderColor: 'rgba(0,0,0,0.08)', minWidth: 120 },
   travelOpt:          { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 9, borderRadius: 8 },
-  travelOptActive:    { backgroundColor: COLORS.primary },
-  travelOptTxt:       { flex: 1, fontSize: 13, fontWeight: '600', color: COLORS.primary },
+  travelOptActive:    { backgroundColor: PRIMARY },
+  travelOptTxt:       { flex: 1, fontSize: 13, fontWeight: '600', color: PRIMARY },
   travelOptTxtActive: { color: '#fff' },
-  recalcBadge:        { width: 16, height: 16, borderRadius: 8, backgroundColor: COLORS.primary + '20', justifyContent: 'center', alignItems: 'center' },
-  routeInfoCard: { position: 'absolute', bottom: 24, left: 14, right: 14, backgroundColor: COLORS.primary, borderRadius: 20, paddingVertical: 12, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 10, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.25, shadowRadius: 8, elevation: 6 },
+  recalcBadge:        { width: 16, height: 16, borderRadius: 8, backgroundColor: PRIMARY + '20', justifyContent: 'center', alignItems: 'center' },
+  routeInfoCard: { position: 'absolute', bottom: 24, left: 14, right: 14, backgroundColor: PRIMARY, borderRadius: 20, paddingVertical: 12, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 10, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.25, shadowRadius: 8, elevation: 6 },
   routeModeIcon:    { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.2)', justifyContent: 'center', alignItems: 'center' },
   routeDetails:     { flex: 1, gap: 1 },
   routeDistance:    { color: '#fff', fontWeight: '800', fontSize: 15 },
@@ -1681,7 +1726,7 @@ const s = StyleSheet.create({
   navBtn:        { width: 36, height: 36, borderRadius: RADIUS.md, borderWidth: 1.5, justifyContent: 'center', alignItems: 'center', marginTop: 4 },
   emptyWrap:     { alignItems: 'center', marginTop: 60, gap: SPACING.sm },
   emptyTxt:      { color: COLORS.textMuted, fontSize: FONTS.sizes.md },
-  emptyLink:     { color: COLORS.primary, fontWeight: '700', fontSize: FONTS.sizes.sm },
+  emptyLink:     { color: PRIMARY, fontWeight: '700', fontSize: FONTS.sizes.sm },
   overlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end', zIndex: 100 },
   popup:   { backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24, overflow: 'hidden' },
   popupHandle: { width: 36, height: 4, borderRadius: 2, backgroundColor: '#e2e8f0', alignSelf: 'center', marginTop: 10, marginBottom: 2 },
@@ -1696,10 +1741,10 @@ const s = StyleSheet.create({
   popupMetaChipTxt:{ color: COLORS.textMuted, fontSize: 12, fontWeight: '500' },
   popupDesc:       { color: '#64748b', fontSize: 13, lineHeight: 19, marginBottom: 10 },
   popupPriceRow:   { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 4 },
-  popupPrice:      { color: COLORS.primary, fontWeight: '700', fontSize: 14 },
+  popupPrice:      { color: PRIMARY, fontWeight: '700', fontSize: 14 },
   popupActions:        { flexDirection: 'row', gap: 8, marginTop: 14, flexWrap: 'wrap' },
-  actionBtnOutline:    { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 14, paddingVertical: 10, borderWidth: 1.5, borderColor: COLORS.primary + '50', borderRadius: 12, backgroundColor: COLORS.primary + '08' },
-  actionBtnOutlineTxt: { fontWeight: '700', fontSize: 13, color: COLORS.primary },
+  actionBtnOutline:    { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 14, paddingVertical: 10, borderWidth: 1.5, borderColor: PRIMARY + '50', borderRadius: 12, backgroundColor: PRIMARY + '08' },
+  actionBtnOutlineTxt: { fontWeight: '700', fontSize: 13, color: PRIMARY },
   actionBtnPrimary:    { flex: 1, borderRadius: 12, overflow: 'hidden', minWidth: 110 },
   actionBtnPrimaryGrad:{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 11, paddingHorizontal: 14 },
   actionBtnPrimaryTxt: { color: '#fff', fontWeight: '700', fontSize: 13 },

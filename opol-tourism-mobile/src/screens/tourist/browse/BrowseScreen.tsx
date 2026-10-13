@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef, memo } from 'react';
 import {
   View, Text, FlatList, TextInput, TouchableOpacity,
-  StyleSheet, ActivityIndicator, RefreshControl, Image,
+  StyleSheet, ActivityIndicator, RefreshControl,
   Linking, Alert, Modal, ScrollView, Dimensions,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -141,7 +142,7 @@ function DetailModal({ item, type, visible, onClose }: {
         </TouchableOpacity>
 
         {item.image_url
-          ? <Image source={{ uri: item.image_url }} style={dm.heroImg} resizeMode="cover" />
+          ? <Image source={{ uri: item.image_url }} style={dm.heroImg} contentFit="cover" cachePolicy="memory-disk" transition={150} />
           : <LinearGradient colors={COLORS.gradient} style={dm.heroFallback}>
               <Text style={{ fontSize: 48 }}>{type === 'products' ? '🛍️' : '🛎️'}</Text>
             </LinearGradient>
@@ -261,10 +262,10 @@ function DetailModal({ item, type, visible, onClose }: {
 // ─────────────────────────────────────────────────────────────
 // Shared Row Card
 // ─────────────────────────────────────────────────────────────
-function RowCard({ item, type, onView, onCall }: {
+const RowCard = memo(function RowCard({ item, type, onView, onCall }: {
   item: any; type: Tab;
-  onView: () => void;
-  onCall?: () => void;
+  onView: (item: any) => void;
+  onCall: (item: any) => void;
 }) {
   const outOfStock = type === 'products' && item.stock_quantity === 0;
   const hasRating  = type === 'services' && Number(item.average_rating) > 0;
@@ -279,8 +280,8 @@ function RowCard({ item, type, onView, onCall }: {
     <View style={b.rowCard}>
       <View style={b.rowImgBox}>
         {item.image_url
-          ? <Image source={{ uri: item.image_url }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
-          : <LinearGradient colors={COLORS.gradient} style={StyleSheet.absoluteFillObject}>
+          ? <Image source={{ uri: item.image_url }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" recyclingKey={String(item.id)} transition={150} />
+          : <LinearGradient colors={COLORS.gradient} style={StyleSheet.absoluteFill}>
               <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
                 <Text style={{ fontSize: 32 }}>{type === 'products' ? '🛍️' : '🛎️'}</Text>
               </View>
@@ -316,7 +317,7 @@ function RowCard({ item, type, onView, onCall }: {
         </View>
 
         <View style={b.rowBtns}>
-          <TouchableOpacity style={b.viewBtn} onPress={onView} activeOpacity={0.85}>
+          <TouchableOpacity style={b.viewBtn} onPress={() => onView(item)} activeOpacity={0.85}>
             <Ionicons name="eye-outline" size={12} color={COLORS.primary} />
             <Text style={b.viewBtnTxt}>View</Text>
           </TouchableOpacity>
@@ -324,7 +325,7 @@ function RowCard({ item, type, onView, onCall }: {
             <TouchableOpacity
               style={[b.callBtn, outOfStock && b.callBtnDisabled]}
               disabled={outOfStock}
-              onPress={onCall}
+              onPress={() => onCall(item)}
               activeOpacity={0.85}
             >
               <Ionicons name="call-outline" size={12} color="#fff" />
@@ -335,12 +336,12 @@ function RowCard({ item, type, onView, onCall }: {
       </View>
     </View>
   );
-}
+});
 
 // ─────────────────────────────────────────────────────────────
 // Shared Header
 // ─────────────────────────────────────────────────────────────
-function ListHeader({ search, onSearch, categories, selectedCat, onSelectCat, placeholder }: {
+const ListHeader = memo(function ListHeader({ search, onSearch, categories, selectedCat, onSelectCat, placeholder }: {
   search: string; onSearch: (v: string) => void;
   categories: string[]; selectedCat: string; onSelectCat: (c: string) => void;
   placeholder: string;
@@ -376,123 +377,72 @@ function ListHeader({ search, onSearch, categories, selectedCat, onSelectCat, pl
       </ScrollView>
     </View>
   );
-}
+});
 
 // ─────────────────────────────────────────────────────────────
-// Products Tab
+// Items Tab (products + services share one implementation)
 // ─────────────────────────────────────────────────────────────
-function ProductsTab() {
-  const [products, setProducts]         = useState<any[]>([]);
-  const [filtered, setFiltered]         = useState<any[]>([]);
-  const [categories, setCategories]     = useState<string[]>([]);
+function ItemsTab({ type }: { type: Tab }) {
+  const isProducts = type === 'products';
+  const [items, setItems]               = useState<any[]>([]);
   const [selectedCat, setSelectedCat]   = useState('All');
   const [search, setSearch]             = useState('');
+  const [query, setQuery]               = useState('');   // debounced search
   const [loading, setLoading]           = useState(true);
   const [refreshing, setRefreshing]     = useState(false);
   const [selectedItem, setSelectedItem] = useState<any>(null);
   const [showModal, setShowModal]       = useState(false);
+  const reqId = useRef(0);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (fresh = false) => {
+    const id = ++reqId.current;
     try {
-      const res  = await productsApi.list({ per_page: 100 });
-      const data = res.data.data ?? res.data ?? [];
-      setProducts(data);
-      setFiltered(data);
-      const cats = ['All', ...Array.from(new Set<string>(
-        data.map((p: any) => p.category?.name).filter(Boolean)
-      ))];
-      setCategories(cats);
+      const api = isProducts ? productsApi : servicesApi;
+      const res  = await api.list({ per_page: 100 }, fresh ? { fresh: true } : undefined);
+      if (id !== reqId.current) return;
+      setItems(res.data.data ?? res.data ?? []);
     } catch {}
-    finally { setLoading(false); setRefreshing(false); }
-  }, []);
+    finally {
+      if (id === reqId.current) { setLoading(false); setRefreshing(false); }
+    }
+  }, [isProducts]);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); }, [load]);
 
+  // Debounce the filter work so typing stays smooth.
   useEffect(() => {
-    let r = products;
-    if (selectedCat !== 'All') r = r.filter(p => p.category?.name === selectedCat);
-    if (search.trim()) r = r.filter(p => p.name?.toLowerCase().includes(search.toLowerCase()));
-    setFiltered(r);
-  }, [selectedCat, search, products]);
+    const t = setTimeout(() => setQuery(search.trim().toLowerCase()), 200);
+    return () => clearTimeout(t);
+  }, [search]);
 
-  if (loading) return <View style={b.center}><ActivityIndicator size="large" color={COLORS.primary} /></View>;
-
-  return (
-    <>
-      <FlatList
-        data={filtered}
-        keyExtractor={i => String(i.id)}
-        contentContainerStyle={[b.list, { paddingHorizontal: SPACING.md }]}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={COLORS.primary} />
-        }
-        ListHeaderComponent={
-          <ListHeader
-            search={search} onSearch={setSearch}
-            categories={categories} selectedCat={selectedCat} onSelectCat={setSelectedCat}
-            placeholder="Search products…"
-          />
-        }
-        ListEmptyComponent={
-          <View style={b.empty}>
-            <Text style={{ fontSize: 48 }}>🛍️</Text>
-            <Text style={b.emptyTitle}>No products found</Text>
-            <Text style={b.emptySub}>Check back soon!</Text>
-          </View>
-        }
-        renderItem={({ item }) => (
-          <RowCard
-            item={item}
-            type="products"
-            onView={() => { setSelectedItem(item); setShowModal(true); }}
-            onCall={() => item.contact_phone
-              ? Linking.openURL(`tel:${item.contact_phone}`)
-              : Alert.alert('No contact info')}
-          />
-        )}
-      />
-      <DetailModal item={selectedItem} type="products" visible={showModal} onClose={() => setShowModal(false)} />
-    </>
+  const catOf = useCallback(
+    (x: any) => (isProducts ? x.category?.name : x.category),
+    [isProducts]
   );
-}
 
-// ─────────────────────────────────────────────────────────────
-// Services Tab
-// ─────────────────────────────────────────────────────────────
-function ServicesTab() {
-  const [services, setServices]         = useState<any[]>([]);
-  const [filtered, setFiltered]         = useState<any[]>([]);
-  const [categories, setCategories]     = useState<string[]>([]);
-  const [selectedCat, setSelectedCat]   = useState('All');
-  const [search, setSearch]             = useState('');
-  const [loading, setLoading]           = useState(true);
-  const [refreshing, setRefreshing]     = useState(false);
-  const [selectedItem, setSelectedItem] = useState<any>(null);
-  const [showModal, setShowModal]       = useState(false);
+  const categories = useMemo(
+    () => ['All', ...Array.from(new Set<string>(items.map(catOf).filter(Boolean)))],
+    [items, catOf]
+  );
 
-  const load = useCallback(async () => {
-    try {
-      const res  = await servicesApi.list({ per_page: 100 });
-      const data = res.data.data ?? res.data ?? [];
-      setServices(data);
-      setFiltered(data);
-      const cats = ['All', ...Array.from(new Set<string>(
-        data.map((s: any) => s.category).filter(Boolean)
-      ))];
-      setCategories(cats);
-    } catch {}
-    finally { setLoading(false); setRefreshing(false); }
+  const filtered = useMemo(() => {
+    let r = items;
+    if (selectedCat !== 'All') r = r.filter(x => catOf(x) === selectedCat);
+    if (query) r = r.filter(x => x.name?.toLowerCase().includes(query));
+    return r;
+  }, [items, selectedCat, query, catOf]);
+
+  const onRefresh = useCallback(() => { setRefreshing(true); load(true); }, [load]);
+  const onView = useCallback((item: any) => { setSelectedItem(item); setShowModal(true); }, []);
+  const onCall = useCallback((item: any) => {
+    if (item.contact_phone) Linking.openURL(`tel:${item.contact_phone}`);
+    else Alert.alert('No contact info');
   }, []);
-
-  useEffect(() => { load(); }, []);
-
-  useEffect(() => {
-    let r = services;
-    if (selectedCat !== 'All') r = r.filter(s => s.category === selectedCat);
-    if (search.trim()) r = r.filter(s => s.name?.toLowerCase().includes(search.toLowerCase()));
-    setFiltered(r);
-  }, [selectedCat, search, services]);
+  const closeModal = useCallback(() => setShowModal(false), []);
+  const renderItem = useCallback(
+    ({ item }: { item: any }) => <RowCard item={item} type={type} onView={onView} onCall={onCall} />,
+    [type, onView, onCall]
+  );
 
   if (loading) return <View style={b.center}><ActivityIndicator size="large" color={COLORS.primary} /></View>;
 
@@ -501,35 +451,33 @@ function ServicesTab() {
       <FlatList
         data={filtered}
         keyExtractor={i => String(i.id)}
+        renderItem={renderItem}
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={7}
+        removeClippedSubviews
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={[b.list, { paddingHorizontal: SPACING.md }]}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={COLORS.primary} />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />
         }
         ListHeaderComponent={
           <ListHeader
             search={search} onSearch={setSearch}
             categories={categories} selectedCat={selectedCat} onSelectCat={setSelectedCat}
-            placeholder="Search services…"
+            placeholder={isProducts ? 'Search products…' : 'Search services…'}
           />
         }
         ListEmptyComponent={
           <View style={b.empty}>
-            <Text style={{ fontSize: 48 }}>🛎️</Text>
-            <Text style={b.emptyTitle}>No services found</Text>
+            <Text style={{ fontSize: 48 }}>{isProducts ? '🛍️' : '🛎️'}</Text>
+            <Text style={b.emptyTitle}>{isProducts ? 'No products found' : 'No services found'}</Text>
             <Text style={b.emptySub}>Check back soon!</Text>
           </View>
         }
-        renderItem={({ item }) => (
-          <RowCard
-            item={item}
-            type="services"
-            onView={() => { setSelectedItem(item); setShowModal(true); }}
-            onCall={() => Linking.openURL(`tel:${item.contact_phone}`)}
-          />
-        )}
       />
-      <DetailModal item={selectedItem} type="services" visible={showModal} onClose={() => setShowModal(false)} />
+      <DetailModal item={selectedItem} type={type} visible={showModal} onClose={closeModal} />
     </>
   );
 }
@@ -567,7 +515,7 @@ export default function BrowseScreen() {
         </View>
       </LinearGradient>
 
-      {activeTab === 'products' ? <ProductsTab /> : <ServicesTab />}
+      <ItemsTab key={activeTab} type={activeTab} />
     </View>
   );
 }
@@ -576,7 +524,7 @@ export default function BrowseScreen() {
 // Detail Modal Styles
 // ─────────────────────────────────────────────────────────────
 const dm = StyleSheet.create({
-  overlay:            { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)' },
+  overlay:            { ...StyleSheet.absoluteFill as object, backgroundColor: 'rgba(0,0,0,0.45)' },
   sheet:              { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: '#fff', borderTopLeftRadius: RADIUS.xl, borderTopRightRadius: RADIUS.xl, maxHeight: SH * 0.88, overflow: 'hidden' },
   handle:             { width: 40, height: 4, borderRadius: 2, backgroundColor: COLORS.border, alignSelf: 'center', marginTop: SPACING.sm },
   closeBtn:           { position: 'absolute', top: 14, right: 14, zIndex: 10, width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center' },
@@ -632,7 +580,7 @@ const b = StyleSheet.create({
   list:              { paddingBottom: 100 },
   rowCard:           { flexDirection: 'row', backgroundColor: COLORS.white, borderRadius: RADIUS.lg, overflow: 'hidden', marginBottom: SPACING.sm, ...SHADOW },
   rowImgBox:         { width: 100, height: 120, backgroundColor: COLORS.primary + '10', justifyContent: 'center', alignItems: 'center' },
-  outOfStockOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center' },
+  outOfStockOverlay: { ...StyleSheet.absoluteFill as object, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center' },
   outOfStockTxt:     { color: '#fff', fontWeight: '700', fontSize: FONTS.sizes.xs },
   ratingBadge:       { position: 'absolute', top: 5, left: 5, flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: RADIUS.full, paddingHorizontal: 5, paddingVertical: 2 },
   ratingBadgeTxt:    { color: '#fbbf24', fontSize: 9, fontWeight: '800' },

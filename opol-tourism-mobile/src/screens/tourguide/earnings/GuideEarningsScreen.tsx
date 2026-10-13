@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo, useRef, useEffect, memo } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator,
   RefreshControl, useWindowDimensions,
@@ -12,7 +12,7 @@ import { guideApi } from '../../../services/guideApi';
 const T = {
   coral: '#e85d4f', coralDk: '#c73e2f', ink: '#2d1f1c', ink2: '#5c4038', ink3: '#9b7b6e',
   sand: '#fff0ee', border: '#fce4e1', white: '#ffffff', bg: '#fff8f7', success: '#0e9f6e',
-  teal: '#0d9488', pkg: '#7c3aed', cus: '#0e7490', onHand: '#b45309',
+  teal: '#c73e2f', pkg: '#7c3aed', cus: '#2563eb', onHand: '#b45309',
 };
 
 type Booking = {
@@ -47,16 +47,16 @@ function useMonthFilter(months: Month[]) {
   const [year, setYear]   = useState<string>('all');
   const [month, setMonth] = useState<string>('all');
 
-  const years = Array.from(new Set(months.map((m) => m.month.slice(0, 4)))).sort().reverse();
-  const monthsInYear = year === 'all'
+  const years = useMemo(() => Array.from(new Set(months.map((m) => m.month.slice(0, 4)))).sort().reverse(), [months]);
+  const monthsInYear = useMemo(() => year === 'all'
     ? []
-    : months.filter((m) => m.month.slice(0, 4) === year).map((m) => m.month.slice(5, 7)).sort();
+    : months.filter((m) => m.month.slice(0, 4) === year).map((m) => m.month.slice(5, 7)).sort(), [months, year]);
 
-  const filtered = months.filter((m) => {
+  const filtered = useMemo(() => months.filter((m) => {
     if (year !== 'all' && m.month.slice(0, 4) !== year) return false;
     if (month !== 'all' && m.month.slice(5, 7) !== month) return false;
     return true;
-  });
+  }), [months, year, month]);
 
   return { year, setYear, month, setMonth, years, monthsInYear, filtered };
 }
@@ -118,7 +118,7 @@ function Line({ label, pct, pctColor, value, valueColor, main }: {
 
 // The two boxes: Package Booking (total package, 20% salary, 80% remaining) and
 // Custom Booking (full earning, 20% in-system, 80% on-hand). Only kinds that exist show.
-function Tiles({ n }: { n: Sum }) {
+const Tiles = memo(function Tiles({ n }: { n: Sum }) {
   const { width } = useWindowDimensions();
   const wide = width >= 560;                       // tablet: side by side; phone: stacked
   if (!n.pkgCount && !n.cusCount) return null;
@@ -136,7 +136,7 @@ function Tiles({ n }: { n: Sum }) {
         </View>
       )}
       {n.cusCount > 0 && (
-        <View style={[s.tile, { backgroundColor: 'rgba(14,116,144,0.05)', borderColor: 'rgba(14,116,144,0.22)' }, wide && { flex: 1 }]}>
+        <View style={[s.tile, { backgroundColor: 'rgba(37,99,235,0.05)', borderColor: 'rgba(37,99,235,0.22)' }, wide && { flex: 1 }]}>
           <View style={s.tileHead}>
             <View style={s.tileTitleRow}><Ionicons name="map-outline" size={15} color={T.cus} /><Text style={[s.tileTitle, { color: T.cus }]}>Custom Booking</Text></View>
             <View style={[s.count, { borderColor: T.cus }]}><Text style={[s.countTxt, { color: T.cus }]}>{n.cusCount}</Text></View>
@@ -148,14 +148,14 @@ function Tiles({ n }: { n: Sum }) {
       )}
     </View>
   );
-}
+});
 
 // One short row per booking, written as a formula:
 //   Custom Booking      Sep 10 – Sep 12, 2026
 //   3 days × ₱500.00 = ₱1,500.00 · 20% = ₱300.00 · 80% = ₱1,200.00
 //   Island Hop          Sep 05, 2026
 //   ₱2,000.00 × 20% = ₱400.00 · 80% = ₱1,600.00
-function BookingRow({ b }: { b: Booking }) {
+const BookingRow = memo(function BookingRow({ b }: { b: Booking }) {
   const isCustom = b.booking_type === 'custom';
   const accent = isCustom ? T.cus : T.pkg;
   const places = b.places ?? [];
@@ -190,14 +190,14 @@ function BookingRow({ b }: { b: Booking }) {
       )}
     </View>
   );
-}
+});
 
-function MonthCard({ m, open, onToggle }: { m: Month; open: boolean; onToggle: () => void }) {
-  const n = sumMonths([m]);
+const MonthCard = memo(function MonthCard({ m, open, onToggle }: { m: Month; open: boolean; onToggle: (key: string) => void }) {
+  const n = useMemo(() => sumMonths([m]), [m]);
   const count = n.pkgCount + n.cusCount;
   return (
     <View style={s.monthCard}>
-      <TouchableOpacity style={s.monthHead} onPress={onToggle} activeOpacity={0.8}>
+      <TouchableOpacity style={s.monthHead} onPress={() => onToggle(m.month)} activeOpacity={0.8}>
         <View style={[s.chev, open && s.chevOpen]}>
           <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={13} color={open ? T.white : T.ink3} />
         </View>
@@ -237,7 +237,7 @@ function MonthCard({ m, open, onToggle }: { m: Month; open: boolean; onToggle: (
       )}
     </View>
   );
-}
+});
 
 // ── Screen ────────────────────────────────────────────────────────
 export default function GuideEarningsScreen() {
@@ -248,26 +248,35 @@ export default function GuideEarningsScreen() {
   const [expanded, setExpanded] = useState<string | null>(null);
   const filter = useMonthFilter(months);
 
+  const alive = useRef(true);
+  const sig   = useRef('');   // an unchanged answer from the server redraws nothing
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
   const load = useCallback(async () => {
     try {
       const res = await guideApi.getEarnings();
-      setMonths(res.data?.months ?? []);
+      if (!alive.current) return;
+      const list = res.data?.months ?? [];
+      const next = JSON.stringify(list);
+      if (next !== sig.current) { sig.current = next; setMonths(list); }
     } catch (e) {
       console.warn('GuideEarnings load error', e);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (alive.current) { setLoading(false); setRefreshing(false); }
     }
   }, []);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
+  const shown = filter.filtered;
+  const sum = useMemo(() => sumMonths(shown), [shown]);
+  const toggleMonth = useCallback((key: string) => setExpanded(e => (e === key ? null : key)), []);
+  const onRefresh = useCallback(() => { setRefreshing(true); load(); }, [load]);
+
   if (loading) {
     return <View style={s.center}><ActivityIndicator size="large" color={T.coral} /></View>;
   }
 
-  const shown = filter.filtered;
-  const sum = sumMonths(shown);
   const scope = filter.year === 'all' ? 'All time'
     : filter.month === 'all' ? filter.year
     : `${MONTH_LABELS[filter.month]} ${filter.year}`;
@@ -285,7 +294,7 @@ export default function GuideEarningsScreen() {
 
       <ScrollView
         contentContainerStyle={s.scroll}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={T.coral} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={T.coral} />}
       >
         {months.length === 0 ? (
           <View style={s.empty}>
@@ -352,7 +361,7 @@ export default function GuideEarningsScreen() {
               </View>
             )}
             {shown.map((m) => (
-              <MonthCard key={m.month} m={m} open={expanded === m.month} onToggle={() => setExpanded(expanded === m.month ? null : m.month)} />
+              <MonthCard key={m.month} m={m} open={expanded === m.month} onToggle={toggleMonth} />
             ))}
           </>
         )}
@@ -428,7 +437,7 @@ const s = StyleSheet.create({
   legendB: { fontWeight: '800', color: T.ink },
   monthBody: { paddingHorizontal: 14, paddingBottom: 14, paddingTop: 10, borderTopWidth: 1, borderTopColor: T.border, borderStyle: 'dashed', backgroundColor: '#fefcf8' },
   sumTotal: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 10,
-              paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, backgroundColor: 'rgba(13,148,136,0.08)', borderWidth: 1, borderColor: 'rgba(13,148,136,0.2)' },
+              paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, backgroundColor: 'rgba(199,62,47,0.08)', borderWidth: 1, borderColor: 'rgba(199,62,47,0.2)' },
   sumTotalLabel: { fontSize: 12, fontWeight: '700', color: T.teal },
   sumTotalVal: { fontSize: 12.5, fontWeight: '600', color: T.teal },
   sec: { fontSize: 10, fontWeight: '800', letterSpacing: 0.8, color: T.ink3, marginTop: 14 },

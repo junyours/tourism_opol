@@ -42,6 +42,10 @@ export default function ScannerScreen() {
   const [newGroupName, setNewGroupName] = useState('');
   const [totalPeople, setTotalPeople]   = useState(1);
   const [receipt, setReceipt]           = useState<ReceiptEntry[]>([]);
+  // True only while the Scan tab is the one on screen. The camera and the
+  // pulsing frame are switched off otherwise, so they do not keep running
+  // (heat, battery) while the tourist is on Home, Map or Bookings.
+  const [focused, setFocused]           = useState(false);
   const pulseAnim  = useRef(new Animated.Value(1)).current;
   const resultAnim = useRef(new Animated.Value(0)).current;
 
@@ -60,6 +64,7 @@ export default function ScannerScreen() {
   }, []);
 
   useEffect(() => {
+    if (!focused) return;
     const pulse = Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, { toValue: 1.05, duration: 800, useNativeDriver: true }),
@@ -68,7 +73,7 @@ export default function ScannerScreen() {
     );
     pulse.start();
     return () => pulse.stop();
-  }, []);
+  }, [focused]);
 
   const resetAllState = () => {
     isScanningRef.current = false;
@@ -93,6 +98,8 @@ export default function ScannerScreen() {
     useCallback(() => {
       resetAllState();
       setShowSetup(true);
+      setFocused(true);
+      return () => setFocused(false);
     }, [])
   );
 
@@ -233,11 +240,13 @@ export default function ScannerScreen() {
 
   return (
     <View style={s.root}>
-      <CameraView
-        style={StyleSheet.absoluteFillObject}
-        barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-        onBarcodeScanned={cameraActive && scanState === 'idle' ? handleScan : undefined}
-      />
+      {focused ? (
+        <CameraView
+          style={StyleSheet.absoluteFillObject}
+          barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+          onBarcodeScanned={cameraActive && scanState === 'idle' ? handleScan : undefined}
+        />
+      ) : null}
 
       <View style={s.overlayTop} />
       <View style={s.overlayBottom} />

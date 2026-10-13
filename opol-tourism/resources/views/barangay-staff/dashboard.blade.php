@@ -3,7 +3,7 @@
 @section('title', 'Barangay Staff Dashboard - Opol Tourism')
 
 @push('styles')
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="{{ asset('js/chart.umd.min.js') }}" defer></script>
 <style>
 :root {
     --red:        #b91c1c;
@@ -584,7 +584,7 @@
             @endphp
             <div class="spot-card" onclick='openModal({{ $mData }})'>
                 @if(!empty($spot->img))
-                    <img src="{{ $spot->img }}" alt="{{ $spot->name }}" loading="lazy">
+                    <img src="{{ $spot->img }}" alt="{{ $spot->name }}" loading="lazy" decoding="async">
                 @else
                     <div class="sc-ph">🏝️</div>
                 @endif
@@ -632,7 +632,7 @@
             @endphp
             <div class="spot-card" onclick='openModal({{ $mData }})'>
                 @if($imgUrl)
-                    <img src="{{ $imgUrl }}" alt="{{ $spot->name }}" loading="lazy">
+                    <img src="{{ $imgUrl }}" alt="{{ $spot->name }}" loading="lazy" decoding="async">
                 @else
                     <div class="sc-ph">🏝️</div>
                 @endif
@@ -994,7 +994,7 @@ function updateSpots(spots, label) {
     }
     const medals = ['🥇 Top 1','🥈 Top 2','🥉 Top 3'];
     grid.innerHTML = spots.slice(0, 3).map((s, i) => {
-        const img  = s.img ? `<img src="${s.img}" alt="${s.name}" loading="lazy">` : `<div class="sc-ph">🏝️</div>`;
+        const img  = s.img ? `<img src="${s.img}" alt="${s.name}" loading="lazy" decoding="async">` : `<div class="sc-ph">🏝️</div>`;
         const star = s.avg_rating ? `<span class="sc-star">★ ${s.avg_rating}</span>` : '';
         const rStr = s.avg_rating ? ` &nbsp;·&nbsp; ⭐ ${s.avg_rating}` : '';
         const mdl  = medals[i] ?? `#${i + 1}`;
@@ -1047,15 +1047,22 @@ function toggleVisitRow(rowId) {
     row.classList.toggle('expanded');
 }
 
+let filterCtrl = null;
 async function loadData() {
+    // Cancel any still-running previous request so a slow older response
+    // can never overwrite a newer filter's numbers.
+    if (filterCtrl) filterCtrl.abort();
+    const myCtrl = filterCtrl = new AbortController();
     const filters = getFilters();
     const params  = new URLSearchParams(filters);
     document.getElementById('kpiVisits').classList.add('loading');
 
     try {
         const res  = await fetch(`{{ route('barangay.dashboard.filter') }}?${params}`, {
-            headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
+            headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+            signal: myCtrl.signal
         });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
         const data = await res.json();
 
         document.getElementById('kpiVisits').textContent       = (data.stats.total_visits || 0).toLocaleString();
@@ -1079,13 +1086,14 @@ async function loadData() {
         window.countryLabel = data.label;
 
     } catch (err) {
-        console.error('Dashboard filter error:', err);
+        if (err.name !== 'AbortError') console.error('Dashboard filter error:', err);
     } finally {
-        document.getElementById('kpiVisits').classList.remove('loading');
+        if (myCtrl === filterCtrl) document.getElementById('kpiVisits').classList.remove('loading');
     }
 }
 
-switchPeriod('overall');
+// Runs after the charts above are created (Chart.js is deferred).
+document.addEventListener('DOMContentLoaded', () => switchPeriod('overall'));
 </script>
 
 <script>
@@ -1317,9 +1325,10 @@ switchPeriod('overall');
 </script>
 
 {{-- ── Reverb real-time check-in listener (scoped to this barangay) ── --}}
-<script src="https://js.pusher.com/8.2.0/pusher.min.js"></script>
 <script>
-(function () {
+// The Pusher client is only needed for live updates, so it is fetched after
+// the page has finished loading and the browser is idle.
+function startRealtime() {
     const myBarangay = '{{ $barangayName }}';
 
     const pusher = new Pusher('{{ env("REVERB_APP_KEY") }}', {
@@ -1415,7 +1424,7 @@ switchPeriod('overall');
         const lastLbl = (labels[labels.length - 1] || '').toString();
         if (lastLbl.includes(curMon)) {
             data[data.length - 1] = (data[data.length - 1] || 0) + 1;
-            window.vcI.update();
+            window.vcI.update('none');
         }
     }
 
@@ -1550,7 +1559,15 @@ switchPeriod('overall');
         const chartBumps = data.totalPeople && data.totalPeople > 0 ? data.totalPeople : 1;
         for (let i = 0; i < chartBumps; i++) updateChart();
     });
-})();
+}
+window.addEventListener('load', () => {
+    (window.requestIdleCallback || (f => setTimeout(f, 300)))(() => {
+        const s = document.createElement('script');
+        s.src = 'https://js.pusher.com/8.2.0/pusher.min.js';
+        s.onload = startRealtime;
+        document.head.appendChild(s);
+    });
+});
 </script>
 <style>
 @keyframes rtFadeIn {

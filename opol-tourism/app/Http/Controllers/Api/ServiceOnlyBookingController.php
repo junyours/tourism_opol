@@ -189,43 +189,46 @@ class ServiceOnlyBookingController extends Controller
 
         $start = \Carbon\Carbon::parse($validated['start_date']);
         $end   = \Carbon\Carbon::parse($validated['end_date']);
+        if ($start->diffInDays($end) > 62) $end = $start->copy()->addDays(62);   // bound the work per request
+
+        // ONE query for every blocked row of the selected services in the
+        // range (was ~2 queries per service per day), then checked in memory
+        // with the same rules as ServiceAvailability::isAvailable().
+        $blockedRows = ServiceAvailability::where('status', 'blocked')
+            ->whereIn('service_id', $services->pluck('id'))
+            ->whereBetween('date', [$start->toDateString(), $end->toDateString()])
+            ->get(['service_id', 'date', 'period'])
+            ->groupBy(fn ($r) => $r->service_id . '|' . $r->date->toDateString());
+
+        // No period => any block that day counts. With a period => full-day
+        // blocks and that half's own blocks count.
+        $isFree = function (string $serviceId, string $dateStr, ?string $period = null) use ($blockedRows): bool {
+            $rows = $blockedRows->get($serviceId . '|' . $dateStr);
+            if (!$rows) return true;
+            if ($period === null) return false;
+            return !$rows->contains(fn ($r) => $r->period === null || $r->period === 'full_day' || $r->period === $period);
+        };
 
         $blockedDates = [];
-        // Dates where exactly one half (morning/afternoon) is blocked
-        // for a transportation service — distinct from blockedDates
-        // above (both halves gone). Split into two separate lists
-        // (rather than one generic "partial" list) specifically so the
-        // date grid's fade can be correctly oriented — morning blocked
-        // fades one side, afternoon blocked fades the other, rather
-        // than an ambiguous generic split that doesn't actually say
-        // which half is the problem.
         $partiallyBlockedMorningDates   = [];
         $partiallyBlockedAfternoonDates = [];
         for ($date = $start->copy(); $date->lte($end); $date->addDay()) {
             $dateStr = $date->toDateString();
 
-            // A date is only grayed out if EVERY selected service is
-            // blocked for the ENTIRE date. For a non-transportation
-            // service that's the plain whole-day check, unchanged. For
-            // transportation specifically, "blocked for the entire
-            // date" means BOTH morning and afternoon are blocked — the
-            // tourist hasn't picked a specific time yet at this stage
-            // of the flow, so if either half is still open, the date
-            // itself shouldn't be grayed out; they can still book by
-            // picking a time in whichever half remains free.
+            // A date is only grayed out if some selected service is blocked
+            // for the ENTIRE date (for transport: both halves). One blocked
+            // half is reported separately so the grid can fade the right side.
             $anyFullyBlocked  = false;
             $anyMorningOnly   = false;
             $anyAfternoonOnly = false;
             foreach ($services as $service) {
                 $isTransport = $service->base_fare !== null || $service->price_per_km !== null;
                 if (!$isTransport) {
-                    if (!ServiceAvailability::isAvailable($service->id, $dateStr)) {
-                        $anyFullyBlocked = true;
-                    }
+                    if (!$isFree($service->id, $dateStr)) $anyFullyBlocked = true;
                     continue;
                 }
-                $morningBlocked   = !ServiceAvailability::isAvailable($service->id, $dateStr, 'morning');
-                $afternoonBlocked = !ServiceAvailability::isAvailable($service->id, $dateStr, 'afternoon');
+                $morningBlocked   = !$isFree($service->id, $dateStr, 'morning');
+                $afternoonBlocked = !$isFree($service->id, $dateStr, 'afternoon');
                 if ($morningBlocked && $afternoonBlocked) {
                     $anyFullyBlocked = true;
                 } elseif ($morningBlocked) {
@@ -467,6 +470,7 @@ class ServiceOnlyBookingController extends Controller
             return (float) ($service->price ?? 0);
         });
 
+        $booking = DB::transaction(function () use ($request, $validated, $services, $accommodationServices, $transportServices, $endDate, $transportDate, $rideGroupSize, $totalPrice) {
         $booking = TourGuideBooking::create([
             'id'           => Str::uuid(),
             'tourist_id'   => $request->user()->id,
@@ -509,6 +513,9 @@ class ServiceOnlyBookingController extends Controller
                 'status'     => 'pending',
             ]);
         }
+
+        return $booking;
+        });   // booking + its per-service rows are saved together, or not at all
 
         // Every provider is told a request is waiting (they only saw it in the app list before).
         Notify::providersNewRequest($booking);
@@ -686,9 +693,24 @@ class ServiceOnlyBookingController extends Controller
             'payment_reference' => 'nullable|string|max:255',
         ]);
 
+        // SECURITY: never trust the app's say-so that it paid. The payment
+        // must actually be 'paid' at PayMongo for this booking's own link.
+        if (!$booking->paymongo_link_id) {
+            return response()->json(['message' => 'No payment has been started for this booking.'], 422);
+        }
+        try {
+            $details = (new PayMongoService())->getLinkDetails($booking->paymongo_link_id);
+        } catch (\Exception $e) {
+            return response()->json(['message' => 'Could not verify the payment. Please try again.'], 502);
+        }
+        if (($details['status'] ?? null) !== 'paid') {
+            return response()->json(['message' => 'Payment has not been completed yet.'], 422);
+        }
+
         $booking->update([
             'status'            => 'paid',
-            'payment_reference' => $validated['payment_reference'] ?? null,
+            'payment_reference' => $booking->paymongo_reference ?? ($validated['payment_reference'] ?? null),
+            'payment_method'    => $details['method'] ?? null,
             'paid_at'           => now(),
         ]);
 
@@ -757,8 +779,10 @@ class ServiceOnlyBookingController extends Controller
                 ->whereIn('status', ['pending', 'approved'])
                 ->get();
 
+            $otherBookings = TourGuideBooking::whereIn('id', $candidates->pluck('booking_id'))->get()->keyBy('id');
+
             foreach ($candidates as $row) {
-                $otherBooking = TourGuideBooking::find($row->booking_id);
+                $otherBooking = $otherBookings->get($row->booking_id);
                 if (!$otherBooking || $otherBooking->booking_type !== 'service_only') continue;
 
                 $conflicts = false;
@@ -823,17 +847,14 @@ class ServiceOnlyBookingController extends Controller
         // exactly which service was rejected, by whom, and why, rather
         // than just the booking's own single derived status. Names
         // resolved here so the UI doesn't need a separate lookup call.
-        $serviceStatuses = BookingServiceStatus::where('booking_id', $booking->id)
-            ->get()
-            ->map(function ($row) {
-                $service = Service::find($row->service_id);
-                return [
-                    'service_id'       => $row->service_id,
-                    'service_name'     => $service?->name ?? 'Service',
-                    'status'           => $row->status,
-                    'rejection_reason' => $row->rejection_reason,
-                ];
-            });
+        $statusRows   = BookingServiceStatus::where('booking_id', $booking->id)->get();
+        $serviceNames = Service::whereIn('id', $statusRows->pluck('service_id'))->pluck('name', 'id');
+        $serviceStatuses = $statusRows->map(fn ($row) => [
+            'service_id'       => $row->service_id,
+            'service_name'     => $serviceNames[$row->service_id] ?? 'Service',
+            'status'           => $row->status,
+            'rejection_reason' => $row->rejection_reason,
+        ]);
 
         return [
             'id'           => $booking->id,

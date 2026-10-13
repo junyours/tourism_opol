@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, memo } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, ScrollView,
   ActivityIndicator, Modal, Share, RefreshControl,
@@ -34,6 +34,25 @@ function StatusPill({ status }: { status: string }) {
     </View>
   );
 }
+const PaymentCard = memo(function PaymentCard({ item, onPress }: { item: any; onPress: (item: any) => void }) {
+  return (
+    <TouchableOpacity style={s.card} onPress={() => onPress(item)} activeOpacity={0.85}>
+      <View style={s.cardTopRow}>
+        <Text style={s.cardTitle} numberOfLines={1}>{item.title}</Text>
+        <Text style={s.cardAmount}>{formatPeso(item.amount)}</Text>
+      </View>
+      <View style={s.cardMidRow}>
+        <View style={s.typeBadge}><Text style={s.typeBadgeTxt}>{item.type_label}</Text></View>
+        {!!item.guide_name && <Text style={s.cardGuide} numberOfLines={1}>Guide: {item.guide_name}</Text>}
+        <StatusPill status={item.status} />
+      </View>
+      <Text style={s.cardSub}>
+        {methodLabel(item.payment_method)} · {item.paid_at ? displayDate(item.paid_at) : '—'}
+      </Text>
+    </TouchableOpacity>
+  );
+});
+
 const pill = StyleSheet.create({
   wrap: { paddingHorizontal: 9, paddingVertical: 3, borderRadius: 999, alignSelf: 'flex-start' },
   txt:  { fontSize: 11, fontWeight: '700' },
@@ -232,11 +251,15 @@ export default function PaymentHistoryScreen() {
     setReloadKey((k) => k + 1);
   }, []));
 
+  const keyExtractor = useCallback((item: any) => item.id, []);
+  const renderItem   = useCallback(({ item }: { item: any }) => <PaymentCard item={item} onPress={setSelected} />, []);
+
   const goToPage = (p: number) => { setPage(p); listRef.current?.scrollToOffset?.({ offset: 0, animated: true }); };
   const applyDate = (ny: number | null, nm: number | null, nd: number | null) => { setY(ny); setM(nm); setD(nd); setPage(1); setSheet(false); };
   const clearAll = () => { setSearch(''); setTerm(''); setY(null); setM(null); setD(null); setPage(1); };
 
   const shareReceipt = async (row: any) => {
+    try {
     await Share.share({
       message:
         `Payment Receipt\n${row.title}\n${row.type_label}\n\n` +
@@ -245,6 +268,7 @@ export default function PaymentHistoryScreen() {
         `Reference: ${row.payment_reference ?? '—'}\n` +
         `Paid on: ${row.paid_at ? displayDate(row.paid_at) : '—'}`,
     });
+    } catch {}
   };
 
   const dateOn = !!(y || m || d);
@@ -310,7 +334,7 @@ export default function PaymentHistoryScreen() {
         <FlatList
           ref={listRef}
           data={shown}
-          keyExtractor={(item) => item.id}
+          keyExtractor={keyExtractor}
           style={fetching ? { opacity: 0.55 } : undefined}
           contentContainerStyle={s.list}
           keyboardShouldPersistTaps="handled"
@@ -340,22 +364,11 @@ export default function PaymentHistoryScreen() {
               </View>
             )
           }
-          renderItem={({ item }) => (
-            <TouchableOpacity style={s.card} onPress={() => setSelected(item)} activeOpacity={0.85}>
-              <View style={s.cardTopRow}>
-                <Text style={s.cardTitle} numberOfLines={1}>{item.title}</Text>
-                <Text style={s.cardAmount}>{formatPeso(item.amount)}</Text>
-              </View>
-              <View style={s.cardMidRow}>
-                <View style={s.typeBadge}><Text style={s.typeBadgeTxt}>{item.type_label}</Text></View>
-                {!!item.guide_name && <Text style={s.cardGuide} numberOfLines={1}>Guide: {item.guide_name}</Text>}
-                <StatusPill status={item.status} />
-              </View>
-              <Text style={s.cardSub}>
-                {methodLabel(item.payment_method)} · {item.paid_at ? displayDate(item.paid_at) : '—'}
-              </Text>
-            </TouchableOpacity>
-          )}
+          renderItem={renderItem}
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          windowSize={7}
+          removeClippedSubviews
         />
       )}
 
@@ -440,7 +453,7 @@ export default function PaymentHistoryScreen() {
               </TouchableOpacity>
               <TouchableOpacity
                 style={s.footerBtnSolid}
-                onPress={() => { setSelected(null); router.push(`/(tourist)/(tabs)/bookings/${selected.id}` as any); }}
+                onPress={() => { setSelected(null); router.push(`/(tourist)/bookings/BookingDetailScreen?id=${selected.id}` as any); }}
               >
                 <Text style={s.footerBtnSolidTxt}>View booking</Text>
               </TouchableOpacity>

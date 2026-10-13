@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\HistoricalMonthlyStat;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -45,7 +46,7 @@ class HistoricalStatsController extends Controller
     // show the page for the first time.
     public function index()
     {
-        $entries = HistoricalMonthlyStat::with('creator')
+        $entries = HistoricalMonthlyStat::with('creator:id,full_name')
             ->orderByDesc('year')
             ->orderByDesc('month')
             ->get()
@@ -137,7 +138,7 @@ class HistoricalStatsController extends Controller
     // instead", whether to fill a gap or override.
     public function monthlyBreakdown(Request $request)
     {
-        $year = (int) $request->get('year', now()->year);
+        $year = max(2000, min((int) $request->get('year', now()->year), now()->year));
 
         return response()->json([
             'year'   => $year,
@@ -152,12 +153,20 @@ class HistoricalStatsController extends Controller
     // the monthly view above so both views always agree with each other.
     public function yearlyTotals(Request $request)
     {
-        $to   = (int) $request->get('to', now()->year);
+        // Clamp to a sane window (2000 → this year, max 15 years) so a
+        // hand-crafted URL can't trigger a huge loop.
+        $to   = min((int) $request->get('to', now()->year), now()->year);
         $from = (int) $request->get('from', $to - 4);
+        if ($from > $to) [$from, $to] = [$to, $from];
+        $from = max($from, 2000, $to - 14);
+
+        // ONE live query + ONE manual-entries query for the whole range
+        // (was 3 queries per year).
+        $merged = self::mergedMonthsForRange($from, $to);
 
         $years = [];
         for ($y = $from; $y <= $to; $y++) {
-            $months = self::mergedMonthsForYear($y);
+            $months = $merged[$y];
             $sum = fn($key) => array_sum(array_column($months, $key));
             $years[] = [
                 'year'                   => $y,
@@ -174,77 +183,113 @@ class HistoricalStatsController extends Controller
         return response()->json(['years' => $years]);
     }
 
+    // Live numbers for each year in the range, as [year => [month => counts]].
+    // A year's live aggregate is cached (60 s for the current year, 1 h
+    // for past years); only years not already cached hit the database,
+    // and they do so in ONE grouped query. Sex and origin are counted
+    // together (conditional sums) instead of in two separate scans, and the
+    // date filter is a plain range so the visited_at index can be used.
+    private static function liveByYear(int $from, int $to): array
+    {
+        $out = [];
+        $missing = [];
+        for ($y = $from; $y <= $to; $y++) {
+            $cached = Cache::get("histstats:live:{$y}");
+            if ($cached === null) $missing[] = $y; else $out[$y] = $cached;
+        }
+
+        if ($missing) {
+            $lo = min($missing);
+            $hi = max($missing);
+
+            $cols = ['male' => "LOWER(sex) = 'male'", 'female' => "LOWER(sex) = 'female'"];
+            foreach (self::ORIGIN_KEYS as $k) $cols[$k] = "LOWER(origin) = '{$k}'";
+            $sums = collect($cols)->map(fn($cond, $alias) => "SUM({$cond}) as {$alias}")->implode(', ');
+
+            $rows = DB::table('visit_history')
+                ->whereBetween('visited_at', ["{$lo}-01-01 00:00:00", "{$hi}-12-31 23:59:59"])
+                ->selectRaw("YEAR(visited_at) as y, MONTH(visited_at) as m, {$sums}")
+                ->groupBy('y', 'm')
+                ->get();
+
+            $byYear = [];
+            foreach ($rows as $r) {
+                $byYear[(int) $r->y][(int) $r->m] = [
+                    'male'             => (int) $r->male,
+                    'female'           => (int) $r->female,
+                    'opol'             => (int) $r->opol,
+                    'misamis_oriental' => (int) $r->misamis_oriental,
+                    'other_province'   => (int) $r->other_province,
+                    'foreign'          => (int) $r->foreign,
+                ];
+            }
+
+            foreach ($missing as $y) {
+                $data = $byYear[$y] ?? [];
+                Cache::put("histstats:live:{$y}", $data, $y >= now()->year ? 60 : 3600);
+                $out[$y] = $data;
+            }
+        }
+
+        return $out;
+    }
+
     // Shared merge logic — used by both monthlyBreakdown() and
     // yearlyTotals() so a given month's numbers (and which source they
     // came from) are always computed identically in both views.
-    private static function mergedMonthsForYear(int $year): array
+    // A manual entry always wins over live data for its month.
+    private static function mergedMonthsForRange(int $from, int $to): array
     {
-        // Live gender counts, per month, for this year.
-        $liveGender = DB::table('visit_history')
-            ->whereYear('visited_at', $year)
-            ->whereNotNull('sex')
-            ->selectRaw('MONTH(visited_at) as month, LOWER(sex) as sex, COUNT(*) as total')
-            ->groupBy('month', 'sex')
-            ->get()
-            ->groupBy('month');
+        $live   = self::liveByYear($from, $to);
+        $manual = HistoricalMonthlyStat::whereBetween('year', [$from, $to])
+            ->get()->groupBy('year')->map(fn($g) => $g->keyBy('month'));
 
-        // Live origin counts, per month, for this year — only the 4
-        // known fixed categories are counted; anything else in the raw
-        // data (typos, legacy free-text values, etc.) is intentionally
-        // left out rather than guessed at.
-        $liveOrigin = DB::table('visit_history')
-            ->whereYear('visited_at', $year)
-            ->whereIn(DB::raw('LOWER(origin)'), self::ORIGIN_KEYS)
-            ->selectRaw('MONTH(visited_at) as month, LOWER(origin) as origin, COUNT(*) as total')
-            ->groupBy('month', 'origin')
-            ->get()
-            ->groupBy('month');
+        $result = [];
+        for ($year = $from; $year <= $to; $year++) {
+            $manualYear = $manual->get($year, collect());
+            $liveYear   = $live[$year] ?? [];
+            $months = [];
 
-        $manualEntries = HistoricalMonthlyStat::where('year', $year)
-            ->get()
-            ->keyBy('month');
+            for ($m = 1; $m <= 12; $m++) {
+                if ($e = $manualYear->get($m)) {
+                    $months[] = [
+                        'month'                  => $m,
+                        'month_label'            => self::MONTH_NAMES[$m],
+                        'male_count'             => $e->male_count,
+                        'female_count'           => $e->female_count,
+                        'total_visitors'         => $e->total_visitors,
+                        'opol_count'             => $e->opol_count,
+                        'misamis_oriental_count' => $e->misamis_oriental_count,
+                        'other_province_count'   => $e->other_province_count,
+                        'foreign_count'          => $e->foreign_count,
+                        'source'                 => 'manual',
+                    ];
+                    continue;
+                }
 
-        $months = [];
-        for ($m = 1; $m <= 12; $m++) {
-            $manual = $manualEntries->get($m);
-
-            if ($manual) {
+                $l = $liveYear[$m] ?? null;
+                $male   = $l['male']   ?? 0;
+                $female = $l['female'] ?? 0;
                 $months[] = [
                     'month'                  => $m,
                     'month_label'            => self::MONTH_NAMES[$m],
-                    'male_count'             => $manual->male_count,
-                    'female_count'           => $manual->female_count,
-                    'total_visitors'         => $manual->total_visitors,
-                    'opol_count'             => $manual->opol_count,
-                    'misamis_oriental_count' => $manual->misamis_oriental_count,
-                    'other_province_count'   => $manual->other_province_count,
-                    'foreign_count'          => $manual->foreign_count,
-                    'source'                 => 'manual',
+                    'male_count'             => $male,
+                    'female_count'           => $female,
+                    'total_visitors'         => $male + $female,
+                    'opol_count'             => $l['opol'] ?? 0,
+                    'misamis_oriental_count' => $l['misamis_oriental'] ?? 0,
+                    'other_province_count'   => $l['other_province'] ?? 0,
+                    'foreign_count'          => $l['foreign'] ?? 0,
+                    'source'                 => 'live',
                 ];
-                continue;
             }
-
-            $genderRows = $liveGender->get($m, collect());
-            $male   = (int) ($genderRows->firstWhere('sex', 'male')->total ?? 0);
-            $female = (int) ($genderRows->firstWhere('sex', 'female')->total ?? 0);
-
-            $originRows = $liveOrigin->get($m, collect());
-            $originCount = fn($key) => (int) ($originRows->firstWhere('origin', $key)->total ?? 0);
-
-            $months[] = [
-                'month'                  => $m,
-                'month_label'            => self::MONTH_NAMES[$m],
-                'male_count'             => $male,
-                'female_count'           => $female,
-                'total_visitors'         => $male + $female,
-                'opol_count'             => $originCount('opol'),
-                'misamis_oriental_count' => $originCount('misamis_oriental'),
-                'other_province_count'   => $originCount('other_province'),
-                'foreign_count'          => $originCount('foreign'),
-                'source'                 => 'live',
-            ];
+            $result[$year] = $months;
         }
+        return $result;
+    }
 
-        return $months;
+    private static function mergedMonthsForYear(int $year): array
+    {
+        return self::mergedMonthsForRange($year, $year)[$year];
     }
 }

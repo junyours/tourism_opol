@@ -121,6 +121,19 @@ class GuideApiController extends Controller
         // What each custom booking actually IS (its places) — one lookup for all.
         $placeInfo = $this->customBookingPlaces($bookings);
 
+        // Approved/completed service rows + the services themselves for ALL
+        // custom bookings in two queries (was 1 + N per custom booking).
+        $customIds = $bookings->where('booking_type', 'custom')->pluck('id')->all();
+        $rowsByBooking = $customIds
+            ? \App\Models\BookingServiceStatus::whereIn('booking_id', $customIds)
+                ->whereIn('status', ['approved', 'completed'])->get()->groupBy('booking_id')
+            : collect();
+        $serviceIds = $rowsByBooking->flatten(1)->pluck('service_id')->unique()->values()->all();
+        $pre = [
+            'rows'     => $rowsByBooking,
+            'services' => $serviceIds ? \App\Models\Service::whereIn('id', $serviceIds)->get()->keyBy('id') : collect(),
+        ];
+
         $blank = fn() => [
             'salary' => 0.0, 'package_sales' => 0.0, 'salary_remaining' => 0.0, 'package_count' => 0,
             'earning' => 0.0, 'earning_in_system' => 0.0, 'earning_on_hand' => 0.0, 'services_total' => 0.0, 'custom_count' => 0,
@@ -149,7 +162,7 @@ class GuideApiController extends Controller
 
             // One calculation per booking — the month and overall figures are just
             // these added up, so the totals and the detail rows can never disagree.
-            $d = $this->guideBookingBreakdown($b, $placeInfo[$b->id] ?? null);
+            $d = $this->guideBookingBreakdown($b, $placeInfo[$b->id] ?? null, $pre);
             $add($months[$monthKey], $d);
             $add($totals, $d);
             $months[$monthKey]['bookings'][] = $d;
@@ -192,7 +205,7 @@ class GuideApiController extends Controller
     //     approved/completed add-on services, which belong to providers). Custom
     //     bookings are only 20% paid through the app, so that Earning splits 20%
     //     In-System / 80% On-Hand (collected in person).
-    private function guideBookingBreakdown($b, ?array $placeInfo = null): array
+    private function guideBookingBreakdown($b, ?array $placeInfo = null, ?array $pre = null): array
     {
         $total = (float) $b->total_price;
         $d = [
@@ -213,11 +226,13 @@ class GuideApiController extends Controller
         }
 
         $servicesRaw = 0.0;
-        $rows = \App\Models\BookingServiceStatus::where('booking_id', $b->id)
-            ->whereIn('status', ['approved', 'completed'])
-            ->get();
+        $rows = $pre
+            ? ($pre['rows']->get($b->id) ?? collect())
+            : \App\Models\BookingServiceStatus::where('booking_id', $b->id)
+                ->whereIn('status', ['approved', 'completed'])
+                ->get();
         foreach ($rows as $row) {
-            $service = \App\Models\Service::find($row->service_id);
+            $service = $pre ? $pre['services']->get($row->service_id) : \App\Models\Service::find($row->service_id);
             if ($service) $servicesRaw += $this->guideEarningsServiceCost($service, $row);
         }
 
@@ -368,7 +383,22 @@ class GuideApiController extends Controller
                   ->limit(5);
         }
 
-        $bookings = $query->get()->map(fn($b) => $this->formatBooking($b));
+        $list = $query->get();
+
+        // Attraction names for every custom itinerary in ONE query (was one per booking).
+        $spotIds = [];
+        foreach ($list as $b) {
+            if ($b->booking_type !== 'custom') continue;
+            foreach ($this->decodeJsonList($b->itinerary) as $day) {
+                if (!is_array($day)) continue;
+                foreach ($this->decodeJsonList($day['spot_ids'] ?? []) as $id) $spotIds[$id] = true;
+            }
+        }
+        $spotNames = $spotIds
+            ? \App\Models\TouristAttraction::whereIn('id', array_keys($spotIds))->pluck('name', 'id')
+            : collect();
+
+        $bookings = $list->map(fn($b) => $this->formatBooking($b, $spotNames));
 
         return response()->json($bookings);
     }
@@ -593,12 +623,15 @@ class GuideApiController extends Controller
             }
         }
 
-        foreach ($request->dates as $date) {
-            Availability::updateOrCreate(
-                ['user_id' => $guideId, 'date' => $date],
-                ['status'  => $request->status]
-            );
-        }
+        // One transaction instead of a separate commit per date.
+        DB::transaction(function () use ($request, $guideId) {
+            foreach ($request->dates as $date) {
+                Availability::updateOrCreate(
+                    ['user_id' => $guideId, 'date' => $date],
+                    ['status'  => $request->status]
+                );
+            }
+        });
 
         return response()->json(['message' => 'Availability updated.']);
     }
@@ -663,16 +696,21 @@ class GuideApiController extends Controller
             ->get()
             ->keyBy(fn($r) => $r->year . '-' . $r->month);
 
-        $result = $completed->map(function ($item) use ($guideId, $totals) {
+        // Every salary line for this guide in ONE query, looked up by month below
+        // (was one query per month). If a month somehow has several, the first wins,
+        // as before.
+        $salaryByMonth = DB::table('salary_request_items as si')
+            ->join('salary_requests as sr', 'si.salary_request_id', '=', 'sr.id')
+            ->where('si.tour_guide_id', $guideId)
+            ->select('sr.year', 'sr.month', 'si.is_paid', 'si.paid_at')
+            ->get()
+            ->groupBy(fn($r) => (int) $r->year . '-' . (int) $r->month)
+            ->map(fn($g) => $g->first());
+
+        $result = $completed->map(function ($item) use ($totals, $salaryByMonth) {
             $key = $item->year . '-' . $item->month;
 
-            $salaryItem = DB::table('salary_request_items as si')
-                ->join('salary_requests as sr', 'si.salary_request_id', '=', 'sr.id')
-                ->where('si.tour_guide_id', $guideId)
-                ->where('sr.month', $item->month)
-                ->where('sr.year', $item->year)
-                ->select('si.is_paid', 'si.paid_at')
-                ->first();
+            $salaryItem = $salaryByMonth->get((int) $item->year . '-' . (int) $item->month);
 
             return [
                 'month'              => (int) $item->month,
@@ -707,12 +745,19 @@ class GuideApiController extends Controller
         // them, and the reviews list itself is now properly paginated —
         // 10 per page, matching the same pattern already used for spot
         // reviews (SpotApiController::reviews()).
-        $avg   = $baseQuery()->avg('rating');
-        $total = $baseQuery()->count();
+        // ONE grouped query gives the count per star; the average and total are
+        // worked out from it (was 7 separate queries: avg, count, 5 per-star counts).
+        $perStar = $baseQuery()
+            ->selectRaw('rating, COUNT(*) as c')
+            ->groupBy('rating')
+            ->pluck('c', 'rating');
+
+        $total = (int) $perStar->sum();
+        $avg   = $total > 0 ? $perStar->map(fn($c, $r) => $r * $c)->sum() / $total : null;
 
         $breakdown = [];
         for ($i = 5; $i >= 1; $i--) {
-            $breakdown[$i] = $baseQuery()->where('rating', $i)->count();
+            $breakdown[$i] = (int) ($perStar[$i] ?? 0);
         }
 
         $paginated = $baseQuery()
@@ -743,7 +788,7 @@ class GuideApiController extends Controller
 
     // ── Format helper ─────────────────────────────────────────
 
-    private function formatBooking(TourGuideBooking $b): array
+    private function formatBooking(TourGuideBooking $b, $spotNames = null): array
     {
         $label = match($b->booking_type) {
             'package'      => $b->package?->name ?? '—',
@@ -764,8 +809,10 @@ class GuideApiController extends Controller
         $rawItinerary = $b->itinerary;
         if (is_string($rawItinerary)) $rawItinerary = json_decode($rawItinerary, true);
         if ($b->booking_type === 'custom' && !empty($rawItinerary)) {
-            $allSpotIds = collect($rawItinerary)->pluck('spot_ids')->flatten()->unique()->values()->all();
-            $spotNames  = \App\Models\TouristAttraction::whereIn('id', $allSpotIds)->pluck('name', 'id');
+            if ($spotNames === null) {
+                $allSpotIds = collect($rawItinerary)->pluck('spot_ids')->flatten()->unique()->values()->all();
+                $spotNames  = \App\Models\TouristAttraction::whereIn('id', $allSpotIds)->pluck('name', 'id');
+            }
 
             $itinerary = collect($rawItinerary)->map(function ($day) use ($spotNames) {
                 return [

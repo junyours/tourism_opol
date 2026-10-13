@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet,
   Alert, ActivityIndicator, RefreshControl, Modal,
@@ -9,7 +9,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuthStore } from '../../../stores/authStore';
 import { profileApi, authApi, BASE_URL } from '../../../services/api';
@@ -511,7 +511,7 @@ function EditProfileModal({ visible, user, onClose, onSaved }: {
                   <View style={e.avatarSection}>
                     <TouchableOpacity style={e.avatarWrap} onPress={handlePickAvatar} activeOpacity={0.8}>
                       {avatarUri
-                        ? <Image source={{ uri: avatarUri }} style={e.avatarImg} contentFit="cover" />
+                        ? <Image source={{ uri: avatarUri }} style={e.avatarImg} contentFit="cover" cachePolicy="memory-disk" />
                         : <LinearGradient colors={COLORS.gradientDark} style={e.avatarFallback}>
                             <Text style={e.avatarInitials}>{initials}</Text>
                           </LinearGradient>}
@@ -597,7 +597,12 @@ export default function ProfileScreen() {
 
   const avatarUrl = resolveAvatar(user?.avatar_url);
 
+  // When the profile was last fetched - lets the tab refresh itself (quietly)
+  // when you come back to it, without refetching every single time.
+  const lastLoadAt = useRef(0);
+
   const load = useCallback(async () => {
+    lastLoadAt.current = Date.now();
     try {
       const res = await profileApi.show();
       setProfile(res.data);
@@ -605,7 +610,12 @@ export default function ProfileScreen() {
     finally { setLoading(false); setRefreshing(false); }
   }, []);
 
-  useEffect(() => { load(); }, []);
+  // First open loads; coming back later refreshes the stats (a check-in or
+  // review made elsewhere) if the data is more than 30 seconds old.
+  useFocusEffect(useCallback(() => {
+    if (Date.now() - lastLoadAt.current < 30_000) return;
+    load();
+  }, [load]));
 
   const openFootprint = (spotId: string) => {
     setFootprintSpotId(spotId);
@@ -661,6 +671,7 @@ export default function ProfileScreen() {
                   source={{ uri: avatarUrl }}
                   style={p.avatarImg}
                   contentFit="cover"
+                  cachePolicy="memory-disk"
                 />
               </TouchableOpacity>
             ) : (
@@ -841,11 +852,11 @@ const p = StyleSheet.create({
   avatarImg:        { width: 90, height: 90, borderRadius: 45, borderWidth: 3, borderColor: 'rgba(255,255,255,0.5)' },
   avatarText:       { fontSize: 32, fontWeight: '800', color: COLORS.white },
   avatarEditBtn:    { position: 'absolute', bottom: 0, right: 0, width: 26, height: 26, borderRadius: 13, backgroundColor: COLORS.primary, justifyContent: 'center', alignItems: 'center', borderWidth: 2, borderColor: COLORS.white },
-  name:             { fontSize: 22, fontWeight: '800', color: COLORS.white, marginBottom: 2 },
-  email:            { color: 'rgba(255,255,255,0.8)', fontSize: 13 },
-  phone:            { color: 'rgba(255,255,255,0.75)', fontSize: 12, marginTop: 2 },
+  name:             { fontSize: 22, fontWeight: '800', color: COLORS.white, marginBottom: 2, textAlign: 'center', alignSelf: 'stretch' },
+  email:            { color: 'rgba(255,255,255,0.8)', fontSize: 13, textAlign: 'center', alignSelf: 'stretch' },
+  phone:            { color: 'rgba(255,255,255,0.75)', fontSize: 12, marginTop: 2, textAlign: 'center', alignSelf: 'stretch' },
   bio:              { color: 'rgba(255,255,255,0.7)', fontSize: 12, marginTop: 4, textAlign: 'center', paddingHorizontal: 20, lineHeight: 18 },
-  roleBadge:        { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: COLORS.success, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 5, marginTop: 10, marginBottom: 14 },
+  roleBadge:        { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(255,255,255,0.22)', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 5, marginTop: 10, marginBottom: 14 },
   roleText:         { color: COLORS.white, fontSize: 12, fontWeight: '700' },
   statsBar:         { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 14, padding: 10, width: '100%' },
   statPill:         { flex: 1, alignItems: 'center', gap: 2 },

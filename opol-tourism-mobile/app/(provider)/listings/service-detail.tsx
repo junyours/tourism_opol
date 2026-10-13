@@ -6,7 +6,7 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { providerApi, BASE_URL } from '../../../src/services/providerApi';
@@ -69,19 +69,27 @@ export default function ProviderServiceDetailScreen() {
     extrapolate: 'clamp',
   });
 
+  const loadedOnce = useRef(false);   // spinner only the first time; coming back (e.g. after Edit) refreshes silently
+  const loadSeq    = useRef(0);
+  const alive      = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
   const load = useCallback(async () => {
-    if (!id) return;
+    if (!id) { setLoading(false); return; }
+    const seq = ++loadSeq.current;
     try {
       const res = await providerApi.getService(id);
+      if (!alive.current || seq !== loadSeq.current) return;
       setService(res.data?.data ?? res.data);
+      loadedOnce.current = true;
     } catch {
-      Alert.alert('Error', 'Failed to load service.');
+      if (alive.current && !loadedOnce.current) Alert.alert('Error', 'Failed to load service.');
     } finally {
-      setLoading(false);
+      if (alive.current && seq === loadSeq.current) setLoading(false);
     }
   }, [id]);
 
-  useEffect(() => { load(); }, [load]);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
 
   // ── Archive ────────────────────────────────────────────────
   const handleArchive = () => {
@@ -202,10 +210,10 @@ export default function ProviderServiceDetailScreen() {
         <View style={{ height: HERO_H, overflow: 'hidden' }}>
           <Animated.View style={[StyleSheet.absoluteFillObject, { transform: [{ scale: heroScale }] }]}>
             {imageUri ? (
-              <Image source={{ uri: imageUri }} style={StyleSheet.absoluteFillObject} contentFit="cover" />
+              <Image source={{ uri: imageUri }} style={StyleSheet.absoluteFillObject} contentFit="cover" cachePolicy="memory-disk" transition={150} />
             ) : (
               <LinearGradient
-                colors={isActive ? ['#0f4c35', '#1d7a52'] : ['#3a2020', '#6a3535']}
+                colors={isActive ? ['#c73e2f', '#e85d4f'] : ['#3a2020', '#6a3535']}
                 style={StyleSheet.absoluteFillObject}
               >
                 <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>

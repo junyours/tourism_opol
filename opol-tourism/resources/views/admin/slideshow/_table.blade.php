@@ -31,7 +31,7 @@
                         <i class="bi bi-grip-vertical"></i>
                     </td>
                     <td>
-                        <img src="{{ $slide['image_url'] }}"
+                        <img src="{{ $slide['image_url'] }}" loading="lazy" decoding="async"
                              alt="{{ $slide['title'] }}"
                              style="width:68px;height:46px;object-fit:cover;border-radius:8px;border:1px solid #f0e4dc">
                     </td>

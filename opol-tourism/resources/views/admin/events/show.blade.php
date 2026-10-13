@@ -53,7 +53,7 @@
                             <div class="spot-slides" id="spotSlides">
                                 @foreach($allImages as $i => $img)
                                     <div class="spot-slide {{ $i === 0 ? 'active' : '' }}" data-index="{{ $i }}">
-                                        <img src="{{ $img['url'] }}" alt="{{ $img['caption'] }}">
+                                        <img src="{{ $img['url'] }}" alt="{{ $img['caption'] }}" decoding="async" @if($i > 0) loading="lazy" @else fetchpriority="high" @endif>
                                         <div class="spot-slide-overlay"></div>
                                     </div>
                                 @endforeach
@@ -98,7 +98,7 @@
                         <div class="spot-thumbs" id="spotThumbs">
                             @foreach($allImages as $i => $img)
                                 <div class="spot-thumb {{ $i === 0 ? 'active' : '' }}" data-goto="{{ $i }}">
-                                    <img src="{{ $img['url'] }}" alt="thumb {{ $i + 1 }}">
+                                    <img src="{{ $img['url'] }}" alt="thumb {{ $i + 1 }}" loading="lazy" decoding="async">
                                 </div>
                             @endforeach
                         </div>
@@ -508,7 +508,7 @@
 
 @if(count($allImages) > 0)
 @push('scripts')
-<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
 <script>
 // Renders the poster card to an actual PNG and triggers a real file
 // download — replaces the old window.print() approach, which only

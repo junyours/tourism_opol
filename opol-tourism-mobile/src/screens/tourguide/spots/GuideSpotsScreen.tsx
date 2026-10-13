@@ -1,9 +1,10 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef, memo } from 'react';
 import {
   View, Text, FlatList, TextInput, TouchableOpacity,
-  StyleSheet, ActivityIndicator, RefreshControl, Image,
+  StyleSheet, ActivityIndicator, RefreshControl,
   ScrollView, Dimensions,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -14,14 +15,15 @@ import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../../constants/theme
 const { width: SW } = Dimensions.get('window');
 
 // ── Facebook-style Spot Card (guide colours) ──────────────────
-function SpotCard({ item, onPress }: { item: any; onPress: () => void }) {
+// memo + a shared onOpen(id): typing or filtering only redraws cards whose data changed.
+const SpotCard = memo(function SpotCard({ item, onOpen }: { item: any; onOpen: (id: any) => void }) {
   return (
-    <TouchableOpacity style={s.card} onPress={onPress} activeOpacity={0.92}>
+    <TouchableOpacity style={s.card} onPress={() => onOpen(item.id)} activeOpacity={0.92}>
 
       {/* Hero Image */}
       <View style={s.heroWrap}>
         {item.image_url ? (
-          <Image source={{ uri: item.image_url }} style={StyleSheet.absoluteFillObject} resizeMode="cover" />
+          <Image source={{ uri: item.image_url }} style={StyleSheet.absoluteFillObject} contentFit="cover" cachePolicy="memory-disk" transition={200} recyclingKey={String(item.id)} />
         ) : (
           <LinearGradient colors={COLORS.guideGradient} style={StyleSheet.absoluteFillObject}>
             <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
@@ -99,7 +101,7 @@ function SpotCard({ item, onPress }: { item: any; onPress: () => void }) {
       </View>
     </TouchableOpacity>
   );
-}
+});
 
 export default function GuideSpotsScreen() {
   const insets = useSafeAreaInsets();
@@ -116,20 +118,41 @@ export default function GuideSpotsScreen() {
   const [showBrgyPicker, setShowBrgyPicker] = useState(false);
   const [headerH, setHeaderH]       = useState(0);
 
+  const alive = useRef(true);
+  const seq   = useRef(0);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
+  // Typing in the search box waits 350 ms before asking the server.
+  const [query, setQuery] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setQuery(search.trim()), 350);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  // Only the newest request may update the screen, and a filter change keeps the current
+  // list visible instead of flashing a full-screen spinner.
   const load = useCallback(async () => {
+    const mine = ++seq.current;
     try {
-      const res = await spotsApi.list({ search, category_id: catId, barangay_id: brgyId, per_page: 50 });
+      const res = await spotsApi.list({ search: query, category_id: catId, barangay_id: brgyId, per_page: 50 });
+      if (!alive.current || mine !== seq.current) return;
       setSpots(res.data.data ?? []);
     } catch {}
-    finally { setLoading(false); setRefreshing(false); }
-  }, [search, catId, brgyId]);
+    finally {
+      if (alive.current && mine === seq.current) { setLoading(false); setRefreshing(false); }
+    }
+  }, [query, catId, brgyId]);
 
   useEffect(() => {
-    spotsApi.categories().then(r => setCategories(r.data.data ?? r.data ?? []));
-    spotsApi.barangays().then(r => setBarangays(r.data.data ?? []));
+    spotsApi.categories().then(r => { if (alive.current) setCategories(r.data.data ?? r.data ?? []); }).catch(() => {});
+    spotsApi.barangays().then(r => { if (alive.current) setBarangays(r.data.data ?? []); }).catch(() => {});
   }, []);
 
-  useEffect(() => { setLoading(true); load(); }, [search, catId, brgyId]);
+  useEffect(() => { load(); }, [load]);
+
+  const openSpot   = useCallback((id: any) => router.push(`/(guide)/spots/${id}` as any), [router]);
+  const renderItem = useCallback(({ item }: { item: any }) => <SpotCard item={item} onOpen={openSpot} />, [openSpot]);
+  const onRefresh  = useCallback(() => { setRefreshing(true); load(); }, [load]);
 
   const hasFilter = !!catId || !!brgyId || !!search.trim();
   const brgyLabel = brgyId
@@ -265,18 +288,18 @@ export default function GuideSpotsScreen() {
         <FlatList
           data={spots}
           keyExtractor={i => String(i.id)}
-          renderItem={({ item }) => (
-            <SpotCard
-              item={item}
-              onPress={() => router.push(`/(guide)/spots/${item.id}` as any)}
-            />
-          )}
+          renderItem={renderItem}
+          initialNumToRender={4}
+          maxToRenderPerBatch={4}
+          windowSize={7}
+          removeClippedSubviews
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={s.list}
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
-              onRefresh={() => { setRefreshing(true); load(); }}
+              onRefresh={onRefresh}
               tintColor={COLORS.primaryDark}
             />
           }

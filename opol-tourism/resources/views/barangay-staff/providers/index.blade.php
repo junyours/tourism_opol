@@ -112,11 +112,37 @@
                             $name  = $account->full_name ?? 'Unknown';
                             $email = $account->email ?? '—';
                             $phone = $account->phone ?? null;
+
+                            // Payload for the ONE shared review modal (see modals/account-detail)
+                            $acctDocs = [];
+                            foreach ($account->providerDocuments->values() as $i => $doc) {
+                                $rawDocUrl = $doc->file_url;
+                                $acctDocs[] = [
+                                    'label'    => $i === 0 ? 'Barangay Clearance' : 'Valid ID',
+                                    'url'      => $rawDocUrl
+                                        ? (parse_url(preg_match('#^https?://#i', $rawDocUrl) ? $rawDocUrl : Storage::url($rawDocUrl), PHP_URL_PATH) ?: '')
+                                        : '',
+                                    'isImage'  => in_array($doc->file_type ?? '', ['image/jpeg','image/jpg','image/png','image/webp']),
+                                    'fileName' => $doc->file_name,
+                                ];
+                            }
+                            $acctData = [
+                                'name' => $name, 'email' => $email, 'phone' => $phone,
+                                'barangay' => $account->barangay?->name,
+                                'status' => $account->approval_status, 'sc' => $sc,
+                                'reason' => $account->rejection_reason,
+                                'date' => $account->created_at->format('M d, Y'),
+                                'time' => $account->created_at->format('h:i A'),
+                                'isApproved' => $isApproved,
+                                'docs' => $acctDocs,
+                                'approveUrl' => route('barangay.approvals.accounts.approve', $account->id),
+                                'rejectUrl'  => route('barangay.approvals.accounts.reject',  $account->id),
+                            ];
                         @endphp
-                        <tr class="{{ $isPending ? 'row-clickable' : '' }} acct-row"
+                        <tr class="{{ $isPending ? 'row-clickable js-open-acct' : '' }} acct-row"
                             data-status="{{ $account->approval_status }}"
                             data-name="{{ strtolower($name) }} {{ strtolower($email) }}"
-                            @if($isPending) onclick="openModal('acctModal{{ $account->id }}')" @endif>
+                            data-a="{{ json_encode($acctData, JSON_UNESCAPED_UNICODE) }}">
                             <td>
                                 <div class="d-flex align-items-center gap-3">
                                     <div class="avatar-circle avatar-primary">{{ strtoupper(substr($name,0,1)) }}</div>
@@ -134,41 +160,30 @@
                                     <div class="reject-reason">{{ Str::limit($account->rejection_reason, 45) }}</div>
                                 @endif
                             </td>
-                            <td class="text-end" onclick="event.stopPropagation()">
+                            <td class="text-end">
                                 <div class="action-group">
                                     @if($isPending)
                                         <span class="row-sub fst-italic">Click row to review</span>
                                     @elseif($isApproved)
-                                        <button type="button" class="action-btn action-view"
-                                                onclick="openModal('acctModal{{ $account->id }}')" title="View details">
+                                        <button type="button" class="action-btn action-view js-open-acct" title="View details">
                                             <i class="bi bi-eye"></i>
                                         </button>
                                         <form method="POST" action="{{ route('barangay.approvals.accounts.archive', $account->id) }}"
                                               id="archiveAcctForm{{ $account->id }}">
                                             @csrf @method('PATCH')
-                                            <button type="button" class="action-btn action-archive" title="Archive"
-                                                    onclick="showArchivePopup('archiveAcctForm{{ $account->id }}', '{{ addslashes($name) }}')">
+                                            <button type="button" class="action-btn action-archive js-archive" title="Archive"
+                                                    data-form="archiveAcctForm{{ $account->id }}" data-name="{{ $name }}">
                                                 <i class="bi bi-archive"></i>
                                             </button>
                                         </form>
                                     @else
-                                        <button type="button" class="action-btn action-view"
-                                                onclick="openModal('acctModal{{ $account->id }}')">
+                                        <button type="button" class="action-btn action-view js-open-acct">
                                             <i class="bi bi-eye"></i> Review
                                         </button>
                                     @endif
                                 </div>
                             </td>
                         </tr>
-                        @include('barangay-staff.providers.modals.account-detail', [
-                            'account'    => $account,
-                            'isPending'  => $isPending,
-                            'isApproved' => $isApproved,
-                            'sc'         => $sc,
-                            'name'       => $name,
-                            'email'      => $email,
-                            'phone'      => $phone,
-                        ])
                         @endforeach
                     </tbody>
                 </table>
@@ -238,20 +253,47 @@
                             @foreach($services as $service)
                             @php
                                 $svcIsPending  = $service->status === 'pending';
-                                $svcIsApproved = $service->status === 'approved';
                                 $svcSc   = match($service->status) { 'approved'=>'success','rejected'=>'danger',default=>'warning' };
                                 $svcName = $service->name ?? 'Unnamed Service';
                                 $provName = $service->provider?->full_name ?? $service->provider_name ?? 'Unknown';
                                 $vehicleLabels = ['motorcycle'=>'Motorcycle','tricycle'=>'Tricycle','van'=>'Van','jeep'=>'Jeep'];
                                 $vehicleLabel  = $vehicleLabels[$service->vehicle_type] ?? '—';
+
+                                // Payload for the ONE shared credential modal (see modals/service-detail)
+                                $svcDocs = [];
+                                foreach ([
+                                    ['license_image', "Driver's License", 'file-text', 'license_expiry'],
+                                    ['vehicle_registration_image', 'Vehicle Registration (CR)', 'card-heading', 'vehicle_registration_expiry'],
+                                ] as [$imgCol, $label, $icon, $expCol]) {
+                                    if (!$service->$imgCol) continue;
+                                    $exp = $service->$expCol;
+                                    $svcDocs[] = [
+                                        'label'   => $label,
+                                        'icon'    => $icon,
+                                        'url'     => str_starts_with($service->$imgCol, 'http') ? $service->$imgCol : asset('storage/' . $service->$imgCol),
+                                        'expiry'  => $exp?->format('M d, Y') ?? '—',
+                                        'expired' => $exp ? $exp->isPast() : false,
+                                    ];
+                                }
+                                $svcData = [
+                                    'name' => $svcName, 'prov' => $provName, 'vehicle' => $vehicleLabel,
+                                    'barangay' => $service->barangay?->name,
+                                    'status' => $service->status, 'sc' => $svcSc,
+                                    'reason' => $service->rejection_reason,
+                                    'date' => $service->updated_at->format('M d, Y'),
+                                    'time' => $service->updated_at->format('h:i A'),
+                                    'isPending' => $svcIsPending,
+                                    'isApproved' => $service->status === 'approved',
+                                    'docs' => $svcDocs,
+                                    'approveUrl' => route('barangay.approvals.services.approve', $service->id),
+                                    'rejectUrl'  => route('barangay.approvals.services.reject',  $service->id),
+                                ];
                             @endphp
-                            <tr class="{{ $svcIsPending ? 'row-clickable' : '' }} svc-row"
+                            <tr class="{{ $svcIsPending ? 'row-clickable js-open-svc' : '' }} svc-row"
                                 data-status="{{ $service->status }}"
                                 data-name="{{ strtolower($svcName) }} {{ strtolower($provName) }}"
-                                @if($svcIsPending) onclick="openModal('svcModal{{ $service->id }}')" @endif>
-                                <td>
-                                    <div class="row-title">{{ $svcName }}</div>
-                                </td>
+                                data-s="{{ json_encode($svcData, JSON_UNESCAPED_UNICODE) }}">
+                                <td><div class="row-title">{{ $svcName }}</div></td>
                                 <td><div class="row-sub">{{ $provName }}</div></td>
                                 <td><div class="row-sub">{{ $vehicleLabel }}</div></td>
                                 <td class="col-svc-submitted">
@@ -263,28 +305,18 @@
                                         <div class="reject-reason">{{ Str::limit($service->rejection_reason, 45) }}</div>
                                     @endif
                                 </td>
-                                <td class="text-end" onclick="event.stopPropagation()">
+                                <td class="text-end">
                                     <div class="action-group">
                                         @if($svcIsPending)
                                             <span class="row-sub fst-italic">Click row to review</span>
                                         @else
-                                            <button type="button" class="action-btn action-view"
-                                                    onclick="openModal('svcModal{{ $service->id }}')">
+                                            <button type="button" class="action-btn action-view js-open-svc">
                                                 <i class="bi bi-eye"></i> View
                                             </button>
                                         @endif
                                     </div>
                                 </td>
                             </tr>
-                            @include('barangay-staff.providers.modals.service-detail', [
-                                'service'       => $service,
-                                'isPending'     => $svcIsPending,
-                                'isApproved'    => $svcIsApproved,
-                                'sc'            => $svcSc,
-                                'svcName'       => $svcName,
-                                'provName'      => $provName,
-                                'vehicleLabel'  => $vehicleLabel,
-                            ])
                             @endforeach
                         </tbody>
                     </table>
@@ -304,6 +336,34 @@
 
     </div>
 </div>
+
+{{-- ONE lightbox shared by the account + service review modals --}}
+<div id="docLightbox" onclick="closeLightbox()"
+     style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.88);flex-direction:column;align-items:center;justify-content:center;padding:20px;">
+    <div onclick="event.stopPropagation();"
+         style="width:100%;max-width:860px;display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;padding:0 4px;">
+        <div id="docLightboxLabel" style="color:#fff;font-size:0.9rem;font-weight:700;opacity:0.9;"></div>
+        <div style="display:flex;align-items:center;gap:10px;">
+            <a id="docLightboxDownload" href="#" download onclick="event.stopPropagation();"
+               style="display:inline-flex;align-items:center;gap:6px;padding:7px 16px;background:rgba(255,255,255,0.15);border:1.5px solid rgba(255,255,255,0.3);border-radius:8px;color:#fff;font-size:0.82rem;font-weight:600;text-decoration:none;">
+                <i class="bi bi-download"></i> Download
+            </a>
+            <button type="button" onclick="event.stopPropagation(); closeLightbox();"
+                    style="background:rgba(255,255,255,0.15);border:1.5px solid rgba(255,255,255,0.3);border-radius:50%;width:38px;height:38px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:#fff;font-size:1.1rem;">
+                <i class="bi bi-x-lg"></i>
+            </button>
+        </div>
+    </div>
+    {{-- No src on purpose: an empty src="" re-requests the current page as an image. --}}
+    <img id="docLightboxImg" alt="Document Preview" onclick="event.stopPropagation();"
+         style="max-width:92vw;max-height:80vh;border-radius:10px;box-shadow:0 8px 40px rgba(0,0,0,0.6);object-fit:contain;display:block;">
+    <div style="margin-top:14px;font-size:0.75rem;color:rgba(255,255,255,0.4);pointer-events:none;">
+        Click outside or press Esc to close
+    </div>
+</div>
+
+@include('barangay-staff.providers.modals.account-detail')
+@include('barangay-staff.providers.modals.service-detail')
 
 {{-- ARCHIVE CONFIRMATION POPUP --}}
 <div id="archivePopupOverlay"
@@ -400,85 +460,45 @@
 </style>
 
 <script>
-(function () {
+// ── Shared helpers ───────────────────────────────────────────────
+function esc(s) {
+    var d = document.createElement('div');
+    d.textContent = (s === null || s === undefined) ? '' : s;
+    return d.innerHTML.replace(/"/g, '&quot;');
+}
 
+function openLightbox(url, label, isImage) {
+    if (!isImage) {
+        var a = document.createElement('a');
+        a.href = url; a.download = label || 'document';
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        return;
+    }
+    document.getElementById('docLightboxLabel').textContent = label || '';
+    var dl = document.getElementById('docLightboxDownload');
+    dl.href = url; dl.download = label || 'document';
+    document.getElementById('docLightboxImg').src = url;
+    document.getElementById('docLightbox').style.display = 'flex';
+    document.body.style.overflow = 'hidden';
+}
+function closeLightbox() {
+    var lb = document.getElementById('docLightbox');
+    if (lb.style.display === 'none') return;
+    lb.style.display = 'none';
+    // removeAttribute, not src = '' — an empty src re-requests the page URL as an image.
+    document.getElementById('docLightboxImg').removeAttribute('src');
+    document.body.style.overflow = '';
+}
+
+// ── Client-side filter + search + pagination (one factory, two tables) ──
+function makePager(o) {
     var PER_PAGE = 10;
+    var st = { filter: o.filter, search: '', page: 1 };
 
-    // ── Filter + pagination state ──────────────────────────────
-    window._acctFilter = 'pending';
-    var _acctSearch = '';
-    var _acctPage   = 1;
-
-    window.filterAccounts = function (status, keepPage) {
-        window._acctFilter = status;
-        var labels = ['all', 'pending', 'approved', 'rejected'];
-        document.querySelectorAll('#accountPills .pill-btn').forEach(function (btn, i) {
-            btn.className = 'pill-btn';
-            if (labels[i] === status) btn.classList.add('pill-active', 'pill-' + status);
-        });
-        // Show Submitted column only on pending filter
-        var showSubmitted = status === 'pending';
-        document.querySelectorAll('.col-submitted').forEach(function (el) {
-            el.style.display = showSubmitted ? '' : 'none';
-        });
-        if (!keepPage) _acctPage = 1;
-        applyFilter();
-    };
-
-    function syncUrl() {
-        var url = new URL(window.location);
-        url.searchParams.set('filter', window._acctFilter);
-        if (_acctPage > 1) url.searchParams.set('page', _acctPage);
-        else url.searchParams.delete('page');
-        window.history.replaceState({}, '', url);
-    }
-
-    function applyFilter() {
-        var matched = [];
-        document.querySelectorAll('.acct-row').forEach(function (row) {
-            var show = (window._acctFilter === 'all' || row.dataset.status === window._acctFilter)
-                    && (!_acctSearch || row.dataset.name.includes(_acctSearch));
-            row.style.display = 'none';
-            if (show) matched.push(row);
-        });
-
-        var total = matched.length;
-        var pages = Math.max(1, Math.ceil(total / PER_PAGE));
-        if (_acctPage > pages) _acctPage = pages;
-        if (_acctPage < 1)     _acctPage = 1;
-
-        var start = (_acctPage - 1) * PER_PAGE;
-        matched.slice(start, start + PER_PAGE).forEach(function (row) {
-            row.style.display = '';
-        });
-
-        var empty = document.getElementById('accountsEmpty');
-        if (empty) empty.style.display = total === 0 ? '' : 'none';
-
-        renderPagination(total, pages);
-        syncUrl();
-    }
-
-    // ── Pagination UI ──────────────────────────────────────────
-    function pageBtn(label, page, opts) {
-        opts = opts || {};
-        var cls = 'page-btn' + (opts.active ? ' page-active' : '');
-        var dis = opts.disabled ? ' disabled' : '';
-        return '<button type="button" class="' + cls + '"' + dis +
-               ' onclick="goToAccountPage(' + page + ')">' + label + '</button>';
-    }
-
-    function pageList(current, pages) {
-        // Show everything when short; otherwise first, last, and current ±1 with ellipses.
-        if (pages <= 7) {
-            var all = [];
-            for (var i = 1; i <= pages; i++) all.push(i);
-            return all;
-        }
+    function pageList(cur, pages) {
+        if (pages <= 7) { var all = []; for (var i = 1; i <= pages; i++) all.push(i); return all; }
         var set = {};
-        [1, pages, current - 1, current, current + 1].forEach(function (p) {
-            if (p >= 1 && p <= pages) set[p] = true;
-        });
+        [1, pages, cur - 1, cur, cur + 1].forEach(function (p) { if (p >= 1 && p <= pages) set[p] = true; });
         var nums = Object.keys(set).map(Number).sort(function (a, b) { return a - b; });
         var out = [];
         nums.forEach(function (n, idx) {
@@ -487,112 +507,137 @@
         });
         return out;
     }
-
-    function renderPagination(total, pages) {
-        var bar = document.getElementById('accountsPagination');
+    function btn(label, page, active, disabled) {
+        return '<button type="button" class="page-btn' + (active ? ' page-active' : '') + '"' +
+               (disabled ? ' disabled' : '') + ' data-page="' + page + '">' + label + '</button>';
+    }
+    function renderBar(total, pages) {
+        var bar = document.getElementById(o.bar);
         if (!bar) return;
         if (total <= PER_PAGE) { bar.style.display = 'none'; return; }
         bar.style.display = '';
-
-        var from = (_acctPage - 1) * PER_PAGE + 1;
-        var to   = Math.min(_acctPage * PER_PAGE, total);
-        document.getElementById('accountsPageInfo').textContent =
-            'Showing ' + from + '–' + to + ' of ' + total;
-
-        var html = pageBtn('<i class="bi bi-chevron-left"></i>', _acctPage - 1, { disabled: _acctPage === 1 });
-        pageList(_acctPage, pages).forEach(function (p) {
-            html += (p === '…')
-                ? '<span class="page-ellipsis">…</span>'
-                : pageBtn(p, p, { active: p === _acctPage });
+        var from = (st.page - 1) * PER_PAGE + 1, to = Math.min(st.page * PER_PAGE, total);
+        document.getElementById(o.info).textContent = 'Showing ' + from + '–' + to + ' of ' + total;
+        var html = btn('<i class="bi bi-chevron-left"></i>', st.page - 1, false, st.page === 1);
+        pageList(st.page, pages).forEach(function (p) {
+            html += (p === '…') ? '<span class="page-ellipsis">…</span>' : btn(p, p, p === st.page, false);
         });
-        html += pageBtn('<i class="bi bi-chevron-right"></i>', _acctPage + 1, { disabled: _acctPage === pages });
-        document.getElementById('accountsPageBtns').innerHTML = html;
+        html += btn('<i class="bi bi-chevron-right"></i>', st.page + 1, false, st.page === pages);
+        document.getElementById(o.btns).innerHTML = html;
     }
 
-    window.goToAccountPage = function (page) {
-        _acctPage = page;
-        applyFilter();
-        var card = document.querySelector('.approval-card');
+    var rows = null;
+    function apply() {
+        if (!rows) rows = Array.prototype.slice.call(document.querySelectorAll(o.rows));
+        var matched = [];
+        rows.forEach(function (row) {
+            var show = (st.filter === 'all' || row.dataset.status === st.filter) &&
+                       (!st.search || row.dataset.name.indexOf(st.search) !== -1);
+            row.style.display = 'none';
+            if (show) matched.push(row);
+        });
+        var total = matched.length, pages = Math.max(1, Math.ceil(total / PER_PAGE));
+        if (st.page > pages) st.page = pages;
+        if (st.page < 1) st.page = 1;
+        var start = (st.page - 1) * PER_PAGE;
+        matched.slice(start, start + PER_PAGE).forEach(function (r) { r.style.display = ''; });
+
+        var empty = document.getElementById(o.empty);
+        if (empty) empty.style.display = total === 0 ? '' : 'none';
+        renderBar(total, pages);
+        if (o.onChange) o.onChange(st);
+    }
+
+    function setFilter(status, keepPage) {
+        st.filter = status;
+        var labels = ['all', 'pending', 'approved', 'rejected'];
+        document.querySelectorAll(o.pills + ' .pill-btn').forEach(function (b, i) {
+            b.className = 'pill-btn';
+            if (labels[i] === status) b.classList.add('pill-active', 'pill-' + status);
+        });
+        var show = status === 'pending';
+        document.querySelectorAll(o.subCol).forEach(function (el) { el.style.display = show ? '' : 'none'; });
+        if (!keepPage) st.page = 1;
+        apply();
+    }
+
+    var bar = document.getElementById(o.btns);
+    if (bar) bar.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-page]');
+        if (!b || b.disabled) return;
+        st.page = parseInt(b.dataset.page, 10);
+        apply();
+        var card = document.querySelector(o.card);
         if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    };
+    });
 
-    // ── Search ─────────────────────────────────────────────────
-    var searchEl = document.getElementById('accountSearch');
-    if (searchEl) {
-        searchEl.addEventListener('input', function () {
-            _acctSearch = this.value.toLowerCase().trim();
-            document.getElementById('accountSearchClear').style.display = _acctSearch ? '' : 'none';
-            _acctPage = 1;
-            applyFilter();
-        });
-    }
+    var input = document.getElementById(o.input);
+    var timer = null;
+    if (input) input.addEventListener('input', function () {
+        var el = this;
+        document.getElementById(o.clear).style.display = el.value.trim() ? '' : 'none';
+        clearTimeout(timer);
+        timer = setTimeout(function () {
+            st.search = el.value.toLowerCase().trim();
+            st.page = 1;
+            apply();
+        }, 120);
+    });
 
-    window.clearClientSearch = function (inputId) {
-        var el = document.getElementById(inputId);
-        if (el) { el.value = ''; el.dispatchEvent(new Event('input')); }
-    };
+    return { st: st, setFilter: setFilter, apply: apply };
+}
 
-    // ── Init from URL ──────────────────────────────────────────
-    var params     = new URLSearchParams(window.location.search);
+// ── Accounts tab ─────────────────────────────────────────────────
+var acctPager = (function () {
+    var params = new URLSearchParams(window.location.search);
     var initFilter = params.get('filter') || 'pending';
-    _acctPage      = parseInt(params.get('page'), 10) || 1;
-    // Hide Submitted column immediately before paint if not pending
+    var p = makePager({
+        filter: initFilter,
+        rows: '.acct-row', empty: 'accountsEmpty',
+        bar: 'accountsPagination', info: 'accountsPageInfo', btns: 'accountsPageBtns',
+        pills: '#accountPills', subCol: '.col-submitted',
+        input: 'accountSearch', clear: 'accountSearchClear',
+        card: '.approval-card',
+        onChange: function (st) {
+            window._acctFilter = st.filter;
+            var url = new URL(window.location);
+            url.searchParams.set('filter', st.filter);
+            if (st.page > 1) url.searchParams.set('page', st.page); else url.searchParams.delete('page');
+            window.history.replaceState({}, '', url);
+        }
+    });
+    window._acctFilter = initFilter;
+    p.st.page = parseInt(params.get('page'), 10) || 1;
+    // hide the Submitted column before paint when not on pending
     if (initFilter !== 'pending') {
-        document.querySelectorAll('.col-submitted').forEach(function (el) {
-            el.style.display = 'none';
-        });
+        document.querySelectorAll('.col-submitted').forEach(function (el) { el.style.display = 'none'; });
     }
-    filterAccounts(initFilter, true);
-
-    // ── Modal ──────────────────────────────────────────────────
-    window.openModal = function (id) {
-        var el = document.getElementById(id);
-        if (el) bootstrap.Modal.getOrCreateInstance(el).show();
-    };
-
-    window.toggleReject = function (prefix, id) {
-        var wrap    = document.getElementById('reject' + prefix + 'Wrap' + id);
-        var main    = document.getElementById('main' + prefix + 'Actions' + id);
-        var confirm = document.getElementById('reject' + prefix + 'Confirm' + id);
-        var showing = wrap.style.display !== 'none';
-        wrap.style.display    = showing ? 'none' : '';
-        main.style.display    = showing ? ''     : 'none';
-        confirm.style.display = showing ? 'none' : '';
-    };
-
-    window.submitForm = function (formId) {
-        var f = document.getElementById(formId);
-        if (f) f.submit();
-    };
-
-    // ── Archive popup ──────────────────────────────────────────
-    var _archiveFormId = null;
-
-    window.showArchivePopup = function (formId, name) {
-        _archiveFormId = formId;
-        document.getElementById('archivePopupMsg').textContent =
-            'Are you sure you want to archive "' + name + '"? You can restore it later.';
-        document.getElementById('archivePopupOverlay').style.display = 'flex';
-        document.getElementById('archivePopupConfirmBtn').onclick = function () {
-            var f = document.getElementById(_archiveFormId);
-            if (f) f.submit();
-        };
-    };
-
-    window.closeArchivePopup = function () {
-        document.getElementById('archivePopupOverlay').style.display = 'none';
-        _archiveFormId = null;
-    };
-
-    document.getElementById('archivePopupOverlay').addEventListener('click', function (e) {
-        if (e.target === this) window.closeArchivePopup();
-    });
-
-    document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape') window.closeArchivePopup();
-    });
-
+    p.setFilter(initFilter, true);
+    return p;
 })();
+function filterAccounts(status, keepPage) { acctPager.setFilter(status, keepPage); }
+
+// ── Services tab (independent state) ─────────────────────────────
+var svcPager = (function () {
+    var p = makePager({
+        filter: 'pending',
+        rows: '.svc-row', empty: 'servicesEmpty',
+        bar: 'servicesPagination', info: 'servicesPageInfo', btns: 'servicesPageBtns',
+        pills: '#servicePills', subCol: '.col-svc-submitted',
+        input: 'serviceSearch', clear: 'serviceSearchClear',
+        card: '#servicesSection .approval-card',
+        onChange: function (st) { window._svcFilter = st.filter; }
+    });
+    window._svcFilter = 'pending';
+    if (document.getElementById('servicesTable')) p.setFilter('pending', true);
+    return p;
+})();
+function filterServices(status, keepPage) { svcPager.setFilter(status, keepPage); }
+
+function clearClientSearch(inputId) {
+    var el = document.getElementById(inputId);
+    if (el) { el.value = ''; el.dispatchEvent(new Event('input')); }
+}
 
 // ── Section tab switching (Accounts / Services) ──────────────────
 function switchSection(section) {
@@ -600,146 +645,56 @@ function switchSection(section) {
     document.getElementById('servicesSection').style.display = (section === 'services') ? '' : 'none';
     document.getElementById('accountsTabBtn').classList.toggle('section-tab-active', section === 'accounts');
     document.getElementById('servicesTabBtn').classList.toggle('section-tab-active', section === 'services');
-    // FIX: "Archived Accounts" is an accounts-only concept (services
-    // archiving/restoring lives entirely in the provider's own mobile
-    // app Listings tab, not here) — this button previously sat in the
-    // page header outside both section divs, so it stayed visible on
-    // the Services tab too. It now hides itself whenever Services is
-    // the active section.
+    // "Archived Accounts" is accounts-only (service archiving lives in the provider's mobile app)
     var archiveBtn = document.getElementById('archivedAccountsBtn');
     if (archiveBtn) archiveBtn.style.display = (section === 'accounts') ? '' : 'none';
     var url = new URL(window.location);
     url.searchParams.set('section', section);
     window.history.replaceState({}, '', url);
 }
-(function () {
-    var initSection = new URLSearchParams(window.location.search).get('section') || 'accounts';
-    switchSection(initSection);
-})();
+switchSection(new URLSearchParams(window.location.search).get('section') || 'accounts');
 
-// ── Services tab: filter + search + pagination ────────────────────
-// Mirrors the accounts IIFE above exactly, scoped to the services
-// table — kept as a fully separate, independent state (its own filter/
-// search/page) rather than sharing variables with the accounts tab, so
-// switching tabs never resets or interferes with the other tab's view.
-(function () {
-
-    var PER_PAGE = 10;
-    window._svcFilter = 'pending';
-    var _svcSearch = '';
-    var _svcPage   = 1;
-
-    window.filterServices = function (status, keepPage) {
-        window._svcFilter = status;
-        var labels = ['all', 'pending', 'approved', 'rejected'];
-        document.querySelectorAll('#servicePills .pill-btn').forEach(function (btn, i) {
-            btn.className = 'pill-btn';
-            if (labels[i] === status) btn.classList.add('pill-active', 'pill-' + status);
-        });
-        var showSubmitted = status === 'pending';
-        document.querySelectorAll('.col-svc-submitted').forEach(function (el) {
-            el.style.display = showSubmitted ? '' : 'none';
-        });
-        if (!keepPage) _svcPage = 1;
-        applyServiceFilter();
+// ── Archive popup ────────────────────────────────────────────────
+var _archiveFormId = null;
+function showArchivePopup(formId, name) {
+    _archiveFormId = formId;
+    document.getElementById('archivePopupMsg').textContent =
+        'Are you sure you want to archive "' + name + '"? You can restore it later.';
+    document.getElementById('archivePopupOverlay').style.display = 'flex';
+    document.getElementById('archivePopupConfirmBtn').onclick = function () {
+        var f = document.getElementById(_archiveFormId);
+        if (f) f.submit();
     };
+}
+function closeArchivePopup() {
+    document.getElementById('archivePopupOverlay').style.display = 'none';
+    _archiveFormId = null;
+}
+document.getElementById('archivePopupOverlay').addEventListener('click', function (e) {
+    if (e.target === this) closeArchivePopup();
+});
 
-    function applyServiceFilter() {
-        var matched = [];
-        document.querySelectorAll('.svc-row').forEach(function (row) {
-            var show = (window._svcFilter === 'all' || row.dataset.status === window._svcFilter)
-                    && (!_svcSearch || row.dataset.name.includes(_svcSearch));
-            row.style.display = 'none';
-            if (show) matched.push(row);
-        });
+// ── One delegated click handler for all row actions ──────────────
+document.addEventListener('click', function (e) {
+    var a = e.target.closest('.js-archive');
+    if (a) { showArchivePopup(a.dataset.form, a.dataset.name); return; }
 
-        var total = matched.length;
-        var pages = Math.max(1, Math.ceil(total / PER_PAGE));
-        if (_svcPage > pages) _svcPage = pages;
-        if (_svcPage < 1)     _svcPage = 1;
-
-        var start = (_svcPage - 1) * PER_PAGE;
-        matched.slice(start, start + PER_PAGE).forEach(function (row) {
-            row.style.display = '';
-        });
-
-        var empty = document.getElementById('servicesEmpty');
-        if (empty) empty.style.display = total === 0 ? '' : 'none';
-
-        renderServicePagination(total, pages);
+    var o = e.target.closest('.js-open-acct');
+    if (o) {
+        var tr = o.closest('tr[data-a]');
+        if (tr) openAcct(JSON.parse(tr.dataset.a));
+        return;
     }
-
-    function svcPageBtn(label, page, opts) {
-        opts = opts || {};
-        var cls = 'page-btn' + (opts.active ? ' page-active' : '');
-        var dis = opts.disabled ? ' disabled' : '';
-        return '<button type="button" class="' + cls + '"' + dis +
-               ' onclick="goToServicePage(' + page + ')">' + label + '</button>';
+    var s = e.target.closest('.js-open-svc');
+    if (s) {
+        var tr2 = s.closest('tr[data-s]');
+        if (tr2) openSvc(JSON.parse(tr2.dataset.s));
     }
+});
 
-    function svcPageList(current, pages) {
-        if (pages <= 7) {
-            var all = [];
-            for (var i = 1; i <= pages; i++) all.push(i);
-            return all;
-        }
-        var set = {};
-        [1, pages, current - 1, current, current + 1].forEach(function (p) {
-            if (p >= 1 && p <= pages) set[p] = true;
-        });
-        var nums = Object.keys(set).map(Number).sort(function (a, b) { return a - b; });
-        var out = [];
-        nums.forEach(function (n, idx) {
-            if (idx > 0 && n - nums[idx - 1] > 1) out.push('…');
-            out.push(n);
-        });
-        return out;
-    }
-
-    function renderServicePagination(total, pages) {
-        var bar = document.getElementById('servicesPagination');
-        if (!bar) return;
-        if (total <= PER_PAGE) { bar.style.display = 'none'; return; }
-        bar.style.display = '';
-
-        var from = (_svcPage - 1) * PER_PAGE + 1;
-        var to   = Math.min(_svcPage * PER_PAGE, total);
-        document.getElementById('servicesPageInfo').textContent =
-            'Showing ' + from + '–' + to + ' of ' + total;
-
-        var html = svcPageBtn('<i class="bi bi-chevron-left"></i>', _svcPage - 1, { disabled: _svcPage === 1 });
-        svcPageList(_svcPage, pages).forEach(function (p) {
-            html += (p === '…')
-                ? '<span class="page-ellipsis">…</span>'
-                : svcPageBtn(p, p, { active: p === _svcPage });
-        });
-        html += svcPageBtn('<i class="bi bi-chevron-right"></i>', _svcPage + 1, { disabled: _svcPage === pages });
-        document.getElementById('servicesPageBtns').innerHTML = html;
-    }
-
-    window.goToServicePage = function (page) {
-        _svcPage = page;
-        applyServiceFilter();
-        var card = document.querySelector('#servicesSection .approval-card');
-        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    };
-
-    var svcSearchEl = document.getElementById('serviceSearch');
-    if (svcSearchEl) {
-        svcSearchEl.addEventListener('input', function () {
-            _svcSearch = this.value.toLowerCase().trim();
-            document.getElementById('serviceSearchClear').style.display = _svcSearch ? '' : 'none';
-            _svcPage = 1;
-            applyServiceFilter();
-        });
-    }
-
-    // Initial render — same default (pending) as the accounts tab.
-    if (document.getElementById('servicesTable')) {
-        filterServices('pending', true);
-    }
-
-})();
+document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { closeArchivePopup(); closeLightbox(); }
+});
 </script>
 
 @endsection

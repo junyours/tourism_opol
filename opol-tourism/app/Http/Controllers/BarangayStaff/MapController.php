@@ -27,7 +27,11 @@ class MapController extends Controller
             ->where('is_active', true)
             ->whereNotNull('latitude')
             ->whereNotNull('longitude')
-            ->with('barangay')
+            // Only the columns the map shows — the default "select *" also pulled in
+            // every spot's QR code (a large base64 image) and other unused fields.
+            ->select(['id', 'name', 'description', 'latitude', 'longitude', 'barangay_id',
+                      'image_url', 'contact_phone', 'contact_email', 'entrance_fee'])
+            ->with('barangay:id,name')
             ->get()
             ->map(fn($s) => $this->mapSpot($s));
 
@@ -38,7 +42,9 @@ class MapController extends Controller
             ->where('status', 'approved')
             ->whereNotNull('latitude')
             ->whereNotNull('longitude')
-            ->with('barangay')
+            ->select(['id', 'name', 'description', 'latitude', 'longitude', 'barangay_id',
+                      'image_url', 'contact_phone', 'contact_email', 'price', 'base_fare', 'price_per_km'])
+            ->with('barangay:id,name')
             ->get()
             ->map(fn($s) => $this->mapService($s));
 
@@ -46,7 +52,9 @@ class MapController extends Controller
             ->where('is_active', true)
             ->whereNotNull('latitude')
             ->whereNotNull('longitude')
-            ->with('barangay')
+            ->select(['id', 'name', 'description', 'latitude', 'longitude', 'barangay_id',
+                      'image_url', 'contact_phone', 'contact_email', 'price'])
+            ->with('barangay:id,name')
             ->get()
             ->map(fn($p) => $this->mapProduct($p));
 

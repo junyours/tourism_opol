@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useRef, useMemo, memo } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet,
   ActivityIndicator, RefreshControl, Animated,
@@ -299,7 +299,7 @@ function BookingTypeSheet({ visible, onClose, onSelectType }: {
 }
 
 // ── Booking Card ──
-function BookingCard({ item, onPress }: { item: any; onPress: (item: any) => void }) {
+const BookingCard = memo(function BookingCard({ item, onPress }: { item: any; onPress: (item: any) => void }) {
   const st = getDisplayStatus(item);
   const tp = TYPE_CONFIG[item.booking_type as keyof typeof TYPE_CONFIG] || TYPE_CONFIG.custom;
   const isNew = needsAction(item);   // the NEW badge marks exactly the bookings listed under "New"
@@ -454,20 +454,22 @@ function BookingCard({ item, onPress }: { item: any; onPress: (item: any) => voi
       </View>
     </TouchableOpacity>
   );
-}
+});
 
-function FilterChip({ label, count, active, onPress, color, icon }: {
+const FilterChip = memo(FilterChipImpl);
+function FilterChipImpl({ id, label, count, active, onPress, color, icon }: {
+  id: string;
   label: string;
   count?: number;
   active: boolean;
-  onPress: () => void;
+  onPress: (id: string) => void;
   color: string;
   icon?: string;
 }) {
   return (
     <TouchableOpacity
       style={[f.chip, active && { backgroundColor: color || T.coral, borderColor: color || T.coral }]}
-      onPress={onPress}
+      onPress={() => onPress(id)}
       activeOpacity={0.8}
     >
       <View style={f.chipInner}>
@@ -490,7 +492,7 @@ export default function TouristBookingScreen() {
   const insets = useSafeAreaInsets();
 
   const [bookings,     setBookings]     = useState<any[]>([]);
-  const [loading,      setLoading]      = useState(false);
+  const [loading,      setLoading]      = useState(true);    // first load only — later refreshes are silent
   const [refreshing,   setRefreshing]   = useState(false);
   const [sheetVisible, setSheetVisible] = useState(false);
   const [typeFilter,   setTypeFilter]   = useState('all');
@@ -498,11 +500,7 @@ export default function TouristBookingScreen() {
 
   // Tracks specifically "the tourist just tapped a booking type and
   // navigated away" — checked on focus to decide whether Back should
-  // reopen the type sheet. Deliberately NOT the same as "sheet is
-  // open" state, and reset immediately after use: other ways of
-  // landing on this screen (completing a booking, a fresh app launch)
-  // must never trigger this, or the sheet would confusingly pop up
-  // at moments unrelated to picking a type.
+  // reopen the type sheet. Reset immediately after use.
   const cameFromTypeSelection = useRef(false);
 
   const navigatingRef = useRef(false);
@@ -513,20 +511,22 @@ export default function TouristBookingScreen() {
     setTimeout(() => { navigatingRef.current = false; }, 800);
   }, []);
 
+  const reqId = useRef(0);
   const load = useCallback(async () => {
-    setLoading(true);
+    const id = ++reqId.current;
     try {
       const res = await bookingApi.mine();
+      if (id !== reqId.current) return;
       setBookings(res.data?.data ?? []);
     } catch (e) {
       console.warn('BookingScreen load error', e);
-      setBookings([]);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (id === reqId.current) { setLoading(false); setRefreshing(false); }
     }
   }, []);
 
+  // Refreshes every time the screen comes back (statuses change while away),
+  // but silently — the list stays on screen instead of flashing a spinner.
   useFocusEffect(
     useCallback(() => {
       load();
@@ -550,61 +550,52 @@ export default function TouristBookingScreen() {
     key === 'approved'    ? (b.status === 'approved' || b.status === 'accepted') :
     b.status === key;
 
-  const filtered = bookings
-    .filter(b => matchesType(b, typeFilter) && matchesStatus(b, statusFilter))
-    // "New" lists the most recently active booking first (the same on every screen).
-    .sort((a, b) => statusFilter === 'needs_action' ? lastActivityMs(b) - lastActivityMs(a) : 0);
+  const filtered = useMemo(
+    () => bookings
+      .filter(b => matchesType(b, typeFilter) && matchesStatus(b, statusFilter))
+      // "New" lists the most recently active booking first (the same on every screen).
+      .sort((a, b) => statusFilter === 'needs_action' ? lastActivityMs(b) - lastActivityMs(a) : 0),
+    [bookings, typeFilter, statusFilter],
+  );
 
-  // Development aid: prints what "New" is putting on top. If updated=MISSING
-  // appears, the phone is running an older screen or API than the latest one.
-  const newTopKey = filtered.slice(0, 3).map(b => b.id).join(',');
-  useEffect(() => {
-    if (__DEV__ && statusFilter === 'needs_action') {
-      console.log('[tourist New] top 3:', filtered.slice(0, 3).map(b =>
-        `${String(b.id).slice(0, 8)} ${b.status} created=${b.created_at ?? '-'} updated=${b.updated_at ?? 'MISSING'}`));
-    }
-  }, [newTopKey, statusFilter]);
+  // The pills follow each other: STATUS pills count within the selected type,
+  // TYPE pills count within the selected status. Computed once per change.
+  const { TYPE_FILTERS, STATUS_FILTERS, pendingCount, approvedCount, totalCount } = useMemo(() => {
+    const inType      = bookings.filter(b => matchesType(b, typeFilter));
+    const inStatus    = bookings.filter(b => matchesStatus(b, statusFilter));
+    const statusCount = (key: string) => inType.filter(b => matchesStatus(b, key)).length;
+    const typeCount   = (key: string) => inStatus.filter(b => matchesType(b, key)).length;
 
-  // The pills follow each other: the STATUS pills count within the selected
-  // booking type, and the TYPE pills count within the selected status (the
-  // admin page works the same way). They used to count every booking, so
-  // switching the booking type never changed the status counts.
-  const inType      = bookings.filter(b => matchesType(b, typeFilter));
-  const inStatus    = bookings.filter(b => matchesStatus(b, statusFilter));
-  const statusCount = (key: string) => inType.filter(b => matchesStatus(b, key)).length;
-  const typeCount   = (key: string) => inStatus.filter(b => matchesType(b, key)).length;
+    return {
+      pendingCount:  bookings.filter(b => b.status === 'pending').length,
+      approvedCount: bookings.filter(b => b.status === 'approved' || b.status === 'accepted').length,
+      totalCount:    bookings.length,
+      TYPE_FILTERS: [
+        { key: 'all',          label: 'All Types', count: typeCount('all'),          color: T.ink,       icon: 'grid-outline'       },
+        { key: 'package',      label: 'Package',   count: typeCount('package'),      color: T.coral,     icon: 'map-outline'        },
+        { key: 'custom',       label: 'Custom',    count: typeCount('custom'),       color: T.coralDark, icon: 'create-outline'     },
+        { key: 'service_only', label: 'Service',   count: typeCount('service_only'), color: T.amber,     icon: 'construct-outline'  },
+      ],
+      STATUS_FILTERS: [
+        { key: 'needs_action', label: 'New',         count: statusCount('needs_action'), color: T.amber,  icon: 'flash-outline'      },
+        { key: 'all',          label: 'All Status',  count: statusCount('all'),          color: T.ink,    icon: 'list-outline'       },
+        { key: 'pending',      label: 'Pending',     count: statusCount('pending'),      color: T.amber,  icon: 'time-outline'       },
+        { key: 'approved',     label: 'Approved',    count: statusCount('approved'),     color: T.coral,  icon: 'checkmark-circle-outline' },
+        { key: 'reassigning',  label: 'Reassigning', count: statusCount('reassigning'),  color: T.amber,  icon: 'sync-outline'       },
+        { key: 'rejected',     label: 'Rejected',    count: statusCount('rejected'),     color: T.red,    icon: 'close-circle-outline'},
+        { key: 'cancelled',    label: 'Cancelled',   count: statusCount('cancelled'),    color: T.ink3,   icon: 'ban-outline'        },
+        { key: 'completed',    label: 'Completed',   count: statusCount('completed'),    color: T.purple, icon: 'ribbon-outline'     },
+        { key: 'paid',         label: 'Paid',        count: statusCount('paid'),         color: T.blue,   icon: 'card-outline'       },
+      ],
+    };
+  }, [bookings, typeFilter, statusFilter]);
 
-  const pendingCount  = bookings.filter(b => b.status === 'pending').length;
-  const approvedCount = bookings.filter(b => b.status === 'approved' || b.status === 'accepted').length;
-  const totalCount    = bookings.length;
-
-  const packageCount     = bookings.filter(b => b.booking_type === 'package').length;
-  const customCount      = bookings.filter(b => b.booking_type === 'custom').length;
-  const serviceCount     = bookings.filter(b => b.booking_type === 'service_only').length;
-  const reassigningCount = bookings.filter(b => isReassigning(b)).length;
-  const rejectedCount    = bookings.filter(b => isPlainRejected(b)).length;
-  const cancelledCount   = bookings.filter(b => isCancelled(b)).length;
-  const completedCount   = bookings.filter(b => b.status === 'completed').length;
-  const paidCount        = bookings.filter(b => b.status === 'paid').length;
-
-  const TYPE_FILTERS = [
-    { key: 'all',          label: 'All Types', count: typeCount('all'),          color: T.ink,       icon: 'grid-outline'       },
-    { key: 'package',      label: 'Package',   count: typeCount('package'),      color: T.coral,     icon: 'map-outline'        },
-    { key: 'custom',       label: 'Custom',    count: typeCount('custom'),       color: T.coralDark, icon: 'create-outline'     },
-    { key: 'service_only', label: 'Service',   count: typeCount('service_only'), color: T.amber,     icon: 'construct-outline'  },
-  ];
-
-  const STATUS_FILTERS = [
-    { key: 'needs_action', label: 'New',          count: statusCount('needs_action'), color: T.amber, icon: 'flash-outline'      },
-    { key: 'all',         label: 'All Status',  count: statusCount('all'),         color: T.ink,    icon: 'list-outline'        },
-    { key: 'pending',     label: 'Pending',     count: statusCount('pending'),     color: T.amber,  icon: 'time-outline'        },
-    { key: 'approved',    label: 'Approved',    count: statusCount('approved'),    color: T.coral,  icon: 'checkmark-circle-outline' },
-    { key: 'reassigning', label: 'Reassigning', count: statusCount('reassigning'), color: T.amber,  icon: 'sync-outline'        },
-    { key: 'rejected',    label: 'Rejected',    count: statusCount('rejected'),    color: T.red,    icon: 'close-circle-outline'},
-    { key: 'cancelled',   label: 'Cancelled',   count: statusCount('cancelled'),   color: T.ink3,   icon: 'ban-outline'         },
-    { key: 'completed',   label: 'Completed',   count: statusCount('completed'),   color: T.purple, icon: 'ribbon-outline'      },
-    { key: 'paid',        label: 'Paid',        count: statusCount('paid'),        color: T.blue,   icon: 'card-outline'        },
-  ];
+  const onRefresh   = useCallback(() => { setRefreshing(true); load(); }, [load]);
+  const keyExtractor = useCallback((item: any) => item.id, []);
+  const renderItem   = useCallback(({ item }: { item: any }) => <BookingCard item={item} onPress={openDetail} />, [openDetail]);
+  const openSheet    = useCallback(() => setSheetVisible(true), []);
+  const closeSheet   = useCallback(() => setSheetVisible(false), []);
+  const onSelectType = useCallback(() => { cameFromTypeSelection.current = true; setSheetVisible(false); }, []);
 
   return (
     <View style={s.root}>
@@ -625,7 +616,7 @@ export default function TouristBookingScreen() {
             >
               <Ionicons name="people-outline" size={18} color={T.white} />
             </TouchableOpacity>
-            <TouchableOpacity style={s.bookNowBtn} onPress={() => setSheetVisible(true)} activeOpacity={0.85}>
+            <TouchableOpacity style={s.bookNowBtn} onPress={openSheet} activeOpacity={0.85}>
               <LinearGradient colors={['rgba(255,255,255,0.25)', 'rgba(255,255,255,0.1)']} style={s.bookNowGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
                 <Ionicons name="add" size={16} color={T.white} />
                 <Text style={s.bookNowTxt}>Book Now</Text>
@@ -657,10 +648,11 @@ export default function TouristBookingScreen() {
           {TYPE_FILTERS.map(ft => (
             <FilterChip
               key={ft.key}
+              id={ft.key}
               label={ft.label}
               count={ft.count}
               active={typeFilter === ft.key}
-              onPress={() => setTypeFilter(ft.key)}
+              onPress={setTypeFilter}
               color={ft.color}
               icon={ft.icon}
             />
@@ -670,10 +662,11 @@ export default function TouristBookingScreen() {
           {STATUS_FILTERS.map(fs => (
             <FilterChip
               key={fs.key}
+              id={fs.key}
               label={fs.label}
               count={fs.count}
               active={statusFilter === fs.key}
-              onPress={() => setStatusFilter(fs.key)}
+              onPress={setStatusFilter}
               color={fs.color}
               icon={fs.icon}
             />
@@ -686,11 +679,16 @@ export default function TouristBookingScreen() {
       ) : (
         <FlatList
           data={filtered}
-          keyExtractor={item => item.id}
+          keyExtractor={keyExtractor}
+          renderItem={renderItem}
+          initialNumToRender={6}
+          maxToRenderPerBatch={6}
+          windowSize={7}
+          removeClippedSubviews
           contentContainerStyle={s.listContent}
           showsVerticalScrollIndicator={false}
           refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={T.coral} />
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={T.coral} />
           }
           ListEmptyComponent={
             <View style={s.emptyBox}>
@@ -719,7 +717,7 @@ export default function TouristBookingScreen() {
               {(totalCount === 0 || statusFilter === 'needs_action') && (
                 <TouchableOpacity
                   style={s.emptyBookNowBtn}
-                  onPress={() => setSheetVisible(true)}
+                  onPress={openSheet}
                   activeOpacity={0.85}
                 >
                   <LinearGradient
@@ -740,17 +738,13 @@ export default function TouristBookingScreen() {
               )}
             </View>
           }
-          renderItem={({ item }) => <BookingCard item={item} onPress={openDetail} />}
         />
       )}
 
       <BookingTypeSheet
         visible={sheetVisible}
-        onClose={() => setSheetVisible(false)}
-        onSelectType={() => {
-          cameFromTypeSelection.current = true;
-          setSheetVisible(false);
-        }}
+        onClose={closeSheet}
+        onSelectType={onSelectType}
       />
     </View>
   );

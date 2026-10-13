@@ -68,7 +68,7 @@
                             <div class="svc-slides" id="svcSlides">
                                 @foreach($svcAllImages as $i => $img)
                                     <div class="svc-slide {{ $i === 0 ? 'active' : '' }}" data-index="{{ $i }}">
-                                        <img src="{{ $img['url'] }}" alt="{{ $img['caption'] }}">
+                                        <img src="{{ $img['url'] }}" alt="{{ $img['caption'] }}" decoding="async" @if($i > 0) loading="lazy" @endif>
                                         <div class="svc-slide-overlay"></div>
                                     </div>
                                 @endforeach
@@ -104,7 +104,7 @@
                         <div class="svc-thumbs" id="svcThumbs">
                             @foreach($svcAllImages as $i => $img)
                                 <div class="svc-thumb {{ $i === 0 ? 'active' : '' }}" data-goto="{{ $i }}">
-                                    <img src="{{ $img['url'] }}" alt="thumb {{ $i + 1 }}">
+                                    <img src="{{ $img['url'] }}" alt="thumb {{ $i + 1 }}" loading="lazy" decoding="async">
                                 </div>
                             @endforeach
                         </div>
@@ -302,8 +302,13 @@ function makeListController(kind) {
         return u.toString();
     }
 
+    var ctrl = null;   // only the newest request may update the list
+
     function load(url, pushUrl, triggerEl) {
         url = ensurePartialParam(url);
+        if (ctrl) ctrl.abort();
+        ctrl = new AbortController();
+        var mine = ctrl;
         setLoading(true);
 
         var restoreTrigger = null;
@@ -316,8 +321,9 @@ function makeListController(kind) {
 
         return fetch(url, {
             headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+            signal: mine.signal,
         })
-        .then(function (r) { return r.json(); })
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
         .then(function (data) {
             container.innerHTML = data.html;
             if (countEl) countEl.textContent = data.total;
@@ -327,14 +333,15 @@ function makeListController(kind) {
             }
             if (pushUrl !== false) history.pushState({}, '', url.replace(/[?&]partial=[^&]*/, ''));
         })
-        .catch(function () {
+        .catch(function (err) {
+            if (err && err.name === 'AbortError') return;
             if (triggerEl && restoreTrigger !== null) {
                 triggerEl.classList.remove('disabled');
                 triggerEl.removeAttribute('aria-disabled');
                 triggerEl.innerHTML = restoreTrigger;
             }
         })
-        .finally(function () { setLoading(false); });
+        .finally(function () { if (mine === ctrl) setLoading(false); });
     }
 
     searchForm?.addEventListener('submit', function (e) {
@@ -362,6 +369,11 @@ function makeListController(kind) {
     }
 
     container.addEventListener('click', function (e) {
+        var tg = e.target.closest('[data-review-toggle]');
+        if (tg) { svcReviewToggle(tg.dataset.reviewToggle); return; }
+        var del = e.target.closest('[data-review-delete]');
+        if (del) { svcDeleteReview(del, del.dataset.reviewDelete); return; }
+
         var link = e.target.closest('.pagination a.page-link');
         if (link && link.href) { e.preventDefault(); load(link.href, true, link); }
     });
@@ -435,13 +447,15 @@ function svcDeleteReview(btn, url) {
     let current = 0;
     let timer   = null;
 
+    function esc(v) { var d = document.createElement('div'); d.textContent = v == null ? '' : v; return d.innerHTML; }
+
     function showCaption(s) {
         if (!caption) return;
         caption.classList.remove('on');
         setTimeout(() => {
             caption.innerHTML =
-                (s.tag ? `<div class="svc-caption-kicker">${s.tag}</div>` : '') +
-                `<div class="svc-caption-title">${s.caption}</div>`;
+                (s.tag ? `<div class="svc-caption-kicker">${esc(s.tag)}</div>` : '') +
+                `<div class="svc-caption-title">${esc(s.caption)}</div>`;
             caption.classList.add('on');
         }, 220);
     }

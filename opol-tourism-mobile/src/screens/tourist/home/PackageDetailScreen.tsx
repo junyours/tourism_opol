@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, Dimensions, StatusBar,
+  ActivityIndicator, Dimensions, StatusBar, BackHandler,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -64,7 +64,7 @@ function SpotImageSlider({ images, height = 200 }: { images: string[]; height?: 
 
   if (images.length === 0) {
     return (
-      <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={{ width: '100%', height, justifyContent: 'center', alignItems: 'center' }}>
+      <LinearGradient colors={['#e85d4f', '#c73e2f']} style={{ width: '100%', height, justifyContent: 'center', alignItems: 'center' }}>
         <Ionicons name="location" size={48} color="rgba(255,255,255,0.5)" />
       </LinearGradient>
     );
@@ -79,7 +79,7 @@ function SpotImageSlider({ images, height = 200 }: { images: string[]; height?: 
         onMomentumScrollEnd={onScrollEnd}
       >
         {images.map((uri, i) => (
-          <Image key={i} source={{ uri }} style={{ width: SW, height }} contentFit="cover" transition={250} />
+          <Image key={i} source={{ uri }} style={{ width: SW, height }} contentFit="cover" transition={250} cachePolicy="memory-disk" />
         ))}
       </ScrollView>
       {images.length > 1 && (
@@ -117,11 +117,24 @@ export default function PackageDetailScreen() {
 
   useEffect(() => {
     if (!id) return;
+    let alive = true;   // ignore a late response after leaving the screen / switching package
     packagesApi.show(id)
-      .then(r => setPkg(r.data))
-      .catch(() => setError(true))
-      .finally(() => setLoading(false));
+      .then(r => { if (alive) setPkg(r.data); })
+      .catch(() => { if (alive) setError(true); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
   }, [id]);
+
+  // Built once per opened spot (it used to be rebuilt on every render, which
+  // also made the slider reset itself each time).
+  const previewGallery = useMemo(() => (previewSpot ? buildGallery(previewSpot) : []), [previewSpot]);
+
+  // Android back button closes the spot sheet first instead of leaving the screen.
+  useEffect(() => {
+    if (!previewSpot) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { setPreviewSpot(null); return true; });
+    return () => sub.remove();
+  }, [previewSpot]);
 
   const handleBack = () => router.back();
 
@@ -178,9 +191,9 @@ export default function PackageDetailScreen() {
         {/* Hero */}
         <View style={{ height: HERO_H }}>
           {imgUri ? (
-            <Image source={{ uri: imgUri }} style={StyleSheet.absoluteFillObject} contentFit="cover" transition={300} />
+            <Image source={{ uri: imgUri }} style={StyleSheet.absoluteFillObject} contentFit="cover" transition={300} cachePolicy="memory-disk" priority="high" />
           ) : (
-            <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={StyleSheet.absoluteFillObject}>
+            <LinearGradient colors={['#e85d4f', '#c73e2f']} style={StyleSheet.absoluteFillObject}>
               <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
                 <Text style={{ fontSize: 64 }}>🗺️</Text>
               </View>
@@ -259,7 +272,7 @@ export default function PackageDetailScreen() {
             disabled={!isAvailable}
           >
             {isAvailable ? (
-              <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={s.bookBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
+              <LinearGradient colors={['#e85d4f', '#c73e2f']} style={s.bookBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
                 <Ionicons name="calendar-outline" size={18} color="#fff" />
                 <Text style={s.bookBtnTxt}>Book This Package</Text>
                 <Ionicons name="arrow-forward" size={16} color="#fff" />
@@ -305,7 +318,7 @@ export default function PackageDetailScreen() {
                       activeOpacity={0.85}
                     >
                       {spotImgUri
-                        ? <Image source={{ uri: spotImgUri }} style={s.spotCardImg} contentFit="cover" transition={250} />
+                        ? <Image source={{ uri: spotImgUri }} style={s.spotCardImg} contentFit="cover" transition={250} cachePolicy="memory-disk" />
                         : <View style={[s.spotCardImg, s.spotCardImgPlaceholder]}>
                             <Ionicons name="image-outline" size={22} color={COLORS.textMuted} />
                           </View>
@@ -345,7 +358,7 @@ export default function PackageDetailScreen() {
                   (dots + counter pill), fed the main image plus every entry
                   in images[], so a spot with multiple photos is actually
                   browsable here instead of only ever showing the first one. */}
-              <SpotImageSlider images={buildGallery(previewSpot)} height={200} />
+              <SpotImageSlider images={previewGallery} height={200} />
               <View style={{ padding: 20, gap: 12 }}>
                 <Text style={s.spotSheetTitle}>{previewSpot.name}</Text>
                 {(previewSpot.category_name || previewSpot.barangay_name) && (

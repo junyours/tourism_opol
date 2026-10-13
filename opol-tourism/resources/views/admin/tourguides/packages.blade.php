@@ -224,7 +224,7 @@
                                         <div class="rounded flex-shrink-0 overflow-hidden d-flex align-items-center justify-content-center"
                                              style="width:38px;height:38px;min-width:38px;border:1px solid #f0e4dc;background:rgba(232,93,79,.07);">
                                             @if($imageUrl)
-                                                <img src="{{ $imageUrl }}" alt="{{ $pkg->name }}"
+                                                <img src="{{ $imageUrl }}" alt="{{ $pkg->name }}" loading="lazy" decoding="async"
                                                      style="width:100%;height:100%;object-fit:cover;display:block;">
                                             @else
                                                 <i class="bi bi-box-seam" style="color:#e85d4f;"></i>
@@ -583,7 +583,7 @@
                                             <div class="rounded flex-shrink-0 overflow-hidden d-flex align-items-center justify-content-center"
                                                  style="width:38px;height:38px;min-width:38px;border:1px solid #f0e4dc;background:rgba(155,123,110,.08);">
                                                 @if($imageUrl)
-                                                    <img src="{{ $imageUrl }}" alt="{{ $pkg->name }}"
+                                                    <img src="{{ $imageUrl }}" alt="{{ $pkg->name }}" loading="lazy" decoding="async"
                                                          style="width:100%;height:100%;object-fit:cover;display:block;opacity:.6;">
                                                 @else
                                                     <i class="bi bi-box-seam" style="color:#9b7b6e;"></i>
@@ -1019,14 +1019,47 @@ document.querySelectorAll('.pkg-avail-toggle').forEach(btn => {
 });
 
 // ── AJAX submit ────────────────────────────────────────────────
+// Shrinks big photos in the browser before upload (longest side 1600 px,
+// JPEG ~82%). Falls back to the original file on any problem.
+async function shrinkImage(file) {
+    try {
+        if (file.size < 400 * 1024 || !window.createImageBitmap) return file;
+        const bmp   = await createImageBitmap(file, { imageOrientation: 'from-image' });
+        const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+        const w = Math.round(bmp.width * scale), h = Math.round(bmp.height * scale);
+        const canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(bmp, 0, 0, w, h);
+        if (bmp.close) bmp.close();
+        const blob = await new Promise(res => canvas.toBlob(res, 'image/jpeg', 0.82));
+        if (!blob || blob.size >= file.size) return file;
+        return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg', lastModified: Date.now() });
+    } catch (e) { return file; }
+}
+async function buildShrunkFormData(form) {
+    const out = new FormData();
+    for (const [key, val] of new FormData(form).entries()) {
+        if (val instanceof File && val.size > 0 && val.type.startsWith('image/')) {
+            const small = await shrinkImage(val);
+            out.append(key, small, small.name);
+        } else {
+            out.append(key, val);
+        }
+    }
+    return out;
+}
+
 function ajaxSubmit({ form, url, errorBoxId, submitBtnId, originalHtml }) {
     setBtn(submitBtnId, '<span class="spinner-border spinner-border-sm me-1"></span> Saving...', true);
     hideModalErrors(errorBoxId);
-    fetch(url, {
+    buildShrunkFormData(form).then(body => fetch(url, {
         method:  'POST',
         headers: { 'X-CSRF-TOKEN': csrfToken, 'Accept': 'application/json' },
-        body:    new FormData(form),
-    })
+        body:    body,
+    }))
     .then(async res => {
         const json = await res.json().catch(() => null);
         if (res.ok && json?.success) {

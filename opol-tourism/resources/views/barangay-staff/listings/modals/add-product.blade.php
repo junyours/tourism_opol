@@ -222,11 +222,13 @@
         tmp.click();
     }
 
-    function addFiles(newFiles) {
-        const slots = MAX - apFiles.length;
-        newFiles.slice(0, slots).forEach(f => {
-            if (f.type.startsWith('image/')) apFiles.push(f);
-        });
+    // Phone photos are often > 2 MB (the server limit) — shrink big ones in the
+    // browser first (window.shrinkImage lives in listings/index.blade.php).
+    async function addFiles(newFiles) {
+        const shrink = window.shrinkImage || (f => Promise.resolve(f));
+        const picked = newFiles.filter(f => f.type.startsWith('image/')).slice(0, MAX - apFiles.length);
+        const done   = await Promise.all(picked.map(shrink));
+        done.slice(0, MAX - apFiles.length).forEach(f => apFiles.push(f));
         if (apFiles.length > 0) errDiv.style.display = 'none';
         render(); sync();
     }
@@ -303,7 +305,7 @@
             div.className   = 'ap-gal-item';
             div.dataset.idx = ri;
             div.innerHTML   = `
-                <img src="${f._url}" alt="">
+                <img src="${f._url}" alt="" decoding="async">
                 <span class="ap-gal-badge">Gallery</span>
                 <span class="ap-gal-num">${ri + 1}</span>
                 <button class="ap-gal-make-feat" type="button"
@@ -398,9 +400,11 @@
         tmp.onchange = e => {
             const f = e.target.files[0];
             if (!f || !f.type.startsWith('image/')) return;
-            if (apFiles[0] && apFiles[0]._url) { URL.revokeObjectURL(apFiles[0]._url); apFiles[0]._url = null; }
-            apFiles[0] = f;
-            render(); sync();
+            (window.shrinkImage || (x => Promise.resolve(x)))(f).then(f2 => {
+                if (apFiles[0] && apFiles[0]._url) { URL.revokeObjectURL(apFiles[0]._url); apFiles[0]._url = null; }
+                apFiles[0] = f2;
+                render(); sync();
+            });
         };
         tmp.click();
     });

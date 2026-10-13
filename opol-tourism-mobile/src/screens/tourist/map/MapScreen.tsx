@@ -1,6 +1,6 @@
 import React, {
   useEffect, useState, useRef, useCallback, forwardRef,
-  useImperativeHandle, useMemo,
+  useImperativeHandle, useMemo, memo,
 } from 'react';
 import {
   View, Text, StyleSheet, ActivityIndicator, TouchableOpacity,
@@ -74,6 +74,12 @@ async function fetchImageAsDataUri(url: string): Promise<string | null> {
   }
 }
 
+// Survive leaving/re-entering the Map tab: resolved pin photos and the
+// Mapbox token are kept for the life of the app, so coming back to the map
+// does not download and re-encode everything again.
+const imageDataUriCache = new Map<string, string>();
+let cachedMapboxToken = '';
+
 function extractList(result: PromiseSettledResult<any>): any[] {
   if (result.status !== 'fulfilled') return [];
   const data = result.value?.data;
@@ -82,12 +88,10 @@ function extractList(result: PromiseSettledResult<any>): any[] {
   return [];
 }
 
-function generateMapHtml(
-  token: string,
-  userLat: number | undefined,
-  userLng: number | undefined,
-  pins: any[],
-) {
+// The page is built ONCE per token. Pins, the user's position and pin photos
+// are sent to it afterwards as messages (setPins / setUser / setPinImages),
+// so the map never reloads when photos arrive or GPS is found.
+function generateMapHtml(token: string) {
   return `
 <!DOCTYPE html>
 <html>
@@ -144,7 +148,8 @@ function generateMapHtml(
 
     map.addControl(new mapboxgl.NavigationControl(), 'bottom-right');
 
-    let pinsData = ${JSON.stringify(pins)};
+    let pinsData = [];
+    let mapLoaded = false;
     let allMarkers = [];
     let currentRouteLayer = null;
     let currentRouteGeometry = null;
@@ -220,14 +225,36 @@ function generateMapHtml(
       applyVisibility();
     }
 
-    ${userLat && userLng ? `
-      const userEl = document.createElement('div');
-      userEl.className = 'user-dot';
-      new mapboxgl.Marker({ element: userEl })
-        .setLngLat([${userLng}, ${userLat}])
-        .addTo(map);
-      map.flyTo({ center: [${userLng}, ${userLat}], zoom: 14, duration: 1000 });
-    ` : ''}
+    let userMarker = null;
+    let userFlown = false;
+    function setUser(lat, lng) {
+      if (userMarker) {
+        userMarker.setLngLat([lng, lat]);
+      } else {
+        const userEl = document.createElement('div');
+        userEl.className = 'user-dot';
+        userMarker = new mapboxgl.Marker({ element: userEl }).setLngLat([lng, lat]).addTo(map);
+      }
+      if (!userFlown) {
+        userFlown = true;
+        map.flyTo({ center: [lng, lat], zoom: 14, duration: 1000 });
+      }
+    }
+
+    // Photos arrive later than the pins: upgrade existing markers in place.
+    function setPinImages(imgMap) {
+      pinsData.forEach((pin, idx) => {
+        const uri = imgMap[pin.id + '|' + pin.type];
+        if (!uri || pin.image_url) return;
+        pin.image_url = uri;
+        const marker = allMarkers[idx];
+        if (!marker) return;
+        const el = marker.getElement();
+        el.style.backgroundImage = 'url(' + uri + ')';
+        const emoji = el.querySelector('.pin-emoji');
+        if (emoji) emoji.remove();
+      });
+    }
 
     function addRouteToMap(geometry, mode) {
       if (map.getLayer('route')) map.removeLayer('route');
@@ -306,7 +333,14 @@ function generateMapHtml(
         data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
       } catch (e) { return; }
 
-      if (data.type === 'updateFilteredIds') {
+      if (data.type === 'setPins') {
+        pinsData = data.pins || [];
+        if (mapLoaded) addMarkers();
+      } else if (data.type === 'setPinImages') {
+        setPinImages(data.map || {});
+      } else if (data.type === 'setUser') {
+        if (data.lat && data.lng) setUser(data.lat, data.lng);
+      } else if (data.type === 'updateFilteredIds') {
         updateFilteredIds(data.ids);
       } else if (data.type === 'toggleStyle') {
         const newStyle = data.isSatellite
@@ -349,6 +383,7 @@ function generateMapHtml(
     document.addEventListener('message', handleRNMessage);
 
     map.on('load', () => {
+      mapLoaded = true;
       if (pinsData.length > 0) addMarkers();
     });
   </script>
@@ -379,44 +414,8 @@ const MapboxWebView = forwardRef(({
   const itemsRef = useRef(items);
   useEffect(() => { itemsRef.current = items; }, [items]);
 
-  // Cache of resolved image_url -> base64 data URI, so we don't
-  // re-fetch/re-encode the same image every time `items` changes
-  // (e.g. on filter/search re-renders).
-  const dataUriCache = useRef<Map<string, string>>(new Map());
-
-  // Pins with raw (possibly ngrok) image URLs — used immediately
-  // so markers appear right away with emoji fallback, then upgraded
-  // to real photos once base64 resolution finishes.
-  const [resolvedImageMap, setResolvedImageMap] = useState<Map<string, string>>(new Map());
-
-  useEffect(() => {
-    const urlsToResolve = items
-      .map(i => i.image_url)
-      .filter((u): u is string => !!u && !dataUriCache.current.has(u));
-
-    if (urlsToResolve.length === 0) return;
-
-    let cancelled = false;
-
-    (async () => {
-      const uniqueUrls = Array.from(new Set(urlsToResolve));
-      const results = await Promise.all(
-        uniqueUrls.map(async url => {
-          const dataUri = await fetchImageAsDataUri(url);
-          return [url, dataUri] as const;
-        }),
-      );
-      if (cancelled) return;
-
-      results.forEach(([url, dataUri]) => {
-        if (dataUri) dataUriCache.current.set(url, dataUri);
-      });
-
-      setResolvedImageMap(new Map(dataUriCache.current));
-    })();
-
-    return () => { cancelled = true; };
-  }, [items]);
+  // True once the page (and its message handlers) has finished loading.
+  const [ready, setReady] = useState(false);
 
   const inject = useCallback((obj: object) => {
     const json = JSON.stringify(JSON.stringify(obj));
@@ -445,6 +444,8 @@ const MapboxWebView = forwardRef(({
     },
   }));
 
+  // Pins that can actually be drawn. Photos already resolved earlier (module
+  // cache) go in straight away; the rest are filled in below as they arrive.
   const pins = useMemo(() =>
     items
       .filter(i => i.latitude && i.longitude)
@@ -452,16 +453,55 @@ const MapboxWebView = forwardRef(({
         id: i.id, type: i.type, name: i.name,
         lat: i.latitude, lng: i.longitude,
         color: PIN_CFG[i.type].color, icon: PIN_CFG[i.type].icon,
-        // Use the resolved base64 data URI if we have it yet;
-        // otherwise fall back to emoji pin until it resolves.
-        image_url: i.image_url ? (resolvedImageMap.get(i.image_url) ?? null) : null,
+        image_url: i.image_url ? (imageDataUriCache.get(i.image_url) ?? null) : null,
       })),
-  [items, resolvedImageMap]);
+  [items]);
 
-  const html = useMemo(
-    () => generateMapHtml(token, userLat, userLng, pins),
-    [token, userLat, userLng, pins],
-  );
+  // The page itself only depends on the token, so it is built once.
+  const html = useMemo(() => generateMapHtml(token), [token]);
+
+  useEffect(() => {
+    if (ready) inject({ type: 'setPins', pins });
+  }, [ready, pins, inject]);
+
+  useEffect(() => {
+    if (ready && userLat && userLng) inject({ type: 'setUser', lat: userLat, lng: userLng });
+  }, [ready, userLat, userLng, inject]);
+
+  // Fetch the pin photos a few at a time and push each into the map as it
+  // arrives (no map reload, no waiting for every photo).
+  useEffect(() => {
+    if (!ready) return;
+
+    const byUrl = new Map<string, string[]>();
+    items.forEach(i => {
+      if (!i.image_url || !i.latitude || !i.longitude) return;
+      if (imageDataUriCache.has(i.image_url)) return;
+      const list = byUrl.get(i.image_url) ?? [];
+      list.push(`${i.id}|${i.type}`);
+      byUrl.set(i.image_url, list);
+    });
+    if (byUrl.size === 0) return;
+
+    let cancelled = false;
+    const queue = Array.from(byUrl.keys());
+
+    const worker = async () => {
+      while (queue.length && !cancelled) {
+        const url = queue.shift()!;
+        const dataUri = await fetchImageAsDataUri(url);
+        if (cancelled) return;
+        if (!dataUri) continue;
+        imageDataUriCache.set(url, dataUri);
+        const imgMap: Record<string, string> = {};
+        (byUrl.get(url) ?? []).forEach(k => { imgMap[k] = dataUri; });
+        inject({ type: 'setPinImages', map: imgMap });
+      }
+    };
+    Promise.all([worker(), worker(), worker(), worker()]);
+
+    return () => { cancelled = true; };
+  }, [ready, items, inject]);
 
   const handleMessage = useCallback((event: any) => {
     try {
@@ -488,6 +528,8 @@ const MapboxWebView = forwardRef(({
         source={{ html }}
         style={{ flex: 1 }}
         onMessage={handleMessage}
+        onLoadStart={() => setReady(false)}
+        onLoadEnd={() => setReady(true)}
         javaScriptEnabled
         domStorageEnabled
         startInLoadingState
@@ -499,6 +541,81 @@ const MapboxWebView = forwardRef(({
         )}
       />
     </View>
+  );
+});
+
+// ─────────────────────────────────────────────────────────────
+// List row (memoised so typing / filtering does not redraw every row)
+// ─────────────────────────────────────────────────────────────
+const listKey = (i: MapItem) => `${i.type}-${i.id}`;
+
+const ListRow = memo(function ListRow({ item, onOpen, onDirections }: {
+  item: MapItem;
+  onOpen: (item: MapItem) => void;
+  onDirections: (item: MapItem) => void;
+}) {
+  const cfg = PIN_CFG[item.type];
+  return (
+    <TouchableOpacity style={s.listCard} onPress={() => onOpen(item)} activeOpacity={0.9}>
+
+      {/* Thumbnail — expo-image caches across navigation.
+          `headers` bypasses the ngrok free-tier warning page. */}
+      {item.image_url ? (
+        <Image
+          source={{
+            uri: item.image_url,
+            headers: IMAGE_FETCH_HEADERS,
+          }}
+          style={s.listImg}
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          recyclingKey={`${item.type}-${item.id}`}
+          transition={200}
+        />
+      ) : (
+        <View style={[s.listImgFallback, { backgroundColor: cfg.color + '18' }]}>
+          <Text style={{ fontSize: 28 }}>{cfg.icon}</Text>
+        </View>
+      )}
+
+      {/* Info */}
+      <View style={{ flex: 1 }}>
+        <View style={s.listMetaRow}>
+          <View style={[s.listTypeBadge, { backgroundColor: cfg.color + '18' }]}>
+            <Text style={[s.listTypeTxt, { color: cfg.color }]}>{cfg.icon} {cfg.label}</Text>
+          </View>
+        </View>
+        <Text style={s.listName} numberOfLines={1}>{item.name}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
+          <Ionicons name="location-outline" size={11} color={COLORS.textMuted} />
+          <Text style={s.listMeta}>{item.barangay ?? '—'}</Text>
+        </View>
+        {(item.entrance_fee ?? 0) > 0 ? (
+          <Text style={[s.listMeta, { color: COLORS.primary, fontWeight: '700', marginTop: 2 }]}>
+            ₱{item.entrance_fee} entrance
+          </Text>
+        ) : null}
+        {(item.price ?? 0) > 0 ? (
+          <Text style={[s.listMeta, { color: COLORS.primary, fontWeight: '700', marginTop: 2 }]}>
+            ₱{item.price}
+          </Text>
+        ) : null}
+      </View>
+
+      {/* Navigate */}
+      {!item.latitude || !item.longitude ? (
+        <Text style={[s.listMeta, { color: '#ef4444', fontWeight: '700' }]}>No location</Text>
+      ) : null}
+      {item.latitude ? (
+        <TouchableOpacity
+          style={[s.navBtn, { borderColor: cfg.color + '60' }]}
+          onPress={() => onDirections(item)}
+        >
+          <Ionicons name="navigate" size={15} color={cfg.color} />
+        </TouchableOpacity>
+      ) : null}
+    </TouchableOpacity>
+
   );
 });
 
@@ -515,9 +632,8 @@ export default function MapScreen() {
   }>();
 
   const [allItems, setAllItems]         = useState<MapItem[]>([]);
-  const [filtered, setFiltered]         = useState<MapItem[]>([]);
   const [barangays, setBarangays]       = useState<string[]>([]);
-  const [mapboxToken, setMapboxToken]   = useState('');
+  const [mapboxToken, setMapboxToken]   = useState(cachedMapboxToken);
   const [loading, setLoading]           = useState(true);
   const [loadError, setLoadError]       = useState(false);
   const [retryKey, setRetryKey]         = useState(0);
@@ -530,6 +646,7 @@ export default function MapScreen() {
   const [typeFilter, setTypeFilter]     = useState<'all' | PinType>('all');
   const [barangayFilter, setBarangayFilter] = useState('all');
   const [search, setSearch]             = useState('');
+  const [query, setQuery]               = useState('');   // debounced search
   const [isSatellite, setIsSatellite]   = useState(false);
   const [routeInfo, setRouteInfo]       = useState<{ distance: number; duration: number; mode: string } | null>(null);
   const [routeDest, setRouteDest]       = useState<{ lat: number; lng: number } | null>(null);
@@ -547,11 +664,14 @@ export default function MapScreen() {
 
     (async () => {
       try {
-        const [sR, svR, pR, cfgR] = await Promise.allSettled([
+        const [sR, svR, pR, cfgR, bR] = await Promise.allSettled([
           spotsApi.list({ per_page: 200 }),
           servicesApi.list({ per_page: 200 }),
           productsApi.list({ per_page: 200 }),
-          fetch(`${BASE_URL}/config`, { signal: controller.signal }).then(r => r.json()),
+          cachedMapboxToken
+            ? Promise.resolve({ mapbox_token: cachedMapboxToken })
+            : fetch(`${BASE_URL}/config`, { signal: controller.signal }).then(r => r.json()),
+          spotsApi.barangays(),
         ]);
 
         if (controller.signal.aborted) return;
@@ -561,7 +681,9 @@ export default function MapScreen() {
         const products = extractList(pR).map((x: any)  => ({ ...x, type: 'product' as PinType, image_url: normalizeUrl(x.image_url) }));
 
         if (cfgR.status === 'fulfilled') {
-          setMapboxToken(cfgR.value?.mapbox_token ?? '');
+          const tok = cfgR.value?.mapbox_token ?? '';
+          if (tok) cachedMapboxToken = tok;
+          setMapboxToken(tok);
         }
 
         const all = [...spots, ...services, ...products];
@@ -569,18 +691,16 @@ export default function MapScreen() {
           setLoadError(true);
         } else {
           setAllItems(all);
-          setFiltered(all);
+        }
+
+        if (bR.status === 'fulfilled') {
+          const bList: { id: number; name: string }[] = (bR.value as any)?.data?.data ?? [];
+          if (bList.length > 0) setBarangays(bList.map((b: any) => b.name).sort());
         }
       } catch (e: any) {
         if (e?.name === 'AbortError') return;
         setLoadError(true);
       }
-
-      try {
-        const bRes = await spotsApi.barangays();
-        const bList: { id: number; name: string }[] = bRes.data?.data ?? [];
-        if (bList.length > 0) setBarangays(bList.map((b: any) => b.name).sort());
-      } catch {}
 
       setLoading(false);
     })();
@@ -593,7 +713,13 @@ export default function MapScreen() {
       try {
         const { status } = await Location.requestForegroundPermissionsAsync();
         if (status !== 'granted') return;
-        const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+        // Show the last known spot straight away, then refine it.
+        const last = await Location.getLastKnownPositionAsync();
+        if (last) {
+          setUserLat(last.coords.latitude);
+          setUserLng(last.coords.longitude);
+        }
+        const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
         setUserLat(loc.coords.latitude);
         setUserLng(loc.coords.longitude);
       } catch {}
@@ -650,13 +776,21 @@ export default function MapScreen() {
     mapWebViewRef.current.requestRoute(userLat, userLng, destLat, destLng, travelMode);
   }, [userLat, userLng, getRoute, lat, lng]);
 
+  // Wait for a pause in typing before filtering.
   useEffect(() => {
+    const t = setTimeout(() => setQuery(search.trim().toLowerCase()), 200);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const filtered = useMemo(() => {
     let r = allItems;
     if (typeFilter !== 'all')     r = r.filter(i => i.type === typeFilter);
     if (barangayFilter !== 'all') r = r.filter(i => i.barangay === barangayFilter);
-    if (search.trim())            r = r.filter(i => i.name.toLowerCase().includes(search.toLowerCase()));
-    setFiltered(r);
+    if (query)                    r = r.filter(i => i.name.toLowerCase().includes(query));
+    return r;
+  }, [allItems, typeFilter, barangayFilter, query]);
 
+  useEffect(() => {
     const vt = {
       spot:    typeFilter === 'all' || typeFilter === 'spot',
       service: typeFilter === 'all' || typeFilter === 'service',
@@ -664,14 +798,13 @@ export default function MapScreen() {
     };
     mapWebViewRef.current?.updateVisibleTypes(vt);
 
-    const needsIdFilter = barangayFilter !== 'all' || search.trim() !== '';
+    const needsIdFilter = barangayFilter !== 'all' || query !== '';
     if (needsIdFilter) {
-      const ids = r.map(i => `${i.id}|${i.type}`);
-      mapWebViewRef.current?.updateFilteredIds(ids);
+      mapWebViewRef.current?.updateFilteredIds(filtered.map(i => `${i.id}|${i.type}`));
     } else {
       mapWebViewRef.current?.updateFilteredIds(null);
     }
-  }, [typeFilter, barangayFilter, search, allItems]);
+  }, [typeFilter, barangayFilter, query, filtered]);
 
   const openPopup = useCallback((item: MapItem) => {
     setSelectedItem(item);
@@ -707,7 +840,7 @@ export default function MapScreen() {
   const goToDetail = (item: MapItem) => {
     closePopup();
     if (item.type === 'spot') router.push(`/(tourist)/spots/${item.id}` as any);
-    else router.push('/(tourist)/shop' as any);
+    else router.push(`/(tourist)/browse?tab=${item.type === 'service' ? 'services' : 'products'}` as any);
   };
 
   const resetFilters = () => { setTypeFilter('all'); setBarangayFilter('all'); setSearch(''); };
@@ -733,6 +866,13 @@ export default function MapScreen() {
     mapWebViewRef.current?.clearRoute();
     setRouteDest(null);
   }, []);
+
+  const renderListItem = useCallback(
+    ({ item }: { item: MapItem }) => (
+      <ListRow item={item} onOpen={openPopup} onDirections={openDirections} />
+    ),
+    [openPopup, openDirections]
+  );
 
   const travelModeIcon = (mode: 'driving' | 'walking' | 'cycling') => {
     if (mode === 'driving') return 'car-outline';
@@ -912,7 +1052,11 @@ export default function MapScreen() {
         <FlatList
           style={{ display: showList ? 'flex' : 'none', flex: 1 }}
           data={filtered}
-          keyExtractor={i => `${i.type}-${i.id}`}
+          keyExtractor={listKey}
+          initialNumToRender={10}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          removeClippedSubviews
           contentContainerStyle={s.listWrap}
           ListEmptyComponent={
             <View style={s.emptyWrap}>
@@ -925,68 +1069,7 @@ export default function MapScreen() {
               ) : null}
             </View>
           }
-          renderItem={({ item }) => {
-            const cfg = PIN_CFG[item.type];
-            return (
-              <TouchableOpacity style={s.listCard} onPress={() => openPopup(item)} activeOpacity={0.9}>
-
-                {/* Thumbnail — expo-image caches across navigation.
-                    `headers` bypasses the ngrok free-tier warning page. */}
-                {item.image_url ? (
-                  <Image
-                    source={{
-                      uri: item.image_url,
-                      headers: IMAGE_FETCH_HEADERS,
-                    }}
-                    style={s.listImg}
-                    contentFit="cover"
-                    transition={300}
-                  />
-                ) : (
-                  <View style={[s.listImgFallback, { backgroundColor: cfg.color + '18' }]}>
-                    <Text style={{ fontSize: 28 }}>{cfg.icon}</Text>
-                  </View>
-                )}
-
-                {/* Info */}
-                <View style={{ flex: 1 }}>
-                  <View style={s.listMetaRow}>
-                    <View style={[s.listTypeBadge, { backgroundColor: cfg.color + '18' }]}>
-                      <Text style={[s.listTypeTxt, { color: cfg.color }]}>{cfg.icon} {cfg.label}</Text>
-                    </View>
-                  </View>
-                  <Text style={s.listName} numberOfLines={1}>{item.name}</Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
-                    <Ionicons name="location-outline" size={11} color={COLORS.textMuted} />
-                    <Text style={s.listMeta}>{item.barangay ?? '—'}</Text>
-                  </View>
-                  {(item.entrance_fee ?? 0) > 0 ? (
-                    <Text style={[s.listMeta, { color: COLORS.primary, fontWeight: '700', marginTop: 2 }]}>
-                      ₱{item.entrance_fee} entrance
-                    </Text>
-                  ) : null}
-                  {(item.price ?? 0) > 0 ? (
-                    <Text style={[s.listMeta, { color: COLORS.primary, fontWeight: '700', marginTop: 2 }]}>
-                      ₱{item.price}
-                    </Text>
-                  ) : null}
-                </View>
-
-                {/* Navigate */}
-                {!item.latitude || !item.longitude ? (
-                  <Text style={[s.listMeta, { color: '#ef4444', fontWeight: '700' }]}>No location</Text>
-                ) : null}
-                {item.latitude ? (
-                  <TouchableOpacity
-                    style={[s.navBtn, { borderColor: cfg.color + '60' }]}
-                    onPress={() => openDirections(item)}
-                  >
-                    <Ionicons name="navigate" size={15} color={cfg.color} />
-                  </TouchableOpacity>
-                ) : null}
-              </TouchableOpacity>
-            );
-          }}
+          renderItem={renderListItem}
         />
 
         {/* Map view */}
@@ -1100,6 +1183,7 @@ export default function MapScreen() {
                   }}
                   style={s.popupImg}
                   contentFit="cover"
+                  cachePolicy="memory-disk"
                 />
               ) : (
                 <LinearGradient colors={COLORS.gradient} style={s.popupImgFallback}>

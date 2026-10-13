@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef, memo } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, Modal,
 } from 'react-native';
@@ -21,14 +21,14 @@ function storageUrl(path?: string | null): string | null {
   return STORAGE_BASE + cleanPath;
 }
 
-function Initials({ name, size = 90 }: { name: string; size?: number }) {
+const Initials = memo(function Initials({ name, size = 90 }: { name: string; size?: number }) {
   const initials = name.split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase();
   return (
     <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: T.teal, justifyContent: 'center', alignItems: 'center' }}>
       <Text style={{ color: T.white, fontWeight: '800', fontSize: size * 0.33 }}>{initials}</Text>
     </View>
   );
-}
+});
 
 // ── Expandable review comment ──
 // Real truncation detection via onTextLayout (actual rendered line count),
@@ -37,7 +37,7 @@ function Initials({ name, size = 90 }: { name: string; size?: number }) {
 // while a long-but-narrow comment that only wraps to 2 lines doesn't.
 // Same technique already used for spot reviews.
 const MAX_LINES = 3;
-function ExpandableComment({ text }: { text: string }) {
+const ExpandableComment = memo(function ExpandableComment({ text }: { text: string }) {
   const [expanded, setExpanded]     = useState(false);
   const [isTruncated, setIsTruncated] = useState(false);
   const [measured, setMeasured]     = useState(false);
@@ -63,7 +63,7 @@ function ExpandableComment({ text }: { text: string }) {
       )}
     </View>
   );
-}
+});
 
 // ── Shared Guide Detail Modal ───────────────────────────────────
 // Used by both PackageBookingScreen and CustomBookingScreen instead of each
@@ -112,7 +112,9 @@ export default function GuideDetailModal({
   const [reviewsMeta, setReviewsMeta]   = useState<{ current_page: number; last_page: number; total: number } | null>(null);
   const [pageLoading, setPageLoading]   = useState(false);
 
+  const reviewReq = useRef(0);   // ignore a slow reply for a guide/page that is no longer shown
   const loadReviews = useCallback((guideId: string, page: number, isInitial: boolean) => {
+    const id = ++reviewReq.current;
     if (isInitial) setReviewsLoading(true); else setPageLoading(true);
     // NOTE: assumes bookingApi.guideReviews(guideId, page) accepts a page
     // argument — matching the same client-method pattern already added
@@ -121,25 +123,30 @@ export default function GuideDetailModal({
     // addition needed to match the new paginated backend response.
     bookingApi.guideReviews(guideId, page)
       .then(res => {
+        if (id !== reviewReq.current) return;
         setReviews(res.data?.data ?? []);
         setReviewsMeta(res.data?.meta ?? null);
       })
-      .catch(() => { setReviews([]); setReviewsMeta(null); })
-      .finally(() => { setReviewsLoading(false); setPageLoading(false); });
+      .catch(() => { if (id !== reviewReq.current) return; setReviews([]); setReviewsMeta(null); })
+      .finally(() => { if (id !== reviewReq.current) return; setReviewsLoading(false); setPageLoading(false); });
   }, []);
 
   // Fetch page 1 the moment a guide's preview opens; reset pagination
   // state so a stale page number doesn't carry over from a previously
   // viewed guide.
+  // Keyed on the guide's id (not the object) so a parent re-render that hands
+  // over a fresh copy of the same guide doesn't re-fetch the reviews.
+  const guideId = previewGuide?.id;
   useEffect(() => {
-    if (previewGuide) {
+    if (guideId) {
       setReviewsPage(1);
-      loadReviews(previewGuide.id, 1, true);
+      loadReviews(guideId, 1, true);
     } else {
+      reviewReq.current++;
       setReviews([]);
       setReviewsMeta(null);
     }
-  }, [previewGuide, loadReviews]);
+  }, [guideId, loadReviews]);
 
   const goToReviewsPage = (page: number) => {
     if (!previewGuide || page < 1 || (reviewsMeta && page > reviewsMeta.last_page)) return;
@@ -162,7 +169,7 @@ export default function GuideDetailModal({
             <View style={m.body}>
               <View style={m.guideHeader}>
                 {avatarUri
-                  ? <Image source={{ uri: avatarUri }} style={{ width: 90, height: 90, borderRadius: 45 }} contentFit="cover" transition={300} />
+                  ? <Image source={{ uri: avatarUri }} style={{ width: 90, height: 90, borderRadius: 45 }} contentFit="cover" cachePolicy="memory-disk" transition={200} />
                   : <Initials name={previewGuide?.full_name ?? ''} size={90} />
                 }
                 <Text style={m.title}>{previewGuide?.full_name}</Text>
@@ -252,7 +259,7 @@ export default function GuideDetailModal({
                 style={m.nextBtn}
                 onPress={() => { if (previewGuide) onConfirm(previewGuide); }}
               >
-                <LinearGradient colors={[T.coral, T.teal]} style={m.nextBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
+                <LinearGradient colors={[T.coral, T.coralDark]} style={m.nextBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
                   <Text style={m.nextBtnTxt}>{mode === 'booknow' ? 'Book Now' : 'Confirm Guide'}</Text>
                   <Ionicons name={mode === 'booknow' ? 'arrow-forward' : 'checkmark'} size={16} color={T.white} />
                 </LinearGradient>

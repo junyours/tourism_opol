@@ -31,7 +31,7 @@
                     </td>
                     <td>
                         @if($item['media_type'] === 'image')
-                            <img src="{{ $item['display_url'] }}"
+                            <img src="{{ $item['display_url'] }}" loading="lazy" decoding="async"
                                  alt="{{ $item['title'] }}"
                                  style="width:68px;height:46px;object-fit:cover;border-radius:8px;border:1px solid #f0e4dc">
                         @else

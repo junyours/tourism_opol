@@ -20,41 +20,76 @@ use Illuminate\Support\Facades\Mail;
 
 class TourGuideBookingController extends Controller
 {
-    // ── Shared count helper for the stat/type/status filter chips ────
-    // Lets each row of chips be scoped by whichever OTHER filter is active:
+    // ── Count helpers for the stat / type chips ──────────────────────
+    // Each row of chips is scoped by whichever OTHER filter is active:
     // status-chip counts respect the current $type, and type-chip counts
-    // respect the current $status. Without this, e.g. filtering to
-    // "Custom" would still show status counts for ALL booking types.
-    //
-    // Pass either $type (to scope by the active type tab, used for the
-    // status row) or $bookingType (a fixed type, used for the type row —
-    // scoped instead by whatever $status is currently active).
-    private function scopedCount(?string $type, ?string $status, ?string $bookingType = null): int
+    // respect the current $status. Previously this was 12 separate COUNT
+    // queries on every page load; it is now 2 (same definitions, same numbers).
+    private function statusCounts(?string $type): array
     {
-        $query = TourGuideBooking::query();
-
-        if ($bookingType) {
-            $query->where('booking_type', $bookingType);
-        } elseif ($type && $type !== 'all') {
-            $query->where('booking_type', $type);
+        $q = TourGuideBooking::query();
+        if ($type && $type !== 'all') {
+            $q->where('booking_type', $type);
         }
 
+        $r = $q->selectRaw("
+            SUM(is_archived = 0 AND status NOT IN ('rejected','cancelled'))  as c_all,
+            SUM(is_archived = 0 AND status = 'pending')                      as c_pending,
+            SUM(is_archived = 0 AND status = 'paid')                         as c_paid,
+            SUM(is_archived = 0 AND status = 'accepted')                     as c_accepted,
+            SUM(is_archived = 0 AND status = 'approved')                     as c_approved,
+            SUM(is_archived = 0 AND status = 'completed')                    as c_completed,
+            SUM(is_archived = 0 AND status = 'rejected')                     as c_rejected,
+            SUM(is_archived = 0 AND status = 'cancelled')                    as c_cancelled,
+            SUM(is_archived = 0 AND booking_type = 'custom' AND status = 'paid'
+                AND (guide_status IS NULL OR guide_status != 'completed'))   as c_reassigning,
+            SUM(is_archived = 1)                                             as c_archived
+        ")->first();
+
+        return [
+            'all'         => (int) $r->c_all,
+            'pending'     => (int) $r->c_pending,
+            'paid'        => (int) $r->c_paid,
+            'accepted'    => (int) $r->c_accepted,
+            // service_only's own equivalent of 'accepted' (the "Approved" tab).
+            'approved'    => (int) $r->c_approved,
+            'completed'   => (int) $r->c_completed,
+            // 'rejected' drives the dedicated Reassign tab — separate from "All"
+            'rejected'    => (int) $r->c_rejected,
+            // Custom tours: paid tours that can still be reassigned
+            'reassigning' => (int) $r->c_reassigning,
+            // 'cancelled' is distinct from 'rejected' (a provider's own decision):
+            // the booking was given up on by the tourist, or auto-cancelled after
+            // 12h with no provider response.
+            'cancelled'   => (int) $r->c_cancelled,
+            'archived'    => (int) $r->c_archived,
+        ];
+    }
+
+    private function typeCounts(?string $status): array
+    {
+        $q = TourGuideBooking::query()->whereIn('booking_type', ['package', 'custom', 'service_only']);
+
         if ($status === 'archived') {
-            $query->where('is_archived', true);
+            $q->where('is_archived', true);
         } elseif ($status === 'reassigning') {
-            $this->applyReassignable($query);
+            $this->applyReassignable($q);
         } else {
-            $query->where('is_archived', false);
+            $q->where('is_archived', false);
             if ($status === 'all' || $status === null) {
-                // "All" excludes reassignment-flagged bookings and
-                // cancelled ones, same as the main index query.
-                $query->whereNotIn('status', ['rejected', 'cancelled']);
+                $q->whereNotIn('status', ['rejected', 'cancelled']);
             } else {
-                $query->where('status', $status);
+                $q->where('status', $status);
             }
         }
 
-        return $query->count();
+        $rows = $q->selectRaw('booking_type, COUNT(*) as c')->groupBy('booking_type')->pluck('c', 'booking_type');
+
+        return [
+            'package'      => (int) ($rows['package'] ?? 0),
+            'custom'       => (int) ($rows['custom'] ?? 0),
+            'service_only' => (int) ($rows['service_only'] ?? 0),
+        ];
     }
 
     // The "Reassigning" view for CUSTOM tours: paid tours that can still be handed
@@ -125,34 +160,8 @@ class TourGuideBookingController extends Controller
 
         $bookings = $query->paginate(20)->withQueryString();
 
-        $counts = [
-            'all'       => $this->scopedCount($type, 'all'),
-            'pending'   => $this->scopedCount($type, 'pending'),
-            'paid'      => $this->scopedCount($type, 'paid'),
-            'accepted'  => $this->scopedCount($type, 'accepted'),
-            // service_only's own equivalent of 'accepted' — powers the
-            // dedicated "Approved" tab shown when filtering to that type.
-            'approved'  => $this->scopedCount($type, 'approved'),
-            'completed' => $this->scopedCount($type, 'completed'),
-            // 'rejected' drives the dedicated Reassign tab — separate from "All"
-            'rejected'  => $this->scopedCount($type, 'rejected'),
-            // Custom tours: paid tours that can still be reassigned
-            'reassigning' => $this->scopedCount($type, 'reassigning'),
-            // 'cancelled' is a real, distinct status (confirmed from
-            // ServiceOnlyBookingController::cancel()) — separate from
-            // 'rejected' since that's a provider's own decision, while
-            // this is the booking simply being given up on (by the
-            // tourist, or automatically after 12h with no provider
-            // response).
-            'cancelled' => $this->scopedCount($type, 'cancelled'),
-            'archived'  => $this->scopedCount($type, 'archived'),
-        ];
-
-        $typeCounts = [
-            'package'      => $this->scopedCount(null, $status, 'package'),
-            'custom'       => $this->scopedCount(null, $status, 'custom'),
-            'service_only' => $this->scopedCount(null, $status, 'service_only'),
-        ];
+        $counts     = $this->statusCounts($type);
+        $typeCounts = $this->typeCounts($status);
 
         $guides = User::where('role', 'tour_guide')
             ->where('is_active', true)
@@ -167,9 +176,33 @@ class TourGuideBookingController extends Controller
         $issueCount = PendingPayment::where('status', 'needs_review')->count();
         $issues     = $type === 'payment_issues' ? $this->loadPaymentIssues() : collect();
 
+        // The table rows used to look up their services / service statuses /
+        // itinerary spot names one booking at a time (up to ~4 queries per row,
+        // so ~80 on a full page). Load them for the whole page in 3 queries and
+        // let the view just look them up.
+        $items  = $bookings->getCollection();
+        $toList = function ($v) {
+            if (is_string($v)) $v = json_decode($v, true);
+            return is_array($v) ? $v : [];
+        };
+
+        $svcIds = $items->flatMap(fn ($b) => $toList($b->services))->filter()->unique()->values()->all();
+        $serviceMap = $svcIds ? \App\Models\Service::whereIn('id', $svcIds)->get()->keyBy('id') : collect();
+
+        $statusIds = $items->whereIn('booking_type', ['service_only', 'custom'])->pluck('id')->all();
+        $statusMap = $statusIds
+            ? BookingServiceStatus::whereIn('booking_id', $statusIds)->get()->groupBy('booking_id')
+            : collect();
+
+        $spotIds = $items->where('booking_type', 'custom')
+            ->flatMap(fn ($b) => collect($toList($b->itinerary))
+                ->flatMap(fn ($d) => is_array($d) ? $toList($d['spot_ids'] ?? []) : []))
+            ->filter()->unique()->values()->all();
+        $spotNames = $spotIds ? \App\Models\TouristAttraction::whereIn('id', $spotIds)->pluck('name', 'id') : collect();
+
         return view('admin.tourguides.index', compact(
             'bookings', 'counts', 'typeCounts', 'guides', 'status', 'type', 'search', 'customTourRate',
-            'issues', 'issueCount'
+            'issues', 'issueCount', 'serviceMap', 'statusMap', 'spotNames'
         ));
     }
 

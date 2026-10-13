@@ -504,7 +504,10 @@ export default function CustomBookingScreen() {
   // gray out unavailable services/dates so they can't be picked at all,
   // instead of failing at submit. Guarded on endDate: this runs every
   // render, including before any dates exist.
-  const tripExtraDay = endDate ? fmtDate(new Date(new Date(endDate).getTime() + 86400000)) : '';
+  const tripExtraDay = useMemo(
+    () => (endDate ? fmtDate(new Date(new Date(endDate).getTime() + 86400000)) : ''),
+    [endDate],
+  );
   const [serviceBlocked, setServiceBlocked] = useState<Record<string, { blocked: string[]; morning_blocked: string[]; afternoon_blocked: string[] }>>({});
 
   useEffect(() => {
@@ -907,7 +910,7 @@ export default function CustomBookingScreen() {
             disabled={isBlocked}
           >
             {item.image_url
-              ? <Image source={{ uri: item.image_url }} style={[s2.spotImg, isBlocked && { opacity: 0.5 }]} contentFit="cover" cachePolicy="memory-disk" />
+              ? <Image source={{ uri: item.image_url }} style={[s2.spotImg, isBlocked && { opacity: 0.5 }]} contentFit="cover" cachePolicy="memory-disk" recyclingKey={item.id} />
               : <View style={[s2.spotImg, s2.spotImgPlaceholder]}><Text style={{ fontSize: 28 }}>🏖️</Text></View>
             }
             <View style={s2.spotBody}>
@@ -1007,6 +1010,10 @@ export default function CustomBookingScreen() {
       keyExtractor={g => g.id}
       contentContainerStyle={s2.list}
       showsVerticalScrollIndicator={false}
+      initialNumToRender={8}
+      maxToRenderPerBatch={8}
+      windowSize={7}
+      removeClippedSubviews
       ListHeaderComponent={
         <View style={s2.selectedBox}>
           <Text style={s2.selectedBoxTitle}>
@@ -1034,7 +1041,7 @@ export default function CustomBookingScreen() {
         >
           <View style={s2.guideAvatar}>
             {storageUrl(g.avatar_url)
-              ? <Image source={{ uri: storageUrl(g.avatar_url)! }} style={{ width: 54, height: 54, borderRadius: 27 }} contentFit="cover" />
+              ? <Image source={{ uri: storageUrl(g.avatar_url)! }} style={{ width: 54, height: 54, borderRadius: 27 }} contentFit="cover" cachePolicy="memory-disk" recyclingKey={g.id} />
               : <Text style={s2.guideInitials}>{g.full_name.split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase()}</Text>
             }
           </View>
@@ -1078,15 +1085,22 @@ export default function CustomBookingScreen() {
   // ── Step 4: Optional services ─────────────────────────────
   // Distinct categories actually present in the loaded services, in
   // the order first seen — matches service_only's own pattern.
-  const categories = Array.from(new Set(services.map(s => s.category).filter((c): c is string => !!c)));
-  const vehicleTypesAvailable = Object.keys(VEHICLE_TYPE_LABELS).filter(vt =>
-    services.some(s => s.category === 'Transportation' && s.vehicle_type === vt)
+  const categories = useMemo(
+    () => Array.from(new Set(services.map(s => s.category).filter((c): c is string => !!c))),
+    [services],
   );
-  const filteredServices = services.filter(s => {
+  const vehicleTypesAvailable = useMemo(
+    () => Object.keys(VEHICLE_TYPE_LABELS).filter(vt =>
+      services.some(s => s.category === 'Transportation' && s.vehicle_type === vt)
+    ),
+    [services],
+  );
+  const filteredServices = useMemo(() => services.filter(s => {
     if (categoryFilter && s.category !== categoryFilter) return false;
     if (categoryFilter === 'Transportation' && vehicleTypeFilter && s.vehicle_type !== vehicleTypeFilter) return false;
     return true;
-  });
+  }), [services, categoryFilter, vehicleTypeFilter]);
+  const selectedServiceIds = useMemo(() => new Set(selectedServices.map(s => s.id)), [selectedServices]);
 
   // ── Step 4a: Services — pick which ones (clean list, no expansion) ──
   const renderServicesSelect = () => (
@@ -1095,6 +1109,10 @@ export default function CustomBookingScreen() {
       keyExtractor={s => s.id}
       contentContainerStyle={s2.list}
       showsVerticalScrollIndicator={false}
+      initialNumToRender={8}
+      maxToRenderPerBatch={8}
+      windowSize={7}
+      removeClippedSubviews
       ListHeaderComponent={
         <View>
           {categories.length > 0 && (
@@ -1151,7 +1169,7 @@ export default function CustomBookingScreen() {
         </View>
       }
       renderItem={({ item: svc }) => {
-        const isSelected = !!selectedServices.find(s => s.id === svc.id);
+        const isSelected = selectedServiceIds.has(svc.id);
         const unavailable = isServiceUnavailableForTrip(svc);
         return (
           <TouchableOpacity
@@ -1161,7 +1179,7 @@ export default function CustomBookingScreen() {
             activeOpacity={unavailable ? 1 : 0.85}
           >
             {svc.image_url
-              ? <Image source={{ uri: svc.image_url }} style={s2.svcImg} contentFit="cover" />
+              ? <Image source={{ uri: svc.image_url }} style={s2.svcImg} contentFit="cover" cachePolicy="memory-disk" recyclingKey={svc.id} />
               : <View style={[s2.svcImg, s2.svcImgPlaceholder]}><Text style={{ fontSize: 26 }}>🛠️</Text></View>
             }
             <View style={s2.svcBody}>
@@ -1634,7 +1652,7 @@ export default function CustomBookingScreen() {
 
   return (
     <View style={s2.root}>
-      <LinearGradient colors={['#1a3a2a', '#2d5a40']} style={[s2.header, { paddingTop: insets.top + 12 }]}>
+      <LinearGradient colors={[T.coral, T.coralDark]} style={[s2.header, { paddingTop: insets.top + 12 }]}>
         <TouchableOpacity
           onPress={() => {
             if (step === 'dates') { router.back(); return; }

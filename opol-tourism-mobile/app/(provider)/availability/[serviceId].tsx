@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity,
   ActivityIndicator, RefreshControl, ScrollView, Modal, Alert,
@@ -262,16 +262,19 @@ export default function ServiceAvailabilityCalendarScreen() {
   const [detailDate, setDetailDate]   = useState<string | null>(null);
   const [saving, setSaving]           = useState<'morning' | 'afternoon' | null>(null);
 
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
   const load = useCallback(async () => {
     if (!serviceId) { setLoading(false); return; }
     try {
       const res = await providerApi.getServiceAvailability(serviceId);
+      if (!alive.current) return;
       setRawRows(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
       console.warn('Failed to load service availability:', err);
     }
-    setLoading(false);
-    setRefreshing(false);
+    if (alive.current) { setLoading(false); setRefreshing(false); }
   }, [serviceId]);
 
   useEffect(() => { load(); }, [load]);
@@ -312,7 +315,7 @@ export default function ServiceAvailabilityCalendarScreen() {
 
   // Transportation: toggle just one half via the detail sheet.
   const handleTogglePeriod = async (period: 'morning' | 'afternoon') => {
-    if (!detailDate || !serviceId) return;
+    if (!detailDate || !serviceId || saving) return;   // one save at a time — a second tap can't race the first
     if (bookedDays.get(detailDate)?.[period]) { tellBooked(detailDate); return; }
     const isCurrentlyBlocked = detailState[period];
     const newStatus: 'available' | 'blocked' = isCurrentlyBlocked ? 'available' : 'blocked';
@@ -365,7 +368,7 @@ export default function ServiceAvailabilityCalendarScreen() {
   };
 
   const applyWholeDayToggle = async (dateStr: string, newStatus: 'available' | 'blocked') => {
-    if (!serviceId) return;
+    if (!serviceId || saving) return;
     setSaving('morning'); // reuse as a generic "saving" flag for the whole-day case
     try {
       await providerApi.setServiceAvailability(serviceId, [dateStr], newStatus);
@@ -398,7 +401,7 @@ export default function ServiceAvailabilityCalendarScreen() {
 
   return (
     <View style={[s.root, { paddingTop: insets.top }]}>
-      <LinearGradient colors={['#7a1a1a', '#c73e2f']} style={s.header}>
+      <LinearGradient colors={['#e85d4f', '#c73e2f']} style={s.header}>
         <View style={s.headerRow}>
           <TouchableOpacity style={s.backBtn} onPress={() => router.back()}>
             <Ionicons name="arrow-back" size={22} color={T.white} />

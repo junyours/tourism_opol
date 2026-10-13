@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Companion;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
@@ -14,7 +15,10 @@ class CompanionController extends Controller
 {
     private function hasCountryColumn(): bool
     {
-        return Schema::hasColumn('companions', 'country');
+        // Asked several times per request; the answer only changes when a
+        // migration runs, so it is remembered for an hour instead of hitting
+        // the database's schema tables every time.
+        return Cache::remember('schema:companions.country', 3600, fn () => Schema::hasColumn('companions', 'country'));
     }
 
     // Country is only kept for foreign companions; anyone else is null.
@@ -51,6 +55,7 @@ class CompanionController extends Controller
         $checkedInNames = DB::table('visit_history')
             ->where('scanned_by', $touristId)
             ->whereNotNull('companion_name')
+            ->distinct()
             ->pluck('companion_name')
             ->map(fn ($n) => mb_strtolower(trim($n)))
             ->unique();

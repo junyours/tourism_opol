@@ -3,11 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class VisitApiController extends Controller
 {
-    // ── Same helper as SpotApiController ─────────────────────
     private function buildUrl(?string $imageUrl): ?string
     {
         if (!$imageUrl) return null;
@@ -28,16 +28,19 @@ class VisitApiController extends Controller
                 'tourist_attractions.id as spot_id',
                 'tourist_attractions.name as spot_name',
                 'barangays.name as barangay',
-                'tourist_attractions.image_url',        // ← raw path from DB
+                'tourist_attractions.image_url',
                 'tourist_attractions.average_rating'
             )
             ->orderByDesc('visit_history.visited_at')
             ->paginate(20);
 
+        $base = request()->getSchemeAndHttpHost();
+
         return response()->json([
-            // Run each visit's image_url through buildUrl before returning
-            'data' => collect($visits->items())->map(function ($visit) {
-                $visit->image_url = $this->buildUrl($visit->image_url);
+            'data' => collect($visits->items())->map(function ($visit) use ($base) {
+                $img = $visit->image_url;
+                $visit->image_url = !$img ? null
+                    : (str_starts_with($img, 'http') ? $img : $base . '/storage/' . $img);
                 return $visit;
             }),
             'meta' => [
@@ -50,19 +53,26 @@ class VisitApiController extends Controller
 
     public function stats()
     {
-        $userId     = auth()->id();
-        $totalSpots = DB::table('tourist_attractions')
-                        ->where('status', 'approved')
-                        ->whereNull('deleted_at')
-                        ->count();
+        $userId = auth()->id();
 
-        $visited = DB::table('visit_history')
-                     ->where('tourist_id', $userId)
-                     ->distinct('tourist_spot_id')
-                     ->count('tourist_spot_id');
+        // Same for every tourist, so cache it briefly.
+        $totalSpots = Cache::remember('profile:total_spots', 300, fn () =>
+            DB::table('tourist_attractions')
+                ->where('status', 'approved')
+                ->whereNull('deleted_at')
+                ->count()
+        );
+
+        // Visits + distinct spots in a single query.
+        $v = DB::table('visit_history')
+            ->where('tourist_id', $userId)
+            ->selectRaw('COUNT(*) as total_visits, COUNT(DISTINCT tourist_spot_id) as visited')
+            ->first();
+
+        $visited = (int) ($v->visited ?? 0);
 
         return response()->json([
-            'total_visits'       => DB::table('visit_history')->where('tourist_id', $userId)->count(),
+            'total_visits'       => (int) ($v->total_visits ?? 0),
             'visited_spots'      => $visited,
             'total_spots'        => $totalSpots,
             'completion_percent' => $totalSpots > 0 ? round(($visited / $totalSpots) * 100) : 0,

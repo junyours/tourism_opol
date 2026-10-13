@@ -1,13 +1,13 @@
-import React, { useState, useEffect, useCallback, useRef, memo } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
 import {
   View, Text, ScrollView, StyleSheet, TouchableOpacity,
-  ActivityIndicator, Dimensions, Alert, FlatList, Animated,
+  ActivityIndicator, Dimensions, Alert, FlatList, Animated, AppState,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { eventsApi } from '../../../services/api';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../../constants/theme';
 import dayjs from 'dayjs';
@@ -58,45 +58,49 @@ function ExpandableText({ text, expanded, onToggle, style }: {
 // zooms in/out as the page scrolls, tied to the parent ScrollView's
 // scrollY value.
 const EventImageHero = memo(function EventImageHero({
-  images, event, onBack, insetTop, scrollY,
+  images, event, onBack, insetTop, scrollY, active,
 }: {
-  images: string[]; event: any; onBack: () => void; insetTop: number; scrollY: Animated.Value;
+  images: string[]; event: any; onBack: () => void; insetTop: number; scrollY: Animated.Value; active: boolean;
 }) {
   const flatRef  = useRef<FlatList>(null);
-  const timer    = useRef<ReturnType<typeof setInterval> | null>(null);
   const curr     = useRef(0);
   const [dot, setDot] = useState(0);
   const progress = useRef(new Animated.Value(0)).current;
   const animRef  = useRef<Animated.CompositeAnimation | null>(null);
 
-  const startProgress = () => {
+  // Progress bar runs on the native thread (translateX), not the JS thread.
+  const startProgress = useCallback(() => {
+    animRef.current?.stop();
     progress.setValue(0);
-    animRef.current = Animated.timing(progress, { toValue: 1, duration: 4000, useNativeDriver: false });
+    animRef.current = Animated.timing(progress, { toValue: 1, duration: 4000, useNativeDriver: true });
     animRef.current.start();
-  };
+  }, [progress]);
 
+  // Auto-advances only while this screen is on top and the app is open.
   useEffect(() => {
-    if (!images.length) return;
+    if (images.length <= 1 || !active) {
+      animRef.current?.stop();
+      return;
+    }
     startProgress();
-    if (images.length <= 1) return;
-    timer.current = setInterval(() => {
+    const timer = setInterval(() => {
       curr.current = (curr.current + 1) % images.length;
       flatRef.current?.scrollToIndex({ index: curr.current, animated: true });
       setDot(curr.current);
       startProgress();
     }, 4000);
     return () => {
-      if (timer.current) clearInterval(timer.current);
-      if (animRef.current) animRef.current.stop();
+      clearInterval(timer);
+      animRef.current?.stop();
     };
-  }, [images]);
+  }, [images, active, startProgress]);
 
   const onScroll = (e: any) => {
     const idx = Math.round(e.nativeEvent.contentOffset.x / SW);
     if (idx !== curr.current) {
       curr.current = idx;
       setDot(idx);
-      startProgress();
+      if (active && images.length > 1) startProgress();
     }
   };
 
@@ -122,10 +126,14 @@ const EventImageHero = memo(function EventImageHero({
               pagingEnabled
               showsHorizontalScrollIndicator={false}
               onMomentumScrollEnd={onScroll}
-              keyExtractor={(_, i) => `img-${i}`}
+              keyExtractor={(uri, i) => `${i}-${uri}`}
+              getItemLayout={(_, index) => ({ length: SW, offset: SW * index, index })}
+              initialNumToRender={1}
+              maxToRenderPerBatch={2}
+              windowSize={3}
               renderItem={({ item }) => (
                 <View style={{ width: SW, height: HERO_H }}>
-                  <Image source={{ uri: item }} style={StyleSheet.absoluteFillObject} contentFit="cover" transition={600} />
+                  <Image source={{ uri: item }} style={StyleSheet.absoluteFillObject} contentFit="cover" transition={250} cachePolicy="memory-disk" />
                   <LinearGradient
                     colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.15)', 'rgba(0,0,0,0.75)']}
                     locations={[0, 0.45, 1]}
@@ -146,7 +154,8 @@ const EventImageHero = memo(function EventImageHero({
             {images.length > 1 && (
               <View style={ih.progressTrack}>
                 <Animated.View style={[ih.progressBar, {
-                  width: progress.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }),
+                  width: SW,
+                  transform: [{ translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [-SW, 0] }) }],
                 }]} />
               </View>
             )}
@@ -201,7 +210,7 @@ const EventImageHero = memo(function EventImageHero({
 export default function EventDetailScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, from } = useLocalSearchParams<{ id: string; from?: string }>();
 
   const [event, setEvent]     = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -210,13 +219,18 @@ export default function EventDetailScreen() {
   const [aboutExpanded, setAboutExpanded] = useState(false);
   const scrollY = useRef(new Animated.Value(0)).current;
 
+  // Ignore a late response if the screen was closed or the event changed.
+  const reqId = useRef(0);
+  useEffect(() => () => { reqId.current++; }, []);
+
   const load = useCallback(async () => {
+    const my = ++reqId.current;
     try {
       const res = await eventsApi.show(String(id));
-      setEvent(res.data ?? null);
+      if (my === reqId.current) setEvent(res.data ?? null);
     } catch {
     } finally {
-      setLoading(false);
+      if (my === reqId.current) setLoading(false);
     }
   }, [id]);
 
@@ -274,6 +288,33 @@ export default function EventDetailScreen() {
     }
   };
 
+  // Poster + gallery combined into one slider. Rebuilt only when the URLs
+  // actually change - it used to be a brand-new array on every render, which
+  // restarted the slideshow each time the Notify button changed state.
+  const heroKey = event
+    ? Array.from(new Set(
+        [event.poster_url, ...(Array.isArray(event.images) ? event.images : [])]
+          .filter((u: any) => typeof u === 'string' && u),
+      )).join('\n')
+    : '';
+  const heroImages = useMemo<string[]>(() => (heroKey ? heroKey.split('\n') : []), [heroKey]);
+
+  // The hero only auto-advances while this screen is on top and the app is open.
+  const [focused, setFocused]     = useState(true);
+  const [appActive, setAppActive] = useState(true);
+  useFocusEffect(useCallback(() => {
+    setFocused(true);
+    return () => setFocused(false);
+  }, []));
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', st => setAppActive(st === 'active'));
+    return () => sub.remove();
+  }, []);
+
+  const goBack = useCallback(() => {
+    router.back();
+  }, [router, from]);
+
   if (loading) {
     return <View style={s.center}><ActivityIndicator size="large" color={COLORS.primary} /></View>;
   }
@@ -283,7 +324,7 @@ export default function EventDetailScreen() {
       <View style={s.center}>
         <Ionicons name="alert-circle-outline" size={48} color={COLORS.textMuted} />
         <Text style={{ fontSize: FONTS.sizes.md, fontWeight: '700', color: COLORS.text, marginTop: SPACING.sm }}>Event not found</Text>
-        <TouchableOpacity onPress={() => router.back()} style={{ marginTop: SPACING.md }}>
+        <TouchableOpacity onPress={goBack} style={{ marginTop: SPACING.md }}>
           <Text style={{ color: COLORS.primary, fontWeight: '700' }}>Go back</Text>
         </TouchableOpacity>
       </View>
@@ -298,13 +339,6 @@ export default function EventDetailScreen() {
   const sameDay  = start.isSame(end, 'day');
   const hasContact = event.contact_person || event.contact_phone || event.contact_email;
 
-  // Poster + gallery combined into one slider — no separate "Gallery"
-  // section further down the page. Poster comes first, then whatever's
-  // in the gallery array, with any accidental duplicate/empty entries
-  // filtered out.
-  const heroImages: string[] = [event.poster_url, ...(Array.isArray(event.images) ? event.images : [])]
-    .filter(Boolean);
-
   return (
     <Animated.ScrollView
       style={s.root}
@@ -315,9 +349,10 @@ export default function EventDetailScreen() {
       <EventImageHero
         images={heroImages}
         event={event}
-        onBack={() => router.back()}
+        onBack={goBack}
         insetTop={insets.top}
         scrollY={scrollY}
+        active={focused && appActive}
       />
 
       <View style={s.body}>
@@ -504,7 +539,7 @@ const ih = StyleSheet.create({
   dots:         { position: 'absolute', bottom: 40, right: 16, flexDirection: 'column', gap: 5 },
   dot:          { width: 3, height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.3)' },
   dotActive:    { height: 18, backgroundColor: '#e85d4f' },
-  progressTrack:{ position: 'absolute', bottom: 28, left: 0, right: 0, height: 2, backgroundColor: 'rgba(255,255,255,0.1)' },
+  progressTrack:{ position: 'absolute', bottom: 28, left: 0, right: 0, height: 2, backgroundColor: 'rgba(255,255,255,0.1)', overflow: 'hidden' },
   progressBar:  { height: 2, backgroundColor: '#e85d4f', opacity: 0.85 },
   counterPill:  { position: 'absolute', right: 14, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(0,0,0,0.45)', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5 },
   counterTxt:   { color: 'rgba(255,255,255,0.9)', fontSize: 11, fontWeight: '700' },

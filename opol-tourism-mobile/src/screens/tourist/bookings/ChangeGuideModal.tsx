@@ -93,7 +93,7 @@ export default function ChangeGuideModal({
                 >
                   <View style={st.avatar}>
                     {storageUrl(g.avatar_url)
-                      ? <Image source={{ uri: storageUrl(g.avatar_url)! }} style={{ width: 48, height: 48, borderRadius: 24 }} contentFit="cover" />
+                      ? <Image source={{ uri: storageUrl(g.avatar_url)! }} style={{ width: 48, height: 48, borderRadius: 24 }} contentFit="cover" cachePolicy="memory-disk" recyclingKey={g.id} />
                       : <Text style={st.initials}>{String(g.full_name ?? '?').split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase()}</Text>}
                   </View>
                   <View style={{ flex: 1 }}>

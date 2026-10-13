@@ -133,7 +133,8 @@
                             <hr class="my-1">
                             @foreach($barangays as $b)
                             <div class="barangay-option {{ $b->id == $barangayId ? 'active' : '' }}"
-                                 onclick="selectBarangay({{ $b->id }}, '{{ $b->name }}')"
+                                 data-id="{{ $b->id }}" data-name="{{ $b->name }}"
+                                 onclick="selectBarangay({{ $b->id }}, this.dataset.name)"
                                  id="opt{{ $b->id }}">
                                 <span class="dot"></span>
                                 {{ $b->name }}
@@ -306,6 +307,12 @@ const OPOL_CENTER    = [124.5975, 8.5080];
 const OPOL_ZOOM      = 12;
 const MY_BARANGAY_ID = {{ $barangayId ?? 'null' }};
 
+// Escapes text before it goes into innerHTML (names with < > & ' " were breaking the list).
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+// List clicks look the item up by id instead of embedding its whole JSON in an onclick
+// attribute (which broke on apostrophes and bloated the page).
+const TYPE_KEY = { spot: 'spots', service: 'services', product: 'products' };
+
 const allSpots    = @json($spots);
 const allServices = @json($services);
 const allProducts = @json($products);
@@ -318,6 +325,22 @@ let pickingOnMap      = false;
 let currentTravelMode = 'driving';
 let isSatellite       = false;
 let activeBarangayId  = MY_BARANGAY_ID;
+
+// ── Smooth camera moves ───────────────────────────────────────────────────────
+// Every camera move (select a place, centre on Opol, show all pins, frame a route) uses the
+// same slow, eased glide, and always plays even when the computer has animations turned down.
+const CAM_MS = { select: 2400, opol: 2400, all: 2200, route: 2400 };
+const camEase = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;   // slow start, slow stop
+function glideTo(opts, ms) {
+    if (!map) return;
+    map.stop();                                   // interrupt a move in progress cleanly
+    map.flyTo({ curve: 1.25, speed: 0.6, easing: camEase, essential: true, duration: ms, ...opts });
+}
+function glideToBounds(bounds, opts, ms) {
+    if (!map) return;
+    map.stop();
+    map.fitBounds(bounds, { easing: camEase, essential: true, duration: ms, ...opts });
+}
 
 // ── Barangay dropdown ─────────────────────────────────────────────────────────
 function toggleBarangayDropdown() {
@@ -361,14 +384,14 @@ function renderList() {
     const container = document.getElementById('listContainer');
 
     const makeItem = (item, type, icon, color) => `
-        <div class="pin-item" onclick='selectItem(${JSON.stringify(item)}, "${type}")'>
+        <div class="pin-item" data-type="${type}" data-id="${esc(item.id)}">
             ${item.image_url
-                ? `<div class="item-thumb" style="background-image:url('${item.image_url}');"></div>`
+                ? `<div class="item-thumb" style="background-image:url('${esc(item.image_url)}');"></div>`
                 : `<div class="item-icon" style="background:${color}20;color:${color};"><i class="bi bi-${icon}"></i></div>`
             }
             <div class="item-info">
-                <div class="item-name">${item.name}</div>
-                <div class="item-sub">${item.barangay || ''}${(!item.latitude || !item.longitude) ? ' <span style="color:#e74c3c;font-weight:600;">· No location</span>' : ''}</div>
+                <div class="item-name">${esc(item.name)}</div>
+                <div class="item-sub">${esc(item.barangay || '')}${(!item.latitude || !item.longitude) ? ' <span style="color:#e74c3c;font-weight:600;">· No location</span>' : ''}</div>
             </div>
             <i class="bi bi-chevron-right item-arrow"></i>
         </div>`;
@@ -398,6 +421,15 @@ function renderList() {
         if (list) list.style.display = filters[type] ? 'block' : 'none';
     });
 }
+
+// One delegated listener for every list row.
+document.getElementById('listContainer').addEventListener('click', function (e) {
+    const row = e.target.closest('.pin-item');
+    if (!row) return;
+    const type = row.dataset.type;
+    const item = (getFiltered()[TYPE_KEY[type]] || []).find(i => String(i.id) === row.dataset.id);
+    if (item) selectItem(item, type);
+});
 
 // ── Map init ──────────────────────────────────────────────────────────────────
 if (!IS_TOKEN_SET) {
@@ -434,6 +466,8 @@ function createMarkerEl(color, icon, imageUrl) {
         const img = document.createElement('img');
         img.src = imageUrl;
         img.alt = '';
+        img.loading = 'lazy';
+        img.decoding = 'async';
         img.onerror = function() {
             // If image fails to load, fall back to icon
             this.remove();
@@ -505,9 +539,9 @@ function selectItem(item, type) {
     document.getElementById('detailDescription').textContent = item.description || 'No description available.';
 
     let meta = '';
-    if (item.barangay)      meta += `<div class="small mb-1"><i class="bi bi-geo-alt me-2 text-muted"></i>${item.barangay}</div>`;
-    if (item.contact_phone) meta += `<div class="small mb-1"><i class="bi bi-telephone me-2 text-muted"></i>${item.contact_phone}</div>`;
-    if (item.contact_email) meta += `<div class="small mb-1"><i class="bi bi-envelope me-2 text-muted"></i>${item.contact_email}</div>`;
+    if (item.barangay)      meta += `<div class="small mb-1"><i class="bi bi-geo-alt me-2 text-muted"></i>${esc(item.barangay)}</div>`;
+    if (item.contact_phone) meta += `<div class="small mb-1"><i class="bi bi-telephone me-2 text-muted"></i>${esc(item.contact_phone)}</div>`;
+    if (item.contact_email) meta += `<div class="small mb-1"><i class="bi bi-envelope me-2 text-muted"></i>${esc(item.contact_email)}</div>`;
     // Transportation is priced by base fare + per km, not a single price.
     if (item.base_fare != null || item.price_per_km != null) {
         const parts = [];
@@ -524,12 +558,15 @@ function selectItem(item, type) {
 
     const panel = document.getElementById('detailsPanel');
     const arrow = document.getElementById('collapseArrowRight');
+    const panelWasOpen = panel.classList.contains('open');
     panel.classList.add('open');
     arrow.classList.add('visible');
 
     if (IS_TOKEN_SET && item.latitude && item.longitude) {
-        map.flyTo({ center: [item.longitude, item.latitude], zoom: 15, duration: 1500 });
-        setTimeout(() => map.resize(), 50);
+        // The details panel slides open over 0.3 s and shrinks the map. Resize once that is
+        // done, then glide, so the camera doesn't jump while the map is changing size.
+        const go = () => { map.resize(); glideTo({ center: [item.longitude, item.latitude], zoom: 15 }, CAM_MS.select); };
+        if (panelWasOpen) go(); else setTimeout(go, 330);
     }
 
     document.getElementById('addressSearchBox').classList.remove('show');
@@ -563,7 +600,14 @@ function toggleMapStyle() {
     isSatellite = !isSatellite;
     map.setStyle(isSatellite ? 'mapbox://styles/mapbox/satellite-v9' : 'mapbox://styles/mapbox/streets-v12');
     btn.innerHTML = isSatellite ? '<i class="bi bi-map"></i> Streets' : '<i class="bi bi-satellite"></i> Satellite';
-    map.once('style.load', addMarkers);
+    map.once('style.load', () => {
+        addMarkers();
+        if (startMarker && selectedItem && selectedItem.latitude && selectedItem.longitude) {
+            const ll = startMarker.getLngLat();
+            currentRoute = null;                      // the style change wiped the line
+            drawRoute(ll.lng, ll.lat, false);         // restore it instantly
+        }
+    });
 }
 
 // Zoom out just enough to show every pin that is currently shown — a pin far from the
@@ -576,15 +620,15 @@ function fitAllPins() {
         if (!filters[t]) return;
         markers[t].forEach(m => { b.extend(m.getLngLat()); n++; });
     });
-    if (n > 0) map.fitBounds(b, { padding: 70, maxZoom: 16, duration: 800 });
+    if (n > 0) glideToBounds(b, { padding: 70, maxZoom: 16 }, CAM_MS.all);
 }
 
 function centerToOpol() {
     if (!map) return;
     const n = document.getElementById('opolCenterNotification');
     n.classList.add('show');
-    map.flyTo({ center: OPOL_CENTER, zoom: OPOL_ZOOM, duration: 1200 });
-    setTimeout(() => n.classList.remove('show'), 1500);
+    glideTo({ center: OPOL_CENTER, zoom: OPOL_ZOOM, bearing: 0, pitch: 0 }, CAM_MS.opol);
+    setTimeout(() => n.classList.remove('show'), CAM_MS.opol);
 }
 
 // ── Routing helpers ───────────────────────────────────────────────────────────
@@ -668,43 +712,102 @@ function setStartMarker(lng, lat, isGps = false) {
         .addTo(map);
 }
 
-function drawRoute(startLng, startLat) {
+// ── Route drawing ─────────────────────────────────────────────────────────────
+//  • A new route draws in along its length (GPU line-gradient, so it stays smooth).
+//  • The line it replaces fades out at the same time.
+//  • Clearing fades the line out. The camera glides along the whole time.
+const ROUTE_COLORS    = { driving: '#4a90e2', walking: '#2ecc71', cycling: '#f39c12' };
+const ROUTE_REVEAL_MS = 2400;  // new line draws in
+const ROUTE_FADE_MS   = 1200;  // old line fades out
+let routeReq     = 0;          // bumped on every new/cleared route so stale responses are ignored
+let routeAnimId  = 0;          // bumped to stop a reveal in progress
+let routeSeq     = 0;
+let currentRoute = null;       // { id } of the line that is on the map now
+
+const lineOf = coords => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: coords }, properties: {} });
+function hexToRgba(hex, a) {
+    const n = parseInt(hex.slice(1), 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+// Colour the first p (0..1) of the line, leave the rest invisible.
+function routeGradient(color, p) {
+    if (p >= 0.999) return ['interpolate', ['linear'], ['line-progress'], 0, color, 1, color];
+    const q = Math.max(p, 0.001);
+    return ['interpolate', ['linear'], ['line-progress'],
+        0, color, q, color, Math.min(q + 0.0005, 0.9995), hexToRgba(color, 0), 1, hexToRgba(color, 0)];
+}
+function fadeOutRoute(r) {
+    if (!r || !map) return;
+    if (map.getLayer(r.id)) map.setPaintProperty(r.id, 'line-opacity', 0);
+    setTimeout(() => {
+        if (map.getLayer(r.id))  map.removeLayer(r.id);
+        if (map.getSource(r.id)) map.removeSource(r.id);
+    }, ROUTE_FADE_MS + 80);
+}
+function revealRoute(r, color, animate) {
+    const id = ++routeAnimId;
+    if (!animate) {
+        map.setPaintProperty(r.id, 'line-gradient', routeGradient(color, 1));
+        return;
+    }
+    const t0 = performance.now();
+    (function frame(now) {
+        if (id !== routeAnimId || !map.getLayer(r.id)) return;      // cancelled by a newer route / clear
+        const t = Math.min((now - t0) / ROUTE_REVEAL_MS, 1);
+        map.setPaintProperty(r.id, 'line-gradient', routeGradient(color, camEase(t)));
+        if (t < 1) requestAnimationFrame(frame);
+    })(t0);
+}
+
+function drawRoute(startLng, startLat, animate = true) {
     if (!selectedItem?.latitude || !selectedItem?.longitude) {
         alert('This item has no location set.'); return;
     }
     const mode = currentTravelMode;
-    fetch(`https://api.mapbox.com/directions/v5/mapbox/${mode}/${startLng},${startLat};${selectedItem.longitude},${selectedItem.latitude}?geometries=geojson&access_token=${MAPBOX_TOKEN}`)
+    const req  = ++routeReq;
+    // overview=full returns every bend of the road (the default is a simplified, angular line).
+    fetch(`https://api.mapbox.com/directions/v5/mapbox/${mode}/${startLng},${startLat};${selectedItem.longitude},${selectedItem.latitude}?geometries=geojson&overview=full&access_token=${MAPBOX_TOKEN}`)
         .then(r => r.json())
         .then(data => {
+            if (req !== routeReq) return;                      // a newer request (or Clear) won
             if (!data.routes?.length) { alert(`No route found for ${mode}.`); return; }
-            const route = data.routes[0];
-            showRouteInfo(route.distance, route.duration, mode);
-            if (map.getSource('route')) {
-                map.getSource('route').setData(route.geometry);
-            } else {
-                map.addSource('route', { type: 'geojson', data: route.geometry });
-                map.addLayer({
-                    id: 'route', type: 'line', source: 'route',
-                    layout: { 'line-join': 'round', 'line-cap': 'round' },
-                    paint: {
-                        'line-color': { driving: '#4a90e2', walking: '#2ecc71', cycling: '#f39c12' }[mode] || '#4a90e2',
-                        'line-width': 5,
-                        'line-opacity': 0.8
-                    }
-                });
-            }
+            const route  = data.routes[0];
             const coords = route.geometry.coordinates;
-            map.fitBounds(
-                coords.reduce((b, c) => b.extend(c), new mapboxgl.LngLatBounds(coords[0], coords[0])),
-                { padding: 80 }
-            );
+            const color  = ROUTE_COLORS[mode] || '#4a90e2';
+            showRouteInfo(route.distance, route.duration, mode);
+
+            // Old line fades away while the new one draws in.
+            if (currentRoute) fadeOutRoute(currentRoute);
+
+            const id = 'route-' + (++routeSeq);
+            map.addSource(id, { type: 'geojson', lineMetrics: true, data: lineOf(coords) });
+            map.addLayer({
+                id, type: 'line', source: id,
+                layout: { 'line-join': 'round', 'line-cap': 'round' },
+                paint: {
+                    'line-color': color,
+                    'line-width': 5,
+                    'line-opacity': 0.85,
+                    'line-opacity-transition': { duration: ROUTE_FADE_MS },
+                    'line-gradient': routeGradient(color, animate ? 0 : 1),
+                }
+            });
+            currentRoute = { id };
+            revealRoute(currentRoute, color, animate);
+
+            // Camera glides to frame the whole route while the line draws.
+            const routeBounds = coords.reduce((b, c) => b.extend(c), new mapboxgl.LngLatBounds(coords[0], coords[0]));
+            if (animate) glideToBounds(routeBounds, { padding: 80, maxZoom: 17 }, CAM_MS.route);
+            else         map.fitBounds(routeBounds, { padding: 80, maxZoom: 17, duration: 0 });
             document.getElementById('clearRouteBtn').style.display = 'block';
-        });
+        })
+        .catch(() => {});
 }
 
 function clearRoute() {
-    if (map?.getLayer('route'))  map.removeLayer('route');
-    if (map?.getSource('route')) map.removeSource('route');
+    routeReq++;          // ignore any route response still on its way
+    routeAnimId++;       // stop a reveal in progress
+    if (currentRoute) { fadeOutRoute(currentRoute); currentRoute = null; }
     if (startMarker) { startMarker.remove(); startMarker = null; }
     document.getElementById('clearRouteBtn').style.display = 'none';
     hideRouteInfo();
@@ -722,11 +825,15 @@ function toggleFilter(type) {
 }
 
 // ── Search ────────────────────────────────────────────────────────────────────
+let searchTimer = null;
 document.getElementById('searchInput').addEventListener('input', function() {
-    const q = this.value.toLowerCase();
-    document.querySelectorAll('.pin-item').forEach(el => {
-        el.style.display = (el.querySelector('.item-name')?.textContent.toLowerCase() || '').includes(q) ? 'flex' : 'none';
-    });
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+        const q = this.value.toLowerCase();
+        document.querySelectorAll('.pin-item').forEach(el => {
+            el.style.display = (el.querySelector('.item-name')?.textContent.toLowerCase() || '').includes(q) ? 'flex' : 'none';
+        });
+    }, 120);
 });
 
 // ── Init ──────────────────────────────────────────────────────────────────────

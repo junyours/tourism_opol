@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View, Text, Modal, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator,
 } from 'react-native';
@@ -57,17 +57,26 @@ export default function ResubmitCustomServiceModal({
 
   // Tour days, plus the day after the last one (a ride or a check-out
   // may fall then).
-  const tripDates: string[] = [];
-  if (tripStart && tripEnd) {
-    let c = new Date(tripStart);
-    const end = new Date(tripEnd);
-    while (c <= end && tripDates.length < 10) {
-      tripDates.push(fmtDate(c));
-      c = new Date(c.getTime() + DAY);
+  const tripDates = useMemo(() => {
+    const out: string[] = [];
+    if (tripStart && tripEnd) {
+      let c = new Date(tripStart);
+      const end = new Date(tripEnd);
+      while (c <= end && out.length < 10) {
+        out.push(fmtDate(c));
+        c = new Date(c.getTime() + DAY);
+      }
     }
-  }
-  const extraDay = tripEnd ? fmtDate(new Date(new Date(tripEnd).getTime() + DAY)) : '';
-  const pickable = (isTransport || isAccommodation) && extraDay ? [...tripDates, extraDay] : tripDates;
+    return out;
+  }, [tripStart, tripEnd]);
+  const extraDay = useMemo(
+    () => (tripEnd ? fmtDate(new Date(new Date(tripEnd).getTime() + DAY)) : ''),
+    [tripEnd],
+  );
+  const pickable = useMemo(
+    () => ((isTransport || isAccommodation) && extraDay ? [...tripDates, extraDay] : tripDates),
+    [isTransport, isAccommodation, extraDay, tripDates],
+  );
 
   // Start from what was originally requested.
   useEffect(() => {

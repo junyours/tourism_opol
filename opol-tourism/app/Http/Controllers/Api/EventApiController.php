@@ -9,6 +9,7 @@ use App\Models\EventCheckIn;
 use App\Models\EventNotification;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 
 class EventApiController extends Controller
 {
@@ -166,11 +167,15 @@ class EventApiController extends Controller
             'status'      => $this->statusLabel($e->computed_status),
             'is_past'     => $e->is_past,
             'cancellation_note' => $e->cancellation_note,
+            // Full text on the detail screen; a short ~140-character preview in
+            // lists (the list cards show a 2-line description under the photo).
+            'description' => $full
+                ? $e->description
+                : Str::limit(trim(strip_tags((string) $e->description)), 140),
         ];
 
         if ($full) {
             $base += [
-                'description'            => $e->description,
                 'venue'                  => $e->venue,
                 'images'                 => collect($e->images ?? [])->map(fn($i) => $this->buildUrl($i))->filter()->values(),
                 'contact_person'         => $e->contact_person,

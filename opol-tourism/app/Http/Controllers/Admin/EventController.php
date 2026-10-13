@@ -17,6 +17,22 @@ use Intervention\Image\Drivers\Gd\Driver;
 
 class EventController extends Controller
 {
+    private static ?bool $hasCountryCol = null;
+
+    private function hasCountryColumn(): bool
+    {
+        return self::$hasCountryCol ??= \Illuminate\Support\Facades\Cache::rememberForever(
+            'schema:event_check_ins.country',
+            fn () => Schema::hasColumn('event_check_ins', 'country')
+        );
+    }
+
+    private function imageManager(): ImageManager
+    {
+        static $m = null;
+        return $m ??= new ImageManager(new Driver());
+    }
+
     private function getImageUrl($path)
     {
         if (!$path) return null;
@@ -81,29 +97,42 @@ class EventController extends Controller
         // (no separate pagination) since archived events are rarely a
         // huge list; the standalone archived() page/route below still
         // exists as a fallback but the UI no longer links to it.
+        // Only the columns the Archived modal shows (skips the big QR data URI).
         $archivedEvents = Event::where('is_archived', true)
             ->orderBy('updated_at', 'desc')
             ->limit(50)
-            ->get();
+            ->get(['id', 'name', 'poster_url', 'start_date', 'updated_at']);
         foreach ($archivedEvents as $archivedEvent) {
             $archivedEvent->poster_url = $this->getImageUrl($archivedEvent->poster_url);
         }
 
+        // 7 separate COUNT queries -> 1 query (same definitions as before).
+        $n = now();
+        $row = Event::selectRaw(
+            "SUM(is_archived = 0) as total,
+             SUM(is_archived = 0 AND start_date > ? AND status != 'cancelled') as upcoming,
+             SUM(is_archived = 0 AND start_date <= ? AND end_date >= ? AND status != 'cancelled') as ongoing,
+             SUM(is_archived = 0 AND end_date < ?) as past,
+             SUM(is_archived = 1) as archived,
+             SUM(is_archived = 0 AND type = 'event') as events,
+             SUM(is_archived = 0 AND type = 'activity') as activities",
+            [$n, $n, $n, $n]
+        )->first();
         $stats = [
-            'total'     => Event::where('is_archived', false)->count(),
-            'upcoming'  => Event::where('is_archived', false)->where('start_date', '>', now())->where('status', '!=', 'cancelled')->count(),
-            'ongoing'   => Event::where('is_archived', false)->where('start_date', '<=', now())->where('end_date', '>=', now())->where('status', '!=', 'cancelled')->count(),
-            'past'      => Event::where('is_archived', false)->where('end_date', '<', now())->count(),
-            'archived'  => Event::where('is_archived', true)->count(),
-            // Type split, shown as a secondary breakdown on the index page.
-            'events'    => Event::where('is_archived', false)->where('type', 'event')->count(),
-            'activities'=> Event::where('is_archived', false)->where('type', 'activity')->count(),
+            'total'      => (int) $row->total,
+            'upcoming'   => (int) $row->upcoming,
+            'ongoing'    => (int) $row->ongoing,
+            'past'       => (int) $row->past,
+            'archived'   => (int) $row->archived,
+            'events'     => (int) $row->events,
+            'activities' => (int) $row->activities,
         ];
 
         // Top 3 cards — highest attendance across all non-archived
         // events (naturally biased toward past/ongoing ones, since
         // upcoming events haven't had any check-ins yet).
         $topEvents = Event::where('is_archived', false)
+            ->select(['id', 'name', 'poster_url'])
             ->withCount('checkIns')
             ->orderByDesc('check_ins_count')
             ->limit(3)
@@ -169,7 +198,7 @@ class EventController extends Controller
 
         if ($request->hasFile('poster_image')) {
             $fileName = 'events/' . $validated['id'] . '/poster.jpg';
-            $manager  = new ImageManager(new Driver());
+            $manager  = $this->imageManager();
             $img      = $manager->read($request->file('poster_image'))->scale(width: 1200);
             $stored   = Storage::disk('public')->put($fileName, $img->toJpeg(70));
             if ($stored) $validated['poster_url'] = $fileName;
@@ -179,7 +208,7 @@ class EventController extends Controller
         if ($request->hasFile('gallery_images')) {
             foreach ($request->file('gallery_images') as $i => $img) {
                 $fileName = 'events/' . $validated['id'] . '/gallery_' . ($i + 1) . '.jpg';
-                $manager  = new ImageManager(new Driver());
+                $manager  = $this->imageManager();
                 $processed = $manager->read($img)->scale(width: 900);
                 $stored = Storage::disk('public')->put($fileName, $processed->toJpeg(65));
                 if ($stored) $galleryPaths[] = $fileName;
@@ -196,23 +225,27 @@ class EventController extends Controller
 
     public function show($id)
     {
-        $event = Event::with('creator')->findOrFail($id);
+        $event = Event::findOrFail($id);
         $event->poster_url = $this->getImageUrl($event->poster_url);
         if ($event->images) {
             $event->images = collect($event->images)->map(fn($i) => $this->getImageUrl($i))->toArray();
         }
 
-        $attendeeCount = EventCheckIn::where('event_id', $event->id)->count();
         $recentCheckIns = EventCheckIn::where('event_id', $event->id)
             ->orderByDesc('checked_in_at')
             ->paginate(10, ['*'], 'checkins_page');
+        // The paginator already ran COUNT(*) — reuse it instead of a 2nd query.
+        $attendeeCount = $recentCheckIns->total();
 
         // Demographic breakdown — fills the empty space below the QR
         // card in the sidebar. Counts, not percentages, computed here;
         // the view works out bar widths as a percentage of
         // $attendeeCount itself (with a zero-count guard).
-        $maleCount   = EventCheckIn::where('event_id', $event->id)->where('sex', 'Male')->count();
-        $femaleCount = EventCheckIn::where('event_id', $event->id)->where('sex', 'Female')->count();
+        // Male + Female: 2 queries -> 1.
+        $sex = EventCheckIn::where('event_id', $event->id)
+            ->selectRaw("SUM(sex = 'Male') as m, SUM(sex = 'Female') as f")->first();
+        $maleCount   = (int) ($sex->m ?? 0);
+        $femaleCount = (int) ($sex->f ?? 0);
 
         $originCounts = EventCheckIn::where('event_id', $event->id)
             ->whereNotNull('origin')
@@ -223,7 +256,7 @@ class EventController extends Controller
         // Foreign attendees grouped by country (empty until the country
         // column exists and check-ins start recording it).
         $countryRows = collect();
-        if (Schema::hasColumn('event_check_ins', 'country')) {
+        if ($this->hasCountryColumn()) {
             $countryRows = EventCheckIn::where('event_id', $event->id)
                 ->where('origin', 'foreign')
                 ->whereNotNull('country')
@@ -278,7 +311,7 @@ class EventController extends Controller
         if ($request->hasFile('poster_image')) {
             // Case 1: a brand-new file was uploaded for the featured slot.
             $fileName = 'events/' . $event->id . '/poster.jpg';
-            $manager  = new ImageManager(new Driver());
+            $manager  = $this->imageManager();
             $img      = $manager->read($request->file('poster_image'))->scale(width: 1200);
             $stored   = Storage::disk('public')->put($fileName, $img->toJpeg(70));
             if ($stored) {
@@ -313,7 +346,7 @@ class EventController extends Controller
         if ($request->hasFile('gallery_images')) {
             foreach ($request->file('gallery_images') as $i => $img) {
                 $fileName  = 'events/' . $event->id . '/gallery_' . time() . '_' . ($i + 1) . '.jpg';
-                $manager   = new ImageManager(new Driver());
+                $manager   = $this->imageManager();
                 $processed = $manager->read($img)->scale(width: 900);
                 $stored    = Storage::disk('public')->put($fileName, $processed->toJpeg(65));
                 if ($stored) $keptGalleryPaths[] = $fileName;

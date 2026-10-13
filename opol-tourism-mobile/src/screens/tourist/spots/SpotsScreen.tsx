@@ -1,9 +1,10 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef, memo } from 'react';
 import {
   View, Text, FlatList, TextInput, TouchableOpacity,
-  StyleSheet, ActivityIndicator, RefreshControl, Image,
+  StyleSheet, ActivityIndicator, RefreshControl,
   ScrollView, Dimensions,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -13,10 +14,17 @@ import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../../constants/theme
 
 const { width: SW } = Dimensions.get('window');
 
+// Spots are loaded 12 at a time and more are added as you scroll down
+// (it used to download 50 full cards in one go).
+const PER_PAGE = 12;
+const CARD_GRAD = ['transparent', 'rgba(0,0,0,0.65)'] as const;
+
 // ── Facebook-style Spot Card ──────────────────────────────────
-function SpotCard({ item, onPress }: { item: any; onPress: () => void }) {
+// Memoized: typing in the search box or opening the barangay dropdown no
+// longer re-renders every card.
+const SpotCard = memo(function SpotCard({ item, onPress }: { item: any; onPress: (item: any) => void }) {
   return (
-    <TouchableOpacity style={s.card} onPress={onPress} activeOpacity={0.92}>
+    <TouchableOpacity style={s.card} onPress={() => onPress(item)} activeOpacity={0.92}>
 
       {/* Hero Image — tall like Facebook post */}
       <View style={s.heroWrap}>
@@ -24,7 +32,10 @@ function SpotCard({ item, onPress }: { item: any; onPress: () => void }) {
           <Image
             source={{ uri: item.image_url }}
             style={StyleSheet.absoluteFillObject}
-            resizeMode="cover"
+            contentFit="cover"
+            transition={150}
+            cachePolicy="memory-disk"
+            recyclingKey={String(item.id)}
           />
         ) : (
           <LinearGradient colors={COLORS.gradient} style={StyleSheet.absoluteFillObject}>
@@ -34,7 +45,7 @@ function SpotCard({ item, onPress }: { item: any; onPress: () => void }) {
           </LinearGradient>
         )}
         <LinearGradient
-          colors={['transparent', 'rgba(0,0,0,0.65)']}
+          colors={CARD_GRAD}
           style={StyleSheet.absoluteFillObject}
         />
 
@@ -114,37 +125,91 @@ function SpotCard({ item, onPress }: { item: any; onPress: () => void }) {
       </View>
     </TouchableOpacity>
   );
-}
+});
 
 export default function SpotsScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
 
   const [spots, setSpots]           = useState<any[]>([]);
+  const [total, setTotal]           = useState(0);
+  const [page, setPage]             = useState(1);
+  const [lastPage, setLastPage]     = useState(1);
   const [categories, setCategories] = useState<any[]>([]);
   const [barangays, setBarangays]   = useState<{ id: number; name: string }[]>([]);
-  const [search, setSearch]         = useState('');
+  const [search, setSearch]         = useState('');   // what's typed
+  const [query, setQuery]           = useState('');   // what's actually searched (debounced)
   const [catId, setCatId]           = useState('');
   const [brgyId, setBrgyId]         = useState<number | ''>('');
-  const [loading, setLoading]       = useState(true);
+  const [loading, setLoading]       = useState(true);     // first load only
+  const [fetching, setFetching]     = useState(false);    // a filter/search change is loading
+  const [loadingMore, setLoadingMore] = useState(false);  // next page is loading
   const [refreshing, setRefreshing] = useState(false);
   const [showBrgyPicker, setShowBrgyPicker] = useState(false);
   const [headerH, setHeaderH]       = useState(0);
 
-  const load = useCallback(async () => {
+  const reqId = useRef(0);
+
+  // Wait for a short pause in typing before searching, instead of calling
+  // the server on every single keystroke.
+  useEffect(() => {
+    const t = setTimeout(() => setQuery(search.trim()), 350);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  // Loads one page. A newer request always wins: a slow older response can
+  // no longer overwrite a newer one (e.g. while typing quickly).
+  const fetchPage = useCallback(async (pageNum: number, fresh: boolean = false) => {
+    const my = ++reqId.current;
+    if (pageNum === 1) setFetching(true); else setLoadingMore(true);
     try {
-      const res = await spotsApi.list({ search, category_id: catId, barangay_id: brgyId, per_page: 50 });
-      setSpots(res.data.data ?? []);
+      const res = await spotsApi.list(
+        { search: query, category_id: catId, barangay_id: brgyId, per_page: PER_PAGE, page: pageNum },
+        fresh ? { fresh: true } : undefined,
+      );
+      if (my !== reqId.current) return;
+      const rows: any[] = res.data?.data ?? [];
+      const meta = res.data?.meta;
+      setSpots(prev => pageNum === 1 ? rows : [...prev, ...rows.filter(r => !prev.some(p => p.id === r.id))]);
+      setPage(meta?.current_page ?? pageNum);
+      setLastPage(meta?.last_page ?? pageNum);
+      setTotal(meta?.total ?? rows.length);
     } catch {}
-    finally { setLoading(false); setRefreshing(false); }
-  }, [search, catId, brgyId]);
+    finally {
+      if (my === reqId.current) {
+        setLoading(false); setFetching(false); setLoadingMore(false); setRefreshing(false);
+      }
+    }
+  }, [query, catId, brgyId]);
+
+  useEffect(() => { fetchPage(1); }, [fetchPage]);
 
   useEffect(() => {
-    spotsApi.categories().then(r => setCategories(r.data.data ?? r.data ?? []));
-    spotsApi.barangays().then(r => setBarangays(r.data.data ?? []));
+    spotsApi.categories().then(r => setCategories(r.data.data ?? r.data ?? [])).catch(() => {});
+    spotsApi.barangays().then(r => setBarangays(r.data.data ?? [])).catch(() => {});
   }, []);
 
-  useEffect(() => { setLoading(true); load(); }, [search, catId, brgyId]);
+  const onRefresh = useCallback(() => { setRefreshing(true); fetchPage(1, true); }, [fetchPage]);
+
+  const loadMore = useCallback(() => {
+    if (loading || fetching || loadingMore || page >= lastPage) return;
+    fetchPage(page + 1);
+  }, [loading, fetching, loadingMore, page, lastPage, fetchPage]);
+
+  const openSpot = useCallback((item: any) => {
+    router.push({ pathname: '/(tourist)/spots/[id]', params: { id: String(item.id) } } as any);
+  }, [router]);
+
+  const renderSpot = useCallback(({ item }: { item: any }) => (
+    <SpotCard item={item} onPress={openSpot} />
+  ), [openSpot]);
+
+  const clearAll = useCallback(() => {
+    setCatId(''); setBrgyId(''); setSearch(''); setQuery('');
+  }, []);
+
+  const chipData = useMemo(() => [{ id: 'all', name: 'All' }, ...categories], [categories]);
+  const brgyData = useMemo(() => [{ id: '' as any, name: 'All Barangays' }, ...barangays], [barangays]);
 
   const hasFilter = !!catId || !!brgyId || !!search.trim();
   const brgyLabel = brgyId
@@ -163,7 +228,7 @@ export default function SpotsScreen() {
         <View style={s.titleRow}>
           <View>
             <Text style={s.title}>Tourist Spots</Text>
-            <Text style={s.subtitle}>{spots.length} spots in Opol</Text>
+            <Text style={s.subtitle}>{total} spots in Opol</Text>
           </View>
           <TouchableOpacity
             style={s.navFab}
@@ -190,9 +255,10 @@ export default function SpotsScreen() {
             placeholderTextColor="rgba(255,255,255,0.55)"
             value={search}
             onChangeText={setSearch}
+            returnKeyType="search"
           />
           {search.length > 0 && (
-            <TouchableOpacity onPress={() => setSearch('')}>
+            <TouchableOpacity onPress={() => { setSearch(''); setQuery(''); }}>
               <Ionicons name="close-circle" size={16} color="rgba(255,255,255,0.7)" />
             </TouchableOpacity>
           )}
@@ -202,9 +268,10 @@ export default function SpotsScreen() {
         <FlatList
           horizontal
           showsHorizontalScrollIndicator={false}
-          data={[{ id: 'all', name: 'All' }, ...categories]}
+          data={chipData}
           keyExtractor={(_, i) => `cat-${i}`}
           contentContainerStyle={s.chipRow}
+          keyboardShouldPersistTaps="handled"
           renderItem={({ item }) => {
             const active = item.id === 'all' ? catId === '' : catId === String(item.id);
             return (
@@ -235,11 +302,11 @@ export default function SpotsScreen() {
         {hasFilter && (
           <View style={s.activeBar}>
             <Text style={s.activeTxt}>
-              <Text style={{ fontWeight: '800' }}>{spots.length}</Text> result{spots.length !== 1 ? 's' : ''}
+              <Text style={{ fontWeight: '800' }}>{total}</Text> result{total !== 1 ? 's' : ''}
               {brgyId ? ` · ${barangays.find(b => b.id === brgyId)?.name ?? ''}` : ''}
               {catId ? ` · ${categories.find(c => String(c.id) === catId)?.name ?? ''}` : ''}
             </Text>
-            <TouchableOpacity onPress={() => { setCatId(''); setBrgyId(''); setSearch(''); }}>
+            <TouchableOpacity onPress={clearAll}>
               <Text style={s.clearTxt}>Clear all</Text>
             </TouchableOpacity>
           </View>
@@ -252,7 +319,7 @@ export default function SpotsScreen() {
           <TouchableOpacity style={s.dropBackdrop} activeOpacity={1} onPress={() => setShowBrgyPicker(false)} />
           <View style={[s.dropList, { top: headerH }]}>
             <ScrollView style={{ maxHeight: 260 }} showsVerticalScrollIndicator={false}>
-              {[{ id: '' as any, name: 'All Barangays' }, ...barangays].map(b => {
+              {brgyData.map(b => {
                 const isActive = b.id === brgyId;
                 return (
                   <TouchableOpacity
@@ -281,33 +348,39 @@ export default function SpotsScreen() {
         <FlatList
           data={spots}
           keyExtractor={i => String(i.id)}
-          renderItem={({ item }) => (
-            <SpotCard
-              item={item}
-              onPress={() => router.push({ pathname: '/(tourist)/spots/[id]', params: { id: String(item.id) } } as any)}
-            />
-          )}
+          renderItem={renderSpot}
           // ✅ No numColumns — single column feed like Facebook
-          contentContainerStyle={s.list}
+          contentContainerStyle={[s.list, fetching && !refreshing && { opacity: 0.55 }]}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          initialNumToRender={4}
+          maxToRenderPerBatch={4}
+          windowSize={7}
+          onEndReached={loadMore}
+          onEndReachedThreshold={0.5}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
-              onRefresh={() => { setRefreshing(true); load(); }}
+              onRefresh={onRefresh}
               tintColor={COLORS.primary}
             />
           }
+          ListFooterComponent={
+            loadingMore ? <ActivityIndicator style={s.footerLoad} size="small" color={COLORS.primary} /> : null
+          }
           ListEmptyComponent={
-            <View style={s.empty}>
-              <Text style={{ fontSize: 56 }}>🔍</Text>
-              <Text style={s.emptyTitle}>No spots found</Text>
-              <Text style={s.emptySub}>Try different filters</Text>
-              {hasFilter && (
-                <TouchableOpacity style={s.clearBtn} onPress={() => { setCatId(''); setBrgyId(''); setSearch(''); }}>
-                  <Text style={s.clearBtnTxt}>Clear filters</Text>
-                </TouchableOpacity>
-              )}
-            </View>
+            fetching ? null : (
+              <View style={s.empty}>
+                <Text style={{ fontSize: 56 }}>🔍</Text>
+                <Text style={s.emptyTitle}>No spots found</Text>
+                <Text style={s.emptySub}>Try different filters</Text>
+                {hasFilter && (
+                  <TouchableOpacity style={s.clearBtn} onPress={clearAll}>
+                    <Text style={s.clearBtnTxt}>Clear filters</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            )
           }
         />
       )}
@@ -318,6 +391,7 @@ export default function SpotsScreen() {
 const s = StyleSheet.create({
   root:             { flex: 1, backgroundColor: '#f0f2f5' }, // Facebook-like bg
   center:           { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  footerLoad:       { paddingVertical: 16 },
 
   // ── Header ──
   header:           { paddingHorizontal: SPACING.md, paddingBottom: SPACING.sm },

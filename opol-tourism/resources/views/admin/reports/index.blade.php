@@ -324,14 +324,25 @@ const reportContentEl = document.getElementById('reportContent');
 const builderForm      = document.getElementById('builderForm');
 let fetchAbortController = null;
 
-async function refreshReportContent() {
+// Rapid chip/filter changes are coalesced into ONE request (180 ms after
+// the last change) instead of firing one per click.
+let refreshTimer = null;
+function refreshReportContent() {
+    clearTimeout(refreshTimer);
+    reportContentEl.style.opacity = '0.5';
+    refreshTimer = setTimeout(runRefreshReportContent, 180);
+}
+
+async function runRefreshReportContent() {
     // Cancel any still-in-flight previous request — if someone rapidly
     // toggles several chips, only the LATEST request's response should
     // ever actually get applied to the page.
     if (fetchAbortController) fetchAbortController.abort();
     fetchAbortController = new AbortController();
+    const ctrl = fetchAbortController;
 
     reportContentEl.style.opacity = '0.5';
+    reportContentEl.style.pointerEvents = 'none';
 
     const params = new URLSearchParams(new FormData(builderForm));
     const url = builderForm.action + '?' + params.toString();
@@ -339,8 +350,9 @@ async function refreshReportContent() {
     try {
         const res  = await fetch(url, {
             headers: { 'X-Requested-With': 'XMLHttpRequest' },
-            signal: fetchAbortController.signal,
+            signal: ctrl.signal,
         });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
         const html = await res.text();
         reportContentEl.innerHTML = html;
         // Keep the address bar in sync so refreshing/bookmarking the
@@ -351,7 +363,12 @@ async function refreshReportContent() {
             showToast('Could not refresh the report — please try again.', 'error');
         }
     } finally {
-        reportContentEl.style.opacity = '1';
+        // An aborted (superseded) request must not un-dim the page
+        // while its replacement is still loading.
+        if (ctrl === fetchAbortController) {
+            reportContentEl.style.opacity = '1';
+            reportContentEl.style.pointerEvents = '';
+        }
     }
 }
 

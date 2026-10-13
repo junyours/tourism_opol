@@ -87,6 +87,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/auth/change-password/first-login', [AuthApiController::class, 'changePasswordFirstLogin']);
 
     Route::get('/notifications',             [NotificationApiController::class, 'index']);
+    Route::get('/notifications/unread-count', [NotificationApiController::class, 'unreadCount']);
     Route::post('/notifications/{id}/read',  [NotificationApiController::class, 'markRead']);
     Route::post('/notifications/read-all',   [NotificationApiController::class, 'markAllRead']);
     Route::delete('/notifications/{id}',     [NotificationApiController::class, 'destroy']);

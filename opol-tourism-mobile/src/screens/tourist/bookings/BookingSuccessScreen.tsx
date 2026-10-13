@@ -20,13 +20,13 @@ export default function BookingSuccessScreen() {
   }, []);
 
   return (
-    <LinearGradient colors={['#1a3a2a', '#2d5a40', T.teal]} style={[s.root, { paddingTop: insets.top }]}>
+    <LinearGradient colors={[T.coral, T.coralDark, '#8f2a1f']} style={[s.root, { paddingTop: insets.top }]}>
       <Animated.View style={[s.content, { opacity }]}>
 
         {/* Checkmark icon */}
         <Animated.View style={[s.iconWrap, { transform: [{ scale }] }]}>
-          <LinearGradient colors={[T.coral, '#ff8c69']} style={s.iconCircle}>
-            <Ionicons name="checkmark" size={52} color={T.white} />
+          <LinearGradient colors={[T.white, '#fff1ee']} style={s.iconCircle}>
+            <Ionicons name="checkmark" size={52} color={T.coral} />
           </LinearGradient>
         </Animated.View>
 
@@ -39,21 +39,21 @@ export default function BookingSuccessScreen() {
         {/* Info cards */}
         <View style={s.infoCards}>
           <View style={s.infoCard}>
-            <Ionicons name="time-outline" size={22} color={T.coral} />
+            <Ionicons name="time-outline" size={22} color={T.white} />
             <View style={{ flex: 1 }}>
               <Text style={s.infoCardTitle}>Pending Approval</Text>
               <Text style={s.infoCardDesc}>The guide or provider will review and approve your booking.</Text>
             </View>
           </View>
           <View style={s.infoCard}>
-            <Ionicons name="notifications-outline" size={22} color="#fbbf24" />
+            <Ionicons name="notifications-outline" size={22} color="#fde68a" />
             <View style={{ flex: 1 }}>
               <Text style={s.infoCardTitle}>You'll be notified</Text>
               <Text style={s.infoCardDesc}>We'll send a notification once your booking is approved or rejected.</Text>
             </View>
           </View>
           <View style={s.infoCard}>
-            <Ionicons name="refresh-outline" size={22} color={T.teal} />
+            <Ionicons name="refresh-outline" size={22} color={T.white} />
             <View style={{ flex: 1 }}>
               <Text style={s.infoCardTitle}>If Rejected</Text>
               <Text style={s.infoCardDesc}>You can view the reason and resubmit from your bookings list.</Text>
@@ -67,8 +67,8 @@ export default function BookingSuccessScreen() {
             style={s.primaryBtn}
             onPress={() => router.replace('/(tourist)/bookings' as any)}
           >
-            <LinearGradient colors={[T.coral, '#ff8c69']} style={s.primaryBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
-              <Ionicons name="list-outline" size={18} color={T.white} />
+            <LinearGradient colors={[T.white, T.white]} style={s.primaryBtnGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
+              <Ionicons name="list-outline" size={18} color={T.coral} />
               <Text style={s.primaryBtnTxt}>View My Bookings</Text>
             </LinearGradient>
           </TouchableOpacity>
@@ -107,7 +107,7 @@ const s = StyleSheet.create({
   btnGroup:       { width: '100%', gap: 10 },
   primaryBtn:     { borderRadius: 14, overflow: 'hidden' },
   primaryBtnGrad: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 15 },
-  primaryBtnTxt:  { color: T.white, fontWeight: '800', fontSize: 15 },
+  primaryBtnTxt:  { color: T.coral, fontWeight: '800', fontSize: 15 },
 
   secondaryBtn:    { paddingVertical: 14, alignItems: 'center' },
   secondaryBtnTxt: { color: 'rgba(255,255,255,0.7)', fontWeight: '700', fontSize: 14 },
