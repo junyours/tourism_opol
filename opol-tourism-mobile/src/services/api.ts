@@ -5,8 +5,8 @@ import * as SecureStore from 'expo-secure-store';
 // export const BASE_URL = 'http://10.172.52.74:8000/api'; // ← dabdab wifi
 // export const BASE_URL = 'http://10.74.92.74:8000/api'; // ←
 // export const BASE_URL = 'http://192.168.254.107:8000/api'; // ← wifi
-// export const BASE_URL = 'http://10.216.129.74:8000/api'; //
-export const BASE_URL = 'https://crust-divisible-savior.ngrok-free.dev/api'; // ← ngrok (live payment testing)
+export const BASE_URL = 'http://10.206.149.74:8000/api'; //
+// export const BASE_URL = 'https://crust-divisible-savior.ngrok-free.dev/api'; // ← ngrok (live payment testing)
 // export const BASE_URL =
 //   process.env.EXPO_PUBLIC_API_URL ?? 'https://suroy-opol.classtrackapp.io/api';
 

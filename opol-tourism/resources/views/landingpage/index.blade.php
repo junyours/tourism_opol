@@ -5,474 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Wonderful Opol — Coast, Highland, and Everything Between</title>
 <meta name="description" content="Opol Tourism — coastal barangays, hinterland trails, and living culture in Misamis Oriental.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
+<link rel="preload" href="{{ asset('fonts/Montserrat.woff2') }}" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{ asset('css/bootstrap-icons.min.css') }}">
 <style>
-:root {
-    --void:       #050e14;
-    --void-rgb:   5,14,20;
-    --depth:      #0a1a24;
-    --depth-2:    #0f2530;
-    --glow-teal:  #e85d4f;
-    --glow-teal-rgb: 232,93,79;
-    --glow-teal-dim: #c73e2f;
-    --glow-coral: #c73e2f;
-    --glow-coral-rgb: 199,62,47;
-    --foam:       #e8f4f2;
-    --mist:       #9fb3b0;
-    --line:       rgba(255,255,255,0.10);
-    --shadow-strong: rgba(0,0,0,.5);
-    --shadow-soft:   rgba(0,0,0,.7);
-    /* Shared motion tokens — one easing curve, used everywhere, so every
-       transition on the page feels like it belongs to the same hand.
-       Fast enough that UI feedback (buttons, dropdown, hovers) reads as
-       instant response rather than decoration. */
-    --ease: cubic-bezier(.16,1,.3,1);
-    --dur-fast: 120ms;
-    --dur-base: 200ms;
-    --dur-slow: 400ms;
-}
-body { transition:background-color var(--dur-slow) var(--ease), color var(--dur-slow) var(--ease); }
-* { margin:0; padding:0; box-sizing:border-box; }
-html { scroll-behavior:smooth; }
-body {
-    background:var(--void);
-    color:var(--foam);
-    font-family:'Inter', sans-serif;
-    -webkit-font-smoothing:antialiased;
-    overflow-x:hidden;
-}
-h1,h2,h3,h4 { font-family:'Space Grotesk', sans-serif; letter-spacing:-0.01em; }
-.mono { font-family:'JetBrains Mono', monospace; }
-a { color:inherit; text-decoration:none; }
-
-.stack-wrap { position:relative; }
-.stack-panel {
-    position:sticky; top:0; height:100vh; overflow-y:auto; overflow-x:hidden;
-    background:rgba(var(--void-rgb),0.96);
-    display:flex; flex-direction:column; justify-content:center;
-    transform-origin:center top;
-    will-change:transform, filter;
-    transition:background-color var(--dur-slow) var(--ease);
-    scrollbar-width:none;
-    -ms-overflow-style:none;
-}
-.stack-panel::-webkit-scrollbar { display:none; }
-/* Sits as a SIBLING of .stack-panel (not a descendant), with its own
-   independent position:sticky matching the same 100vh/top:0 behavior.
-   This is deliberate: .stack-panel gets a scroll-driven scale-down
-   transform (the "zoom out" effect between sections) — if the video
-   were a CHILD of that scaling panel, it would shrink right along with
-   it while the sticky viewport slot around it stayed full-size,
-   leaving a growing black gap at the bottom as you scroll. Living
-   outside that transform entirely means it always fills the full
-   sticky slot, regardless of how much the panel's own content is
-   currently scaled down. */
-.hero-sticky-media {
-    position:sticky; top:0; height:calc(100vh - 60px); z-index:0;
-    margin-bottom:-100vh; pointer-events:none;
-    overflow:hidden;
-    /* Deliberately 28px SHORTER than the full 100vh sticky slot it
-       occupies (margin-bottom still gives back the full 100vh for
-       layout purposes — only this element's own box is shorter). That
-       leaves a small gap at the bottom where nothing renders, through
-       which the NEXT section's own sticky-media (already positioned to
-       start at that same point, sitting at a higher z-index) shows
-       through naturally. This creates a "peek of what's next" depth
-       effect without scaling anything wider (which caused the earlier
-       horizontal-scroll bug) and without any section's media
-       overlapping ITSELF (which made static photos look duplicated). */
-}
-.stack-panel .section { padding-top:20px; padding-bottom:20px; }
-
-@media (max-width:900px) {
-    .stack-panel { position:static; height:auto; overflow:visible; transform:none !important; filter:none !important; }
-    .stack-wrap { height:auto !important; }
-
-    /* FIX: .hero-sticky-media was left untouched here, still
-       position:sticky with a -100vh bottom margin meant only for the
-       desktop parallax/stacking trick. On mobile, .stack-wrap becomes
-       height:auto but this element kept sticking and yanking the
-       following content up by ~100vh via its negative margin, causing
-       sections/backgrounds to overlap. Turning it into a normal
-       in-flow banner fixes the overlap. */
-    .hero-sticky-media {
-        position:relative;
-        top:auto;
-        height:60vh;
-        margin-bottom:0;
-    }
-}
-
-img { max-width:100%; display:block; }
-
-#particleField { position:fixed; inset:0; z-index:0; pointer-events:none; opacity:0.55; transition:opacity var(--dur-slow) var(--ease); }
-
-.nav {
-    position:fixed; top:0; left:0; right:0; z-index:100;
-    display:flex; align-items:center; justify-content:space-between;
-    padding:22px 5vw;
-    transition:background var(--dur-slow) var(--ease), backdrop-filter var(--dur-slow) var(--ease), padding var(--dur-slow) var(--ease), border-color var(--dur-slow) var(--ease);
-    border-bottom:1px solid transparent;
-}
-.nav.scrolled {
-    background:rgba(var(--void-rgb),0.75);
-    backdrop-filter:blur(16px);
-    -webkit-backdrop-filter:blur(16px);
-    padding:14px 5vw;
-    border-bottom-color:var(--line);
-}
-.nav-brand { display:flex; align-items:center; gap:10px; font-family:'Space Grotesk',sans-serif; font-weight:700; font-size:1.05rem; color:var(--foam); }
-.nav-brand-logo { width:28px; height:28px; object-fit:contain; }
-.nav-brand-dot { width:9px; height:9px; border-radius:50%; background:var(--glow-teal); box-shadow:0 0 12px 3px var(--glow-teal); animation:pulse 2.6s ease-in-out infinite; }
-@keyframes pulse { 0%,100%{opacity:1;transform:scale(1);} 50%{opacity:.6;transform:scale(.8);} }
-.nav-right { position:relative; display:flex; align-items:center; gap:10px; }
-/* ── Background music speaker button — same visual weight/shape as
-   nav-settings-btn beside it, deliberately not part of the dropdown
-   since it's a single-tap action, not a menu. ── */
-.nav-music-btn {
-    width:40px; height:40px; border-radius:12px; border:1.5px solid var(--line);
-    background:var(--depth); color:var(--mist); font-size:1.1rem; cursor:pointer;
-    display:flex; align-items:center; justify-content:center;
-    transition:border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
-}
-.nav-music-btn:hover { border-color:var(--glow-teal); color:var(--glow-teal); background:rgba(var(--glow-teal-rgb),0.06); }
-.nav-music-btn:active { transform:scale(.92); }
-.nav-music-btn.state-playing { color:var(--glow-teal); border-color:var(--glow-teal); }
-.nav-settings-btn {
-    width:40px; height:40px; border-radius:12px; border:1.5px solid var(--line);
-    background:var(--depth); color:var(--mist); font-size:1.1rem; cursor:pointer;
-    display:flex; align-items:center; justify-content:center;
-    transition:border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
-}
-.nav-settings-btn:hover, .nav-settings-btn.open { border-color:var(--glow-teal); color:var(--glow-teal); background:rgba(var(--glow-teal-rgb),0.06); }
-.nav-settings-btn:active { transform:scale(.92); }
-.nav-dropdown {
-    position:absolute; top:calc(100% + 10px); right:0; min-width:220px;
-    background:var(--depth); border:1px solid var(--line); border-radius:14px;
-    padding:8px; box-shadow:0 20px 50px -12px var(--shadow-strong);
-    opacity:0; visibility:hidden; transform:translateY(-6px) scale(.98);
-    transition:opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease), visibility var(--dur-fast);
-}
-.nav-dropdown.open { opacity:1; visibility:visible; transform:translateY(0) scale(1); }
-.dropdown-item {
-    display:flex; align-items:center; gap:10px; width:100%; text-align:left;
-    padding:10px 12px; border-radius:9px; font-size:.83rem; font-weight:500;
-    color:var(--foam); background:none; border:none; cursor:pointer;
-    transition:background var(--dur-fast) var(--ease);
-}
-.dropdown-item i { color:var(--glow-teal); font-size:.95rem; width:16px; text-align:center; }
-.dropdown-item:hover { background:rgba(var(--glow-teal-rgb),0.08); color:var(--foam); }
-.dropdown-item-muted { color:var(--mist); }
-.dropdown-item-muted i { color:var(--mist); }
-.dropdown-item-muted:hover { color:var(--foam); }
-.dropdown-divider { height:1px; background:var(--line); margin:6px 4px; }
-
-/* Video/photo now live at the PANEL level (#panel1), not scoped to
-   just the .hero text container — they need to visually cover the
-   stats strip below Hero too, not stop right where the heading/buttons
-   end. .hero itself is now just a flex container for the text content,
-   no longer responsible for its own background or bounding box. */
-.hero {
-    position:relative; display:flex; flex-direction:column;
-    align-items:center; justify-content:center; text-align:center;
-    padding:70px 6vw 24px; z-index:1;
-}
-.hero::before {
-    content:''; position:absolute; inset:0;
-    background:
-        radial-gradient(ellipse 60% 50% at 50% 0%, rgba(var(--glow-teal-rgb),0.05), transparent 60%),
-        radial-gradient(ellipse 40% 40% at 80% 90%, rgba(var(--glow-coral-rgb),0.03), transparent 60%);
-    pointer-events:none;
-}
-.hero-panel-photo-bg { position:absolute; inset:0; z-index:0; transform:scale(1.02); }
-.section-panel-photo-bg { position:absolute; inset:0; z-index:0; background-size:cover; background-position:center; transform:scale(1.02); }
-.hero-bg-video {
-    position:absolute; inset:0; width:100%; height:100%;
-    object-fit:cover; z-index:0;
-    transform:translateZ(0) scale(1.02);
-    will-change:transform;
-    backface-visibility:hidden;
-}
-.hero-bg-video-overlay {
-    position:absolute; inset:0; z-index:0;
-    /* More evenly-spaced stops than a simple 3-stop gradient — a sudden
-       change in the gradient's slope (even without a color jump) is
-       still perceptible as a faint band where the rate of darkening
-       visibly changes. */
-    background:linear-gradient(180deg,
-        rgba(var(--void-rgb),.5) 0%,
-        rgba(var(--void-rgb),.58) 25%,
-        rgba(var(--void-rgb),.68) 50%,
-        rgba(var(--void-rgb),.8) 75%,
-        rgba(var(--void-rgb),.92) 100%);
-}
-#panel1 > *:not(.hero-bg-video):not(.hero-bg-video-overlay):not(.hero-panel-photo-bg) { position:relative; z-index:1; }
-.hero-eyebrow {
-    display:inline-flex; align-items:center; gap:8px;
-    font-family:'JetBrains Mono',monospace; font-size:.72rem; letter-spacing:.12em; text-transform:uppercase;
-    color:var(--glow-teal); background:rgba(var(--glow-teal-rgb),0.08); border:1px solid var(--line);
-    padding:7px 16px; border-radius:999px; margin-bottom:18px;
-}
-.hero h1 {
-    font-size:clamp(2rem, 4.6vw, 3.4rem); font-weight:700; line-height:1.08; color:var(--foam);
-    max-width:19ch; margin-bottom:16px;
-}
-.hero h1 em { font-style:normal; color:var(--glow-teal); }
-.hero-sub { font-size:clamp(.92rem,1.6vw,1.05rem); color:var(--mist); max-width:52ch; line-height:1.55; margin-bottom:26px; }
-.hero-actions { display:flex; align-items:center; gap:18px; flex-wrap:wrap; justify-content:center; }
-.btn-primary {
-    font-family:'Space Grotesk',sans-serif; font-weight:600; font-size:.92rem; color:var(--void);
-    background:var(--glow-teal); padding:16px 34px; border-radius:999px; display:inline-flex; align-items:center; gap:10px;
-    transition:box-shadow var(--dur-base) var(--ease), transform var(--dur-fast) var(--ease);
-}
-.btn-primary:hover { box-shadow:0 0 34px 6px rgba(var(--glow-teal-rgb),.5); transform:translateY(-2px); color:var(--void); }
-.btn-primary:active { transform:translateY(0) scale(.97); transition-duration:var(--dur-fast); }
-.btn-ghost {
-    font-family:'Space Grotesk',sans-serif; font-weight:600; font-size:.92rem; color:var(--foam);
-    border:1.5px solid var(--line); padding:15px 30px; border-radius:999px; display:inline-flex; align-items:center; gap:8px;
-    transition:border-color var(--dur-base) var(--ease), background var(--dur-base) var(--ease), transform var(--dur-fast) var(--ease);
-}
-.btn-ghost:hover { border-color:var(--glow-teal); background:rgba(var(--glow-teal-rgb),0.06); color:var(--foam); }
-.btn-ghost:active { transform:scale(.97); }
-
-.stats {
-    position:relative; z-index:1; display:grid; grid-template-columns:repeat(4,1fr);
-    width:100%; max-width:1100px; margin:0 auto; padding:0 6vw 30px; gap:16px;
-}
-.stat-item { text-align:center; }
-.stat-val { font-family:'JetBrains Mono',monospace; font-size:clamp(1.5rem,2.8vw,2.1rem); font-weight:700; color:var(--glow-teal); line-height:1; }
-.stat-lbl { font-size:.68rem; color:var(--mist); text-transform:uppercase; letter-spacing:.08em; margin-top:6px; }
-
-.reveal { opacity:0; transform:translateY(32px); filter:blur(5px); transition:opacity .65s var(--ease), transform .65s var(--ease), filter .65s var(--ease); }
-.reveal.visible { opacity:1; transform:translateY(0); filter:blur(0); }
-.reveal-delay-1.visible { transition-delay:.1s; }
-.reveal-delay-2.visible { transition-delay:.2s; }
-.reveal-delay-3.visible { transition-delay:.3s; }
-.reveal-delay-4.visible { transition-delay:.4s; }
-
-/* ── Reusable section background media ── generalized version of the
-   hero's photo/video-background pattern, so About, Highlights, Spots,
-   and Get the App can each optionally carry the same text-only / photo
-   / video treatment instead of it being hero-exclusive. */
-.section-media-bg { position:relative; overflow:hidden; }
-/* Same idea as .section-media-bg but for the full-height .stack-panel
-   wrapper instead of the .section itself — the section's own box is
-   only as tall as its content, so a background applied there doesn't
-   reach the full viewport the way Hero's does. .stack-panel is already
-   position:sticky (a positioned value), so this deliberately skips
-   position/overflow — setting position:relative here would silently
-   override and break the sticky scroll effect for that panel. */
-.panel-media-bg > *:not(.section-bg-video):not(.section-bg-video-overlay):not(.section-bg-video-overlay-flat) { position:relative; z-index:1; }
-.section-bg-video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; z-index:0; transform:translateZ(0) scale(1.02); will-change:transform; backface-visibility:hidden; }
-.section-bg-video-overlay {
-    position:absolute; inset:0; z-index:0;
-    background:linear-gradient(180deg, rgba(var(--void-rgb),.6) 0%, rgba(var(--void-rgb),.82) 60%, var(--void) 100%);
-}
-/* Flat-tone variant for panel-level backgrounds (About/Highlights/
-   Spots) — these fill a whole standalone 100vh panel rather than
-   fading into content below them within the same panel like Hero
-   does, so fading down to a fully solid color partway through just
-   hides a big chunk of the actual photo/video for no reason. */
-.section-bg-video-overlay-flat {
-    position:absolute; inset:0; z-index:0;
-    background:linear-gradient(rgba(var(--void-rgb),.58), rgba(var(--void-rgb),.7));
-}
-.section-media-bg > *:not(.section-bg-video):not(.section-bg-video-overlay) { position:relative; z-index:1; }
-
-.section { position:relative; z-index:1; width:100%; padding:110px 6vw; max-width:1280px; margin:0 auto; }
-.section-eyebrow { font-family:'JetBrains Mono',monospace; font-size:.7rem; letter-spacing:.14em; text-transform:uppercase; color:var(--glow-coral); margin-bottom:10px; display:flex; align-items:center; gap:10px; }
-.section-eyebrow::before { content:''; width:22px; height:1px; background:var(--glow-coral); }
-.section h2 { font-size:clamp(1.7rem,3.4vw,2.5rem); font-weight:700; color:var(--foam); max-width:18ch; margin-bottom:14px; }
-.section-lede { font-size:.98rem; color:var(--mist); max-width:58ch; line-height:1.55; margin-bottom:28px; }
-
-.about-copy { max-width:70ch; margin-bottom:28px; }
-.about-copy p { color:var(--mist); line-height:1.6; font-size:.94rem; margin-bottom:10px; }
-.about-copy p strong { color:var(--foam); font-weight:600; }
-.terrain-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:16px; }
-.terrain-card {
-    position:relative; background:linear-gradient(155deg, var(--depth), var(--depth-2));
-    border:1px solid var(--line); border-radius:16px; padding:20px 18px;
-    transition:border-color var(--dur-base) var(--ease), transform var(--dur-base) var(--ease);
-}
-.terrain-card:hover { border-color:var(--glow-teal); transform:translateY(-6px) scale(1.015); }
-.terrain-icon { width:36px; height:36px; border-radius:10px; background:rgba(var(--glow-teal-rgb),.1); display:flex; align-items:center; justify-content:center; color:var(--glow-teal); font-size:1.1rem; margin-bottom:12px; }
-.terrain-card h4 { font-size:.98rem; color:var(--foam); margin-bottom:5px; }
-.terrain-card p { font-size:.8rem; color:var(--mist); line-height:1.5; }
-
-.carousel-wrap {
-    position:relative; width:100%; height:360px; display:flex; align-items:center; justify-content:center;
-    perspective:1400px; margin-bottom:20px;
-    touch-action:pan-y;
-    user-select:none;
-}
-.carousel-track { position:relative; width:100%; height:100%; transform-style:preserve-3d; }
-.carousel-card {
-    position:absolute; top:50%; left:50%; width:250px; height:330px;
-    margin:-165px 0 0 -125px;
-    border-radius:18px; overflow:hidden; border:1px solid var(--line); background:var(--depth);
-    cursor:pointer;
-    transition:transform .55s var(--ease), opacity .55s var(--ease), filter var(--dur-slow) var(--ease);
-    transform-style:preserve-3d;
-}
-.carousel-card img, .carousel-card video { width:100%; height:100%; object-fit:cover; display:block; pointer-events:none; }
-.carousel-fallback { width:100%; height:100%; display:flex; align-items:center; justify-content:center; background:linear-gradient(155deg,var(--depth),var(--depth-2)); }
-.carousel-fallback i { font-size:2.6rem; color:var(--glow-teal); filter:drop-shadow(0 0 12px rgba(var(--glow-teal-rgb),.5)); }
-.carousel-play-badge {
-    position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
-    width:52px; height:52px; border-radius:50%; background:rgba(var(--void-rgb),.55); backdrop-filter:blur(4px);
-    display:flex; align-items:center; justify-content:center; pointer-events:none;
-}
-.carousel-play-badge i { color:#fff; font-size:1.4rem; margin-left:3px; }
-.carousel-caption {
-    position:absolute; left:0; right:0; bottom:0; padding:14px;
-    background:linear-gradient(to top, rgba(var(--void-rgb),.95) 20%, transparent);
-    pointer-events:none;
-}
-.carousel-caption-title { font-family:'Space Grotesk',sans-serif; font-weight:700; font-size:.85rem; color:var(--foam); }
-.carousel-caption-desc { font-size:.72rem; color:var(--mist); margin-top:3px; line-height:1.4; }
-.carousel-arrow {
-    position:absolute; top:50%; transform:translateY(-50%); z-index:50;
-    width:42px; height:42px; border-radius:50%; border:1.5px solid var(--line);
-    background:var(--depth); opacity:.9; color:var(--foam);
-    display:flex; align-items:center; justify-content:center; cursor:pointer; font-size:1.1rem;
-    transition:border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease);
-}
-.carousel-arrow:hover { border-color:var(--glow-teal); background:rgba(var(--glow-teal-rgb),.12); opacity:1; }
-.carousel-arrow:active { transform:translateY(-50%) scale(.9); }
-.carousel-arrow-left { left:0; }
-.carousel-arrow-right { right:0; }
-.carousel-dots { display:flex; justify-content:center; gap:7px; }
-.carousel-dot { width:7px; height:7px; border-radius:50%; border:none; background:var(--line); cursor:pointer; transition:all var(--dur-base) var(--ease); padding:0; }
-.carousel-dot.active { width:22px; border-radius:4px; background:var(--glow-teal); }
-.carousel-dot:active { transform:scale(.85); }
-
-/* Event carousel card badges + details modal */
-.event-card-badges { position:absolute; top:12px; left:12px; right:12px; z-index:2; display:flex; justify-content:space-between; align-items:flex-start; pointer-events:none; }
-.event-badge { font-family:'JetBrains Mono',monospace; font-size:.62rem; font-weight:600; letter-spacing:.03em; padding:4px 9px; border-radius:999px; text-transform:uppercase; backdrop-filter:blur(6px); }
-.event-badge-type-event { background:rgba(0,0,0,.6); color:#5eead4; border:1px solid rgba(94,234,212,.4); }
-.event-badge-type-activity { background:rgba(0,0,0,.6); color:#ffffff; border:1px solid rgba(255,255,255,.35); }
-.event-badge-status-ongoing { background:rgba(0,0,0,.6); color:#34d399; border:1px solid rgba(52,211,153,.4); }
-.event-badge-status-upcoming { background:rgba(0,0,0,.6); color:#fbbf24; border:1px solid rgba(251,191,36,.4); }
-
-.events-modal { position:fixed; inset:0; background:rgba(var(--void-rgb),0.94); backdrop-filter:blur(8px); z-index:1000; display:none; align-items:center; justify-content:center; padding:5vw; }
-.events-modal.open { display:flex; }
-.events-modal-inner { position:relative; width:100%; max-width:640px; max-height:86vh; overflow-y:auto; background:var(--depth); border-radius:20px; border:1px solid var(--line); }
-.events-modal-close { position:absolute; top:14px; right:14px; z-index:3; width:38px; height:38px; border-radius:50%; background:rgba(var(--void-rgb),.55); backdrop-filter:blur(6px); border:1px solid var(--line); color:var(--foam); font-size:1.1rem; cursor:pointer; display:flex; align-items:center; justify-content:center; transition:color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease); }
-.events-modal-close:hover { color:var(--glow-teal); }
-.events-modal-close:active { transform:scale(.85); }
-.events-modal-photo-slider { position:relative; width:100%; height:260px; overflow:hidden; background:linear-gradient(155deg,var(--depth),var(--depth-2)); }
-.events-modal-photo-track { display:flex; width:100%; height:100%; transition:transform .35s var(--ease); }
-.events-modal-photo-track img { width:100%; height:260px; object-fit:cover; flex-shrink:0; display:block; }
-.events-modal-slider-arrow { position:absolute; top:50%; transform:translateY(-50%); width:34px; height:34px; border-radius:50%; background:rgba(var(--void-rgb),.5); backdrop-filter:blur(6px); border:1px solid var(--line); color:var(--foam); display:flex; align-items:center; justify-content:center; cursor:pointer; z-index:2; transition:background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease); }
-.events-modal-slider-arrow:hover { border-color:var(--glow-teal); background:rgba(var(--glow-teal-rgb),.15); }
-.events-modal-slider-arrow-left { left:12px; }
-.events-modal-slider-arrow-right { right:12px; }
-.events-modal-slider-dots { position:absolute; bottom:12px; left:0; right:0; display:flex; justify-content:center; gap:6px; z-index:2; }
-.events-modal-slider-dot { width:6px; height:6px; border-radius:50%; border:none; background:rgba(255,255,255,.4); cursor:pointer; padding:0; transition:all var(--dur-fast) var(--ease); }
-.events-modal-slider-dot.active { width:18px; border-radius:3px; background:var(--glow-teal); }
-.events-modal-photo { width:100%; height:260px; object-fit:cover; display:block; background:linear-gradient(155deg,var(--depth),var(--depth-2)); }
-.events-modal-photo-fallback { width:100%; height:260px; display:flex; align-items:center; justify-content:center; font-size:3rem; color:var(--glow-teal); background:linear-gradient(155deg,var(--depth),var(--depth-2)); }
-.events-modal-body { padding:28px 30px 32px; }
-.events-modal-badges { display:flex; gap:8px; margin-bottom:14px; }
-.events-modal-title { font-family:'Space Grotesk',sans-serif; font-weight:700; font-size:1.5rem; color:var(--foam); margin-bottom:16px; line-height:1.25; }
-.events-modal-row { display:flex; align-items:flex-start; gap:12px; margin-bottom:14px; }
-.events-modal-row i { color:var(--glow-teal); font-size:1rem; margin-top:2px; flex-shrink:0; width:18px; text-align:center; }
-.events-modal-row-label { font-size:.68rem; color:var(--mist); text-transform:uppercase; letter-spacing:.04em; font-family:'JetBrains Mono',monospace; margin-bottom:2px; }
-.events-modal-row-value { font-size:.92rem; color:var(--foam); font-weight:500; }
-.events-modal-desc { font-size:.88rem; color:var(--mist); line-height:1.7; margin-top:18px; padding-top:18px; border-top:1px solid var(--line); }
-
-.video-lightbox { position:fixed; inset:0; background:rgba(var(--void-rgb),0.94); backdrop-filter:blur(8px); z-index:1000; display:none; align-items:center; justify-content:center; padding:5vw; }
-.video-lightbox.open { display:flex; }
-.video-lightbox-inner { position:relative; width:100%; max-width:900px; aspect-ratio:16/9; background:var(--depth); border-radius:16px; overflow:hidden; border:1px solid var(--line); }
-.video-lightbox-inner iframe { width:100%; height:100%; border:none; }
-.video-lightbox-close { position:absolute; top:-46px; right:0; background:none; border:none; color:var(--foam); font-size:1.3rem; cursor:pointer; padding:8px; transition:color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease); }
-.video-lightbox-close:hover { color:var(--glow-teal); }
-.video-lightbox-close:active { transform:scale(.85); }
-
-.spots-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:22px; }
-.spot-card {
-    position:relative; border-radius:18px; overflow:hidden; aspect-ratio:3/4;
-    border:1px solid var(--line); background:var(--depth);
-    transition:transform var(--dur-base) var(--ease), border-color var(--dur-base) var(--ease);
-}
-.spot-card:hover { transform:translateY(-8px) scale(1.01); border-color:var(--glow-teal); }
-.spot-card img { width:100%; height:100%; object-fit:cover; transition:transform .6s var(--ease); opacity:.8; }
-.spot-card:hover img { transform:scale(1.08); opacity:1; }
-.spot-ph { width:100%; height:100%; display:flex; align-items:center; justify-content:center; font-size:2.6rem; background:linear-gradient(155deg,var(--depth),var(--depth-2)); }
-.spot-overlay { position:absolute; inset:0; background:linear-gradient(to top, rgba(var(--void-rgb),0.94) 0%, rgba(var(--void-rgb),0.2) 55%, transparent 80%); display:flex; flex-direction:column; justify-content:flex-end; padding:22px; }
-.spot-name { font-family:'Space Grotesk',sans-serif; font-weight:600; font-size:1.02rem; color:var(--foam); margin-bottom:4px; }
-.spot-meta { font-size:.74rem; color:var(--glow-teal); font-family:'JetBrains Mono',monospace; display:flex; align-items:center; gap:5px; }
-
-.app-band {
-    position:relative; z-index:1; margin:0 6vw 24px; padding:0;
-    border-radius:28px; overflow:hidden;
-    background:linear-gradient(155deg, var(--depth), var(--depth-2));
-    border:1px solid var(--line);
-}
-/* Simpler than the section backgrounds — .app-band is a plain,
-   non-scrolling card (not part of the sticky-scale panel mechanic), so
-   a normal absolutely-positioned child contained by overflow:hidden is
-   all that's needed here, no sticky-sibling trick required. */
-.app-band-card-bg { position:absolute; inset:0; z-index:0; }
-.app-band-card-bg-video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; z-index:0; }
-.app-band-card-bg-overlay { position:absolute; inset:0; z-index:0; background:linear-gradient(155deg, rgba(var(--void-rgb),.35), rgba(var(--void-rgb),.55)); }
-.app-band > *:not(.app-band-card-bg):not(.app-band-card-bg-video):not(.app-band-card-bg-overlay) { position:relative; z-index:1; }
-.app-band-inner { display:grid; grid-template-columns:1.3fr 1fr; align-items:center; gap:0; }
-.app-copy { padding:40px 44px; }
-.app-copy h2 { margin-bottom:16px; }
-.app-copy p { color:var(--mist); font-size:1rem; line-height:1.7; max-width:42ch; margin-bottom:28px; }
-.app-features { display:flex; flex-direction:column; gap:12px; margin-bottom:8px; }
-.app-feature { display:flex; align-items:center; gap:10px; font-size:.85rem; color:var(--foam); }
-.app-feature i { color:var(--glow-teal); font-size:1rem; }
-.app-qr-side {
-    position:relative; padding:56px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:18px;
-    background:radial-gradient(ellipse 80% 80% at 50% 50%, rgba(var(--glow-teal-rgb),.08), transparent 70%);
-    border-left:1px solid var(--line);
-}
-.app-qr-box { background:#ffffff; padding:16px; border-radius:16px; box-shadow:0 0 40px rgba(var(--glow-teal-rgb),.25); }
-.app-qr-box img { width:150px; height:150px; display:block; }
-.app-qr-label { font-family:'JetBrains Mono',monospace; font-size:.7rem; color:var(--mist); text-align:center; letter-spacing:.04em; }
-.app-qr-label strong { color:var(--glow-teal); display:block; font-size:.78rem; margin-bottom:4px; }
-
-.footer { position:relative; z-index:20; border-top:1px solid var(--line); padding:26px 6vw 20px; background:var(--void); }
-.footer-row { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:20px; margin-bottom:30px; }
-.footer-brand { display:flex; align-items:center; gap:10px; font-family:'Space Grotesk',sans-serif; font-weight:700; }
-.footer-links { display:flex; gap:26px; flex-wrap:wrap; }
-.footer-links a { font-size:.8rem; color:var(--mist); transition:color var(--dur-base) var(--ease); }
-.footer-links a:hover { color:var(--glow-teal); }
-.footer-support a { display:inline-flex; align-items:center; gap:6px; }
-.footer-fine { font-size:.72rem; color:var(--mist); opacity:.6; font-family:'JetBrains Mono',monospace; }
-
-@media(max-width:900px) {
-    .stats { grid-template-columns:repeat(2,1fr); row-gap:36px; }
-    .terrain-grid { grid-template-columns:1fr; }
-    .spots-grid { grid-template-columns:repeat(2,1fr); }
-    .carousel-wrap { height:360px; }
-    .carousel-card { width:230px; height:310px; margin:-155px 0 0 -115px; }
-    .app-band-inner { grid-template-columns:1fr; }
-    .app-qr-side { border-left:none; border-top:1px solid var(--line); }
-    .app-copy { padding:44px 32px; }
-    .section { padding:70px 6vw; }
-}
-@media(max-width:520px) {
-    .spots-grid { grid-template-columns:1fr; }
-    .carousel-wrap { height:300px; }
-    .carousel-card { width:190px; height:260px; margin:-130px 0 0 -95px; }
-    .carousel-arrow { width:36px; height:36px; font-size:1rem; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .reveal { transition:none; opacity:1; transform:none; filter:none; }
-    #particleField { display:none; }
-    .nav-brand-dot { animation:none; }
-    html { scroll-behavior:auto; }
-}
-
-a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outline-offset:3px; border-radius:4px; }
+@include('landingpage.partials.styles')
 </style>
 </head>
 <body>
@@ -491,9 +27,17 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 
 <nav class="nav" id="mainNav">
     <div class="nav-brand">
-        <img src="{{ asset('storage/images/logo_opol.png') }}" alt="Opol Tourism" class="nav-brand-logo" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-block';">
+        <img src="{{ asset('storage/images/logo-opol-animated.webp') }}" alt="Opol Tourism" class="nav-brand-logo" onerror="if(!this.dataset.fb){this.dataset.fb=1;this.src='{{ asset('storage/images/logo_opol.png') }}';}else{this.style.display='none';this.nextElementSibling.style.display='inline-block';}">
         <span class="nav-brand-dot" style="display:none;"></span>
         Wonderful Opol
+    </div>
+    <div class="nav-links" id="navLinks">
+        <a class="nl" href="#barangays"><i class="bi bi-map"></i> Barangays</a>
+        <a class="nl" href="#events"><i class="bi bi-calendar-event"></i> Events</a>
+        <a class="nl" href="#about"><i class="bi bi-info-circle"></i> About</a>
+        <a class="nl" href="#highlights"><i class="bi bi-images"></i> Highlights</a>
+        <a class="nl" href="#spots"><i class="bi bi-geo-alt"></i> Spots</a>
+        <a class="nl" href="#get-app"><i class="bi bi-qr-code"></i> Get the App</a>
     </div>
     <div class="nav-right">
         @if(!empty($music['url']))
@@ -509,6 +53,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
             <i class="bi bi-list"></i>
         </button>
         <div class="nav-dropdown" id="navDropdown">
+            <a href="#barangays" class="dropdown-item"><i class="bi bi-map"></i> Barangays</a>
             <a href="#about" class="dropdown-item"><i class="bi bi-info-circle"></i> About Opol</a>
             <a href="#highlights" class="dropdown-item"><i class="bi bi-images"></i> Highlights</a>
             <a href="#get-app" class="dropdown-item"><i class="bi bi-qr-code"></i> Get the App</a>
@@ -545,7 +90,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 
 @if($heroMediaType === 'image' && $heroHasMedia)
     <div class="hero-sticky-media">
-        <div class="hero-panel-photo-bg" style="background-image:linear-gradient(180deg, rgba(var(--void-rgb),.5) 0%, rgba(var(--void-rgb),.58) 25%, rgba(var(--void-rgb),.68) 50%, rgba(var(--void-rgb),.8) 75%, rgba(var(--void-rgb),.92) 100%),url('{{ $hero['media_url'] }}');background-size:cover;background-position:center;"></div>
+        <div class="hero-panel-photo-bg" style="background-image:url('{{ $hero['media_url'] }}');background-size:cover;background-position:center;"></div>
     </div>
 @endif
 @if($heroVideoIsBackground)
@@ -596,6 +141,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
     @endif
     <div class="hero-actions">
         <a href="#get-app" class="btn-primary"><i class="bi bi-qr-code"></i> Get the Tourist App</a>
+        <a href="#barangays" class="btn-ghost"><i class="bi bi-map"></i> Explore Opol</a>
         @if($heroMediaType === 'video' && $heroHasMedia && !$heroVideoIsBackground)
             <a href="javascript:void(0)" class="btn-ghost" onclick="openVideoLightbox('{{ $videoUrl($hero['media_url']) }}', 'Opol')"><i class="bi bi-play-circle"></i> Watch Video</a>
         @else
@@ -626,12 +172,43 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 </div>
 </div>
 
+{{-- ═══ BARANGAY MAP — hover a barangay to see its name, click for details; "Show on the Opol Map" filters the map below ═══ --}}
+<section class="bm-section" id="barangays">
+    <div class="bm-wrap">
+        <div class="bm-text">
+            <h2>Explore Opol!</h2>
+            <p class="section-lede">See the wonders of each barangay in Opol. Click on the map to find out more.</p>
+        </div>
+        <div class="bm-mapcard" id="bmMapCard">
+            <svg id="bmSvg" viewBox="-40 -40 1080 360" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Map of the barangays of Opol">
+                <text x="40" y="290" class="bm-sea">Macajalar Bay</text>
+                <g id="bmG"><path class="bm-p" data-name="Awang" data-cx="675" data-cy="66" d="M636.1 15.4L688.4 26.7L776.7 44.6L763.4 78.4L777.4 88.5L778.4 104.9L789.1 115.7L765.0 124.7L728.7 113.3L705.0 121.0L671.6 101.2L613.8 107.6L561.8 7.5L590.1 7.0L616.8 10.5L636.1 15.4Z"/><path class="bm-p" data-name="Bagocboc" data-cx="529" data-cy="141" d="M588.1 241.7L589.7 260.0L584.6 272.2L571.9 280.4L560.3 279.0L551.0 276.2L550.2 273.7L553.2 268.9L557.8 265.0L559.6 259.5L557.4 256.2L552.1 258.1L547.2 263.9L535.1 270.0L523.8 272.2L510.5 267.6L504.1 259.1L505.4 250.2L513.4 246.7L519.1 241.1L518.7 237.2L513.1 233.7L506.2 232.9L498.7 229.8L495.8 226.2L497.7 218.2L503.2 210.9L505.8 202.2L503.7 197.8L497.4 196.4L491.0 199.0L479.0 197.8L461.9 190.8L462.6 185.4L460.8 183.9L455.7 185.9L445.5 158.8L463.1 153.0L449.0 130.0L451.6 113.9L443.5 86.6L451.7 82.5L450.8 71.1L458.4 69.0L465.3 58.2L470.1 45.0L485.5 32.2L513.2 25.7L513.7 9.4L519.8 0.9L561.8 7.5L613.8 107.6L602.6 220.4L583.5 220.6L580.8 229.7L588.1 241.7Z"/><path class="bm-p" data-name="Barra" data-cx="961" data-cy="217" d="M996.8 210.4L1000.0 223.9L992.4 231.8L975.8 237.5L961.1 237.2L947.9 238.8L944.9 241.3L936.4 234.2L927.9 222.3L921.5 211.1L921.7 205.8L975.9 193.0L996.8 210.4Z"/><path class="bm-p" data-name="Bonbon" data-cx="921" data-cy="103" d="M909.8 105.7L909.8 101.8L909.9 96.8L932.9 97.1L930.2 107.1L909.8 110.0L909.8 105.7ZM933.2 97.2L933.8 97.3L934.5 97.3L934.3 97.3L932.9 97.1L933.2 97.2Z"/><path class="bm-p" data-name="Cauyonan" data-cx="158" data-cy="158" d="M106.7 187.9L86.8 165.8L41.9 100.1L261.5 100.9L254.7 116.9L265.7 131.7L259.8 132.6L258.5 146.7L250.1 144.3L272.3 166.2L273.5 185.9L266.6 195.8L256.7 197.7L248.6 200.4L247.6 202.1L249.9 206.2L253.8 210.0L249.7 214.5L240.4 216.5L235.3 212.2L237.9 204.4L232.9 201.8L223.7 206.2L215.3 206.1L213.2 201.5L208.8 197.2L205.1 196.0L205.4 192.2L209.5 188.2L208.0 183.6L201.9 181.4L194.6 181.5L191.0 183.8L183.3 185.4L176.8 185.3L176.1 181.6L181.8 176.8L185.3 166.3L184.1 157.0L177.9 153.6L170.8 158.3L163.7 158.8L161.5 155.0L157.5 154.3L154.5 157.2L146.0 156.1L137.7 151.7L131.5 154.1L131.4 161.6L130.0 169.2L128.0 171.8L121.1 173.7L113.7 173.7L107.5 179.8L106.7 187.9Z"/><path class="bm-p" data-name="Igpit" data-cx="928" data-cy="184" d="M896.5 206.1L884.0 199.5L879.9 183.7L887.3 183.5L908.9 167.1L927.9 161.2L950.9 163.9L975.9 193.0L921.7 205.8L896.5 206.1Z"/><path class="bm-p" data-name="Limonda" data-cx="143" data-cy="62" d="M41.9 100.1L0.0 49.4L74.2 25.6L197.1 22.9L285.2 23.6L275.4 30.2L258.4 61.7L256.3 88.1L261.5 100.9L41.9 100.1Z"/><path class="bm-p" data-name="Luyongbonbon" data-cx="933" data-cy="87" d="M926.4 78.3L941.5 81.9L952.1 84.6L956.7 90.5L952.1 95.5L937.1 98.5L909.9 96.8L909.6 74.6L926.4 78.3Z"/><path class="bm-p" data-name="Malanang" data-cx="758" data-cy="162" d="M810.4 194.1L798.9 198.5L789.5 195.5L780.6 196.2L777.9 200.1L769.2 201.9L760.0 200.4L751.3 201.6L748.8 204.7L745.5 205.5L743.5 203.4L738.1 203.6L732.9 205.8L723.1 204.7L715.3 201.1L699.0 204.5L685.1 212.8L669.5 217.6L662.6 215.9L657.6 216.3L657.7 218.7L648.4 219.7L636.0 218.7L624.3 220.0L621.3 222.6L614.0 223.3L602.6 220.4L613.8 107.6L671.6 101.2L705.0 121.0L728.7 113.3L765.0 124.7L789.1 115.7L801.3 127.7L811.6 122.1L823.7 128.5L832.1 126.2L841.5 131.7L855.1 147.0L913.4 126.8L879.9 183.7L859.0 182.7L847.6 180.7L844.5 178.7L839.0 179.4L834.8 182.5L828.5 183.0L824.3 180.5L816.6 185.2L810.4 194.1Z"/><path class="bm-p" data-name="Nangcaon" data-cx="324" data-cy="124" d="M329.0 207.9L316.5 206.3L304.0 198.8L294.7 202.7L294.6 215.5L291.5 227.4L287.5 230.5L280.3 222.5L274.7 208.8L271.1 188.8L272.3 166.2L250.1 144.3L258.5 146.7L259.8 132.6L265.7 131.7L254.7 116.9L261.5 100.9L256.3 88.1L258.4 61.7L275.4 30.2L284.1 25.7L287.4 21.8L286.8 19.1L294.3 18.0L305.0 19.2L326.3 25.4L344.2 32.4L369.3 37.4L384.7 37.1L392.6 44.0L384.0 60.5L397.9 83.8L396.9 105.6L349.8 103.7L330.2 116.5L331.4 148.2L360.9 165.4L352.6 179.7L343.6 184.5L336.5 182.6L328.0 182.4L323.9 184.1L325.4 189.4L331.6 194.7L333.1 202.6L329.0 207.9Z"/><path class="bm-p" data-name="Patag" data-cx="838" data-cy="96" d="M776.7 44.6L909.6 74.6L908.4 101.1L909.6 116.7L913.4 126.8L855.1 147.0L839.6 131.0L830.2 125.4L823.7 128.5L811.6 122.1L801.3 127.7L778.4 104.9L777.4 88.5L763.4 78.4L776.7 44.6Z"/><path class="bm-p" data-name="Poblacion" data-cx="920" data-cy="117" d="M909.8 110.0L930.2 107.1L929.5 123.1L913.4 126.8L909.8 110.0Z"/><path class="bm-p" data-name="Taboc" data-cx="915" data-cy="153" d="M950.9 163.9L926.8 161.4L907.7 167.3L887.3 183.5L879.9 183.7L913.4 126.8L929.5 123.1L930.3 132.6L936.7 144.9L950.9 163.9Z"/><path class="bm-p" data-name="Tingalan" data-cx="424" data-cy="116" d="M471.9 195.2L472.2 203.7L466.8 212.5L450.0 214.2L433.0 207.7L414.6 198.4L407.0 192.5L398.9 188.4L395.8 188.8L391.0 193.9L387.8 200.4L387.5 210.8L390.5 218.2L390.7 226.5L388.0 230.0L383.9 231.9L381.1 230.7L378.5 225.1L377.8 218.9L372.2 212.7L365.4 210.5L359.7 202.1L359.0 193.2L355.8 184.0L352.3 180.8L353.1 174.4L360.9 165.4L331.4 148.2L328.7 122.6L329.8 108.4L332.9 104.1L347.3 103.0L363.4 105.7L381.9 107.1L396.9 105.6L397.9 83.8L384.0 60.5L392.1 42.1L420.8 23.8L454.4 10.0L491.7 0.0L519.8 0.9L513.7 9.4L513.2 25.7L483.7 33.3L469.4 44.0L467.2 54.0L461.1 64.4L450.8 71.1L451.7 82.5L443.5 86.6L451.6 113.9L449.0 130.0L463.1 153.0L445.5 158.8L455.7 185.9L459.5 182.6L461.3 184.1L461.9 190.8L471.9 195.2Z"/></g>
+            </svg>
+            <div class="bm-tag" id="bmTag" hidden></div>
+        </div>
+    </div>
+    <div class="bm-pop" id="bmPop" hidden role="dialog" aria-modal="true" aria-labelledby="bmName">
+        <div class="bm-pop-card">
+            <button type="button" class="bm-pop-x" id="bmPopX" aria-label="Close"><i class="bi bi-x-lg"></i></button>
+            <div class="bm-pop-img" id="bmImg"><i class="bi bi-image"></i></div>
+            <div class="bm-pop-body">
+                <div class="bm-pop-eyebrow">Barangay</div>
+                <h3 class="bm-pop-name" id="bmName"></h3>
+                <p class="bm-pop-desc" id="bmDesc"></p>
+                <div class="bm-counts" id="bmCounts"></div>
+                <div class="bm-pop-top" id="bmTop"></div>
+                <button type="button" class="btn-primary bm-go" id="bmGo"><i class="bi bi-arrow-right-circle"></i> Explore this barangay</button>
+            </div>
+        </div>
+    </div>
+</section>
+
 <div class="stack-wrap" style="height:130vh;">
 @php $eventsMedia = $resolveSectionMedia('events'); @endphp
 
 @if($eventsMedia['type']==='image' && $eventsMedia['hasMedia'])
     <div class="hero-sticky-media" style="z-index:2;">
-        <div class="section-panel-photo-bg" style="background-image:linear-gradient(rgba(var(--void-rgb),.58), rgba(var(--void-rgb),.7)),url('{{ $eventsMedia['url'] }}');background-size:cover;background-position:center;"></div>
+        <div class="section-panel-photo-bg" style="background-image:url('{{ $eventsMedia['url'] }}');background-size:cover;background-position:center;"></div>
     </div>
 @endif
 @if($eventsMedia['isVideoBg'])
@@ -697,7 +274,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 
 @if($aboutMedia['type']==='image' && $aboutMedia['hasMedia'])
     <div class="hero-sticky-media" style="z-index:3;">
-        <div class="section-panel-photo-bg" style="background-image:linear-gradient(rgba(var(--void-rgb),.58), rgba(var(--void-rgb),.7)),url('{{ $aboutMedia['url'] }}');background-size:cover;background-position:center;"></div>
+        <div class="section-panel-photo-bg" style="background-image:url('{{ $aboutMedia['url'] }}');background-size:cover;background-position:center;"></div>
     </div>
 @endif
 @if($aboutMedia['isVideoBg'])
@@ -739,7 +316,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 
 @if($highlightsMedia['type']==='image' && $highlightsMedia['hasMedia'])
     <div class="hero-sticky-media" style="z-index:4;">
-        <div class="section-panel-photo-bg" style="background-image:linear-gradient(rgba(var(--void-rgb),.58), rgba(var(--void-rgb),.7)),url('{{ $highlightsMedia['url'] }}');background-size:cover;background-position:center;"></div>
+        <div class="section-panel-photo-bg" style="background-image:url('{{ $highlightsMedia['url'] }}');background-size:cover;background-position:center;"></div>
     </div>
 @endif
 @if($highlightsMedia['isVideoBg'])
@@ -820,7 +397,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 
 @if($spotsMedia['type']==='image' && $spotsMedia['hasMedia'])
     <div class="hero-sticky-media" style="z-index:5;">
-        <div class="section-panel-photo-bg" style="background-image:linear-gradient(rgba(var(--void-rgb),.58), rgba(var(--void-rgb),.7)),url('{{ $spotsMedia['url'] }}');background-size:cover;background-position:center;"></div>
+        <div class="section-panel-photo-bg" style="background-image:url('{{ $spotsMedia['url'] }}');background-size:cover;background-position:center;"></div>
     </div>
 @endif
 @if($spotsMedia['isVideoBg'])
@@ -836,9 +413,13 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
     <div class="section-eyebrow">{{ $spotsMedia['eyebrow'] }}</div>
     <h2>{{ $spotsMedia['title'] }}</h2>
     <p class="section-lede">{{ $spotsMedia['description'] }}</p>
+    <div class="spots-slider reveal" id="spotsSlider">
+    <button type="button" class="sp-arrow sp-prev" aria-label="Previous spots"><i class="bi bi-chevron-left"></i></button>
+    <button type="button" class="sp-arrow sp-next" aria-label="Next spots"><i class="bi bi-chevron-right"></i></button>
+    <div class="spots-viewport">
     <div class="spots-grid">
         @forelse($featuredSpots as $i => $spot)
-        <div class="spot-card reveal reveal-delay-{{ min($i, 3) }}">
+        <div class="spot-card" data-id="{{ $spot->id }}">
             @if(!empty($spot->img))
                 <img src="{{ $spot->img }}" alt="{{ $spot->name }}" loading="lazy" decoding="async" onerror="this.closest('.spot-card').style.display='none'">
             @else
@@ -846,6 +427,10 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
             @endif
             <div class="spot-overlay">
                 <div class="spot-name">{{ $spot->name }}</div>
+                @php $sr = $spotModal[$spot->id] ?? null; @endphp
+                @if(!empty($sr['rating_count']))
+                    <div class="spot-rate"><i class="bi bi-star-fill"></i> {{ number_format($sr['rating_avg'], 1) }} <span>({{ $sr['rating_count'] }} review{{ $sr['rating_count'] == 1 ? '' : 's' }})</span></div>
+                @endif
                 @if($spot->visit_count > 0)
                     <div class="spot-meta"><i class="bi bi-broadcast"></i> {{ number_format($spot->visit_count) }} visits logged</div>
                 @else
@@ -856,6 +441,9 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
         @empty
         <p style="color:var(--mist);">Spots are being added — check back soon.</p>
         @endforelse
+    </div>
+    </div>
+    <div class="sp-dots"></div>
     </div>
 </section>
 
@@ -869,7 +457,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 
 @if($appBandMedia['type']==='image' && $appBandMedia['hasMedia'])
     <div class="hero-sticky-media" style="z-index:6;">
-        <div class="section-panel-photo-bg" style="background-image:linear-gradient(180deg, rgba(var(--void-rgb),.5) 0%, rgba(var(--void-rgb),.75) 100%),url('{{ $appBandMedia['url'] }}');background-size:cover;background-position:center;"></div>
+        <div class="section-panel-photo-bg" style="background-image:url('{{ $appBandMedia['url'] }}');background-size:cover;background-position:center;"></div>
     </div>
 @endif
 @if($appBandMedia['isVideoBg'])
@@ -883,7 +471,7 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 
 <div class="app-band reveal" id="get-app">
     @if($appCardMedia['type']==='image' && $appCardMedia['hasMedia'])
-        <div class="app-band-card-bg" style="background-image:linear-gradient(155deg, rgba(var(--void-rgb),.35), rgba(var(--void-rgb),.55)),url('{{ $appCardMedia['url'] }}');background-size:cover;background-position:center;"></div>
+        <div class="app-band-card-bg" style="background-image:url('{{ $appCardMedia['url'] }}');background-size:cover;background-position:center;"></div>
     @endif
     @if($appCardMedia['isVideoBg'])
         <video class="app-band-card-bg-video" src="{{ $appCardMedia['url'] }}" muted loop playsinline preload="none" data-lazy-video></video>
@@ -916,6 +504,51 @@ a:focus-visible, button:focus-visible { outline:2px solid var(--glow-teal); outl
 </div>
 </div>
 
+<div id="fxProgress"></div>
+<button type="button" class="fx-top" id="fxTop" aria-label="Back to top"><i class="bi bi-arrow-up"></i></button>
+
+<div class="om-modal" id="omModal" role="dialog" aria-modal="true" aria-labelledby="omMName">
+    <div class="om-modal-card">
+        <button type="button" class="om-modal-close" id="omMClose" aria-label="Close"><i class="bi bi-x-lg"></i></button>
+        <div class="om-m-gal">
+            <div class="om-m-stage" id="omMStage">
+                <div class="om-m-track" id="omMTrack"></div>
+                <button type="button" class="om-m-arrow prev" id="omMPrev" aria-label="Previous photo"><i class="bi bi-chevron-left"></i></button>
+                <button type="button" class="om-m-arrow next" id="omMNext" aria-label="Next photo"><i class="bi bi-chevron-right"></i></button>
+                <div class="om-m-count" id="omMCount"></div>
+                <div class="om-m-hint"><i class="bi bi-arrows-fullscreen"></i> Click to view</div>
+            </div>
+            <div class="om-m-thumbs" id="omMThumbs"></div>
+        </div>
+        <div class="om-m-info">
+            <span class="om-d-badge" id="omMBadge"></span>
+            <h3 class="om-m-name" id="omMName"></h3>
+            <div class="om-m-rating" id="omMRating"></div>
+            <div class="om-m-meta" id="omMMeta"></div>
+            <p class="om-m-desc" id="omMDesc"></p>
+            <div class="om-m-reviews" id="omMReviews"></div>
+            <div class="om-m-actions">
+                <button type="button" class="btn-primary" id="omMRoute"><i class="bi bi-signpost-2"></i> Get Directions</button>
+                <div class="om-d-note"><i class="bi bi-phone"></i> Routes are available in the app</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="om-lightbox" id="omLb" role="dialog" aria-modal="true" aria-label="Photo viewer">
+    <button type="button" class="om-lb-close" id="omLbClose" aria-label="Close photo"><i class="bi bi-x-lg"></i></button>
+    <button type="button" class="om-lb-arrow prev" id="omLbPrev" aria-label="Previous photo"><i class="bi bi-chevron-left"></i></button>
+    <img id="omLbImg" src="" alt="">
+    <button type="button" class="om-lb-arrow next" id="omLbNext" aria-label="Next photo"><i class="bi bi-chevron-right"></i></button>
+    <div class="om-lb-count" id="omLbCount"></div>
+</div>
+
+
+<script>
+window.OPOL_MAP = @json($brgyData ?? ['barangays' => []]);
+window.OPOL_SPOTS = @json((object) ($spotModal ?? []), JSON_HEX_TAG);
+</script>
+
 <div class="video-lightbox" id="videoLightbox" onclick="closeVideoLightbox(event)">
     <div class="video-lightbox-inner">
         <button class="video-lightbox-close" onclick="closeVideoLightbox(event)"><i class="bi bi-x-lg"></i></button>
@@ -936,8 +569,9 @@ window.EVENTS_DATA = @json($events);
 
 <footer class="footer">
     <div class="footer-row">
-        <div class="footer-brand"><img src="{{ asset('storage/images/logo_opol.png') }}" alt="Opol Tourism" class="nav-brand-logo" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-block';"><span class="nav-brand-dot" style="display:none;"></span> Wonderful Opol</div>
+        <div class="footer-brand"><img src="{{ asset('storage/images/logo-opol-animated.webp') }}" alt="Opol Tourism" class="nav-brand-logo" onerror="if(!this.dataset.fb){this.dataset.fb=1;this.src='{{ asset('storage/images/logo_opol.png') }}';}else{this.style.display='none';this.nextElementSibling.style.display='inline-block';}"><span class="nav-brand-dot" style="display:none;"></span> Wonderful Opol</div>
         <div class="footer-links">
+            <a href="#barangays">Barangays</a>
             <a href="#about">About</a>
             <a href="#highlights">Highlights</a>
             <a href="#get-app">Get the App</a>
@@ -1530,7 +1164,7 @@ function updateStackDepth() {
         if (rounded === w.last) return;
         w.last = rounded;
         w.panel.style.transform = `scale(${1 - rounded * 0.08})`;
-        w.panel.style.filter = `brightness(${1 - rounded * 0.35})`;
+        w.panel.style.filter = `brightness(${1 - rounded * 0})`;
     });
 }
 
@@ -1706,6 +1340,331 @@ if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         });
     }, { rootMargin: '300px 0px', threshold: 0 });
     lazyVideos.forEach(v => io.observe(v));
+})();
+
+// ═══════════════════════════════════════════════════════════
+//  BARANGAY PICKER (landing) — hover a barangay = teal + name tag,
+//  click = counts card, button opens that barangay's own page.
+// ═══════════════════════════════════════════════════════════
+(function () {
+    const svg = document.getElementById('bmSvg'); if (!svg) return;
+    const DATA = window.OPOL_MAP || {}, barangays = DATA.barangays || [];
+    const $ = id => document.getElementById(id);
+    const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const mapCard = $('bmMapCard'), tag = $('bmTag'), pop = $('bmPop');
+    const paths = Array.prototype.slice.call(svg.querySelectorAll('.bm-p'));
+    const norm = s => String(s || '').toLowerCase().replace(/[^a-z]/g, '');
+    function lev(a, b) { const m = []; for (let i = 0; i <= a.length; i++) m[i] = [i]; for (let j = 1; j <= b.length; j++) m[0][j] = j;
+        for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        return m[a.length][b.length]; }
+    function dbMatch(name) {
+        const n = norm(name); let best = null, bd = 99;
+        barangays.forEach(b => { const d = lev(n, norm(b.name)); if (d < bd) { bd = d; best = b; } });
+        return bd <= 2 ? best : null;
+    }
+    let sel = null;
+    const nameOf = p => p.getAttribute('data-name');
+    function placeTag(p, ev) {
+        const r = mapCard.getBoundingClientRect();
+        let x, y;
+        if (ev) { x = ev.clientX - r.left; y = ev.clientY - r.top; }
+        else { const pt = svg.createSVGPoint(); pt.x = +p.dataset.cx; pt.y = +p.dataset.cy; const sp = pt.matrixTransform(svg.getScreenCTM()); x = sp.x - r.left; y = sp.y - r.top; }
+        tag.textContent = nameOf(p); tag.hidden = false; tag.style.left = x + 'px'; tag.style.top = y + 'px';
+    }
+    function hideTag() { tag.hidden = true; }
+    function openPop(p) {
+        sel = p;
+        paths.forEach(x => x.classList.toggle('sel', x === p));
+        const b = dbMatch(nameOf(p)), c = b || { spots: 0, services: 0, products: 0 };
+        $('bmName').textContent = nameOf(p);
+        $('bmDesc').textContent = (b && b.description) ? b.description : nameOf(p) + ' is one of the barangays of Opol, Misamis Oriental. Explore its tourist spots, local services and products.';
+        const img = $('bmImg');
+        if (b && b.image) { img.style.backgroundImage = "url('" + String(b.image).replace(/'/g, '%27') + "')"; img.classList.add('has'); }
+        else { img.style.backgroundImage = ''; img.classList.remove('has'); }
+        $('bmCounts').innerHTML =
+            `<span><i class="bi bi-geo-alt-fill" style="color:#e74c3c"></i> ${c.spots || 0} spot${c.spots === 1 ? '' : 's'}</span>` +
+            `<span><i class="bi bi-wrench" style="color:#e0912f"></i> ${c.services || 0} service${c.services === 1 ? '' : 's'}</span>` +
+            `<span><i class="bi bi-bag" style="color:#2ecc71"></i> ${c.products || 0} product${c.products === 1 ? '' : 's'}</span>`;
+        $('bmTop').innerHTML = (b && b.highlights && b.highlights.length) ? '<b>Don\'t miss:</b> ' + b.highlights.map(esc).join(' · ') : '';
+        const go = $('bmGo'); go.hidden = !b; go.dataset.url = b ? b.url : '';
+        hideTag(); pop.hidden = false; $('bmPopX').focus();
+    }
+    function closePop() { pop.hidden = true; sel = null; paths.forEach(x => x.classList.remove('sel')); }
+    paths.forEach(p => {
+        p.addEventListener('pointermove', e => placeTag(p, e));
+        p.addEventListener('pointerleave', hideTag);
+        p.addEventListener('click', () => openPop(p));
+    });
+    $('bmPopX').addEventListener('click', closePop);
+    pop.addEventListener('click', e => { if (e.target === pop) closePop(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !pop.hidden) closePop(); });
+    $('bmGo').addEventListener('click', () => { const u = $('bmGo').dataset.url; if (u) window.location.href = u; });
+})();
+
+// ═══════════════════════════════════════════════════════════
+//  SPOT DETAILS MODAL (landing "Most Visited" cards) — same modal as the map pages
+// ═══════════════════════════════════════════════════════════
+(function () {
+    if (!document.getElementById('omModal')) return;
+    const SPOTS = window.OPOL_SPOTS || {};
+    const $ = id => document.getElementById(id);
+    const TYPES = { spots: { label: 'Tourist Spot', color: '#e74c3c' } };
+    function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+    function peso(n) { return '₱' + parseFloat(n).toLocaleString(); }
+    let current = null, focused = false;
+    function stars(v) { let h = ''; for (let i = 1; i <= 5; i++) h += '<i class="bi bi-star' + (v >= i - 0.25 ? '-fill' : (v >= i - 0.75 ? '-half' : '')) + '"></i>'; return h; }
+    function renderReviews(it, k) {
+        const rt = $('omMRating'), rv = $('omMReviews'); if (!rt || !rv) return;
+        const n = parseInt(it.rating_count, 10) || 0, avg = parseFloat(it.rating_avg) || 0;
+        rt.innerHTML = n ? '<span class="om-stars">' + stars(avg) + '</span><b>' + avg.toFixed(1) + '</b><span class="om-rt-n">(' + n + ' review' + (n === 1 ? '' : 's') + ')</span>' : '';
+        if (k === 'products') { rv.innerHTML = ''; return; }
+        const list = it.reviews || [];
+        rv.innerHTML = '<h4>Reviews &amp; ratings</h4>' + (list.length ? list.map(r =>
+            '<div class="om-rv"><div class="om-rv-top"><b>' + esc(r.name || 'Guest') + '</b><span class="om-stars">' + stars(r.rating || 0) + '</span><em>' + esc(r.date || '') + '</em></div>' +
+            (r.comment ? '<p>' + esc(r.comment) + '</p>' : '') + '</div>').join('') : '<p class="om-rv-empty">No reviews yet.</p>');
+    }
+    // ── Full details modal + sliding photo gallery + full-screen viewer ──
+    const modal = $('omModal'), track = $('omMTrack'), stage = $('omMStage'), thumbs = $('omMThumbs');
+    const lb = $('omLb'), lbImg = $('omLbImg');
+    let photos = [], idx = 0;
+
+    function photoList(it) {
+        const list = (it.images && it.images.length) ? it.images.slice() : (it.image_url ? [it.image_url] : []);
+        return list.filter((v, i) => v && list.indexOf(v) === i);
+    }
+    function showSlide(n, instant) {
+        if (!photos.length) return;
+        idx = (n + photos.length) % photos.length;
+        if (instant) track.style.transition = 'none';
+        track.style.transform = 'translateX(' + (-idx * 100) + '%)';
+        if (instant) { void track.offsetWidth; track.style.transition = ''; }
+        $('omMCount').textContent = (idx + 1) + ' / ' + photos.length;
+        thumbs.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', i === idx));
+        const on = thumbs.children[idx]; if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+    }
+    function stars(v) { let h = ''; for (let i = 1; i <= 5; i++) h += '<i class="bi bi-star' + (v >= i - 0.25 ? '-fill' : (v >= i - 0.75 ? '-half' : '')) + '"></i>'; return h; }
+    function renderReviews(it, k) {
+        const rt = $('omMRating'), rv = $('omMReviews'); if (!rt || !rv) return;
+        const n = parseInt(it.rating_count, 10) || 0, avg = parseFloat(it.rating_avg) || 0;
+        rt.innerHTML = n ? '<span class="om-stars">' + stars(avg) + '</span><b>' + avg.toFixed(1) + '</b><span class="om-rt-n">(' + n + ' review' + (n === 1 ? '' : 's') + ')</span>' : '';
+        if (k === 'products') { rv.innerHTML = ''; return; }
+        const list = it.reviews || [];
+        rv.innerHTML = '<h4>Reviews &amp; ratings</h4>' + (list.length ? list.map(r =>
+            '<div class="om-rv"><div class="om-rv-top"><b>' + esc(r.name || 'Guest') + '</b><span class="om-stars">' + stars(r.rating || 0) + '</span><em>' + esc(r.date || '') + '</em></div>' +
+            (r.comment ? '<p>' + esc(r.comment) + '</p>' : '') + '</div>').join('') : '<p class="om-rv-empty">No reviews yet.</p>');
+    }
+    function openModal() {
+        if (!current) return;
+        const it = current.it, t = TYPES[current.k];
+        photos = photoList(it);
+        const badge = $('omMBadge');
+        badge.textContent = t.label; badge.style.background = t.color + '20'; badge.style.color = t.color;
+        $('omMName').textContent = it.name || '';
+        $('omMDesc').textContent = it.description_full || it.description || 'No description available.';
+        let meta = '';
+        if (it.barangay) meta += `<div class="row"><i class="bi bi-geo-alt"></i><span>Brgy. ${esc(it.barangay)}, Opol, Misamis Oriental</span></div>`;
+        if (it.entrance_fee != null && it.entrance_fee !== '') meta += `<div class="row"><i class="bi bi-ticket"></i><span>${parseFloat(it.entrance_fee) > 0 ? peso(it.entrance_fee) + ' entrance' : 'Free entrance'}</span></div>`;
+        if (parseFloat(it.base_fare) > 0 || parseFloat(it.price_per_km) > 0) {
+            const p = [];
+            if (parseFloat(it.base_fare) > 0)    p.push(peso(it.base_fare) + ' base fare');
+            if (parseFloat(it.price_per_km) > 0) p.push(peso(it.price_per_km) + ' per km');
+            meta += `<div class="row"><i class="bi bi-tag"></i><span>${p.join(' + ')}</span></div>`;
+        }
+        if (it.price) meta += `<div class="row"><i class="bi bi-tag"></i><span>${peso(it.price)}</span></div>`;
+        if (it.contact_phone) meta += `<div class="row"><i class="bi bi-telephone"></i><a href="tel:${esc(it.contact_phone)}">${esc(it.contact_phone)}</a></div>`;
+        if (it.contact_email) meta += `<div class="row"><i class="bi bi-envelope"></i><a href="mailto:${esc(it.contact_email)}">${esc(it.contact_email)}</a></div>`;
+        if (it.latitude && it.longitude) meta += `<div class="row"><i class="bi bi-pin-map"></i><span>${Number(it.latitude).toFixed(5)}, ${Number(it.longitude).toFixed(5)}</span></div>`;
+        $('omMMeta').innerHTML = meta;
+        renderReviews(it, current.k);
+        track.innerHTML = photos.length
+            ? photos.map(u => `<div style="background-image:url('${esc(u).replace(/'/g, '%27')}')"></div>`).join('')
+            : '<div class="empty"><i class="bi bi-image"></i></div>';
+        thumbs.innerHTML = photos.length > 1 ? photos.map((u, i) => `<button type="button" data-i="${i}" aria-label="Photo ${i + 1}" style="background-image:url('${esc(u).replace(/'/g, '%27')}')"></button>`).join('') : '';
+        modal.classList.toggle('om-single', photos.length <= 1);
+        modal.classList.add('show');
+        document.documentElement.classList.add('map-locked');
+        showSlide(0, true);
+        $('omMClose').focus();
+    }
+    function closeModal() {
+        modal.classList.remove('show');
+        closeLb();
+        if (!focused) document.documentElement.classList.remove('map-locked');
+    }
+    function openLb() {
+        if (!photos.length) return;
+        lb.classList.add('show'); lbImg.src = photos[idx];
+        $('omLbCount').textContent = photos.length > 1 ? (idx + 1) + ' / ' + photos.length : '';
+        lb.classList.toggle('om-single', photos.length <= 1);
+    }
+    function closeLb() { lb.classList.remove('show'); lbImg.removeAttribute('src'); }
+    function lbGo(d) { showSlide(idx + d); lbImg.src = photos[idx]; $('omLbCount').textContent = (idx + 1) + ' / ' + photos.length; }
+
+    $('omMClose').addEventListener('click', closeModal);
+    modal.addEventListener('click', e => { if (e.target === modal) closeModal(); });
+    $('omMPrev').addEventListener('click', e => { e.stopPropagation(); showSlide(idx - 1); });
+    $('omMNext').addEventListener('click', e => { e.stopPropagation(); showSlide(idx + 1); });
+    thumbs.addEventListener('click', e => { const b = e.target.closest('button'); if (b) showSlide(parseInt(b.dataset.i, 10)); });
+    // swipe / drag to slide; a plain click (no drag) opens the full-screen viewer
+    let sx = 0, sy = 0, dragged = false, down = false;
+    stage.addEventListener('pointerdown', e => { down = true; dragged = false; sx = e.clientX; sy = e.clientY; });
+    stage.addEventListener('pointermove', e => { if (down && Math.abs(e.clientX - sx) > 8) dragged = true; });
+    stage.addEventListener('pointerup', e => {
+        if (!down) return; down = false;
+        const dx = e.clientX - sx;
+        if (dragged && Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(e.clientY - sy)) showSlide(idx + (dx < 0 ? 1 : -1));
+        else if (!dragged && !e.target.closest('.om-m-arrow')) openLb();
+    });
+    stage.addEventListener('pointercancel', () => { down = false; });
+    $('omLbClose').addEventListener('click', closeLb);
+    $('omLbPrev').addEventListener('click', e => { e.stopPropagation(); lbGo(-1); });
+    $('omLbNext').addEventListener('click', e => { e.stopPropagation(); lbGo(1); });
+    lb.addEventListener('click', e => { if (e.target === lb) closeLb(); });
+
+    function openPrompt() { closeModal(); const t = document.getElementById('get-app'); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    $('omMRoute').addEventListener('click', openPrompt);
+    document.addEventListener('keydown', e => {
+        if (!modal.classList.contains('show') && !lb.classList.contains('show')) return;
+        if (e.key === 'Escape') { if (lb.classList.contains('show')) closeLb(); else closeModal(); }
+        else if (lb.classList.contains('show')) { if (e.key === 'ArrowLeft') lbGo(-1); else if (e.key === 'ArrowRight') lbGo(1); }
+        else { if (e.key === 'ArrowLeft') showSlide(idx - 1); else if (e.key === 'ArrowRight') showSlide(idx + 1); }
+    });
+    document.addEventListener('click', e => {
+        const c = e.target.closest && e.target.closest('.spot-card[data-id]'); if (!c) return;
+        const it = SPOTS[c.dataset.id]; if (!it) return;
+        current = { it: it, k: 'spots' }; openModal();
+    });
+})();
+
+
+// ═══════════════════════════════════════════════════════════
+//  SPOTS SLIDER — flips to the next 4 spots automatically (fade, no cut-off cards),
+//  loops forever, with clickable progress dots
+// ═══════════════════════════════════════════════════════════
+(function () {
+    const wrap = document.getElementById('spotsSlider'); if (!wrap) return;
+    const track = wrap.querySelector('.spots-grid'), dotsEl = wrap.querySelector('.sp-dots');
+    const prevB = wrap.querySelector('.sp-prev'), nextB = wrap.querySelector('.sp-next');
+    const cards = Array.prototype.slice.call(track.children), n = cards.length;
+    const AUTO = 5000, FADE = 360;
+    let page = 0, pages = 1, per = 4, timer = null, busy = false;
+    const pv = () => parseInt(getComputedStyle(wrap).getPropertyValue('--pv'), 10) || 4;
+    const startOf = p => Math.max(0, Math.min(p * per, n - per));   // last page is filled with the final cards
+    function show(p) {
+        page = p;
+        const x = cards[startOf(p)].offsetLeft - cards[0].offsetLeft;
+        track.style.transform = 'translateX(' + (-x) + 'px)';
+        dotsEl.querySelectorAll('button').forEach((d, i) => { d.classList.toggle('on', i === p); });
+        // restart the progress fill on the active dot
+        const on = dotsEl.querySelector('button.on'); if (on) { on.classList.remove('run'); void on.offsetWidth; on.classList.add('run'); }
+    }
+    function goTo(p) {
+        p = (p + pages) % pages;
+        if (busy || p === page) return;
+        busy = true; track.classList.add('sp-out');
+        setTimeout(() => { show(p); track.classList.remove('sp-out'); setTimeout(() => { busy = false; }, FADE); }, FADE);
+        restart();
+    }
+    function restart() { clearInterval(timer); if (pages > 1) timer = setInterval(() => { if (!document.hidden && !wrap.matches(':hover')) goTo(page + 1); }, AUTO); }
+    function setup() {
+        per = pv(); pages = Math.ceil(n / per);
+        wrap.classList.toggle('sp-static', pages <= 1);
+        dotsEl.innerHTML = '';
+        for (let i = 0; i < pages; i++) { const d = document.createElement('button'); d.type = 'button'; d.setAttribute('aria-label', 'Spots page ' + (i + 1)); d.innerHTML = '<i></i>'; d.addEventListener('click', () => goTo(i)); dotsEl.appendChild(d); }
+        busy = false; track.classList.remove('sp-out'); show(0); restart();
+    }
+    nextB.addEventListener('click', () => goTo(page + 1));
+    prevB.addEventListener('click', () => goTo(page - 1));
+    let sx = null;
+    wrap.addEventListener('touchstart', e => { sx = e.touches[0].clientX; }, { passive: true });
+    wrap.addEventListener('touchend', e => { if (sx === null) return; const dx = e.changedTouches[0].clientX - sx; sx = null; if (Math.abs(dx) > 40) goTo(page + (dx < 0 ? 1 : -1)); });
+    let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(setup, 200); });
+    setup();
+})();
+
+// ═══ INTERACTIVE LAYER: progress bar, section dots, back-to-top, card spotlight, magnetic buttons, parallax ═══
+(function () {
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const bar = document.getElementById('fxProgress'), topBtn = document.getElementById('fxTop');
+    const navLinks = Array.prototype.slice.call(document.querySelectorAll('#navLinks a'));
+    navLinks.forEach(a => a.addEventListener('click', e => {
+        const h = a.getAttribute('href') || ''; if (h.charAt(0) !== '#' || h.length < 2) return;
+        const el = document.querySelector(h); if (!el) return; e.preventDefault();
+        el.scrollIntoView({ behavior: 'smooth', block: a.getAttribute('href') === '#opol-map' ? 'start' : 'center' });
+    }));
+    if (topBtn) topBtn.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+    const medias = Array.prototype.slice.call(document.querySelectorAll('.hero-panel-photo-bg, .section-panel-photo-bg'));
+    let ticking = false;
+    function frame() {
+        ticking = false;
+        const y = window.scrollY, max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        if (bar) bar.style.transform = 'scaleX(' + Math.min(1, y / max) + ')';
+        if (topBtn) topBtn.classList.toggle('show', y > 700);
+        if (navLinks.length) {
+            let cur = null; const mid = window.innerHeight * 0.5;
+            navLinks.forEach(a => { const h = a.getAttribute('href') || ''; if (h.charAt(0) !== '#' || h.length < 2) return; const el = document.querySelector(h); if (el && el.getBoundingClientRect().top <= mid) cur = a; });
+            navLinks.forEach(a => a.classList.toggle('on', a === cur));
+        }
+        if (!reduce && window.innerWidth > 900) {
+            medias.forEach(m => {
+                const w = m.closest('.stack-wrap'); if (!w) return;
+                const p = (y - w.offsetTop) / Math.max(1, w.offsetHeight);
+                m.style.setProperty('--py', Math.max(-40, Math.min(40, (0.5 - p) * 70)).toFixed(1) + 'px');
+            });
+        }
+    }
+    function onScroll() { if (!ticking) { ticking = true; requestAnimationFrame(frame); } }
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
+    frame();
+
+    if (window.matchMedia && window.matchMedia('(hover: hover)').matches && !reduce) {
+        document.addEventListener('pointermove', e => {
+            const card = e.target.closest && e.target.closest('.terrain-card, .spot-card');
+            if (card) { const r = card.getBoundingClientRect(); card.style.setProperty('--mx', (e.clientX - r.left) + 'px'); card.style.setProperty('--my', (e.clientY - r.top) + 'px'); }
+            const btn = e.target.closest && e.target.closest('.hero-actions .btn-primary, .hero-actions .btn-ghost, .app-band .btn-primary');
+            document.querySelectorAll('.hero-actions .btn-primary, .hero-actions .btn-ghost').forEach(b => { if (b !== btn) { b.style.removeProperty('--tx'); b.style.removeProperty('--ty'); } });
+            if (btn) { const r = btn.getBoundingClientRect(); btn.style.setProperty('--tx', ((e.clientX - r.left - r.width / 2) * 0.18).toFixed(1) + 'px'); btn.style.setProperty('--ty', ((e.clientY - r.top - r.height / 2) * 0.25).toFixed(1) + 'px'); }
+        }, { passive: true });
+    }
+})();
+
+// highlight the last word of the hero title in red (unless the title already has its own <em>)
+(function () {
+    const h = document.querySelector('.hero h1');
+    if (!h || h.querySelector('em, .hl') || h.children.length) return;
+    const t = h.textContent.trim().split(/\s+/);
+    if (t.length < 2) return;
+    const last = t.pop();
+    h.innerHTML = '';
+    h.appendChild(document.createTextNode(t.join(' ') + ' '));
+    const s = document.createElement('span'); s.className = 'hl'; s.textContent = last; h.appendChild(s);
+})();
+
+// highlight the last word of every section title (Barabara) 
+(function () {
+    document.querySelectorAll('.section h2, .bm-text h2').forEach(h => {
+        if (h.querySelector('em, .hl') || h.children.length) return;
+        const t = h.textContent.trim().replace(/[.!?]+$/, '').split(/\s+/), tail = h.textContent.trim().match(/[.!?]+$/);
+        if (t.length < 2) return;
+        const last = t.pop();
+        h.innerHTML = '';
+        h.appendChild(document.createTextNode(t.join(' ') + ' '));
+        const s = document.createElement('span'); s.className = 'hl'; s.textContent = last; h.appendChild(s);
+        if (tail) h.appendChild(document.createTextNode(tail[0]));
+    });
+})();
+
+// brand name pops in word by word (the logo itself is an animated image - nothing is drawn on top of it)
+(function () {
+    const brand = document.querySelector('.nav-brand'); if (!brand || brand.querySelector('.brand-text')) return;
+    Array.prototype.slice.call(brand.childNodes).forEach(n => {
+        if (n.nodeType === 3 && n.textContent.trim()) {
+            const t = document.createElement('span'); t.className = 'brand-text';
+            n.textContent.trim().split(/\s+/).forEach(w => { const s = document.createElement('span'); s.className = 'w'; s.textContent = w; t.appendChild(s); });
+            brand.replaceChild(t, n);
+        }
+    });
 })();
 </script>
 

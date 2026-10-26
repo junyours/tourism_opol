@@ -19,6 +19,8 @@ use App\Http\Controllers\Admin\SlideshowController;
 
 // ── Root ──────────────────────────────────────────────────────
 Route::get('/', [LandingController::class, 'index']);
+// Public barangay page (plural path: /barangay/* is the staff area)
+Route::get('/barangays/{slug}', [LandingController::class, 'barangay'])->name('landing.barangay');
 
 // ── Range-capable video streaming for landing page uploads ────
 // Serves uploaded videos (highlights, hero, section backgrounds) with

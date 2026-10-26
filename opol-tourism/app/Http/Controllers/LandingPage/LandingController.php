@@ -6,10 +6,14 @@ use App\Http\Controllers\Controller;
 
 use App\Models\TouristAttraction;
 use App\Models\Event;
+use App\Models\Service;
+use App\Models\Product;
+use App\Models\Barangay;
 use SimpleSoftwareIO\QrCode\Facades\QrCode;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class LandingController extends Controller
 {
@@ -54,6 +58,12 @@ class LandingController extends Controller
             ];
         });
 
+        // Per-barangay counts for the landing barangay map. Cached 5 min;
+        // a failed load is never cached (see safely()/bundle()).
+        $brgyData = $this->bundle('brgy', 300, fn () => $this->loadBarangayCounts());
+        $mapAll = $this->bundle('map', 300, fn () => $this->loadMapData());
+        $spotModal = collect($mapAll['spots'] ?? [])->keyBy('id')->all();
+
         // Admin-editable settings (cheap cache reads).
         $appDownloadUrl = Cache::get('app_download_url') ?: url('/download');
         $supportEmail   = Cache::get('support_email');
@@ -81,6 +91,8 @@ class LandingController extends Controller
             'sectionMedia'  => $content['sectionMedia'],
             'events'        => $live['events'],
             'music'         => $content['music'],
+            'brgyData'      => $brgyData,
+            'spotModal'     => $spotModal,
             'appDownloadUrl'=> $appDownloadUrl,
             'appQrSvg'      => $appQrSvg,
             'supportEmail'  => $supportEmail,
@@ -115,14 +127,14 @@ class LandingController extends Controller
                 ->selectRaw('ta.id, ta.name, ta.image_url, ta.images, COUNT(*) as visit_count')
                 ->groupBy('ta.id', 'ta.name', 'ta.image_url', 'ta.images')
                 ->orderByDesc('visit_count')
-                ->limit(4)
+                ->limit(12)
                 ->get()
                 ->map(fn($spot) => $this->attachSpotImage($spot));
 
             if ($spots->isEmpty()) {
                 $spots = TouristAttraction::where('is_archived', false)
                     ->latest()
-                    ->limit(4)
+                    ->limit(12)
                     ->get()
                     ->map(function ($spot) {
                         $spot = $this->attachSpotImage($spot);
@@ -324,6 +336,224 @@ class LandingController extends Controller
                     : asset('storage/' . $row->media_url),
             ];
         }, null);
+    }
+
+    // Pins for the public "Opol Map" section. Same rules as the admin map
+    // (active, not archived, has coordinates; services must be approved) but
+    // only public fields (name, text, photos, price, contact phone/email) and NO QR codes.
+    private function loadMapData(): array
+    {
+        return $this->safely(function () {
+            $img   = fn ($p) => $p ? (str_starts_with($p, 'http') ? $p : asset('storage/' . $p)) : null;
+            $short = fn ($d) => $d ? \Illuminate\Support\Str::limit(strip_tags($d), 280) : null;
+            $full  = fn ($d) => $d ? \Illuminate\Support\Str::limit(trim(strip_tags($d)), 4000) : null;
+
+            // Main photo first, then the extra gallery photos (the `images` JSON column), max 12.
+            $gallery = function ($row, bool $hasImages) use ($img) {
+                $extra = [];
+                if ($hasImages) {
+                    $raw   = $row->images;
+                    $extra = is_array($raw) ? $raw : (json_decode($raw ?? '[]', true) ?: []);
+                }
+                return collect(array_merge([$row->image_url], $extra))
+                    ->filter()->unique()->map($img)->filter()->take(12)->values()->all();
+            };
+            $has = fn (string $table, string $col) => \Illuminate\Support\Facades\Schema::hasColumn($table, $col);
+
+            $common = fn ($r, bool $hasImages) => [
+                'id'               => $r->id,
+                'name'             => $r->name,
+                'description'      => $short($r->description),
+                'description_full' => $full($r->description),
+                'latitude'         => (float) $r->latitude,
+                'longitude'        => (float) $r->longitude,
+                'barangay'         => $r->barangay?->name,
+                'barangay_id'      => $r->barangay_id,
+                'image_url'        => $img($r->image_url),
+                'images'           => $gallery($r, $hasImages),
+                'contact_phone'    => $r->contact_phone ?? null,
+                'contact_email'    => $r->contact_email ?? null,
+            ];
+
+            $spImg = $has('tourist_attractions', 'images');
+            $spots = TouristAttraction::where('is_archived', false)
+                ->where('is_active', true)
+                ->whereNotNull('latitude')
+                ->whereNotNull('longitude')
+                ->with('barangay:id,name')
+                ->get()
+                ->map(fn ($s) => $common($s, $spImg) + ['entrance_fee' => $s->entrance_fee])
+                ->values()->all();
+
+            $svImg = $has('services', 'images');
+            $services = Service::where('is_archived', false)
+                ->where('is_active', true)
+                ->where('status', 'approved')
+                ->whereNotNull('latitude')
+                ->whereNotNull('longitude')
+                ->with('barangay:id,name')
+                ->get()
+                ->map(fn ($s) => $common($s, $svImg) + [
+                    'price' => $s->price, 'base_fare' => $s->base_fare, 'price_per_km' => $s->price_per_km,
+                ])->values()->all();
+
+            $prImg = $has('products', 'images');
+            $products = Product::where('is_archived', false)
+                ->where('is_active', true)
+                ->whereNotNull('latitude')
+                ->whereNotNull('longitude')
+                ->with('barangay:id,name')
+                ->get()
+                ->map(fn ($p) => $common($p, $prImg) + ['price' => $p->price])
+                ->values()->all();
+
+            $barangays = Barangay::active()->ordered()->get(['id', 'name'])
+                ->map(fn ($b) => ['id' => $b->id, 'name' => $b->name])->values()->all();
+
+            $rv = $this->loadReviewIndex();
+            $attach = function (array $items, string $k) use ($rv) {
+                return array_map(function ($it) use ($rv, $k) {
+                    $r = $rv[$k][$it['id']] ?? null;
+                    return $it + ['rating_avg' => $r['avg'] ?? 0, 'rating_count' => $r['count'] ?? 0, 'reviews' => $r['list'] ?? []];
+                }, $items);
+            };
+            $spots = $attach($spots, 'spots');
+            $services = $attach($services, 'services');
+
+            return compact('spots', 'services', 'products', 'barangays');
+        }, ['spots' => [], 'services' => [], 'products' => [], 'barangays' => []]);
+    }
+
+
+    // ── Reviews & ratings, summarised per spot / service ─────────────
+    // Column names are detected at runtime so a schema difference never breaks the page.
+    private function loadReviewIndex(): array
+    {
+        $schema = \Illuminate\Support\Facades\Schema::class;
+        $build = function (array $tables, array $fkCands) use ($schema) {
+            $table = collect($tables)->first(fn ($t) => $schema::hasTable($t));
+            if (!$table || !$schema::hasColumn($table, 'rating')) return [];
+            $fk = collect($fkCands)->first(fn ($c) => $schema::hasColumn($table, $c));
+            if (!$fk) return [];
+            $cm = collect(['comment', 'review', 'content', 'body', 'message', 'feedback'])->first(fn ($c) => $schema::hasColumn($table, $c));
+            $q = DB::table($table);
+            foreach (['is_archived' => false, 'is_visible' => true] as $c => $v) {
+                if ($schema::hasColumn($table, $c)) $q->where($c, $v);
+            }
+            $rows = $q->orderByDesc($schema::hasColumn($table, 'created_at') ? 'created_at' : $fk)->limit(3000)->get();
+            $names = [];
+            $uc = collect(['user_id', 'tourist_id', 'visitor_id'])->first(fn ($c) => $schema::hasColumn($table, $c));
+            $nc = collect(['reviewer_name', 'user_name', 'name', 'author'])->first(fn ($c) => $schema::hasColumn($table, $c));
+            if ($uc && $schema::hasTable('users') && $schema::hasTable('users')) {
+                $ids = $rows->pluck($uc)->filter()->unique()->all();
+                foreach (DB::table('users')->whereIn('id', $ids)->get() as $u) {
+                    $full = $schema::hasColumn('users', 'name') ? (string) ($u->name ?? '') : trim(($u->first_name ?? '') . ' ' . ($u->last_name ?? ''));
+                    $p = preg_split('/\s+/', trim($full));
+                    $names[$u->id] = ($p[0] ?? '') === '' ? 'Guest' : ($p[0] . (count($p) > 1 ? ' ' . mb_substr(end($p), 0, 1) . '.' : ''));
+                }
+            }
+            $out = [];
+            foreach ($rows->groupBy($fk) as $id => $grp) {
+                $out[$id] = [
+                    'avg'   => round((float) $grp->avg('rating'), 1),
+                    'count' => $grp->count(),
+                    'list'  => $grp->take(8)->map(fn ($r) => [
+                        'name'    => ($uc ? ($names[$r->{$uc} ?? 0] ?? null) : null) ?? ($nc && !empty($r->{$nc}) ? (string) $r->{$nc} : 'Guest'),
+                        'rating'  => (int) $r->rating,
+                        'comment' => $cm ? Str::limit((string) ($r->{$cm} ?? ''), 400) : '',
+                        'date'    => !empty($r->created_at) ? date('M j, Y', strtotime($r->created_at)) : '',
+                    ])->values()->all(),
+                ];
+            }
+            return $out;
+        };
+        try {
+            return [
+                'spots'    => $build(['reviews'], ['tourist_spot_id', 'tourist_attraction_id', 'spot_id', 'attraction_id']),
+                'services' => $build(['service_reviews', 'service_ratings'], ['service_id']),
+            ];
+        } catch (\Throwable $e) {
+            Log::warning('Landing reviews skipped: ' . $e->getMessage());
+            return ['spots' => [], 'services' => []];
+        }
+    }
+
+
+    // ── Barangay page: /barangay/{slug} ─────────────────────────────
+    public function barangay(string $slug)
+    {
+        $isAll = in_array($slug, ['all', 'opol'], true);
+        $found = $isAll ? null : Barangay::active()->ordered()->get()
+            ->first(fn ($b) => Str::slug($b->name) === $slug);
+        abort_if(!$isAll && !$found, 404);
+
+        $map = $this->bundle('map', 300, fn () => $this->loadMapData());
+
+        $pageData = [
+            'barangay'  => $isAll
+                ? ['id' => null, 'name' => 'All of Opol', 'slug' => 'all', 'description' => null]
+                : [
+                    'id'          => $found->id,
+                    'name'        => $found->name,
+                    'slug'        => Str::slug($found->name),
+                    'description' => $found->description ?? null,
+                ],
+            'spots'     => $map['spots'] ?? [],
+            'services'  => $map['services'] ?? [],
+            'products'  => $map['products'] ?? [],
+            'barangays' => Barangay::active()->ordered()->get()->map(fn ($b) => [
+                'id'          => $b->id,
+                'name'        => $b->name,
+                'slug'        => Str::slug($b->name),
+                'description' => $b->description ?? null,
+            ])->values()->all(),
+            'token'     => config('services.mapbox.token', env('MAPBOX_TOKEN', '')),
+            'geoUrl'    => asset('data/opol_barangays.json'),
+            'appUrl'    => url('/') . '#get-app',
+        ];
+
+        return view('landingpage.barangay', [
+            'barangay'     => $pageData['barangay'],
+            'pageData'     => $pageData,
+            'supportEmail' => Cache::get('support_email'),
+            'supportPhone' => Cache::get('support_phone'),
+        ]);
+    }
+
+    // Counts + links for the landing page's barangay map.
+    private function loadBarangayCounts(): array
+    {
+        return $this->safely(function () {
+            $count = function ($model, bool $approved = false) {
+                $q = $model::where('is_archived', false)->where('is_active', true)
+                    ->whereNotNull('latitude')->whereNotNull('longitude');
+                if ($approved) $q->where('status', 'approved');
+                return $q->selectRaw('barangay_id, COUNT(*) as c')->groupBy('barangay_id')->pluck('c', 'barangay_id');
+            };
+            $spots = $count(TouristAttraction::class);
+            $services = $count(Service::class, true);
+            $products = $count(Product::class);
+
+            $rawImg = fn ($raw) => $raw ? (str_starts_with($raw, 'http') ? $raw : asset('storage/' . ltrim($raw, '/'))) : null;
+            $spotRows = TouristAttraction::where('is_archived', false)->where('is_active', true)
+                ->orderBy('name')->get(['id', 'name', 'image_url', 'barangay_id'])->groupBy('barangay_id');
+
+            $barangays = Barangay::active()->ordered()->get()->map(fn ($b) => [
+                'id'          => $b->id,
+                'name'        => $b->name,
+                'description' => ($b->description ?? null) ? Str::limit((string) $b->description, 220) : null,
+                'image'       => optional(($spotRows[$b->id] ?? collect())->first(fn ($s) => !empty($s->image_url)))->image_url
+                                    ? $rawImg(($spotRows[$b->id])->first(fn ($s) => !empty($s->image_url))->image_url) : null,
+                'highlights'  => ($spotRows[$b->id] ?? collect())->take(3)->pluck('name')->values()->all(),
+                'slug'     => Str::slug($b->name),
+                'url'      => url('/barangays/' . Str::slug($b->name)),
+                'spots'    => (int) ($spots[$b->id] ?? 0),
+                'services' => (int) ($services[$b->id] ?? 0),
+                'products' => (int) ($products[$b->id] ?? 0),
+            ])->values()->all();
+
+            return ['barangays' => $barangays];
+        }, ['barangays' => []]);
     }
 
     // Runs the closure; on any failure logs it, flags the bundle as
