@@ -94,6 +94,7 @@
                 .landing-edit-card { background:#fefcf8; border:1px solid #f0e4dc; border-radius:10px; padding:14px; }
                 .landing-section-card { border-radius:14px; padding:18px 18px 22px; margin-bottom:18px; border:1px solid; }
                 .landing-section-card-hero       { background:#fefcf8; border-color:#f0e4dc; }
+                .landing-section-card-news       { background:rgba(40,169,226,.06); border-color:rgba(40,169,226,.22); }
                 .landing-section-card-events     { background:rgba(232,93,79,.05); border-color:rgba(232,93,79,.18); }
                 .landing-section-card-terrain    { background:rgba(13,148,136,.05); border-color:rgba(13,148,136,.18); }
                 .landing-section-card-highlights { background:rgba(232,161,61,.08); border-color:rgba(232,161,61,.22); }
@@ -213,12 +214,13 @@
                             <!-- Sub-navigation — jumps straight to a section instead of scrolling through the whole long tab -->
                             <div class="landing-subnav">
                                 <a href="#section-hero">1. Hero</a>
-                                <a href="#section-events">2. Events</a>
-                                <a href="#section-terrain">3. About / Terrain</a>
-                                <a href="#section-highlights">4. Highlights</a>
-                                <a href="#section-spots">5. Spots</a>
-                                <a href="#section-getapp">6. Get the App</a>
-                                <a href="#section-music">7. Background Music</a>
+                                <a href="#section-news">2. News</a>
+                                <a href="#section-events">3. Events</a>
+                                <a href="#section-terrain">4. About / Terrain</a>
+                                <a href="#section-highlights">5. Highlights</a>
+                                <a href="#section-spots">6. Spots</a>
+                                <a href="#section-getapp">7. Get the App</a>
+                                <a href="#section-music">8. Background Music</a>
                             </div>
 
                             {{-- Reusable partial-in-place for the 4 section-background pickers
@@ -342,9 +344,12 @@
                             {{-- ── 2. EVENTS & ACTIVITIES ── --}}
                             </div>
 
+                            {{-- ── 2. NEWS ── --}}
+                            @include('admin.slideshow._news')
+
                             <div class="landing-section-card landing-section-card-events">
                             <div class="landing-section-head" id="section-events">
-                                <span class="landing-section-num">2</span>
+                                <span class="landing-section-num">3</span>
                                 <div>
                                     <h6 class="fw-bold mb-0" style="color:#2d1f1c;">Events & Activities</h6>
                                     <p class="small mb-0" style="color:#9b7b6e;">Shows the 7 soonest ongoing/upcoming events automatically — managed in the Events admin page, not here. This only controls the section's background.</p>
@@ -358,7 +363,7 @@
 
                             <div class="landing-section-card landing-section-card-terrain">
                             <div class="landing-section-head" id="section-terrain">
-                                <span class="landing-section-num">3</span>
+                                <span class="landing-section-num">4</span>
                                 <div>
                                     <h6 class="fw-bold mb-0" style="color:#2d1f1c;">Terrain Cards</h6>
                                     <p class="small mb-0" style="color:#9b7b6e;">The 3 cards in the "About" section — Coastal, Plains, Hinterland. Icons are fixed; title and description are editable.</p>
@@ -400,7 +405,7 @@
 
                             <div class="landing-section-card landing-section-card-highlights">
                             <div class="landing-section-head" id="section-highlights">
-                                <span class="landing-section-num">4</span>
+                                <span class="landing-section-num">5</span>
                                 <div class="flex-grow-1">
                                     <h6 class="fw-bold mb-0" style="color:#2d1f1c;">Highlights Gallery</h6>
                                     <p class="small mb-0" style="color:#9b7b6e;">The "Beauty of Opol" photo/video gallery, further down the page.</p>
@@ -428,7 +433,7 @@
 
                             <div class="landing-section-card landing-section-card-spots">
                             <div class="landing-section-head" id="section-spots">
-                                <span class="landing-section-num">5</span>
+                                <span class="landing-section-num">6</span>
                                 <div>
                                     <h6 class="fw-bold mb-0" style="color:#2d1f1c;">Featured Spots</h6>
                                     <p class="small mb-0" style="color:#9b7b6e;">"Most Visited" section — the spots themselves are pulled automatically from real visit data; only the section background is editable here.</p>
@@ -442,7 +447,7 @@
 
                             <div class="landing-section-card landing-section-card-getapp">
                             <div class="landing-section-head" id="section-getapp">
-                                <span class="landing-section-num">6</span>
+                                <span class="landing-section-num">7</span>
                                 <div>
                                     <h6 class="fw-bold mb-0" style="color:#2d1f1c;">Get the App</h6>
                                     <p class="small mb-0" style="color:#9b7b6e;">The QR download band at the bottom of the page. Only the section background is editable here.</p>
@@ -508,7 +513,7 @@
                         </div>
                         <div class="card-body pt-3 pb-0 px-4 d-flex align-items-center justify-content-between" style="border-top:1px solid #f0e4dc;">
                             <div class="landing-section-head mb-0" id="section-music">
-                                <span class="landing-section-num" style="background:#2563eb;">7</span>
+                                <span class="landing-section-num" style="background:#2563eb;">8</span>
                                 <div class="flex-grow-1">
                                     <h6 class="fw-bold mb-0" style="color:#2d1f1c;">Background Music</h6>
                                     <p class="small mb-0" style="color:#9b7b6e;">Up to 10 MP3 tracks. Only one plays on the live site at a time — pick which below.</p>

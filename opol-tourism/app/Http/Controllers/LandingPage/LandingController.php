@@ -41,6 +41,7 @@ class LandingController extends Controller
         $content = $this->bundle('content', 3600, function () {
             return [
                 'highlights'   => $this->loadHighlights(),
+                'news'         => $this->loadNews(),
                 'hero'         => $this->loadHero(),
                 'terrainCards' => $this->loadTerrain(),
                 'sectionMedia' => $this->loadSectionMedia(),
@@ -85,6 +86,7 @@ class LandingController extends Controller
         return view('landingpage.index', [
             'featuredSpots' => $live['featuredSpots'],
             'highlights'    => $content['highlights'],
+            'news'          => $content['news'] ?? [],
             'hero'          => $content['hero'],
             'terrainCards'  => $content['terrainCards'],
             'stats'         => $live['stats'],
@@ -190,6 +192,36 @@ class LandingController extends Controller
         }, collect());
     }
 
+    // News stories live in landing_highlights (section = 'news'), edited from the Content Manager.
+    private function loadNews(int $limit = 12): array
+    {
+        return $this->safely(function () use ($limit) {
+            return DB::table('landing_highlights')
+                ->where('section', 'news')
+                ->where('is_active', true)
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
+                ->limit($limit)
+                ->get()
+                ->map(function ($r) {
+                    $url = $r->media_url ?? null;
+                    $img = ($url && ($r->media_type ?? 'image') !== 'video')
+                        ? (str_starts_with($url, 'http') ? $url : asset('storage/' . $url)) : null;
+                    $text = trim(strip_tags((string) ($r->description ?? '')));
+                    return [
+                        'id'          => $r->id,
+                        'url'         => url('/news/' . $r->id),
+                        'title'       => (string) $r->title,
+                        'tag'         => (string) ($r->eyebrow ?? ''),
+                        'description' => $text,
+                        'excerpt'     => Str::limit($text, 200),
+                        'image'       => $img,
+                        'date'        => !empty($r->created_at) ? date('F j, Y', strtotime($r->created_at)) : '',
+                    ];
+                })->values()->all();
+        }, []);
+    }
+
     private function loadHero()
     {
         return $this->safely(function () {
@@ -251,7 +283,7 @@ class LandingController extends Controller
             $defaults = [
                 'events'     => ['eyebrow' => 'Happening Now', 'title' => 'Events & activities you can walk into.', 'description' => null],
                 'about'      => ['eyebrow' => 'The Municipality', 'title' => 'One coastline. One set of plains. One hinterland.', 'description' => null],
-                'highlights' => ['eyebrow' => 'The Beauty of Opol', 'title' => 'What it actually looks like.', 'description' => 'Curated by the Tourism Office — real photos and video from Opol itself, no stock imagery.'],
+                'highlights' => ['eyebrow' => 'The Beauty of Opol', 'title' => 'What it actually looks like.', 'description' => null],
                 'spots'      => ['eyebrow' => 'Most Visited', 'title' => 'What people are actually checking into.', 'description' => 'Ranked by real recorded visits, not curated guesswork.'],
                 'get-app'    => ['eyebrow' => 'For Tourists', 'title' => 'Take Opol with you.', 'description' => "Scan to install the Wonderful Opol app — browse packages, book a rated local guide, check in at spots with your camera, and track your own visit history as you go."],
                 'get-app-card' => ['eyebrow' => null, 'title' => null, 'description' => null],
@@ -479,6 +511,30 @@ class LandingController extends Controller
     }
 
 
+    // ── News pages: /news and /news/{id} ───────────────────────────
+    public function news()
+    {
+        return view('landingpage.news', [
+            'news'         => $this->loadNews(60),
+            'supportEmail' => Cache::get('support_email'),
+            'supportPhone' => Cache::get('support_phone'),
+        ]);
+    }
+
+    public function newsShow(string $id)
+    {
+        $all  = collect($this->loadNews(60));
+        $item = $all->first(fn ($n) => (string) $n['id'] === (string) $id);
+        abort_if(!$item, 404);
+
+        return view('landingpage.news-show', [
+            'item'         => $item,
+            'related'      => $all->filter(fn ($n) => (string) $n['id'] !== (string) $id)->take(4)->values()->all(),
+            'supportEmail' => Cache::get('support_email'),
+            'supportPhone' => Cache::get('support_phone'),
+        ]);
+    }
+
     // ── Barangay page: /barangay/{slug} ─────────────────────────────
     public function barangay(string $slug)
     {
@@ -491,12 +547,12 @@ class LandingController extends Controller
 
         $pageData = [
             'barangay'  => $isAll
-                ? ['id' => null, 'name' => 'All of Opol', 'slug' => 'all', 'description' => null]
+                ? ['id' => null, 'name' => 'All of Opol', 'slug' => 'all', 'description' => (config('barangay_bios.all') ?: null)]
                 : [
                     'id'          => $found->id,
                     'name'        => $found->name,
                     'slug'        => Str::slug($found->name),
-                    'description' => $found->description ?? null,
+                    'description' => ($found->description ?: config('barangay_bios.' . Str::slug($found->name))),
                 ],
             'spots'     => $map['spots'] ?? [],
             'services'  => $map['services'] ?? [],
@@ -505,8 +561,10 @@ class LandingController extends Controller
                 'id'          => $b->id,
                 'name'        => $b->name,
                 'slug'        => Str::slug($b->name),
-                'description' => $b->description ?? null,
+                'description' => ($b->description ?: config('barangay_bios.' . Str::slug($b->name))),
             ])->values()->all(),
+            'banners'   => $this->bannerPhotos(),
+            'defaultBanner' => $this->bannerPhotos()['default'] ?? null,
             'token'     => config('services.mapbox.token', env('MAPBOX_TOKEN', '')),
             'geoUrl'    => asset('data/opol_barangays.json'),
             'appUrl'    => url('/') . '#get-app',
@@ -518,6 +576,16 @@ class LandingController extends Controller
             'supportEmail' => Cache::get('support_email'),
             'supportPhone' => Cache::get('support_phone'),
         ]);
+    }
+
+    // Static banner photos: public/images/barangays/{slug}.jpg|jpeg|png|webp (and default.jpg).
+    private function bannerPhotos(): array
+    {
+        $out = [];
+        foreach (glob(public_path('images/barangays/*.{jpg,jpeg,png,webp,JPG,JPEG,PNG,WEBP}'), GLOB_BRACE) ?: [] as $file) {
+            $out[Str::slug(pathinfo($file, PATHINFO_FILENAME))] = asset('images/barangays/' . basename($file));
+        }
+        return $out;
     }
 
     // Counts + links for the landing page's barangay map.
@@ -534,6 +602,7 @@ class LandingController extends Controller
             $services = $count(Service::class, true);
             $products = $count(Product::class);
 
+            $banners = $this->bannerPhotos();
             $rawImg = fn ($raw) => $raw ? (str_starts_with($raw, 'http') ? $raw : asset('storage/' . ltrim($raw, '/'))) : null;
             $spotRows = TouristAttraction::where('is_archived', false)->where('is_active', true)
                 ->orderBy('name')->get(['id', 'name', 'image_url', 'barangay_id'])->groupBy('barangay_id');
@@ -541,9 +610,11 @@ class LandingController extends Controller
             $barangays = Barangay::active()->ordered()->get()->map(fn ($b) => [
                 'id'          => $b->id,
                 'name'        => $b->name,
-                'description' => ($b->description ?? null) ? Str::limit((string) $b->description, 220) : null,
-                'image'       => optional(($spotRows[$b->id] ?? collect())->first(fn ($s) => !empty($s->image_url)))->image_url
-                                    ? $rawImg(($spotRows[$b->id])->first(fn ($s) => !empty($s->image_url))->image_url) : null,
+                'description' => ($d = ($b->description ?: config('barangay_bios.' . Str::slug($b->name)))) ? Str::limit((string) $d, 220) : null,
+                'image'       => $banners[Str::slug($b->name)]
+                                    ?? (optional(($spotRows[$b->id] ?? collect())->first(fn ($s) => !empty($s->image_url)))->image_url
+                                        ? $rawImg(($spotRows[$b->id])->first(fn ($s) => !empty($s->image_url))->image_url) : null)
+                                    ?? ($banners['default'] ?? null),
                 'highlights'  => ($spotRows[$b->id] ?? collect())->take(3)->pluck('name')->values()->all(),
                 'slug'     => Str::slug($b->name),
                 'url'      => url('/barangays/' . Str::slug($b->name)),

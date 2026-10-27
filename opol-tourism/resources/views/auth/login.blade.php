@@ -34,7 +34,7 @@ html, body {
     align-items: center;
     justify-content: center;
     font-family: 'Outfit', sans-serif;
-    padding: 20px;
+    padding: 80px 20px 20px; /* leaves room for the Back button above the card */
     position: relative;
     overflow: hidden;
     background-image: url("{{ asset('storage/images/tribal_bg3.PNG') }}");
@@ -60,33 +60,78 @@ html, body {
     top: 22px;
     left: 22px;
     z-index: 30;
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: 7px;
-    padding: 9px 16px 9px 12px;
-    background: rgba(0,0,0,.4);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-    border: 1px solid rgba(255,255,255,.15);
+    gap: 10px;
+    padding: 5px 20px 5px 5px;
+    border: 2px solid transparent;
     border-radius: 999px;
-    color: #fff;
+    background:
+        linear-gradient(#fffdf8, #fffdf8) padding-box,
+        linear-gradient(90deg, #EC1D23, #FDB515, #36B449, #28A9E2) border-box;
+    color: #2d1f1c;
     font-family: 'Outfit', sans-serif;
-    font-size: 12.5px;
-    font-weight: 500;
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: .01em;
     text-decoration: none;
-    transition: background .2s ease, transform .2s ease;
+    overflow: hidden;
+    box-shadow: 0 10px 22px -10px rgba(0,0,0,.55);
+    transition: color .3s ease, box-shadow .3s ease, background .3s ease;
 }
-.lp-back-btn:hover { background: rgba(0,0,0,.55); color: #fff; transform: translateX(-2px); }
-.lp-back-btn i { font-size: 14px; }
+.lp-back-ico {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #EC1D23, #c4151b);
+    color: #fff;
+    font-size: 15px;
+    flex-shrink: 0;
+}
+.lp-back-txt small {
+    display: block;
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: #9b7b6e;
+    line-height: 1.1;
+    transition: color .3s ease;
+}
+.lp-back-txt b { display: block; font-weight: 700; line-height: 1.2; }
+.lp-back-btn::after {
+    content: '';
+    position: absolute;
+    top: 0; bottom: 0; left: -70%;
+    width: 50%;
+    pointer-events: none;
+    background: linear-gradient(105deg, transparent, rgba(255,255,255,.7), transparent);
+    transform: skewX(-20deg);
+}
+.lp-back-btn:hover {
+    color: #fff;
+    background:
+        linear-gradient(135deg, #EC1D23, #c4151b) padding-box,
+        linear-gradient(90deg, #EC1D23, #FDB515, #36B449, #28A9E2) border-box;
+    box-shadow: 0 14px 28px -10px rgba(236,29,35,.75), 0 0 0 4px rgba(255,255,255,.25);
+}
+.lp-back-btn:hover .lp-back-txt small { color: rgba(255,255,255,.85); }
+.lp-back-btn:hover .lp-back-ico { background: #fff; color: #EC1D23; }
+.lp-back-btn:hover::after { animation: lpShine .75s ease; }
+@keyframes lpShine { from { left: -70%; } to { left: 130%; } }
 @media (max-width: 768px) {
-    .lp-back-btn { top: 14px; left: 14px; padding: 7px 13px 7px 10px; font-size: 11.5px; }
+    .lp-back-btn { top: 12px; left: 12px; padding: 4px 14px 4px 4px; font-size: 12px; gap: 8px; }
+    .lp-back-ico { width: 28px; height: 28px; font-size: 13px; }
+    .lp-back-txt small { font-size: 8px; }
 }
 
 .lp-card {
     display: flex;
     width: 100%;
     max-width: 1100px;
-    height: 85vh;
+    height: calc(100vh - 100px);
     max-height: 700px;
     min-height: 550px;
     border-radius: 24px;
@@ -306,6 +351,7 @@ html, body {
 }
 
 @media (max-width: 768px) {
+    .lp-wrap { padding: 70px 12px 16px; align-items: flex-start; overflow-y: auto; }
     .lp-card { flex-direction: column; height: auto; max-height: none; min-height: auto; }
     .lp-left { width: 100%; height: 200px; border-radius: 24px 24px 0 0; }
     .lp-right { width: 100%; border-radius: 0 0 24px 24px; padding: 20px; overflow-y: auto; align-items: center; }
@@ -321,8 +367,9 @@ html, body {
 @endpush
 
 @section('content')
-<a href="{{ url('/') }}" class="lp-back-btn">
-    <i class="bi bi-arrow-left"></i> Back to Website
+<a href="{{ url('/') }}" class="lp-back-btn" aria-label="Back to the Wonderful Opol website">
+    <span class="lp-back-ico"><i class="bi bi-house-door-fill"></i></span>
+    <span class="lp-back-txt"><small>Back to</small><b>Wonderful Opol</b></span>
 </a>
 <div class="lp-wrap">
     <div class="lp-card">

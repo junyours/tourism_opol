@@ -21,6 +21,8 @@ use App\Http\Controllers\Admin\SlideshowController;
 Route::get('/', [LandingController::class, 'index']);
 // Public barangay page (plural path: /barangay/* is the staff area)
 Route::get('/barangays/{slug}', [LandingController::class, 'barangay'])->name('landing.barangay');
+Route::get('/news', [LandingController::class, 'news'])->name('landing.news');
+Route::get('/news/{id}', [LandingController::class, 'newsShow'])->name('landing.news.show');
 
 // ── Range-capable video streaming for landing page uploads ────
 // Serves uploaded videos (highlights, hero, section backgrounds) with
@@ -279,6 +281,16 @@ Route::middleware(['auth', 'role:admin'])
         Route::post('/{id}/activate', [SlideshowController::class, 'setActiveMusic'])->name('activate');
         Route::post('/deactivate',    [SlideshowController::class, 'deactivateMusic'])->name('deactivate');
         Route::delete('/{id}',        [SlideshowController::class, 'destroyMusic'])->name('destroy');
+    });
+
+    // ── News — stories for the landing News section + /news pages
+    // (landing_highlights, section='news'). Literal prefix, so no
+    // conflict with the wildcard slideshow routes above.
+    Route::prefix('slideshow/news')->name('slideshow.news.')->group(function () {
+        Route::post('/',            [SlideshowController::class, 'storeNews'])->name('store');
+        Route::put('/{id}',         [SlideshowController::class, 'updateNews'])->name('update');
+        Route::put('/{id}/toggle',  [SlideshowController::class, 'toggleNews'])->name('toggle');
+        Route::delete('/{id}',      [SlideshowController::class, 'destroyNews'])->name('destroy');
     });
 
     // ── Events & Activities ────────────────────────────────────

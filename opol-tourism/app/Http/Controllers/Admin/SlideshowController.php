@@ -119,7 +119,7 @@ class SlideshowController extends Controller implements HasMiddleware
         // then split by section in memory (was ~12 separate queries).
         $bgSections = collect($this->mediaContexts)->except('hero')->values()->all();
         $rows = DB::table($this->highlightsTable)
-            ->whereIn('section', array_merge(['highlight', 'music', 'hero', 'terrain'], $bgSections))
+            ->whereIn('section', array_merge(['highlight', 'music', 'hero', 'terrain', 'news'], $bgSections))
             ->orderBy('sort_order', 'asc')
             ->get()
             ->groupBy('section');
@@ -134,6 +134,14 @@ class SlideshowController extends Controller implements HasMiddleware
         $highlights  = ($rows->get('highlight') ?? collect())->map($withUrl)->values()->all();
         $musicTracks = ($rows->get('music') ?? collect())->map($withUrl)->values()->all();
         $terrainCards = ($rows->get('terrain') ?? collect())->map(fn($c) => (array) $c)->values()->all();
+
+        // News stories (section = 'news'), newest first — same order the public page uses.
+        $newsItems = ($rows->get('news') ?? collect())
+            ->sortByDesc('created_at')
+            ->map(function ($item) {
+                $item->display_url = $item->media_url ? $this->buildUrl($item->media_url) : null;
+                return (array) $item;
+            })->values()->all();
 
         // Single-row hero content.
         $hero = $rows->get('hero')?->first();
@@ -195,7 +203,7 @@ class SlideshowController extends Controller implements HasMiddleware
         $supportEmail = Cache::get('support_email');
         $supportPhone = Cache::get('support_phone');
 
-        return view('admin.slideshow.index', compact('webSlides', 'mobileSlides', 'highlights', 'musicTracks', 'hero', 'terrainCards', 'sectionBackgrounds', 'mediaLibrary', 'appDownloadUrl', 'appQrPreview', 'supportEmail', 'supportPhone'));
+        return view('admin.slideshow.index', compact('webSlides', 'mobileSlides', 'highlights', 'musicTracks', 'newsItems', 'hero', 'terrainCards', 'sectionBackgrounds', 'mediaLibrary', 'appDownloadUrl', 'appQrPreview', 'supportEmail', 'supportPhone'));
     }
 
 
@@ -1002,7 +1010,10 @@ class SlideshowController extends Controller implements HasMiddleware
         $update = ['media_type' => $request->media_type];
         if ($request->filled('eyebrow'))    $update['eyebrow']    = $request->eyebrow;
         if ($request->filled('title'))      $update['title']      = $request->title;
-        if ($request->filled('description'))$update['description']= $request->description;
+        // Description can be cleared on purpose: an empty box is saved as ''
+        // (not null, so it can't trip a NOT NULL column) and the landing page
+        // then treats it as "no sub text".
+        if ($request->has('description'))   $update['description']= (string) $request->description;
 
         if ($request->media_type === 'image' && $request->hasFile('image')) {
             $file     = $request->file('image');
@@ -1165,6 +1176,161 @@ class SlideshowController extends Controller implements HasMiddleware
         DB::table('landing_media_library')->where('id', $assetId)->delete();
 
         return back()->with('success', 'Deleted from the media library.')->with('active_tab', 'landing');
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    //  News — stories shown in the landing page's "News Updates"
+    //  section and on /news and /news/{id}. Same landing_highlights
+    //  table as everything else (section = 'news'):
+    //    title -> headline        eyebrow     -> small tag ("Featured news")
+    //    description -> story     media_url   -> optional photo
+    //    created_at -> the date shown on the page (admin can set it)
+    //  Newest story is the featured one. Saving any of these bumps
+    //  'landing:ver' (see middleware at the top), so the site updates
+    //  immediately.
+    // ═══════════════════════════════════════════════════════════
+
+    private function saveNewsPhoto(Request $request): ?string
+    {
+        if (!$request->hasFile('image')) return null;
+        $file     = $request->file('image');
+        $fileName = 'landing-news/' . Str::uuid() . '.jpg';
+        $img      = self::imageManager()->read($file)->scale(width: 1600);
+        Storage::disk('public')->put($fileName, $img->toJpeg(85));
+        return $fileName;
+    }
+
+    private function deleteNewsPhoto(?string $path): void
+    {
+        if ($path && !str_starts_with($path, 'http')) {
+            Storage::disk('public')->delete($path);
+        }
+    }
+
+    // ── Admin: add a story ──────────────────────────────────────
+    public function storeNews(Request $request)
+    {
+        $request->validate([
+            'title'        => 'required|string|max:255',
+            'eyebrow'      => 'nullable|string|max:100',
+            'description'  => 'required|string|max:4000',
+            'published_at' => 'nullable|date',
+            'image'        => 'nullable|image|mimes:jpeg,jpg,png,webp|max:20480',
+        ]);
+
+        try {
+            $mediaUrl = $this->saveNewsPhoto($request);
+        } catch (\Throwable $e) {
+            return back()->withErrors(['image' => 'This file could not be processed as an image. Please try a different photo.'])->withInput()->with('active_tab', 'landing');
+        }
+
+        $user = auth()->user();
+        $date = $request->filled('published_at') ? \Illuminate\Support\Carbon::parse($request->published_at)->setTimeFrom(now()) : now();
+
+        $saved = DB::table($this->highlightsTable)->insert([
+            'id'              => (string) Str::uuid(),
+            'section'         => 'news',
+            'eyebrow'         => $request->eyebrow,
+            'title'           => $request->title,
+            'description'     => $request->description,
+            'media_type'      => $mediaUrl ? 'image' : 'none',
+            'media_url'       => $mediaUrl,
+            'sort_order'      => 0,
+            'is_active'       => true,
+            'created_by_id'   => $user->id,
+            'created_by_name' => $user->full_name,
+            'updated_by_id'   => $user->id,
+            'updated_by_name' => $user->full_name,
+            'created_at'      => $date,
+            'updated_at'      => now(),
+        ]);
+
+        if (!$saved) {
+            $this->deleteNewsPhoto($mediaUrl);
+            return back()->withErrors(['title' => 'The story failed to save.'])->withInput()->with('active_tab', 'landing');
+        }
+
+        return back()->with('success', 'News story "' . $request->title . '" published.')->with('active_tab', 'landing');
+    }
+
+    // ── Admin: edit a story (text, date, optionally replace/remove the photo) ──
+    public function updateNews(Request $request, string $id)
+    {
+        $request->validate([
+            'title'        => 'required|string|max:255',
+            'eyebrow'      => 'nullable|string|max:100',
+            'description'  => 'required|string|max:4000',
+            'published_at' => 'nullable|date',
+            'image'        => 'nullable|image|mimes:jpeg,jpg,png,webp|max:20480',
+        ]);
+
+        $story = DB::table($this->highlightsTable)->where('id', $id)->where('section', 'news')->first();
+        if (!$story) {
+            return back()->withErrors(['title' => 'That story no longer exists.'])->with('active_tab', 'landing');
+        }
+
+        $user   = auth()->user();
+        $update = [
+            'eyebrow'         => $request->eyebrow,
+            'title'           => $request->title,
+            'description'     => $request->description,
+            'updated_by_id'   => $user->id,
+            'updated_by_name' => $user->full_name,
+            'updated_at'      => now(),
+        ];
+        if ($request->filled('published_at')) {
+            $update['created_at'] = \Illuminate\Support\Carbon::parse($request->published_at)->setTimeFrom(now());
+        }
+
+        $oldPhoto = $story->media_url;
+        if ($request->hasFile('image')) {
+            try {
+                $new = $this->saveNewsPhoto($request);
+            } catch (\Throwable $e) {
+                return back()->withErrors(['image' => 'This file could not be processed as an image. Please try a different photo.'])->with('active_tab', 'landing');
+            }
+            $update['media_type'] = 'image';
+            $update['media_url']  = $new;
+            $this->deleteNewsPhoto($oldPhoto);
+        } elseif ($request->boolean('remove_image')) {
+            $update['media_type'] = 'none';
+            $update['media_url']  = null;
+            $this->deleteNewsPhoto($oldPhoto);
+        }
+
+        DB::table($this->highlightsTable)->where('id', $id)->where('section', 'news')->update($update);
+
+        return back()->with('success', 'News story updated.')->with('active_tab', 'landing');
+    }
+
+    // ── Admin: show/hide a story on the site ─────────────────────
+    public function toggleNews(Request $request, string $id)
+    {
+        $request->validate(['is_active' => 'required|boolean']);
+        $user = auth()->user();
+
+        DB::table($this->highlightsTable)
+            ->where('id', $id)->where('section', 'news')
+            ->update([
+                'is_active'       => $request->boolean('is_active'),
+                'updated_by_id'   => $user->id,
+                'updated_by_name' => $user->full_name,
+                'updated_at'      => now(),
+            ]);
+
+        return response()->json(['success' => true]);
+    }
+
+    // ── Admin: delete a story (row + photo on disk) ──────────────
+    public function destroyNews(string $id)
+    {
+        $story = DB::table($this->highlightsTable)->where('id', $id)->where('section', 'news')->first();
+        if ($story) {
+            $this->deleteNewsPhoto($story->media_url);
+            DB::table($this->highlightsTable)->where('id', $id)->where('section', 'news')->delete();
+        }
+
+        return back()->with('success', 'News story deleted.')->with('active_tab', 'landing');
     }
 
     // ── Helper: build URL from relative or absolute ───────────
