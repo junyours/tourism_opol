@@ -6,13 +6,25 @@ import { StatusBar } from 'expo-status-bar';
 import { View, ActivityIndicator, LogBox } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import Toast from 'react-native-toast-message';
+import {
+  useFonts,
+  Quicksand_300Light,
+  Quicksand_400Regular,
+  Quicksand_500Medium,
+  Quicksand_600SemiBold,
+  Quicksand_700Bold,
+} from '@expo-google-fonts/quicksand';
 import { useAuthStore } from '../src/stores/authStore';
 import { COLORS } from '../src/constants/theme';
 import AnimatedSplash from '../src/components/AnimatedSplash';
+import { applyQuicksand } from '../src/utils/applyFont';
 
 // Keep the native (static) splash visible until AnimatedSplash mounts and
 // takes over, so there is no blank flash between the two.
 SplashScreen.preventAutoHideAsync().catch(() => {});
+
+// Every <Text>/<TextInput> in the app now uses Quicksand (weight-matched).
+applyQuicksand();
 
 // Development-only noise: React Native logs this when a finger lifts without a
 // matching touch-down it recorded (two fingers at once, a touch that begins in a
@@ -79,6 +91,17 @@ export default function RootLayout() {
   // AuthGuard keeps booting underneath it, so by the time it fades out the
   // app is usually ready.
   const [showSplash, setShowSplash] = useState(true);
+
+  // Quicksand must be loaded before anything renders; the native splash stays
+  // up meanwhile (preventAutoHideAsync above), so there is no unstyled flash.
+  const [fontsLoaded, fontError] = useFonts({
+    Quicksand_300Light,
+    Quicksand_400Regular,
+    Quicksand_500Medium,
+    Quicksand_600SemiBold,
+    Quicksand_700Bold,
+  });
+  if (!fontsLoaded && !fontError) return null;
 
   // FIX: previously short-circuited here with `if (Platform.OS ===
   // 'web') return <restriction message>` — deliberately blocking the

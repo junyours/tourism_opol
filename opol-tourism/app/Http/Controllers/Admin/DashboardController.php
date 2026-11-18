@@ -9,6 +9,7 @@ use App\Models\Product;
 use App\Models\TourGuideBooking;
 use App\Models\TourGuideRating;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -119,6 +120,18 @@ class DashboardController extends Controller
         };
     }
 
+    // Parse a Y-m-d (or any Carbon-readable) string to the start of that day,
+    // or null when empty / unreadable.
+    private function parseDay($value): ?Carbon
+    {
+        if (!$value) return null;
+        try {
+            return Carbon::parse($value)->startOfDay();
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
     // ─────────────────────────────────────────────────────────────
     //  Gender
     // ─────────────────────────────────────────────────────────────
@@ -198,26 +211,31 @@ class DashboardController extends Controller
 
     // ─────────────────────────────────────────────────────────────
     //  Top spots (period + barangay filtered)
+    //  Counts visits per spot FIRST (small grouped query), then joins the
+    //  attraction details — so the wide `images` column is never part of
+    //  the GROUP BY.
     // ─────────────────────────────────────────────────────────────
 
     private function buildTopSpots(Request $request, int $limit = 3): \Illuminate\Support\Collection
     {
         $barangay = $request->input('barangay');
 
-        $q = DB::table('visit_history as vh')
-            ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
+        $counts = DB::table('visit_history as vh')
+            ->selectRaw('vh.tourist_spot_id, COUNT(*) as visit_count');
+        $this->applyDateFilter($counts, $request, 'vh.visited_at');
+        $counts->groupBy('vh.tourist_spot_id');
+
+        $q = DB::table('tourist_attractions as ta')
+            ->joinSub($counts, 'c', 'ta.id', '=', 'c.tourist_spot_id')
             ->where('ta.is_archived', false)
-            ->selectRaw('ta.id, ta.name, ta.image_url, ta.images, ta.barangay_id, COUNT(*) as visit_count');
+            ->select('ta.id', 'ta.name', 'ta.image_url', 'ta.images', 'ta.barangay_id', 'c.visit_count');
 
         if ($barangay) {
             $q->join('barangays as b', 'ta.barangay_id', '=', 'b.id')
               ->where('b.name', $barangay);
         }
 
-        $this->applyDateFilter($q, $request, 'vh.visited_at');
-
-        return $q->groupBy('ta.id', 'ta.name', 'ta.image_url', 'ta.images', 'ta.barangay_id')
-                 ->orderByDesc('visit_count')
+        return $q->orderByDesc('c.visit_count')
                  ->limit($limit)
                  ->get();
     }
@@ -316,9 +334,14 @@ class DashboardController extends Controller
     //  and limit/paginate. Columns: id, full_name, visitor_email,
     //  visitor_phone, spot_id, spot_name, barangay_name, visited_at,
     //  visit_type, origin, sex, check_in_method, scan_key, kind.
+    //
+    //  $since / $until (optional): only look at visits inside that window.
+    //  They are applied INSIDE both halves of the union, so MySQL never
+    //  builds the whole table before filtering. The Recent Visits panel
+    //  uses $since; the "View all" modal uses both (date range).
     // ─────────────────────────────────────────────────────────────
 
-    private function visitEventsQuery()
+    private function visitEventsQuery(?string $since = null, ?string $until = null)
     {
         $main = DB::table('visit_history as vh')
             ->join('profiles as p', 'vh.tourist_id', '=', 'p.id')
@@ -342,40 +365,75 @@ class DashboardController extends Controller
                 DB::raw("'main' as kind")
             );
 
-        $guests = DB::table('visit_history as vh')
-            ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
-            ->leftJoin('barangays as b', 'ta.barangay_id', '=', 'b.id')
-            ->leftJoin('profiles as p', 'vh.scanned_by', '=', 'p.id')
+        // Guests half, step 1: group the batches on NARROW columns only
+        // (scanner + spot + time). The wide columns (names, emails) are joined
+        // afterwards, so the temp table MySQL builds for the GROUP BY stays small.
+        $batches = DB::table('visit_history as vh')
             ->whereNotNull('vh.companion_name')
-            ->where(function ($w) {
+            ->where(function ($w) use ($since, $until) {
                 $w->where('vh.visit_type', 'others_only')
-                  ->orWhereNotExists(function ($q) {
+                  ->orWhereNotExists(function ($q) use ($since, $until) {
                       $q->select(DB::raw(1))
                         ->from('visit_history as m')
                         ->whereColumn('m.tourist_id', 'vh.scanned_by')
                         ->whereColumn('m.tourist_spot_id', 'vh.tourist_spot_id')
                         ->whereColumn('m.visited_at', 'vh.visited_at')
                         ->whereNull('m.companion_name');
+
+                      // m.visited_at = vh.visited_at, so the same window is valid here.
+                      // It stops MySQL from materializing the whole table for this check.
+                      if ($since) $q->where('m.visited_at', '>=', $since);
+                      if ($until) $q->where('m.visited_at', '<=', $until);
                   });
             })
-            ->groupBy(
-                'vh.visited_at', 'ta.id', 'ta.name', 'b.name',
-                'p.full_name', 'p.email', 'p.phone', 'vh.scanned_by'
-            )
+            ->groupBy('vh.visited_at', 'vh.tourist_spot_id', 'vh.scanned_by')
             ->select(
                 DB::raw('MIN(vh.id) as id'),
+                'vh.tourist_spot_id',
+                'vh.scanned_by',
+                'vh.visited_at',
+                DB::raw('MAX(vh.check_in_method) as check_in_method')
+            );
+
+        if ($since) {
+            $main->where('vh.visited_at', '>=', $since);
+            $batches->where('vh.visited_at', '>=', $since);
+        }
+
+        if ($until) {
+            $main->where('vh.visited_at', '<=', $until);
+            $batches->where('vh.visited_at', '<=', $until);
+        }
+
+        // With a date window, start from the visited_at index (range scan) and join
+        // the small tables by primary key. Without this, MySQL starts from profiles /
+        // tourist_attractions and reads far more rows than the window contains.
+        if ($since || $until) {
+            $main->forceIndex('idx_vh_visited_at');
+            $batches->forceIndex('idx_vh_visited_at');
+        }
+
+        // Guests half, step 2: attach spot / barangay / scanner details to the
+        // already-grouped batches. (Built AFTER the filters above, because
+        // fromSub() captures the subquery as it is at this moment.)
+        $guests = DB::query()->fromSub($batches, 'g')
+            ->join('tourist_attractions as ta', 'g.tourist_spot_id', '=', 'ta.id')
+            ->leftJoin('barangays as b', 'ta.barangay_id', '=', 'b.id')
+            ->leftJoin('profiles as p', 'g.scanned_by', '=', 'p.id')
+            ->select(
+                'g.id',
                 'p.full_name',
                 'p.email as visitor_email',
                 'p.phone as visitor_phone',
                 'ta.id as spot_id',
                 'ta.name as spot_name',
                 'b.name as barangay_name',
-                'vh.visited_at',
+                'g.visited_at',
                 DB::raw("'others_only' as visit_type"),
                 DB::raw('NULL as origin'),
                 DB::raw('NULL as sex'),
-                DB::raw('MAX(vh.check_in_method) as check_in_method'),
-                'vh.scanned_by as scan_key',
+                'g.check_in_method',
+                'g.scanned_by as scan_key',
                 DB::raw("'guests' as kind")
             );
 
@@ -411,11 +469,19 @@ class DashboardController extends Controller
 
     // ─────────────────────────────────────────────────────────────
     //  Recent Visits panel (top N, newest first). Global — all barangays.
+    //  Only the newest ~$limit*50 raw rows are considered, so the query
+    //  never scans the whole visit_history table.
     // ─────────────────────────────────────────────────────────────
 
     private function buildRecentVisits(int $limit = 10): \Illuminate\Support\Collection
     {
-        $events = $this->visitEventsQuery()
+        $since = DB::table('visit_history')
+            ->orderByDesc('visited_at')
+            ->limit($limit * 50)
+            ->pluck('visited_at')
+            ->last();
+
+        $events = $this->visitEventsQuery($since)
             ->orderByDesc('visited_at')
             ->limit($limit)
             ->get();
@@ -436,7 +502,12 @@ class DashboardController extends Controller
     //
     //  Params: page, per_page (10|25|50), search, type
     //  (solo|me_and_companions|others_only), barangay, date_from,
-    //  date_to (Y-m-d), sort (newest|oldest).
+    //  date_to (Y-m-d), sort (newest|oldest), all (1 = no date limit).
+    //
+    //  PERFORMANCE: with no dates given, only the last 30 days are
+    //  loaded (the date window is applied inside the union). `all=1`
+    //  looks at every row and skips the slow total count — meta.total
+    //  and meta.last_page are then null; use meta.has_more for "Next".
     // ─────────────────────────────────────────────────────────────
 
     public function visitsList(Request $request)
@@ -444,7 +515,19 @@ class DashboardController extends Controller
         $perPage = (int) $request->input('per_page', 10);
         if (!in_array($perPage, [10, 25, 50], true)) $perPage = 10;
 
-        $q = $this->visitEventsQuery();
+        $all  = $request->boolean('all');
+        $from = $this->parseDay($request->input('date_from'));
+        $to   = $this->parseDay($request->input('date_to'));
+
+        // No dates given → last 7 days, so the default view never scans the whole table.
+        if (!$all && !$from && !$to) {
+            $from = now()->subDays(7)->startOfDay();
+        }
+
+        $q = $this->visitEventsQuery(
+            $from?->toDateTimeString(),
+            $to?->copy()->endOfDay()->toDateTimeString()
+        );
 
         if (($search = trim((string) $request->input('search', ''))) !== '') {
             $like   = '%' . addcslashes($search, '%_\\') . '%';
@@ -478,17 +561,11 @@ class DashboardController extends Controller
             $q->where('v.barangay_name', $request->input('barangay'));
         }
 
-        foreach (['date_from' => '>=', 'date_to' => '<='] as $key => $op) {
-            if (!$request->filled($key)) continue;
-            try {
-                $q->whereDate('v.visited_at', $op, Carbon::parse($request->input($key))->toDateString());
-            } catch (\Throwable $e) {
-                // ignore an unreadable date rather than failing the whole list
-            }
-        }
+        $dir = $request->input('sort') === 'oldest' ? 'asc' : 'desc';
+        $q->orderBy('v.visited_at', $dir)->orderBy('v.id', $dir);
 
-        $dir  = $request->input('sort') === 'oldest' ? 'asc' : 'desc';
-        $page = $q->orderBy('v.visited_at', $dir)->orderBy('v.id', $dir)->paginate($perPage);
+        // simplePaginate() skips the COUNT over the whole union (the slow part).
+        $page = $all ? $q->simplePaginate($perPage) : $q->paginate($perPage);
 
         $typeLabels = ['solo' => 'Solo', 'me_and_companions' => 'Group', 'others_only' => 'Guests'];
 
@@ -529,11 +606,14 @@ class DashboardController extends Controller
             'data' => $items,
             'meta' => [
                 'current_page' => $page->currentPage(),
-                'last_page'    => $page->lastPage(),
+                'last_page'    => $all ? null : $page->lastPage(),
+                'has_more'     => $page->hasMorePages(),
                 'per_page'     => $page->perPage(),
-                'total'        => $page->total(),
+                'total'        => $all ? null : $page->total(),
                 'from'         => $page->firstItem(),
                 'to'           => $page->lastItem(),
+                'applied_from' => $from?->toDateString(),
+                'applied_to'   => $to?->toDateString(),
             ],
         ]);
     }
@@ -558,20 +638,11 @@ class DashboardController extends Controller
         $bookingsPerMonth = $this->monthlySeries(TourGuideBooking::query(), 'booking_date', '6');
 
         // ── Most visited spots (all time, top 3) ──────────────────
-        $rawTopSpots = DB::table('visit_history as vh')
-            ->join('tourist_attractions as ta', 'vh.tourist_spot_id', '=', 'ta.id')
-            ->selectRaw('ta.id, ta.name, ta.image_url, ta.images, COUNT(*) as visit_count')
-            ->where('ta.is_archived', false)
-            ->groupBy('ta.id', 'ta.name', 'ta.image_url', 'ta.images')
-            ->orderByDesc('visit_count')
-            ->limit(3)
-            ->get();
-
-        $topSpots = $this->enrichSpots($rawTopSpots);
+        $topSpots = $this->enrichSpots($this->buildTopSpots(request(), 3));
 
         // ── Top rated (10+ visits, sorted by avg rating) ──────────
         // Changes slowly (needs 10+ visits and reviews) — cached for 5 minutes
-        $topRatedSpots = \Illuminate\Support\Facades\Cache::remember(
+        $topRatedSpots = Cache::remember(
             'admin.dash.top_rated', 300,
             fn() => $this->enrichSpots($this->buildTopRatedSpots())
         );
@@ -594,12 +665,12 @@ class DashboardController extends Controller
         // ── Recent visits — grouped with companions attached ──────
         $recentVisits = $this->buildRecentVisits(10);
 
-        // Top 4 countries of foreign visitors (empty until country is being recorded)
+        // Foreign visitors by country (the view shows the top 3 + "Others")
         $visitorCountries = $this->buildCountryData(request(), 300);
 
         $avgGuideRating = TourGuideRating::avg('rating') ?? 0;
 
-        $barangays = \Illuminate\Support\Facades\Cache::remember('admin.dash.barangays', 600, fn() => DB::table('barangays')
+        $barangays = Cache::remember('admin.dash.barangays', 600, fn() => DB::table('barangays')
             ->where('is_active', true)
             ->orderBy('display_order')
             ->pluck('name'));
@@ -621,9 +692,23 @@ class DashboardController extends Controller
 
     // ─────────────────────────────────────────────────────────────
     //  AJAX filter endpoint  →  GET /admin/dashboard/filter
+    //  Each filter combination is computed once, then served from the
+    //  cache for 5 minutes. Run `php artisan cache:clear` to see fresh
+    //  numbers immediately (e.g. after re-seeding).
     // ─────────────────────────────────────────────────────────────
 
     public function filterData(Request $request)
+    {
+        $key = 'admin.dash.filter.' . md5(json_encode($request->only(
+            ['period', 'month', 'year', 'week', 'barangay', 'visits_range', 'bookings_range']
+        )));
+
+        return response()->json(
+            Cache::remember($key, 300, fn () => $this->buildFilterPayload($request))
+        );
+    }
+
+    private function buildFilterPayload(Request $request): array
     {
         $barangay = $request->input('barangay');
 
@@ -638,10 +723,9 @@ class DashboardController extends Controller
         $genderData  = $this->buildGenderData($request);
         $originData  = $this->buildOriginData($request);
         $countryData = $this->buildCountryData($request, 300);
-        $countryAll  = $countryData;   // same list — was running the identical query twice
         $topSpots    = $this->enrichSpots($this->buildTopSpots($request, 3));
 
-        return response()->json([
+        return [
             'stats' => [
                 'total_spots'  => $spotsQuery->count(),
                 'total_visits' => $totalVisits,
@@ -660,8 +744,8 @@ class DashboardController extends Controller
             'genderData'       => $genderData,
             'originData'       => $originData,
             'countryData'      => $countryData,
-            'countryAll'       => $countryAll,
-        ]);
+            'countryAll'       => $countryData,   // same list — one query, not two
+        ];
     }
 
     // ─────────────────────────────────────────────────────────────

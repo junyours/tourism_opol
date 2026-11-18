@@ -2,7 +2,9 @@
 
 namespace App\Providers;
 
-use Illuminate\Pagination\Paginator;          // ← ADD THIS
+use Illuminate\Pagination\Paginator;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -20,6 +22,13 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        Paginator::useBootstrapFive();         // ← ADD THIS
+        Paginator::useBootstrapFive();
+
+        // TEMPORARY: log queries slower than 500 ms. Remove after debugging.
+        DB::listen(function ($q) {
+            if ($q->time > 500) {
+                Log::warning("SLOW {$q->time}ms: {$q->sql}");
+            }
+        });
     }
 }

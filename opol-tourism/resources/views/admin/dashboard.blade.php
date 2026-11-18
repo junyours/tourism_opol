@@ -463,8 +463,8 @@
                         $male      = $visitorSex['male']   ?? ($visitorSex['Male']   ?? 0);
                         $female    = $visitorSex['female'] ?? ($visitorSex['Female'] ?? 0);
                         $gTot      = $male + $female ?: 1;
-                        $malePct   = round(($male   / $gTot) * 100);
-                        $femalePct = 100 - $malePct;
+                        $malePct   = round(($male   / $gTot) * 100, 1);
+                        $femalePct = round(100 - $malePct, 1);
                     @endphp
                     <div class="hero-sex">
                         <div class="hero-sex-ttl"><i class="bi bi-gender-ambiguous me-1"></i>Visitors by Sex</div>
@@ -472,13 +472,13 @@
                             <div class="gender-half m">
                                 <span class="gh-emoji"><i class="bi bi-gender-male"></i></span>
                                 <div class="gh-num mc" id="genderMale">{{ number_format($male) }}</div>
-                                <div class="gh-pct"    id="genderMalePct">{{ $malePct }}%</div>
+                                <div class="gh-pct"    id="genderMalePct">{{ number_format($malePct, 1) }}%</div>
                                 <div class="gh-lbl">Male</div>
                             </div>
                             <div class="gender-half f">
                                 <span class="gh-emoji"><i class="bi bi-gender-female"></i></span>
                                 <div class="gh-num fc" id="genderFemale">{{ number_format($female) }}</div>
-                                <div class="gh-pct"    id="genderFemalePct">{{ $femalePct }}%</div>
+                                <div class="gh-pct"    id="genderFemalePct">{{ number_format($femalePct, 1) }}%</div>
                                 <div class="gh-lbl">Female</div>
                             </div>
                         </div>
@@ -486,8 +486,8 @@
                             <div class="g-bar" id="genderBar" style="width:{{ $malePct }}%"></div>
                         </div>
                         <div class="g-foot">
-                            <span id="gFootM">Male {{ $malePct }}%</span>
-                            <span id="gFootF">Female {{ $femalePct }}%</span>
+                            <span id="gFootM">Male {{ number_format($malePct, 1) }}%</span>
+                            <span id="gFootF">Female {{ number_format($femalePct, 1) }}%</span>
                         </div>
                     </div>
             </div>
@@ -530,7 +530,7 @@
                     <div class="ori-item">
                         <div class="ori-rank">{{ $idx + 1 }}</div>
                         <div class="ori-name" title="{{ $o->origin ?? 'Unknown' }}">{{ $o->origin ? \Illuminate\Support\Str::of($o->origin)->replace('_', ' ')->title() : 'Unknown' }}</div>
-                        <div class="ori-bar" data-tip="{{ round(($o->count/$totO)*100) }}%" style="--w:{{ round(($o->count/$totO)*100) }}%"><div class="ori-fill" style="width:{{ round(($o->count/$totO)*100) }}%"></div></div>
+                        <div class="ori-bar" data-tip="{{ number_format(($o->count/$totO)*100, 1) }}%" style="--w:{{ round(($o->count/$totO)*100, 1) }}%"><div class="ori-fill" style="width:{{ round(($o->count/$totO)*100, 1) }}%"></div></div>
                         <div class="ori-cnt" data-count="{{ $o->count }}">{{ $o->count }}</div>
                     </div>
                     @empty
@@ -554,13 +554,13 @@
                             $top = $cAll->take(3);
                             $used = 0;
                             foreach ($top as $c) {
-                                $p = (int) round(($c->count / $cTotal) * 100);
+                                $p = round(($c->count / $cTotal) * 100, 1);
                                 $used += $p;
                                 $cRows[] = ['name' => $c->country, 'count' => (int) $c->count, 'pct' => $p, 'others' => false];
                             }
                             if ($cAll->count() > 3) {
                                 $oc = $cTotal - (int) $top->sum('count');
-                                $cRows[] = ['name' => 'Others', 'count' => $oc, 'pct' => max(0, 100 - $used), 'others' => true];
+                                $cRows[] = ['name' => 'Others', 'count' => $oc, 'pct' => round(max(0, 100 - $used), 1), 'others' => true];
                             }
                         }
                     @endphp
@@ -568,7 +568,7 @@
                     <div class="ori-item">
                         <div class="ori-rank">{{ $idx + 1 }}</div>
                         <div class="ori-name" title="{{ $r['name'] }}">{{ $r['name'] }}</div>
-                        <div class="ori-bar" data-tip="{{ $r['pct'] }}%" style="--w:{{ $r['pct'] }}%"><div class="ori-fill" @if($r['others']) style="width:{{ $r['pct'] }}%;background:var(--ink-3);opacity:.55" @else style="width:{{ $r['pct'] }}%" @endif></div></div>
+                        <div class="ori-bar" data-tip="{{ number_format($r['pct'], 1) }}%" style="--w:{{ $r['pct'] }}%"><div class="ori-fill" @if($r['others']) style="width:{{ $r['pct'] }}%;background:var(--ink-3);opacity:.55" @else style="width:{{ $r['pct'] }}%" @endif></div></div>
                         <div class="ori-cnt">{{ $r['count'] }}</div>
                     </div>
                     @empty
@@ -908,6 +908,11 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 let currentPeriod = 'overall';
+
+// Data for the "View all" countries list on first load (no extra request needed).
+window.countryAll   = @json($visitorCountries ?? []);
+window.countryLabel = 'Overall';
+
 let visitsRange = '6', bookingsRange = '6';
 function setRange(chart, r) {
     if (chart === 'visits') visitsRange = r; else bookingsRange = r;
@@ -915,7 +920,9 @@ function setRange(chart, r) {
     loadData();
 }
 
-function switchPeriod(p) {
+// noLoad = true on the first page load: the server already rendered the
+// "Overall" numbers, so we only show/hide the right filter controls.
+function switchPeriod(p, noLoad = false) {
     currentPeriod = p;
     document.querySelectorAll('.period-btn').forEach(b => b.classList.toggle('active', b.dataset.period === p));
     document.querySelectorAll('.filter-overall').forEach(el => el.style.display = p === 'overall' ? 'flex' : 'none');
@@ -926,7 +933,7 @@ function switchPeriod(p) {
     document.querySelectorAll('.range-switch').forEach(el => el.style.display = p === 'overall' ? 'inline-flex' : 'none');
     // "View all" countries is only offered in the Overall view
     const cb = document.getElementById('countryAllBtn'); if (cb) cb.style.display = p === 'overall' ? 'inline-block' : 'none';
-    loadData();
+    if (!noLoad) loadData();
 }
 
 function getFilters() {
@@ -970,14 +977,14 @@ function updateGender(d) {
     const v = {};
     Object.entries(d).forEach(([k, val]) => v[k.toLowerCase()] = val);
     const m = v['male'] || 0, f = v['female'] || 0, t = m + f || 1;
-    const mp = Math.round((m / t) * 100), fp = 100 - mp;
+    const mp = Math.round((m / t) * 1000) / 10, fp = Math.round((100 - mp) * 10) / 10;
     document.getElementById('genderMale').textContent      = m.toLocaleString();
     document.getElementById('genderFemale').textContent    = f.toLocaleString();
-    document.getElementById('genderMalePct').textContent   = mp + '%';
-    document.getElementById('genderFemalePct').textContent = fp + '%';
+    document.getElementById('genderMalePct').textContent   = mp.toFixed(1) + '%';
+    document.getElementById('genderFemalePct').textContent = fp.toFixed(1) + '%';
     document.getElementById('genderBar').style.width       = mp + '%';
-    document.getElementById('gFootM').textContent          = `Male ${mp}%`;
-    document.getElementById('gFootF').textContent          = `Female ${fp}%`;
+    document.getElementById('gFootM').textContent          = `Male ${mp.toFixed(1)}%`;
+    document.getElementById('gFootF').textContent          = `Female ${fp.toFixed(1)}%`;
 }
 
 function formatOrigin(str) {
@@ -985,7 +992,7 @@ function formatOrigin(str) {
     return str.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 }
 
-function oriPct(count, total) { return total ? Math.round((count / total) * 100) : 0; }
+function oriPct(count, total) { return total ? Math.round((count / total) * 1000) / 10 : 0; }
 function updateOrigins(data) {
     const body = document.getElementById('originsBody');
     if (!data || data.length === 0) {
@@ -996,7 +1003,7 @@ function updateOrigins(data) {
         <div class="ori-item">
             <div class="ori-rank">${idx + 1}</div>
             <div class="ori-name" title="${o.origin ?? 'Unknown'}">${formatOrigin(o.origin)}</div>
-            <div class="ori-bar" data-tip="${oriPct(o.count, total)}%" style="--w:${oriPct(o.count, total)}%"><div class="ori-fill" style="width:${oriPct(o.count, total)}%"></div></div>
+            <div class="ori-bar" data-tip="${oriPct(o.count, total).toFixed(1)}%" style="--w:${oriPct(o.count, total)}%"><div class="ori-fill" style="width:${oriPct(o.count, total)}%"></div></div>
             <div class="ori-cnt" data-count="${o.count}">${o.count}</div>
         </div>`).join('');
 }
@@ -1009,10 +1016,10 @@ function openCountries() {
     document.getElementById('ctySub').textContent = window.countryLabel || 'Overall';
     document.getElementById('ctyList').innerHTML = all.length
         ? all.map((o, i) => `
-            <div class="ori-item" title="${total ? Math.round((o.count / total) * 100) : 0}%">
+            <div class="ori-item" title="${total ? Math.round((o.count / total) * 1000) / 10 : 0}%">
                 <div class="ori-rank">${i + 1}</div>
                 <div class="ori-name" style="width:130px" title="${esc(o.country)}">${esc(o.country)}</div>
-                <div class="ori-bar"><div class="ori-fill" style="width:${total ? Math.round((o.count / total) * 100) : 0}%"></div></div>
+                <div class="ori-bar"><div class="ori-fill" style="width:${total ? Math.round((o.count / total) * 1000) / 10 : 0}%"></div></div>
                 <div class="ori-cnt">${o.count}</div>
             </div>`).join('')
         : '<div class="ori-empty">No country data for this period.</div>';
@@ -1035,19 +1042,19 @@ function updateCountries(data) {
     const top = data.slice(0, 3);
     let used = 0;
     const rows = top.map(o => {
-        const pct = Math.round((o.count / total) * 100);
+        const pct = Math.round((o.count / total) * 1000) / 10;
         used += pct;
         return { name: o.country, count: Number(o.count), pct, others: false };
     });
     if (data.length > 3) {
         const oc = total - top.reduce((n, o) => n + Number(o.count || 0), 0);
-        rows.push({ name: 'Others', count: oc, pct: Math.max(0, 100 - used), others: true });
+        rows.push({ name: 'Others', count: oc, pct: Math.max(0, Math.round((100 - used) * 10) / 10), others: true });
     }
     body.innerHTML = rows.map((r, idx) => `
         <div class="ori-item">
             <div class="ori-rank">${idx + 1}</div>
             <div class="ori-name" title="${esc(r.name)}">${esc(r.name)}</div>
-            <div class="ori-bar" data-tip="${r.pct}%" style="--w:${r.pct}%"><div class="ori-fill" style="width:${r.pct}%${r.others ? ';background:var(--ink-3);opacity:.55' : ''}"></div></div>
+            <div class="ori-bar" data-tip="${r.pct.toFixed(1)}%" style="--w:${r.pct}%"><div class="ori-fill" style="width:${r.pct}%${r.others ? ';background:var(--ink-3);opacity:.55' : ''}"></div></div>
             <div class="ori-cnt">${r.count}</div>
         </div>`).join('');
 }
@@ -1167,8 +1174,9 @@ async function loadData() {
     }
 }
 
-// Runs after the charts above are created (Chart.js is deferred).
-document.addEventListener('DOMContentLoaded', () => switchPeriod('overall'));
+// First load: the server already rendered the Overall numbers, so just set up
+// the filter controls — no second round of queries (noLoad = true).
+document.addEventListener('DOMContentLoaded', () => switchPeriod('overall', true));
 </script>
 
 <script>
@@ -1400,7 +1408,8 @@ document.addEventListener('DOMContentLoaded', () => switchPeriod('overall'));
 })();
 </script>
 
-{{-- ── Reverb real-time check-in listener ── --}}
+{{-- ── Reverb real-time check-in listener (local only; shared hosting cannot run Reverb) ── --}}
+@if(app()->environment('local'))
 <script>
 // The Pusher client is only needed for live updates, so it is fetched after
 // the page has finished loading and the browser is idle — it no longer
@@ -1438,15 +1447,15 @@ function startRealtime() {
 
     function updateGenderUI(male, female) {
         const total = male + female || 1;
-        const mp    = Math.round((male / total) * 100);
-        const fp    = 100 - mp;
+        const mp    = Math.round((male / total) * 1000) / 10;
+        const fp    = Math.round((100 - mp) * 10) / 10;
         document.getElementById('genderMale').textContent      = male.toLocaleString();
         document.getElementById('genderFemale').textContent    = female.toLocaleString();
-        document.getElementById('genderMalePct').textContent   = mp + '%';
-        document.getElementById('genderFemalePct').textContent = fp + '%';
+        document.getElementById('genderMalePct').textContent   = mp.toFixed(1) + '%';
+        document.getElementById('genderFemalePct').textContent = fp.toFixed(1) + '%';
         document.getElementById('genderBar').style.width       = mp + '%';
-        document.getElementById('gFootM').textContent          = `Male ${mp}%`;
-        document.getElementById('gFootF').textContent          = `Female ${fp}%`;
+        document.getElementById('gFootM').textContent          = `Male ${mp.toFixed(1)}%`;
+        document.getElementById('gFootF').textContent          = `Female ${fp.toFixed(1)}%`;
     }
 
     function updateOriginUI(origin) {
@@ -1489,7 +1498,7 @@ function startRealtime() {
             cntEl.textContent = c;
             fill.style.width = oriPct(c, total) + '%';
             const bar = r.querySelector('.ori-bar');
-            bar.dataset.tip = oriPct(c, total) + '%';
+            bar.dataset.tip = oriPct(c, total).toFixed(1) + '%';
             bar.style.setProperty('--w', oriPct(c, total) + '%');
         });
     }
@@ -1638,6 +1647,7 @@ window.addEventListener('load', () => {
     });
 });
 </script>
+@endif
 <style>
 @keyframes rtFadeIn {
     from { opacity:0; transform:translateY(-8px); }
