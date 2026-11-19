@@ -1679,3 +1679,25 @@ body { background:#f4f7fb; }
 /* News menu link + red last word on news pages */
 .np h1 .hl { color:#EC1D23; font-family:var(--font-hl); font-weight:800; font-style:normal; }
 .nav-links .nl.on { color:#EC1D23; }
+
+/* ═══ MOBILE FIXES ═══ */
+/* no sideways panning (clip, unlike hidden, does not create a scroll container) */
+@supports (overflow: clip) { html, body { overflow-x: clip; } }
+
+/* header that fits a phone screen */
+@media (max-width: 600px) {
+    .nav { gap: 8px; padding-left: 4vw; padding-right: 4vw; }
+    .nav-brand { min-width: 0; gap: 8px; }
+    .nav-brand-logo { height: 64px; max-width: 90px; }
+    .nav.scrolled .nav-brand-logo { height: 44px; }
+    .brand-text { font-size: .8rem; white-space: nowrap; }
+    .nav-right { gap: 6px; flex-shrink: 0; }
+}
+/* very narrow phones: the logo already says "Wonderful Opol" */
+@media (max-width: 340px) { .brand-text { display: none; } }
+
+/* title letters: no finger-triggered hopping or colour flashing on touch screens */
+@media (hover: none) {
+    .hero h1 .hc { transform: none !important; }
+    .hero h1 .hc.hot { color: inherit !important; text-shadow: none !important; }
+}
