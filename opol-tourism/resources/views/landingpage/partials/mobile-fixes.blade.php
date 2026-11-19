@@ -41,29 +41,21 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
     .om-m-info { padding:18px 16px 20px; }
 }
 
-/* 4. Barangay map: bigger on phones, swipe sideways */
+/* 4. Barangay map: full width on phones, whole map visible (no scrolling) */
 @media (max-width:900px) {
+    .bm-section { padding-left:0; padding-right:0; }
+    .bm-text { padding-left:5vw; padding-right:5vw; }
     .bm-mapcard {
-        overflow-x:auto !important;
-        overflow-y:hidden !important;
-        -webkit-overflow-scrolling:touch;
-        overscroll-behavior-x:contain;
-        scrollbar-width:none;
-        border-radius:22px;
+        border-radius:0;
+        border-left:0; border-right:0;
+        overflow:visible;
     }
-    .bm-mapcard::-webkit-scrollbar { display:none; }
     .bm-mapcard svg {
         width:100% !important;
-        min-width:880px !important;   /* raise for a taller map (1000px ≈ 330px tall) */
-        max-width:none !important;
         height:auto !important;
+        max-height:none !important;
     }
     .bm-tag { display:none !important; }   /* no hover on touch */
-    .bm-text .section-lede::after {
-        content:"👆 Swipe the map sideways, then tap a barangay";
-        display:block; margin-top:8px;
-        font-size:.82rem; font-weight:700; color:#EC1D23;
-    }
 }
 </style>
 
@@ -103,15 +95,14 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
     }
     compass();
 
-    // 4. barangay map: start scrolled to the middle on phones
-    var bm = document.getElementById('bmMapCard');
-    if (bm) {
-        function centerMap() {
-            if (window.innerWidth > 900) return;
-            bm.scrollLeft = (bm.scrollWidth - bm.clientWidth) / 2;
+    // 4. barangay map: trim the empty margin around the map on phones
+    var bmSvg = document.getElementById('bmSvg');
+    if (bmSvg) {
+        function fitMap() {
+            bmSvg.setAttribute('viewBox', window.innerWidth <= 900 ? '-8 -8 1016 316' : '-40 -40 1080 360');
         }
-        centerMap();
-        window.addEventListener('load', centerMap);
+        fitMap();
+        window.addEventListener('resize', fitMap);
     }
 })();
 </script>
