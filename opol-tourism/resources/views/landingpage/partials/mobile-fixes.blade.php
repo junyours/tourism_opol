@@ -41,23 +41,39 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
     .om-m-info { padding:18px 16px 20px; }
 }
 
-/* 4. Barangay map: full width + taller on phones (whole map, no scrolling) */
+/* 4. Barangay map on phones: whole red section, slanted map, no stretching */
 @media (max-width:900px) {
-    .bm-section { padding-left:0; padding-right:0; }
-    .bm-text { padding-left:5vw; padding-right:5vw; }
+    .bm-section {
+        background:#8f2a24;             /* red covers the white gap above the map */
+        padding:84px 0 44px;            /* top space gives the dropping flag room */
+        overflow:hidden;
+    }
+    .bm-wrap { display:flex; flex-direction:column; }
     .bm-mapcard {
-        --bm-ratio:1.7;            /* width ÷ height. Lower = taller map (try 1.4 to 2.2) */
-        border-radius:0;
-        border-left:0; border-right:0;
-        overflow:visible;
+        --bm-w:94%;                     /* map width inside the card (lower if the slanted corners get cut) */
+        order:-1;
+        height:58vw;                    /* card height: raise for more room above/below the map */
+        display:flex; align-items:center; justify-content:center;
+        background:transparent;
+        border:0; border-radius:0; box-shadow:none;
+        overflow:visible !important;
+        position:relative; z-index:2;
     }
     .bm-mapcard svg {
-        width:100% !important;
+        width:var(--bm-w) !important;
         height:auto !important;
         max-height:none !important;
-        aspect-ratio:var(--bm-ratio);
+        aspect-ratio:1016 / 316;
+        overflow:visible;
+        transform-origin:50% 50%;
     }
     .bm-tag { display:none !important; }   /* no hover on touch */
+
+    /* text now sits on the red */
+    .bm-text { padding:22px 6vw 0; position:relative; z-index:3; }
+    .bm-text h2 { color:#fff; max-width:none; text-shadow:0 2px 12px rgba(40,8,6,.4); }
+    .bm-text h2 .hl { color:#ffc9a8; }
+    .bm-text .section-lede { color:rgba(255,255,255,.9); max-width:none; margin-bottom:0; }
 }
 </style>
 
@@ -97,16 +113,38 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
     }
     compass();
 
-    // 4. barangay map: trim margin + allow vertical stretch on phones
+    // 4. barangay map on phones: slanted, undistorted, flag stays upright
     var bmSvg = document.getElementById('bmSvg');
     if (bmSvg) {
+        var BM_ROT = -10;   // degrees. Negative = right side goes up, positive = right side goes down
+        var NS = 'http://www.w3.org/2000/svg';
+
         function fitMap() {
             var phone = window.innerWidth <= 900;
             bmSvg.setAttribute('viewBox', phone ? '-8 -8 1016 316' : '-40 -40 1080 360');
-            bmSvg.setAttribute('preserveAspectRatio', phone ? 'none' : 'xMidYMid meet');
+            bmSvg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+            bmSvg.style.transform = phone ? 'rotate(' + BM_ROT + 'deg)' : '';
         }
         fitMap();
         window.addEventListener('resize', fitMap);
+
+        // the flag is drawn inside the tilted map, so counter-rotate it around its own base
+        new MutationObserver(function (muts) {
+            if (window.innerWidth > 900) return;
+            muts.forEach(function (m) {
+                Array.prototype.forEach.call(m.addedNodes, function (n) {
+                    if (n.nodeType !== 1 || !n.classList || !n.classList.contains('bm-flag')) return;
+                    var mm = (n.getAttribute('transform') || '').match(/translate\(\s*([-\d.]+)[ ,]+([-\d.]+)\s*\)/);
+                    if (!mm) return;
+                    Array.prototype.forEach.call(bmSvg.querySelectorAll('.bm-flag-up'), function (w) { if (!w.firstChild) w.remove(); });
+                    var wrap = document.createElementNS(NS, 'g');
+                    wrap.setAttribute('class', 'bm-flag-up');
+                    wrap.setAttribute('transform', 'rotate(' + (-BM_ROT) + ' ' + mm[1] + ' ' + mm[2] + ')');
+                    bmSvg.insertBefore(wrap, n);
+                    wrap.appendChild(n);
+                });
+            });
+        }).observe(bmSvg, { childList: true });
     }
 })();
 </script>
