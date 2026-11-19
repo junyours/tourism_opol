@@ -41,18 +41,19 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
     .om-m-info { padding:18px 16px 20px; }
 }
 
-/* 4. Barangay map on phones: whole red section, BIG steep "\" map, no stretching */
+/* 4. Barangay map on phones: red section, FAT steep "\" map, margin on both sides */
 @media (max-width:900px) {
     .bm-section {
         background:#8f2a24;
-        padding:70px 0 36px;
-        overflow:hidden;                /* the map may be wider than the screen before tilting; the tilt brings it back in */
+        padding:60px 0 36px;
+        overflow:hidden;
     }
     .bm-wrap { display:flex; flex-direction:column; }
     .bm-mapcard {
-        --bm-w:140%;                    /* map length before tilting. Raise = bigger. Lower (125%) if the ends get cut */
+        --bm-w:92%;                     /* map LENGTH before tilting. Lower = more side margin, higher = less */
+        --bm-ratio:2.42;                /* length ÷ thickness. LOWER = FATTER map (try 2.0 very fat, 2.8 slimmer) */
         order:-1;
-        height:128vw;                   /* room for the tall tilted map. Lower to remove empty red above/below */
+        height:104vw;                   /* card height. Lower to remove empty red above/below */
         display:flex; align-items:center; justify-content:center;
         background:transparent;
         border:0; border-radius:0; box-shadow:none;
@@ -60,19 +61,38 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
         position:relative; z-index:2;
     }
     .bm-mapcard svg {
-        flex:none;                      /* stops the flexbox from shrinking the big map back down */
+        flex:none;
         width:var(--bm-w) !important;
         max-width:none !important;
         height:auto !important;
         max-height:none !important;
-        aspect-ratio:1016 / 316;
+        aspect-ratio:var(--bm-ratio);
         overflow:visible;
         transform-origin:50% 50%;
     }
+
+    /* "Macajalar Bay" label: the one inside the map would be tilted/stretched,
+       so it is replaced by an upright label in the empty bottom-left corner */
+    .bm-sea { display:none; }
+    .bm-mapcard::after {
+        content:"Macajalar Bay";
+        position:absolute;
+        left:6vw;                       /* move: left / right */
+        bottom:8vw;                     /* move: bottom / top */
+        z-index:3;
+        font-family:var(--font-title);
+        font-style:italic;
+        font-size:1.15rem;
+        letter-spacing:.06em;
+        text-transform:uppercase;
+        color:rgba(255,235,225,.6);
+        pointer-events:none;
+    }
+
     .bm-tag { display:none !important; }   /* no hover on touch */
 
     /* text sits on the red */
-    .bm-text { padding:0 6vw 0; position:relative; z-index:3; margin-top:-6vw; }
+    .bm-text { padding:0 6vw 0; position:relative; z-index:3; margin-top:-4vw; }
     .bm-text h2 { color:#fff; max-width:none; text-shadow:0 2px 12px rgba(40,8,6,.4); }
     .bm-text h2 .hl { color:#ffc9a8; }
     .bm-text .section-lede { color:rgba(255,255,255,.9); max-width:none; margin-bottom:0; }
@@ -115,22 +135,24 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
     }
     compass();
 
-    // 4. barangay map on phones: big steep "\" tilt, undistorted, flag stays upright
+    // 4. barangay map on phones: fat steep "\" tilt, flag stays upright and undistorted
     var bmSvg = document.getElementById('bmSvg');
     if (bmSvg) {
-        var BM_ROT = 50;    // degrees. POSITIVE = left side lifted "\". Steeper: 55. Flatter: 45
+        var BM_ROT = 50;     // degrees. POSITIVE = left side lifted "\". Steeper: 55. Flatter: 45
+        var BM_RATIO = 2.42; // keep the same as --bm-ratio in the CSS above
         var NS = 'http://www.w3.org/2000/svg';
+        var BM_K = (1016 / 316) / BM_RATIO;   // how much thicker the map is stretched (used to un-stretch the flag)
 
         function fitMap() {
             var phone = window.innerWidth <= 900;
             bmSvg.setAttribute('viewBox', phone ? '-8 -8 1016 316' : '-40 -40 1080 360');
-            bmSvg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+            bmSvg.setAttribute('preserveAspectRatio', phone ? 'none' : 'xMidYMid meet');
             bmSvg.style.transform = phone ? 'rotate(' + BM_ROT + 'deg)' : '';
         }
         fitMap();
         window.addEventListener('resize', fitMap);
 
-        // the flag is drawn inside the tilted map, so counter-rotate it around its own base
+        // the flag lives inside the tilted + thickened map, so undo both around its base
         new MutationObserver(function (muts) {
             if (window.innerWidth > 900) return;
             muts.forEach(function (m) {
@@ -141,7 +163,11 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
                     Array.prototype.forEach.call(bmSvg.querySelectorAll('.bm-flag-up'), function (w) { if (!w.firstChild) w.remove(); });
                     var wrap = document.createElementNS(NS, 'g');
                     wrap.setAttribute('class', 'bm-flag-up');
-                    wrap.setAttribute('transform', 'rotate(' + (-BM_ROT) + ' ' + mm[1] + ' ' + mm[2] + ')');
+                    wrap.setAttribute('transform',
+                        'translate(' + mm[1] + ' ' + mm[2] + ') ' +
+                        'scale(1 ' + (1 / BM_K).toFixed(4) + ') ' +
+                        'rotate(' + (-BM_ROT) + ') ' +
+                        'translate(' + (-mm[1]) + ' ' + (-mm[2]) + ')');
                     bmSvg.insertBefore(wrap, n);
                     wrap.appendChild(n);
                 });
