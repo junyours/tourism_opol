@@ -41,11 +41,12 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
     .om-m-info { padding:18px 16px 20px; }
 }
 
-/* 4. Barangay map: full width on phones, whole map visible (no scrolling) */
+/* 4. Barangay map: full width + taller on phones (whole map, no scrolling) */
 @media (max-width:900px) {
     .bm-section { padding-left:0; padding-right:0; }
     .bm-text { padding-left:5vw; padding-right:5vw; }
     .bm-mapcard {
+        --bm-ratio:1.7;            /* width ÷ height. Lower = taller map (try 1.4 to 2.2) */
         border-radius:0;
         border-left:0; border-right:0;
         overflow:visible;
@@ -54,6 +55,7 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
         width:100% !important;
         height:auto !important;
         max-height:none !important;
+        aspect-ratio:var(--bm-ratio);
     }
     .bm-tag { display:none !important; }   /* no hover on touch */
 }
@@ -95,11 +97,13 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
     }
     compass();
 
-    // 4. barangay map: trim the empty margin around the map on phones
+    // 4. barangay map: trim margin + allow vertical stretch on phones
     var bmSvg = document.getElementById('bmSvg');
     if (bmSvg) {
         function fitMap() {
-            bmSvg.setAttribute('viewBox', window.innerWidth <= 900 ? '-8 -8 1016 316' : '-40 -40 1080 360');
+            var phone = window.innerWidth <= 900;
+            bmSvg.setAttribute('viewBox', phone ? '-8 -8 1016 316' : '-40 -40 1080 360');
+            bmSvg.setAttribute('preserveAspectRatio', phone ? 'none' : 'xMidYMid meet');
         }
         fitMap();
         window.addEventListener('resize', fitMap);
