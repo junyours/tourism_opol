@@ -1701,3 +1701,9 @@ body { background:#f4f7fb; }
     .hero h1 .hc { transform: none !important; }
     .hero h1 .hc.hot { color: inherit !important; text-shadow: none !important; }
 }
+
+/* Staff Portal link: desktop/laptop only (hidden on phones and small tablets) */
+@media (max-width: 1000px) {
+    #navDropdown .dropdown-item-muted,
+    #navDropdown .dropdown-divider { display: none !important; }
+}

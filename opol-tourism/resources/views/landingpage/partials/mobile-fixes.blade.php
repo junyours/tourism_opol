@@ -40,6 +40,31 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
     .om-m-thumbs button { flex:0 0 40px; height:40px; }
     .om-m-info { padding:18px 16px 20px; }
 }
+
+/* 4. Barangay map: bigger on phones, swipe sideways */
+@media (max-width:900px) {
+    .bm-mapcard {
+        overflow-x:auto !important;
+        overflow-y:hidden !important;
+        -webkit-overflow-scrolling:touch;
+        overscroll-behavior-x:contain;
+        scrollbar-width:none;
+        border-radius:22px;
+    }
+    .bm-mapcard::-webkit-scrollbar { display:none; }
+    .bm-mapcard svg {
+        width:100% !important;
+        min-width:880px !important;   /* raise for a taller map (1000px ≈ 330px tall) */
+        max-width:none !important;
+        height:auto !important;
+    }
+    .bm-tag { display:none !important; }   /* no hover on touch */
+    .bm-text .section-lede::after {
+        content:"👆 Swipe the map sideways, then tap a barangay";
+        display:block; margin-top:8px;
+        font-size:.82rem; font-weight:700; color:#EC1D23;
+    }
+}
 </style>
 
 <script>
@@ -77,5 +102,16 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
         });
     }
     compass();
+
+    // 4. barangay map: start scrolled to the middle on phones
+    var bm = document.getElementById('bmMapCard');
+    if (bm) {
+        function centerMap() {
+            if (window.innerWidth > 900) return;
+            bm.scrollLeft = (bm.scrollWidth - bm.clientWidth) / 2;
+        }
+        centerMap();
+        window.addEventListener('load', centerMap);
+    }
 })();
 </script>
