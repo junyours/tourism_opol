@@ -23,6 +23,9 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
 .om-m-info { overscroll-behavior:contain; }
 .om-m-stage { padding:0; border:12px solid #fff; border-bottom-width:42px; overflow:hidden; }
 .om-m-stage::before { display:none; }
+/* the track itself must not clip: it is the element that slides, so its own
+   clip box slid away with it and left only the white frame showing */
+.om-m-stage .om-m-track { overflow:visible; box-shadow:none; }
 .om-m-gal { position:relative; }
 .om-m-gal::before { content:''; position:absolute; top:18px; left:50%; width:104px; height:28px; margin-left:-52px; background:var(--kc,#EC1D23); opacity:.85; transform:rotate(3deg); clip-path:polygon(4% 0,100% 6%,96% 100%,0 92%); z-index:8; pointer-events:none; }
 .om-m-arrow.prev { left:10px; } .om-m-arrow.next { right:10px; }
