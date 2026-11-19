@@ -41,7 +41,7 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
     .om-m-info { padding:18px 16px 20px; }
 }
 
-/* 4. Barangay map on phones: red section, BIG FAT steep "\" map, no label */
+/* 4. Barangay map on phones: red section, LONG + FAT steep "\" map, no label */
 @media (max-width:900px) {
     .bm-section {
         background:#8f2a24;
@@ -50,10 +50,10 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
     }
     .bm-wrap { display:flex; flex-direction:column; }
     .bm-mapcard {
-        --bm-w:87%;                     /* map LENGTH before tilting. Lower = more side margin, higher = less */
-        --bm-ratio:1.7;                 /* length ÷ thickness. LOWER = FATTER map (1.5 very fat, 2.0 slimmer) */
+        --bm-w:107%;                    /* map LENGTH before tilting (can be over 100%, the tilt brings it back in). Higher = longer */
+        --bm-ratio:2.33;                /* length ÷ thickness. LOWER = FATTER map */
         order:-1;
-        height:112vw;                   /* card height. Lower to remove empty red above/below */
+        height:118vw;                   /* card height. Must fit the tilted map. Lower to remove empty red */
         display:flex; align-items:center; justify-content:center;
         background:transparent;
         border:0; border-radius:0; box-shadow:none;
@@ -118,11 +118,11 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
     }
     compass();
 
-    // 4. barangay map on phones: fat steep "\" tilt, flag stays upright and undistorted
+    // 4. barangay map on phones: long, fat, steep "\" tilt, flag stays upright and undistorted
     var bmSvg = document.getElementById('bmSvg');
     if (bmSvg) {
-        var BM_ROT = 60;     // degrees. POSITIVE = left side lifted "\". Steeper: 65. Flatter: 55
-        var BM_RATIO = 1.7;  // keep the same as --bm-ratio in the CSS above
+        var BM_ROT = 62;      // degrees. POSITIVE = left side lifted "\". Steeper: 66. Flatter: 56
+        var BM_RATIO = 2.33;  // keep the same as --bm-ratio in the CSS above
         var NS = 'http://www.w3.org/2000/svg';
         var BM_K = (1016 / 316) / BM_RATIO;   // how much thicker the map is stretched (used to un-stretch the flag)
 
