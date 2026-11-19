@@ -41,19 +41,19 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
     .om-m-info { padding:18px 16px 20px; }
 }
 
-/* 4. Barangay map on phones: red section, FAT steep "\" map, margin on both sides */
+/* 4. Barangay map on phones: red section, BIG FAT steep "\" map, no label */
 @media (max-width:900px) {
     .bm-section {
         background:#8f2a24;
-        padding:60px 0 36px;
+        padding:60px 0 30px;
         overflow:hidden;
     }
     .bm-wrap { display:flex; flex-direction:column; }
     .bm-mapcard {
-        --bm-w:92%;                     /* map LENGTH before tilting. Lower = more side margin, higher = less */
-        --bm-ratio:2.42;                /* length ÷ thickness. LOWER = FATTER map (try 2.0 very fat, 2.8 slimmer) */
+        --bm-w:87%;                     /* map LENGTH before tilting. Lower = more side margin, higher = less */
+        --bm-ratio:1.7;                 /* length ÷ thickness. LOWER = FATTER map (1.5 very fat, 2.0 slimmer) */
         order:-1;
-        height:104vw;                   /* card height. Lower to remove empty red above/below */
+        height:112vw;                   /* card height. Lower to remove empty red above/below */
         display:flex; align-items:center; justify-content:center;
         background:transparent;
         border:0; border-radius:0; box-shadow:none;
@@ -71,24 +71,7 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
         transform-origin:50% 50%;
     }
 
-    /* "Macajalar Bay" label: the one inside the map would be tilted/stretched,
-       so it is replaced by an upright label in the empty bottom-left corner */
-    .bm-sea { display:none; }
-    .bm-mapcard::after {
-        content:"Macajalar Bay";
-        position:absolute;
-        left:6vw;                       /* move: left / right */
-        bottom:8vw;                     /* move: bottom / top */
-        z-index:3;
-        font-family:var(--font-title);
-        font-style:italic;
-        font-size:1.15rem;
-        letter-spacing:.06em;
-        text-transform:uppercase;
-        color:rgba(255,235,225,.6);
-        pointer-events:none;
-    }
-
+    .bm-sea { display:none; }              /* "Macajalar Bay" label removed on phones */
     .bm-tag { display:none !important; }   /* no hover on touch */
 
     /* text sits on the red */
@@ -138,8 +121,8 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
     // 4. barangay map on phones: fat steep "\" tilt, flag stays upright and undistorted
     var bmSvg = document.getElementById('bmSvg');
     if (bmSvg) {
-        var BM_ROT = 50;     // degrees. POSITIVE = left side lifted "\". Steeper: 55. Flatter: 45
-        var BM_RATIO = 2.42; // keep the same as --bm-ratio in the CSS above
+        var BM_ROT = 60;     // degrees. POSITIVE = left side lifted "\". Steeper: 65. Flatter: 55
+        var BM_RATIO = 1.7;  // keep the same as --bm-ratio in the CSS above
         var NS = 'http://www.w3.org/2000/svg';
         var BM_K = (1016 / 316) / BM_RATIO;   // how much thicker the map is stretched (used to un-stretch the flag)
 
