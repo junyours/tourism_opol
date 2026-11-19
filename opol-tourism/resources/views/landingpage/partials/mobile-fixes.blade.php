@@ -6,6 +6,13 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
 .bm-pop { overscroll-behavior:contain; }
 .bm-pop-card { overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
 
+/* 1b. The popup is moved to <body> by the script below, so the map section
+       (overflow:hidden, 100vh tall on desktop) can no longer cut it off.
+       It always fits the screen and scrolls inside itself if it is taller. */
+.bm-pop { position:fixed; inset:0; z-index:3000; display:flex; align-items:center; justify-content:center; padding:12px; }
+.bm-pop[hidden] { display:none; }
+.bm-pop-card { max-height:calc(100vh - 24px); max-height:calc(100svh - 24px); overflow-y:auto; }
+
 /* 2. Spots compass: fit the screen, centered, smaller cards so nothing is cut */
 @media (max-width:700px) {
     #spots.section { padding-left:3vw; padding-right:3vw; }
@@ -80,6 +87,20 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
     .bm-text h2 .hl { color:#ffc9a8; }
     .bm-text .section-lede { color:rgba(255,255,255,.9); max-width:none; margin-bottom:0; }
 }
+
+/* 5. Footer: neat, centered stack on phones and small tablets */
+.footer-brand .nav-brand-logo { height:56px; width:auto; max-width:100px; }
+@media (max-width:900px) {
+    .footer { padding:28px 6vw 22px; text-align:center; }
+    .footer-row { flex-direction:column; align-items:center; justify-content:center; gap:18px; margin-bottom:16px; }
+    .footer-brand { flex-direction:column; align-items:center; gap:6px; font-size:1.1rem; }
+    .footer-brand .nav-brand-logo { height:64px; max-width:110px; }
+    .footer-links { justify-content:center; gap:10px; width:100%; max-width:380px; }
+    .footer-links a { padding:8px 16px; border:1.5px solid var(--line); border-radius:999px; font-weight:600; font-size:.82rem; color:var(--foam); background:#fff; }
+    .footer-support { flex-direction:column; align-items:center; gap:8px; }
+    .footer-support a { padding:0; border:0; background:none; border-radius:0; font-weight:500; color:var(--mist); }
+    .footer-fine { text-align:center; line-height:1.6; padding-top:14px; border-top:1px solid var(--line); }
+}
 </style>
 
 <script>
@@ -87,6 +108,9 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
     // 1. barangay popup: lock page scroll while it is open
     var pop = document.getElementById('bmPop');
     if (pop) {
+        // move it out of the map section so overflow/stacking there can never cut it off
+        if (pop.parentNode !== document.body) document.body.appendChild(pop);
+
         var root = document.documentElement;
         function sync() { root.classList.toggle('bm-lock', !pop.hidden); }
         new MutationObserver(sync).observe(pop, { attributes: true, attributeFilter: ['hidden'] });

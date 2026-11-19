@@ -14,7 +14,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://suroy-opol.classtrackapp.io/api"
+        "EXPO_PUBLIC_API_URL": "https://precious-pink-mantis-38.hostingersite.com/api"
       }
     },
     "production": {
@@ -23,7 +23,7 @@
         "buildType": "app-bundle"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://suroy-opol.classtrackapp.io/api"
+        "EXPO_PUBLIC_API_URL": "https://precious-pink-mantis-38.hostingersite.com/api"
       }
     }
   },
