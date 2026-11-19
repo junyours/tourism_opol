@@ -41,18 +41,18 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
     .om-m-info { padding:18px 16px 20px; }
 }
 
-/* 4. Barangay map on phones: whole red section, big slanted map, no stretching */
+/* 4. Barangay map on phones: whole red section, BIG steep "\" map, no stretching */
 @media (max-width:900px) {
     .bm-section {
         background:#8f2a24;
-        padding:80px 0 40px;            /* top space gives the dropping flag room */
-        overflow:hidden;
+        padding:70px 0 36px;
+        overflow:hidden;                /* the map may be wider than the screen before tilting; the tilt brings it back in */
     }
     .bm-wrap { display:flex; flex-direction:column; }
     .bm-mapcard {
-        --bm-w:100%;                    /* map length. Raise (105%) for bigger, lower (92%) if corners get cut */
+        --bm-w:140%;                    /* map length before tilting. Raise = bigger. Lower (125%) if the ends get cut */
         order:-1;
-        height:92vw;                    /* card height: more = more room around the slanted map */
+        height:128vw;                   /* room for the tall tilted map. Lower to remove empty red above/below */
         display:flex; align-items:center; justify-content:center;
         background:transparent;
         border:0; border-radius:0; box-shadow:none;
@@ -60,7 +60,9 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
         position:relative; z-index:2;
     }
     .bm-mapcard svg {
+        flex:none;                      /* stops the flexbox from shrinking the big map back down */
         width:var(--bm-w) !important;
+        max-width:none !important;
         height:auto !important;
         max-height:none !important;
         aspect-ratio:1016 / 316;
@@ -70,7 +72,7 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
     .bm-tag { display:none !important; }   /* no hover on touch */
 
     /* text sits on the red */
-    .bm-text { padding:6px 6vw 0; position:relative; z-index:3; }
+    .bm-text { padding:0 6vw 0; position:relative; z-index:3; margin-top:-6vw; }
     .bm-text h2 { color:#fff; max-width:none; text-shadow:0 2px 12px rgba(40,8,6,.4); }
     .bm-text h2 .hl { color:#ffc9a8; }
     .bm-text .section-lede { color:rgba(255,255,255,.9); max-width:none; margin-bottom:0; }
@@ -113,11 +115,10 @@ html.bm-lock, html.bm-lock body { overflow:hidden; }
     }
     compass();
 
-    // 4. barangay map on phones: tilted, undistorted, flag stays upright
+    // 4. barangay map on phones: big steep "\" tilt, undistorted, flag stays upright
     var bmSvg = document.getElementById('bmSvg');
     if (bmSvg) {
-        var BM_ROT = 35;    // degrees. POSITIVE = left side lifted "\" (what you want). Negative = right side lifted "/"
-                            // steeper: 40 or 45. flatter: 30
+        var BM_ROT = 50;    // degrees. POSITIVE = left side lifted "\". Steeper: 55. Flatter: 45
         var NS = 'http://www.w3.org/2000/svg';
 
         function fitMap() {
