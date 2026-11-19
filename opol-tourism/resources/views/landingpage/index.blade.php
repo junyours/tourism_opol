@@ -9,8 +9,10 @@
 <link rel="stylesheet" href="{{ asset('css/bootstrap-icons.min.css') }}">
 <style>
 @include('landingpage.partials.styles')
+
 </style>
 </head>
+
 <body>
 
 <canvas id="particleField"></canvas>
@@ -2219,5 +2221,6 @@ if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     console.log('[events] ' + cards.length + ' cards');
 })();
 </script>
+@include('landingpage.partials.mobile-fixes')
 </body>
 </html>
