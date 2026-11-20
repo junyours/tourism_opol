@@ -204,8 +204,7 @@ class HistoricalStatsController extends Controller
 
             $cols = ['male' => "LOWER(sex) = 'male'", 'female' => "LOWER(sex) = 'female'"];
             foreach (self::ORIGIN_KEYS as $k) $cols[$k] = "LOWER(origin) = '{$k}'";
-            $sums = collect($cols)->map(fn($cond, $alias) => "SUM({$cond}) as {$alias}")->implode(', ');
-
+            $sums = collect($cols)->map(fn($cond, $alias) => "SUM({$cond}) as `{$alias}`")->implode(', ');
             $rows = DB::table('visit_history')
                 ->whereBetween('visited_at', ["{$lo}-01-01 00:00:00", "{$hi}-12-31 23:59:59"])
                 ->selectRaw("YEAR(visited_at) as y, MONTH(visited_at) as m, {$sums}")
