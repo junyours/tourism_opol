@@ -9,6 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { bookingApi } from '../../../services/api';
+import { formatPeso } from './bookingShared';
 
 const { height: SH } = Dimensions.get('window');
 
@@ -376,8 +377,8 @@ const BookingCard = memo(function BookingCard({ item, onPress }: { item: any; on
             <Text style={c.cardMetaTxt} numberOfLines={1}>Ref: {item.id}</Text>
           </View>
           <Text style={[c.cardTotal, { color: tp.color }]}>
-            ₱{Number(item.total_price).toLocaleString()}
-          </Text>
+  {formatPeso(item.total_price)}
+</Text>
         </View>
       </View>
 

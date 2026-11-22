@@ -1712,14 +1712,9 @@ function openView(bookingId, touristName, touristEmail, typeLabel, packageName, 
             const statusColors = { approved: '#15803d', rejected: '#b91c1c', pending: '#b45309', completed: '#7c3aed' };
             const esc = (s) => { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; };
             const formatPeso = (n) => {
-                // Same fix as the mobile app's own formatPeso — this
-                // previously used maximumFractionDigits: 0, meaning
-                // decimals were NEVER shown at all, always rounding to
-                // the nearest whole peso and losing centavos entirely.
-                const num = Number(n);
-                const hasCents = Math.round(num * 100) % 100 !== 0;
-                return '₱' + num.toLocaleString('en-PH', hasCents ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { minimumFractionDigits: 0 });
-            };
+    const num = Math.round((Number(n) || 0) * 100) / 100;
+    return '₱' + num.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+};
             // Faded dotted line between a row's label and its value —
             // makes it easy to trace across the gap to the right value,
             // same leader-line pattern a printed receipt/invoice uses.

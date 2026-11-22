@@ -337,7 +337,7 @@ class CustomBookingController extends Controller
             }
         }
 
-        $totalPrice = $itineraryTotal + $servicesTotal;
+        $totalPrice = round($itineraryTotal + $servicesTotal, 2);
 
         // Flat, deduplicated list of every attraction across all days —
         // kept for any existing code that reads spot_ids directly

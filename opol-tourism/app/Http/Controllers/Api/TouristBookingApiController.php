@@ -302,7 +302,7 @@ class TouristBookingApiController extends Controller
             return response()->json(['message' => $availability['reason']], 422);
         }
 
-        $totalPrice = $package->price * $validated['group_size'];
+        $totalPrice = round($package->price * $validated['group_size'], 2);
 
         $booking = TourGuideBooking::create([
             'id'            => Str::uuid(),
@@ -505,7 +505,7 @@ class TouristBookingApiController extends Controller
             return response()->json(['message' => $availability['reason']], 422);
         }
 
-        $totalPrice = $package->price * $validated['group_size'];
+        $totalPrice = round($package->price * $validated['group_size'], 2);
 
         // Saved in the database BEFORE the payment link exists, so a paid
         // payment can always be matched to what was booked, even if the app
@@ -982,7 +982,7 @@ class TouristBookingApiController extends Controller
         }
 
         $servicesTotal = collect($selectedServices)->sum('price');
-        $totalPrice    = $guideCost + $servicesTotal;
+        $totalPrice    = round($guideCost + $servicesTotal, 2);
 
         $booking = TourGuideBooking::create([
             'id'            => Str::uuid(),

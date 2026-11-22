@@ -385,7 +385,11 @@ export default function PaymentHistoryScreen() {
               </TouchableOpacity>
             </View>
 
-            <View style={s.detailBody}>
+            <ScrollView
+              style={s.detailScroll}
+              contentContainerStyle={s.detailBody}
+              showsVerticalScrollIndicator={false}
+            >
               <View style={s.receiptTop}>
                 <Text style={s.receiptAmount}>{formatPeso(selected.amount)}</Text>
                 <StatusPill status={selected.status} />
@@ -444,9 +448,9 @@ export default function PaymentHistoryScreen() {
                 <View style={s.divider} />
                 <Row label="Total paid" value={formatPeso(selected.amount)} bold />
               </View>
-            </View>
+            </ScrollView>
 
-            <View style={s.detailFooter}>
+            <View style={[s.detailFooter, { paddingBottom: insets.bottom + 16 }]}>
               <TouchableOpacity style={s.footerBtnOutline} onPress={() => shareReceipt(selected)}>
                 <Ionicons name="share-outline" size={16} color={T.coral} />
                 <Text style={s.footerBtnOutlineTxt}>Share receipt</Text>
@@ -500,7 +504,8 @@ const s = StyleSheet.create({
   detailHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: T.border },
   detailHeaderTitle: { fontSize: 17, fontWeight: '800', color: T.ink },
   closeBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: T.sand, justifyContent: 'center', alignItems: 'center' },
-  detailBody: { flex: 1, padding: 16 },
+  detailScroll: { flex: 1 },
+  detailBody: { padding: 16, paddingBottom: 24 },
 
   receiptTop: { alignItems: 'center', gap: 8, paddingVertical: 20 },
   receiptAmount: { fontSize: 30, fontWeight: '900', color: T.ink },

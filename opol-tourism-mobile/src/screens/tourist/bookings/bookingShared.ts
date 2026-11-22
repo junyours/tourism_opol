@@ -128,6 +128,8 @@
       weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
     });
   }
-  export function formatPeso(amount: number): string {
-    return `₱${Number(amount).toLocaleString()}`;
-  }
+  export function formatPeso(amount: number | string | null | undefined): string {
+  const n = Math.round((Number(amount) || 0) * 100) / 100;
+  const [whole, cents] = Math.abs(n).toFixed(2).split('.');
+  return `${n < 0 ? '-' : ''}₱${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${cents}`;
+}

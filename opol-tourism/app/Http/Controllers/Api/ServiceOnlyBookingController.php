@@ -470,6 +470,8 @@ class ServiceOnlyBookingController extends Controller
             return (float) ($service->price ?? 0);
         });
 
+        $totalPrice = round($totalPrice, 2);
+
         $booking = DB::transaction(function () use ($request, $validated, $services, $accommodationServices, $transportServices, $endDate, $transportDate, $rideGroupSize, $totalPrice) {
         $booking = TourGuideBooking::create([
             'id'           => Str::uuid(),
@@ -1059,7 +1061,7 @@ class ServiceOnlyBookingController extends Controller
             return (float) ($service->price ?? 0);
         });
 
-        $booking->update(['total_price' => $newTotal]);
+        $booking->update(['total_price' => round($newTotal, 2)]);
 
         $row->update(['status' => 'pending', 'rejection_reason' => null, 'was_resubmitted' => true]);
 
@@ -1154,7 +1156,7 @@ class ServiceOnlyBookingController extends Controller
 
         $booking->update([
             'services'     => $remainingServiceIds->all(),
-            'total_price'  => $newTotal,
+            'total_price'  => round($newTotal, 2),
             // Cleared if the service that used them was the one removed
             // — e.g. removing the transport service means end_date's
             // accommodation-only meaning stays valid, but transport_date/
