@@ -34,8 +34,14 @@ class PayMongoService
                 'data' => [
                     'attributes' => [
                         'send_email_receipt' => false,
-                        'show_description'   => true,
-                        'show_line_items'    => true,
+                        // The hosted page already shows the line item name as the
+                        // title, so the separate description row repeated the same
+                        // text. Hide the description row and the line-item list.
+                        // The line item below is still required by PayMongo (it
+                        // carries the amount). The Subtotal / Fees / Total Due
+                        // block is part of PayMongo's page and can't be hidden.
+                        'show_description'   => false,
+                        'show_line_items'    => false,
                         'description'        => $description,
                         'line_items' => [[
                             'name'     => $description,
