@@ -77,7 +77,9 @@ class DashboardController extends Controller
 
     private function parseWeekRange(Request $request): array
     {
-        $weekStr = $request->input('week', now()->format('Y-\WW'));
+        // 'o' = ISO year, so the last days of December / first days of January
+        // give the right year-week pair (e.g. 2027-W01, not 2026-W01).
+        $weekStr = $request->input('week', now()->format('o-\WW'));
         try {
             [$yearPart, $weekPart] = explode('-W', $weekStr);
             $monday = Carbon::now()->setISODate((int) $yearPart, (int) $weekPart)->startOfDay();
@@ -693,9 +695,13 @@ class DashboardController extends Controller
     // ─────────────────────────────────────────────────────────────
     //  AJAX filter endpoint  →  GET /admin/dashboard/filter
     //  Each filter combination is computed once, then served from the
-    //  cache for 5 minutes. Run `php artisan cache:clear` to see fresh
-    //  numbers immediately (e.g. after re-seeding).
+    //  cache for FILTER_CACHE_SECONDS. Short on purpose: new check-ins
+    //  show up within a few seconds, while rapid repeated clicks on the
+    //  same filter still don't re-run every query.
+    //  Run `php artisan cache:clear` to see fresh numbers immediately.
     // ─────────────────────────────────────────────────────────────
+
+    private const FILTER_CACHE_SECONDS = 5;
 
     public function filterData(Request $request)
     {
@@ -703,9 +709,9 @@ class DashboardController extends Controller
             ['period', 'month', 'year', 'week', 'barangay', 'visits_range', 'bookings_range']
         )));
 
-        return response()->json(
-            Cache::remember($key, 300, fn () => $this->buildFilterPayload($request))
-        );
+        return response()
+            ->json(Cache::remember($key, self::FILTER_CACHE_SECONDS, fn () => $this->buildFilterPayload($request)))
+            ->header('Cache-Control', 'no-store, no-cache, must-revalidate');
     }
 
     private function buildFilterPayload(Request $request): array
