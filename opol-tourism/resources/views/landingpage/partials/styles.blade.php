@@ -1707,3 +1707,73 @@ body { background:#f4f7fb; }
     #navDropdown .dropdown-item-muted,
     #navDropdown .dropdown-divider { display: none !important; }
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   FIX: details window — next photo shows white
+   Paste this at the VERY END of landingpage/partials/styles
+   (after the "DETAILS WINDOW — POSTCARD" block, so it overrides it).
+
+   Cause: the postcard styles set .om-m-stage { overflow:visible } and
+   .om-m-track { overflow:hidden }. The track clipped itself, then slid
+   away as a whole, so photo 2 was outside the clip area (white).
+   Fix: the STAGE clips, the track just slides.
+   ═══════════════════════════════════════════════════════════════ */
+
+.om-m-gal { position:relative; }
+
+/* the stage does the clipping; the white polaroid frame is a border */
+.om-m-stage {
+    overflow:hidden;
+    padding:0;
+    border:12px solid #fff;
+    border-bottom-width:42px;
+    box-sizing:border-box;
+}
+
+/* the track only slides — no clipping, every slide is exactly 100% wide */
+.om-m-track {
+    overflow:visible;
+    box-shadow:none;
+    border-radius:0;
+    width:100%;
+    height:100%;
+}
+.om-m-track > div {
+    flex:0 0 100%;
+    min-width:100%;
+    height:100%;
+    background-size:cover;
+    background-position:center;
+    background-repeat:no-repeat;
+}
+
+/* tape moves to the gallery wrapper so it can overhang the clipped stage */
+.om-m-stage::before { display:none; }
+.om-m-gal::before {
+    content:'';
+    position:absolute;
+    top:16px;
+    left:50%;
+    width:104px;
+    height:28px;
+    margin-left:-40px;
+    background:var(--kc);
+    opacity:.85;
+    transform:rotate(3deg);
+    clip-path:polygon(4% 0,100% 6%,96% 100%,0 92%);
+    box-shadow:0 2px 3px rgba(0,0,0,.2);
+    z-index:6;
+    pointer-events:none;
+}
+
+/* overlays are positioned against the stage's padding box now, so pull them in */
+.om-m-arrow.prev { left:10px; }
+.om-m-arrow.next { right:10px; }
+.om-m-count { left:10px; bottom:10px; }
+.om-m-hint  { right:10px; bottom:10px; }
+
+/* mobile */
+@media (max-width:820px) {
+    .om-m-gal::before { top:10px; }
+    .om-m-stage { border-width:8px; border-bottom-width:30px; }
+}
