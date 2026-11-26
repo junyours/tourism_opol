@@ -101,6 +101,7 @@ Route::middleware(['auth', 'role:admin'])
     Route::get('/dashboard/filter', [AdminDashboardController::class, 'filterData'])->name('dashboard.filter');
     // "View all" modal on the dashboard's Recent Visits (paginated + searchable + filterable)
     Route::get('/dashboard/visits', [AdminDashboardController::class, 'visitsList'])->name('dashboard.visits');
+    Route::get('/dashboard/insights', [AdminDashboardController::class, 'insights'])->name('dashboard.insights');
     Route::get('/settings',         [AdminDashboardController::class, 'settings'])->name('settings');
     Route::put('/settings',         [AdminDashboardController::class, 'updateSettings'])->name('settings.update');
     Route::get('/logs',             [AdminDashboardController::class, 'activityLogs'])->name('logs');
@@ -321,6 +322,7 @@ Route::middleware(['auth', 'role:barangay_staff'])
 
     Route::get('/dashboard', [BarangayDashboardController::class, 'index'])->name('dashboard');
     Route::get('/dashboard/filter', [BarangayDashboardController::class, 'filterData'])->name('dashboard.filter');
+    Route::get('/dashboard/insights', [BarangayDashboardController::class, 'insights'])->name('dashboard.insights');
     // "View all" modal on the dashboard's Recent Visits (this barangay only)
     Route::get('/dashboard/visits', [BarangayDashboardController::class, 'visitsList'])->name('dashboard.visits');
     Route::get('/map',       [BarangayMapController::class, 'index'])->name('map.index');

@@ -324,6 +324,11 @@
 .cty-x:hover { color:var(--ink); }
 .cty-list { overflow-y:auto; padding:6px 18px 14px; }
 .cty-foot { padding:9px 18px; border-top:1px solid var(--border); font-size:.7rem; color:var(--ink-3); }
+/* insights  */
+.insights-btn { border:1.5px solid #fde68a; background:#fffbeb; color:#b45309; border-radius:999px; padding:4px 13px; margin-left:6px; font-size:.74rem; font-weight:700; cursor:pointer; white-space:nowrap; display:inline-flex; align-items:center; gap:6px; box-shadow:none; transition:background .14s, border-color .14s; }
+.insights-btn i { color:#d97706; }
+.insights-btn:hover { background:#fef3c7; border-color:#fcd34d; }
+
 </style>
 @endpush
 
@@ -352,6 +357,7 @@
                     <button class="period-btn"         data-period="yearly"  onclick="switchPeriod('yearly')">Yearly</button>
                     <button class="period-btn"         data-period="monthly" onclick="switchPeriod('monthly')">Monthly</button>
                     <button class="period-btn"         data-period="weekly"  onclick="switchPeriod('weekly')">Weekly</button>
+                    <button type="button" class="insights-btn" onclick="openInsights()"><i class="bi bi-lightbulb-fill"></i> Insights</button>
                 </div>
             </div>
             <div class="period-bar-right" id="filterRight">
@@ -389,7 +395,7 @@
                 </label>
                 <label class="week-input-pill filter-weekly">
                     <input type="week" id="weeklyWeek"
-                        value="{{ now()->startOfWeek()->format('Y') }}-W{{ str_pad(now()->weekOfYear, 2, '0', STR_PAD_LEFT) }}"
+                        value="{{ now()->format('o') }}-W{{ now()->format('W') }}"
                         onchange="loadData()">
                 </label>
                 <button class="filter-reset" onclick="resetFilters()">
@@ -779,6 +785,9 @@
     </div>
 </div>
 
+{{-- Insights modal lives in its own file --}}
+@include('barangay-staff.partials.insights-modal')
+
 {{-- Spot detail modal --}}
 <div class="modal-bd" id="modalBd" onclick="bdClose(event)">
     <div class="modal-box">
@@ -894,8 +903,7 @@ function resetFilters() {
     document.getElementById('yearlyYear').value   = '{{ now()->year }}';
     document.getElementById('monthlyMonth').value = '{{ now()->month }}';
     document.getElementById('monthlyYear').value  = '{{ now()->year }}';
-    const n = new Date(), wk = isoWeek(n);
-    document.getElementById('weeklyWeek').value = `${n.getFullYear()}-W${String(wk).padStart(2,'0')}`;
+    document.getElementById('weeklyWeek').value = "{{ now()->format('o') }}-W{{ now()->format('W') }}";
     switchPeriod('overall');
 }
 

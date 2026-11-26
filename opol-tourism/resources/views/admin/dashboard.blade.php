@@ -15,7 +15,7 @@
     --off-white:  #f5f5f7;
     --border:     #e8e8ed;
     --ink:        #18181b;
-    --ink-2:      #6363cf;
+    --ink-2:      #52525b;
     --ink-3:      #a1a1aa;
     --success:    #16a34a;
     --amber:      #d97706;
@@ -329,6 +329,12 @@
 .cty-x:hover { color:var(--ink); }
 .cty-list { overflow-y:auto; padding:6px 18px 14px; }
 .cty-foot { padding:9px 18px; border-top:1px solid var(--border); font-size:.7rem; color:var(--ink-3); }
+
+/* ── Insights button + modal ─────────────────────────────────── */
+/* Soft amber pill: reads as a distinct action without fighting the red theme */
+.insights-btn { border:1.5px solid #fde68a; background:#fffbeb; color:#b45309; border-radius:999px; padding:4px 13px; margin-left:6px; font-size:.74rem; font-weight:700; cursor:pointer; white-space:nowrap; display:inline-flex; align-items:center; gap:6px; box-shadow:none; transition:background .14s, border-color .14s; }
+.insights-btn i { color:#d97706; }
+.insights-btn:hover { background:#fef3c7; border-color:#fcd34d; transform:none; box-shadow:none; }
 </style>
 @endpush
 
@@ -359,6 +365,7 @@
                     <button class="period-btn"         data-period="yearly"  onclick="switchPeriod('yearly')">Yearly</button>
                     <button class="period-btn"         data-period="monthly" onclick="switchPeriod('monthly')">Monthly</button>
                     <button class="period-btn"         data-period="weekly"  onclick="switchPeriod('weekly')">Weekly</button>
+                    <button type="button" class="insights-btn" onclick="openInsights()"><i class="bi bi-lightbulb-fill"></i> Insights</button>
                 </div>
             </div>
             <div class="period-bar-right" id="filterRight">
@@ -429,7 +436,7 @@
                 </label>
                 <label class="filter-pill week-input-pill filter-weekly" id="weekBtnPill">
                     <input type="week" id="weeklyWeek"
-                        value="{{ now()->startOfWeek()->format('Y') }}-W{{ str_pad(now()->weekOfYear, 2, '0', STR_PAD_LEFT) }}"
+                        value="{{ now()->format('o') }}-W{{ now()->format('W') }}"
                         onchange="loadData()"
                         style="border:none;outline:none;background:transparent;font-family:inherit;font-size:.73rem;font-weight:600;color:var(--ink);cursor:pointer;appearance:auto;-webkit-appearance:auto;padding:7px 14px 7px 14px;min-width:0;color-scheme:light;">
                 </label>
@@ -460,11 +467,17 @@
 
                     {{-- Visitors by Sex — sits under the total count --}}
                     @php
-                        $male      = $visitorSex['male']   ?? ($visitorSex['Male']   ?? 0);
-                        $female    = $visitorSex['female'] ?? ($visitorSex['Female'] ?? 0);
-                        $gTot      = $male + $female ?: 1;
-                        $malePct   = round(($male   / $gTot) * 100, 1);
-                        $femalePct = round(100 - $malePct, 1);
+                        $sex       = collect($visitorSex)->reduce(function ($out, $count, $key) {
+                            $k = strtolower(trim((string) $key));
+                            $k = ['m' => 'male', 'f' => 'female'][$k] ?? $k;
+                            $out[$k] = ($out[$k] ?? 0) + $count;
+                            return $out;
+                        }, []);
+                        $male      = $sex['male']   ?? 0;
+                        $female    = $sex['female'] ?? 0;
+                        $gTot      = $male + $female;
+                        $malePct   = $gTot ? round(($male / $gTot) * 100, 1) : 0;
+                        $femalePct = $gTot ? round(100 - $malePct, 1) : 0;
                     @endphp
                     <div class="hero-sex">
                         <div class="hero-sex-ttl"><i class="bi bi-gender-ambiguous me-1"></i>Visitors by Sex</div>
@@ -837,6 +850,9 @@
     </div>
 </div>
 
+{{-- Insights modal lives in its own file --}}
+@include('admin.partials.insights-modal')
+
 {{-- ── Spot detail modal ── --}}
 <div class="modal-bd" id="modalBd" onclick="bdClose(event)">
     <div class="modal-box">
@@ -962,7 +978,7 @@ function resetFilters() {
     document.getElementById('monthlyBrgy').value  = '';
     document.getElementById('weeklyBrgy').value   = '';
     const n = new Date(), wk = isoWeek(n);
-    document.getElementById('weeklyWeek').value = `${n.getFullYear()}-W${String(wk).padStart(2,'0')}`;
+    document.getElementById('weeklyWeek').value = `${isoYear(n)}-W${String(wk).padStart(2,'0')}`;
     switchPeriod('overall');
 }
 
@@ -973,11 +989,22 @@ function isoWeek(d) {
     return Math.ceil((((dt - y0) / 86400000) + 1) / 7);
 }
 
+// ISO week-numbering year (differs from the calendar year around New Year)
+function isoYear(d) {
+    const dt = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+    dt.setUTCDate(dt.getUTCDate() + 4 - (dt.getUTCDay() || 7));
+    return dt.getUTCFullYear();
+}
+
 function updateGender(d) {
     const v = {};
-    Object.entries(d).forEach(([k, val]) => v[k.toLowerCase()] = val);
-    const m = v['male'] || 0, f = v['female'] || 0, t = m + f || 1;
-    const mp = Math.round((m / t) * 1000) / 10, fp = Math.round((100 - mp) * 10) / 10;
+    Object.entries(d).forEach(([k, val]) => {
+        let key = k.trim().toLowerCase();
+        key = { m: 'male', f: 'female' }[key] || key;
+        v[key] = (v[key] || 0) + Number(val);
+    });
+    const m = v['male'] || 0, f = v['female'] || 0, t = m + f;
+    const mp = t ? Math.round((m / t) * 1000) / 10 : 0, fp = t ? Math.round((100 - mp) * 10) / 10 : 0;
     document.getElementById('genderMale').textContent      = m.toLocaleString();
     document.getElementById('genderFemale').textContent    = f.toLocaleString();
     document.getElementById('genderMalePct').textContent   = mp.toFixed(1) + '%';
@@ -1142,6 +1169,7 @@ async function loadData() {
     try {
         const res  = await fetch(`{{ route('admin.dashboard.filter') }}?${params}`, {
             headers:{ 'X-Requested-With':'XMLHttpRequest', 'Accept':'application/json' },
+            cache: 'no-store',
             signal: myCtrl.signal
         });
         if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -1439,6 +1467,8 @@ function startRealtime() {
         console.error('Reverb subscription error:', err);
     });
 
+    const escLive = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+
     function getCurrentGender() {
         const m = parseInt(document.getElementById('genderMale')?.textContent?.replace(/,/g, '') || '0', 10);
         const f = parseInt(document.getElementById('genderFemale')?.textContent?.replace(/,/g, '') || '0', 10);
@@ -1446,9 +1476,9 @@ function startRealtime() {
     }
 
     function updateGenderUI(male, female) {
-        const total = male + female || 1;
-        const mp    = Math.round((male / total) * 1000) / 10;
-        const fp    = Math.round((100 - mp) * 10) / 10;
+        const total = male + female;
+        const mp    = total ? Math.round((male / total) * 1000) / 10 : 0;
+        const fp    = total ? Math.round((100 - mp) * 10) / 10 : 0;
         document.getElementById('genderMale').textContent      = male.toLocaleString();
         document.getElementById('genderFemale').textContent    = female.toLocaleString();
         document.getElementById('genderMalePct').textContent   = mp.toFixed(1) + '%';
@@ -1481,7 +1511,7 @@ function startRealtime() {
             row.className = 'ori-item';
             row.innerHTML = `
                 <div class="ori-rank">${idx}</div>
-                <div class="ori-name" title="${origin}">${formatOrigin(origin)}</div>
+                <div class="ori-name" title="${escLive(origin)}">${escLive(formatOrigin(origin))}</div>
                 <div class="ori-bar" data-tip="0%" style="--w:0%"><div class="ori-fill" style="width:0%"></div></div>
                 <div class="ori-cnt" data-count="1">1</div>
             `;
@@ -1505,16 +1535,28 @@ function startRealtime() {
 
     function updateChart() {
         if (!window.vcI) return;
-        const labels = window.vcI.data.labels;
-        const data   = window.vcI.data.datasets[0].data;
-        if (!labels || !data || labels.length === 0) return;
-        const now     = new Date();
-        const curMon  = now.toLocaleString('en', { month: 'short' });
-        const lastLbl = (labels[labels.length - 1] || '').toString();
-        if (lastLbl.includes(curMon)) {
-            data[data.length - 1] = (data[data.length - 1] || 0) + 1;
-            window.vcI.update('none');
+        const f = getFilters();
+        if (f.barangay) return; // the event does not say which barangay it belongs to
+
+        const now = new Date();
+        const mon = now.toLocaleString('en', { month: 'short' });
+        let label = mon;
+        if (f.period === 'overall' && f.visits_range === 'all') label = String(now.getFullYear());
+        if (f.period === 'yearly' && +f.year !== now.getFullYear()) return;
+        if (f.period === 'monthly') {
+            if (+f.year !== now.getFullYear() || +f.month !== now.getMonth() + 1) return;
+            label = `${now.getDate()} ${mon}`;
         }
+        if (f.period === 'weekly') {
+            if (f.week !== `${isoYear(now)}-W${String(isoWeek(now)).padStart(2, '0')}`) return;
+            label = now.toLocaleString('en', { weekday: 'short' });
+        }
+
+        const i = window.vcI.data.labels.findIndex(l => String(l).trim() === label);
+        if (i < 0) return;
+        const data = window.vcI.data.datasets[0].data;
+        data[i] = (Number(data[i]) || 0) + 1;
+        window.vcI.update('none');
     }
 
     function updateSpotCard(spotId) {
@@ -1555,14 +1597,14 @@ function startRealtime() {
         row.style.cssText = 'background:var(--red-light);animation:rtFadeIn .4s ease';
         if (hasCompanions) row.setAttribute('onclick', `toggleVisitRow('${rowId}')`);
         row.innerHTML = `
-            <div class="vr-av">${initial}</div>
-            <div class="vr-name">${data.touristName ?? 'Anonymous'}</div>
+            <div class="vr-av">${escLive(initial)}</div>
+            <div class="vr-name">${escLive(data.touristName ?? 'Anonymous')}</div>
             <div class="vr-spot">
                 <i class="bi bi-geo-alt" style="color:var(--red);font-size:.64rem;margin-right:2px;"></i>
-                ${data.spotName}
+                ${escLive(data.spotName)}
             </div>
             <span class="vr-type ${type.cls}"><i class="bi ${type.icon}"></i> ${type.label}</span>
-            ${data.origin ? `<span class="vr-org">${formatOrigin(data.origin)}</span>` : ''}
+            ${data.origin ? `<span class="vr-org">${escLive(formatOrigin(data.origin))}</span>` : ''}
             <div class="vr-time">just now</div>
             ${hasCompanions ? `<i class="bi bi-chevron-down vr-chevron"></i>` : ''}
         `;
@@ -1578,9 +1620,9 @@ function startRealtime() {
             compBox.id = rowId + '-companions';
             compBox.innerHTML = companions.map(c => `
                 <div class="vr-comp-item">
-                    <div class="vr-comp-av">${(c.companion_name || '?').charAt(0).toUpperCase()}</div>
-                    <div class="vr-comp-name">${c.companion_name ?? ''}</div>
-                    <div class="vr-comp-meta">${c.sex ?? ''}${c.origin ? ' · ' + formatOrigin(c.origin) : ''}</div>
+                    <div class="vr-comp-av">${escLive((c.companion_name || '?').charAt(0).toUpperCase())}</div>
+                    <div class="vr-comp-name">${escLive(c.companion_name)}</div>
+                    <div class="vr-comp-meta">${escLive(c.sex)}${c.origin ? ' · ' + escLive(formatOrigin(c.origin)) : ''}</div>
                 </div>
             `).join('');
             row.insertAdjacentElement('afterend', compBox);
@@ -1620,9 +1662,9 @@ function startRealtime() {
         if (genderPeople.length > 0) {
             const g = getCurrentGender();
             genderPeople.forEach(p => {
-                const s = p.sex.toLowerCase();
-                if (s === 'male')   g.male++;
-                if (s === 'female') g.female++;
+                const s = String(p.sex).trim().toLowerCase();
+                if (s === 'male'   || s === 'm') g.male++;
+                if (s === 'female' || s === 'f') g.female++;
             });
             updateGenderUI(g.male, g.female);
         }

@@ -36,20 +36,6 @@ class DashboardController extends Controller
         return $q;
     }
 
-    private function bookingQuery(Request $request)
-    {
-        $q = TourGuideBooking::query();
-        $this->applyDateFilter($q, $request, 'booking_date');
-        return $q;
-    }
-
-    private function userQuery(Request $request)
-    {
-        $q = User::where('is_archived', false);
-        $this->applyDateFilter($q, $request, 'created_at');
-        return $q;
-    }
-
     private function applyDateFilter($query, Request $request, string $column): void
     {
         $period = $request->input('period', 'overall');
@@ -506,7 +492,7 @@ class DashboardController extends Controller
     //  (solo|me_and_companions|others_only), barangay, date_from,
     //  date_to (Y-m-d), sort (newest|oldest), all (1 = no date limit).
     //
-    //  PERFORMANCE: with no dates given, only the last 30 days are
+    //  PERFORMANCE: with no dates given, only the last 7 days are
     //  loaded (the date window is applied inside the union). `all=1`
     //  looks at every row and skips the slow total count — meta.total
     //  and meta.last_page are then null; use meta.has_more for "Next".
@@ -523,7 +509,7 @@ class DashboardController extends Controller
 
         // No dates given → last 7 days, so the default view never scans the whole table.
         if (!$all && !$from && !$to) {
-            $from = now()->subDays(7)->startOfDay();
+            $from = now()->subDays(6)->startOfDay();
         }
 
         $q = $this->visitEventsQuery(
@@ -812,12 +798,34 @@ class DashboardController extends Controller
             ]);
         }
 
-        return $query
-            ->where($column, '>=', now()->subMonths(5)->startOfMonth())
-            ->selectRaw("DATE_FORMAT({$column}, '%Y-%m') as ym, DATE_FORMAT({$column}, '%b') as month, COUNT(*) as count")
-            ->groupByRaw("DATE_FORMAT({$column}, '%Y-%m'), DATE_FORMAT({$column}, '%b')")
-            ->orderBy('ym')
-            ->get();
+        $from = now()->startOfMonth()->subMonths(5);
+
+        $rows = (clone $query)
+            ->whereBetween($column, [$from, now()->endOfMonth()])
+            ->selectRaw("DATE_FORMAT({$column}, '%Y-%m') as ym, COUNT(*) as count")
+            ->groupByRaw("DATE_FORMAT({$column}, '%Y-%m')")
+            ->pluck('count', 'ym');
+
+        return collect(range(0, 5))->map(function ($i) use ($from, $rows) {
+            $m = $from->copy()->addMonths($i);
+            return (object) ['month' => $m->format('M'), 'count' => (int) ($rows[$m->format('Y-m')] ?? 0)];
+        });
+    }
+
+    // One bar per day from $from to $to; days with no records show 0.
+    private function dailySeries($query, string $column, Carbon $from, Carbon $to, string $labelFormat): \Illuminate\Support\Collection
+    {
+        $rows = (clone $query)
+            ->whereBetween($column, [$from, $to])
+            ->selectRaw("DATE_FORMAT({$column}, '%Y-%m-%d') as d, COUNT(*) as count")
+            ->groupByRaw("DATE_FORMAT({$column}, '%Y-%m-%d')")
+            ->pluck('count', 'd');
+
+        $out = collect();
+        for ($day = $from->copy()->startOfDay(); $day <= $to; $day->addDay()) {
+            $out->push((object) ['month' => $day->format($labelFormat), 'count' => (int) ($rows[$day->format('Y-m-d')] ?? 0)]);
+        }
+        return $out;
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -827,63 +835,457 @@ class DashboardController extends Controller
     private function buildVisitsChart(Request $request): \Illuminate\Support\Collection
     {
         $period = $request->input('period', 'overall');
+        $base   = $this->insightBase($request->input('barangay') ?: null, null);
 
         if ($period === 'overall') {
-            return $this->monthlySeries(DB::table('visit_history'), 'visited_at', $request->input('visits_range', '6'));
+            return $this->monthlySeries($base, 'vh.visited_at', $request->input('visits_range', '6'));
         }
 
         if ($period === 'yearly') {
-            return $this->monthlySeries(DB::table('visit_history'), 'visited_at', '12', (int) $request->input('year', now()->year));
+            return $this->monthlySeries($base, 'vh.visited_at', '12', (int) $request->input('year', now()->year));
         }
 
         if ($period === 'monthly') {
-            $month = (int) $request->input('month', now()->month);
-            $year  = (int) $request->input('year',  now()->year);
-            return DB::table('visit_history')
-                ->selectRaw("DATE_FORMAT(visited_at, '%e %b') as month, COUNT(*) as count")
-                ->whereBetween('visited_at', [Carbon::create($year, $month, 1)->startOfMonth(), Carbon::create($year, $month, 1)->endOfMonth()])
-                ->groupByRaw("DAY(visited_at), DATE_FORMAT(visited_at, '%e %b')")
-                ->orderByRaw("DAY(visited_at)")
-                ->get();
+            $from = Carbon::create((int) $request->input('year', now()->year), (int) $request->input('month', now()->month), 1)->startOfMonth();
+            return $this->dailySeries($base, 'vh.visited_at', $from, $from->copy()->endOfMonth(), 'j M');
         }
 
         [$monday, $sunday] = $this->parseWeekRange($request);
-        return DB::table('visit_history')
-            ->selectRaw("DATE_FORMAT(visited_at, '%a') as month, COUNT(*) as count")
-            ->whereBetween('visited_at', [$monday, $sunday])
-            ->groupByRaw("DAYOFWEEK(visited_at), DATE_FORMAT(visited_at, '%a')")
-            ->orderByRaw("DAYOFWEEK(visited_at)")
-            ->get();
+        return $this->dailySeries($base, 'vh.visited_at', $monday, $sunday, 'D');
     }
 
     private function buildBookingsChart(Request $request): \Illuminate\Support\Collection
     {
         $period = $request->input('period', 'overall');
+        $base   = TourGuideBooking::query();
 
         if ($period === 'overall') {
-            return $this->monthlySeries(TourGuideBooking::query(), 'booking_date', $request->input('bookings_range', '6'));
+            return $this->monthlySeries($base, 'booking_date', $request->input('bookings_range', '6'));
         }
 
         if ($period === 'yearly') {
-            return $this->monthlySeries(TourGuideBooking::query(), 'booking_date', '12', (int) $request->input('year', now()->year));
+            return $this->monthlySeries($base, 'booking_date', '12', (int) $request->input('year', now()->year));
         }
 
         if ($period === 'monthly') {
-            $month = (int) $request->input('month', now()->month);
-            $year  = (int) $request->input('year',  now()->year);
-            return TourGuideBooking::selectRaw("DATE_FORMAT(booking_date, '%e %b') as month, COUNT(*) as count")
-                ->whereBetween('booking_date', [Carbon::create($year, $month, 1)->startOfMonth(), Carbon::create($year, $month, 1)->endOfMonth()])
-                ->groupByRaw("DAY(booking_date), DATE_FORMAT(booking_date, '%e %b')")
-                ->orderByRaw("DAY(booking_date)")
-                ->get();
+            $from = Carbon::create((int) $request->input('year', now()->year), (int) $request->input('month', now()->month), 1)->startOfMonth();
+            return $this->dailySeries($base, 'booking_date', $from, $from->copy()->endOfMonth(), 'j M');
         }
 
         [$monday, $sunday] = $this->parseWeekRange($request);
-        return TourGuideBooking::selectRaw("DATE_FORMAT(booking_date, '%a') as month, COUNT(*) as count")
-            ->whereBetween('booking_date', [$monday, $sunday])
-            ->groupByRaw("DAYOFWEEK(booking_date), DATE_FORMAT(booking_date, '%a')")
-            ->orderByRaw("DAYOFWEEK(booking_date)")
-            ->get();
+        return $this->dailySeries($base, 'booking_date', $monday, $sunday, 'D');
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    //  INSIGHTS modal  →  GET /admin/dashboard/insights
+    //  Params: period (overall|yearly|monthly|weekly), year, month, week, barangay
+    //  Compares with the previous period (previous year / month / week).
+    // ─────────────────────────────────────────────────────────────
+
+    public function insights(Request $request)
+    {
+        $key = 'admin.dash.insights.v4.' . md5(json_encode($request->only(
+            ['period', 'month', 'year', 'week', 'barangay']
+        )));
+
+        // A finished period rarely changes: keep it 1 hour. Overall and periods
+        // still in progress get new check-ins: keep them 60 seconds.
+        // The two use separate keys, so a short-lived result is never kept as a finished one.
+        $range    = $this->insightRange($request);
+        $finished = $range && $range[1]->lt(now());
+        $key     .= $finished ? '.done' : '.live';
+
+        return response()
+            ->json(Cache::remember($key, $finished ? 3600 : 60, fn () => $this->buildInsights($request)))
+            ->header('Cache-Control', 'no-store, no-cache, must-revalidate');
+    }
+
+    private function insightRange(Request $r): ?array
+    {
+        switch ($r->input('period', 'overall')) {
+            case 'yearly':
+                $f = Carbon::create((int) $r->input('year', now()->year), 1, 1)->startOfYear();
+                return [$f, $f->copy()->endOfYear()];
+            case 'monthly':
+                $f = Carbon::create((int) $r->input('year', now()->year), (int) $r->input('month', now()->month), 1)->startOfMonth();
+                return [$f, $f->copy()->endOfMonth()];
+            case 'weekly':
+                return $this->parseWeekRange($r);
+        }
+        return null;
+    }
+
+    // For a period still in progress, compare up to the same point of the previous one.
+    private function insightPrevRange(string $period, ?array $range): ?array
+    {
+        if (!$range) return null;
+        [$from, $to] = $range;
+
+        $shift = fn (Carbon $d) => match ($period) {
+            'yearly'  => $d->copy()->subYearNoOverflow(),
+            'monthly' => $d->copy()->subMonthNoOverflow(),
+            default   => $d->copy()->subWeek(),
+        };
+
+        $prevFrom = $shift($from);
+
+        if (now()->between($from, $to)) {
+            $prevTo = $shift(now());
+        } else {
+            $prevTo = match ($period) {
+                'yearly'  => $prevFrom->copy()->endOfYear(),
+                'monthly' => $prevFrom->copy()->endOfMonth(),
+                default   => $prevFrom->copy()->addDays(6)->endOfDay(),
+            };
+        }
+
+        return [$prevFrom, $prevTo];
+    }
+
+    private function insightBase(?string $barangay, ?array $range)
+    {
+        $q = DB::table('visit_history as vh');
+        if ($barangay) {
+            $q->join('tourist_attractions as ta_i', 'vh.tourist_spot_id', '=', 'ta_i.id')
+              ->join('barangays as b_i', 'ta_i.barangay_id', '=', 'b_i.id')
+              ->where('b_i.name', $barangay);
+        }
+        if ($range) {
+            $q->whereBetween('vh.visited_at', [$range[0], $range[1]]);
+        }
+        return $q;
+    }
+
+    // One bar per day (week / month) or per month (year / overall = last 12 months), gaps filled with 0.
+    private function insightSeries(?string $barangay, ?array $range, string $period): array
+    {
+        $monthly = in_array($period, ['yearly', 'overall'], true);
+
+        if ($period === 'overall') {
+            $from = now()->startOfMonth()->subMonths(11);
+            $to   = now()->endOfMonth();
+        } else {
+            [$from, $to] = $range;
+        }
+
+        $fmt  = $monthly ? '%Y-%m' : '%Y-%m-%d';
+        $rows = $this->insightBase($barangay, null)
+            ->whereBetween('vh.visited_at', [$from, $to])
+            ->selectRaw("DATE_FORMAT(vh.visited_at, '{$fmt}') as k, COUNT(*) as c")
+            ->groupByRaw("DATE_FORMAT(vh.visited_at, '{$fmt}')")
+            ->pluck('c', 'k');
+
+        $out = [];
+        $cur = $from->copy()->startOfDay();
+        while ($cur <= $to) {
+            $k = $cur->format($monthly ? 'Y-m' : 'Y-m-d');
+            $out[] = [
+                'label' => $monthly ? $cur->format('M') : ($period === 'weekly' ? $cur->format('D') : $cur->format('j')),
+                'full'  => $monthly ? $cur->format('M Y') : $cur->format('D, M d'),
+                'count' => (int) ($rows[$k] ?? 0),
+            ];
+            $monthly ? $cur->addMonth()->startOfMonth() : $cur->addDay();
+        }
+        return $out;
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    //  Standout findings: gather the numbers, then keep only what
+    //  passes the thresholds in pickFindings().
+    //  Overall compares the last 3 complete months with the 3 before.
+    // ─────────────────────────────────────────────────────────────
+
+    private function buildStandouts(?string $barangay, string $period, ?array $range, ?array $prevRange): array
+    {
+        $first = $this->insightBase($barangay, null)->min('vh.visited_at');
+        if (!$first) return [];
+        $first = Carbon::parse($first)->startOfDay();
+
+        if ($period === 'overall') {
+            $month     = now()->startOfMonth();
+            $curRange  = [$month->copy()->subMonths(3), $month->copy()->subSecond()];
+            $prevRange = [$month->copy()->subMonths(6), $month->copy()->subMonths(3)->subSecond()];
+            $curText   = $curRange[0]->format('M Y') . ' to ' . $curRange[1]->format('M Y');
+            $prevText  = $prevRange[0]->format('M Y') . ' to ' . $prevRange[1]->format('M Y');
+        } else {
+            $unit     = ['yearly' => 'year', 'monthly' => 'month', 'weekly' => 'week'][$period];
+            $partial  = now()->between($range[0], $range[1]);
+            $curRange = $range;
+            $curText  = 'this period';
+            $prevText = $partial ? "the same point last {$unit}" : "the previous {$unit}";
+        }
+
+        $spotCounts = fn (array $r) => $this->insightBase($barangay, $r)
+            ->selectRaw('vh.tourist_spot_id as id, COUNT(*) as c')
+            ->groupBy('vh.tourist_spot_id')->pluck('c', 'id')->all();
+        $originCounts = fn (array $r) => $this->insightBase($barangay, $r)
+            ->whereNotNull('vh.origin')
+            ->selectRaw('vh.origin as o, COUNT(*) as c')
+            ->groupBy('vh.origin')->pluck('c', 'o')->all();
+
+        // Compare only when records already existed at the start of the earlier window.
+        $comparison = null;
+        if ($prevRange && $first <= $prevRange[0]) {
+            $comparison = [
+                'curText'     => $curText,
+                'prevText'    => $prevText,
+                'curSpots'    => $spotCounts($curRange),
+                'prevSpots'   => $spotCounts($prevRange),
+                'curOrigins'  => $originCounts($curRange),
+                'prevOrigins' => $originCounts($prevRange),
+            ];
+        }
+
+        // How many Mondays, Tuesdays, ... the selection covers (up to today).
+        $from = $range ? $range[0]->copy() : $first->copy();
+        if ($from < $first) $from = $first->copy();
+        $to = ($range && $range[1] < now()) ? $range[1] : now();
+        $dayNumbers = array_fill(0, 7, 0);
+        for ($day = $from->copy()->startOfDay(); $day <= $to; $day->addDay()) {
+            $dayNumbers[$day->dayOfWeek]++;
+        }
+
+        $weekdays = $this->insightBase($barangay, $range)
+            ->selectRaw('DAYOFWEEK(vh.visited_at) as d, COUNT(*) as c')
+            ->groupByRaw('DAYOFWEEK(vh.visited_at)')->pluck('c', 'd')->all();
+
+        $names = DB::table('tourist_attractions')->get(['id', 'name', 'is_archived'])->keyBy('id');
+
+        return $this->pickFindings($comparison, $spotCounts($range ?? [$first, now()]), $names->all(), $weekdays, $dayNumbers);
+    }
+
+    // Thresholds: at least 30 check-ins behind every finding; visits change 10%+;
+    // an origin share moves 5+ points; the top day is 1.5x the other days;
+    // the top attraction has 30%+ and matches at least the next 2 combined.
+    private function pickFindings(?array $cmp, array $spots, array $names, array $weekdays, array $dayNumbers): array
+    {
+        $out  = [];
+        $name = fn ($id) => isset($names[$id]) ? $names[$id]->name : 'an unlisted attraction';
+
+        if ($cmp) {
+            $cur  = array_sum($cmp['curSpots']);
+            $prev = array_sum($cmp['prevSpots']);
+            $diff = $cur - $prev;
+
+            // 1. What changed, and where
+            if ($prev >= 30 && abs($diff) * 10 >= $prev) {
+                $dir  = $diff > 0 ? 1 : -1;
+                $word = $diff > 0 ? 'rose' : 'fell';
+                $moves = [];
+                foreach (array_keys($cmp['curSpots'] + $cmp['prevSpots']) as $id) {
+                    $moves[$id] = (($cmp['curSpots'][$id] ?? 0) - ($cmp['prevSpots'][$id] ?? 0)) * $dir;
+                }
+                arsort($moves);
+                $id    = array_key_first($moves);
+                $moved = $moves[$id];
+                $net   = abs($diff);
+
+                if ($moved > $net) {
+                    $where = "{$name($id)} alone {$word} by {$moved}, more than the overall change. Other attractions offset part of it.";
+                } elseif ($moved === $net) {
+                    $where = "The change at {$name($id)} equals the whole net change.";
+                } elseif ($moved * 2 >= $net) {
+                    $where = "{$moved} of that net change matches the change at {$name($id)}.";
+                } else {
+                    $where = "No single attraction explains half of it. The largest was {$name($id)}, which {$word} by {$moved}.";
+                }
+
+                $out[] = [
+                    'type'   => $diff > 0 ? 'up' : 'down',
+                    'title'  => "Visits {$word} by {$net} (" . round($net / $prev * 100) . '%)',
+                    'detail' => "{$cur} check-ins in {$cmp['curText']}, against {$prev} in {$cmp['prevText']}. {$where}",
+                ];
+            }
+
+            // 2. Shift in where visitors come from
+            $curO  = array_sum($cmp['curOrigins']);
+            $prevO = array_sum($cmp['prevOrigins']);
+            if ($curO >= 30 && $prevO >= 30) {
+                $best = null;
+                foreach (array_keys($cmp['curOrigins'] + $cmp['prevOrigins']) as $o) {
+                    $a = ($cmp['prevOrigins'][$o] ?? 0) / $prevO * 100;
+                    $b = ($cmp['curOrigins'][$o] ?? 0) / $curO * 100;
+                    if (abs($b - $a) >= 5 && (!$best || abs($b - $a) > abs($best[2] - $best[1]))) {
+                        $best = [$o, $a, $b];
+                    }
+                }
+                if ($best) {
+                    [$o, $a, $b] = $best;
+                    $label = $this->originLabel((string) $o);
+                    $out[] = [
+                        'type'   => 'origin',
+                        'title'  => "{$label} share " . ($b > $a ? 'rose' : 'fell') . ' from ' . round($a) . '% to ' . round($b) . '%',
+                        'detail' => "Share of check-ins with a recorded origin, {$cmp['curText']} against {$cmp['prevText']}.",
+                    ];
+                }
+            }
+        }
+
+        // 3. A day that is much busier than the rest (needs 4+ of every weekday)
+        if (array_sum($weekdays) >= 30 && min($dayNumbers) >= 4) {
+            $avg = [];
+            for ($i = 0; $i < 7; $i++) $avg[$i] = ($weekdays[$i + 1] ?? 0) / $dayNumbers[$i];
+            $top    = array_search(max($avg), $avg);
+            $others = (array_sum($avg) - $avg[$top]) / 6;
+            if ($others > 0 && $avg[$top] / $others >= 1.5) {
+                $day = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][$top];
+                $out[] = [
+                    'type'   => 'day',
+                    'title'  => "{$day}s are " . number_format($avg[$top] / $others, 1) . ' times as busy as other days',
+                    'detail' => 'Average of ' . number_format($avg[$top], 1) . " check-ins per {$day}, against " . number_format($others, 1) . ' on the other days.',
+                ];
+            }
+        }
+
+        // 4. Dependence on one attraction (archived spots are not named as leader)
+        $total  = array_sum($spots);
+        $active = array_filter($spots, fn ($id) => isset($names[$id]) && !$names[$id]->is_archived, ARRAY_FILTER_USE_KEY);
+        arsort($active);
+        if ($total >= 30 && count($active) >= 3) {
+            $id     = array_key_first($active);
+            $lead   = $active[$id];
+            $sum    = 0;
+            $behind = 0;
+            foreach (array_slice(array_values($active), 1) as $c) {
+                if ($sum + $c > $lead) break;
+                $sum += $c;
+                $behind++;
+            }
+            if ($lead / $total >= 0.3 && $behind >= 2) {
+                $out[] = [
+                    'type'   => 'spot',
+                    'title'  => "{$name($id)} draws " . round($lead / $total * 100) . '% of check-ins',
+                    'detail' => "Its {$lead} check-ins are at least as many as the next {$behind} attractions combined ({$sum}).",
+                ];
+            }
+        }
+
+        return $out;
+    }
+
+    private function buildInsights(Request $request): array
+    {
+        $period = $request->input('period', 'overall');
+        if (!in_array($period, ['overall', 'yearly', 'monthly', 'weekly'], true)) $period = 'overall';
+        $barangay = $request->input('barangay') ?: null;
+        $range    = $this->insightRange($request);
+        $prevR    = $this->insightPrevRange($period, $range);
+
+        $total  = $this->insightBase($barangay, $range)->count();
+        $prev   = $prevR ? $this->insightBase($barangay, $prevR)->count() : null;
+        $change = ($prev !== null && $prev > 0) ? round((($total - $prev) / $prev) * 100, 1) : null;
+
+        $activeDays = (int) $this->insightBase($barangay, $range)
+            ->selectRaw('COUNT(DISTINCT DATE(vh.visited_at)) as d')->value('d');
+
+        // Distinct tourists who checked in themselves (companion rows excluded)
+        $uniqueVisitors = (int) $this->insightBase($barangay, $range)
+            ->whereNull('vh.companion_name')->whereNotNull('vh.tourist_id')
+            ->selectRaw('COUNT(DISTINCT vh.tourist_id) as u')->value('u');
+
+        // Day of week (Sun..Sat)
+        $wd = $this->insightBase($barangay, $range)
+            ->selectRaw('DAYOFWEEK(vh.visited_at) as d, COUNT(*) as c')
+            ->groupByRaw('DAYOFWEEK(vh.visited_at)')->pluck('c', 'd');
+        $byWeekday = [];
+        for ($i = 1; $i <= 7; $i++) $byWeekday[] = (int) ($wd[$i] ?? 0);
+
+        // Hour of day (0..23)
+        $hr = $this->insightBase($barangay, $range)
+            ->selectRaw('HOUR(vh.visited_at) as h, COUNT(*) as c')
+            ->groupByRaw('HOUR(vh.visited_at)')->pluck('c', 'h');
+        $byHour = [];
+        for ($h = 0; $h < 24; $h++) $byHour[] = (int) ($hr[$h] ?? 0);
+        $peakHour = max($byHour) > 0
+            ? ['hour' => array_search(max($byHour), $byHour), 'count' => max($byHour)]
+            : null;
+
+        $peakDate = $this->insightBase($barangay, $range)
+            ->selectRaw('DATE(vh.visited_at) as d, COUNT(*) as c')
+            ->groupByRaw('DATE(vh.visited_at)')->orderByDesc('c')->limit(1)->first();
+
+        // Top attractions (+ the same spots in the previous period, for movement)
+        $spotsQ = $this->insightBase($barangay, $range);
+        if (!$barangay) {
+            $spotsQ->join('tourist_attractions as ta_i', 'vh.tourist_spot_id', '=', 'ta_i.id');
+        }
+        $topSpots = $spotsQ->where('ta_i.is_archived', false)
+            ->selectRaw('ta_i.id as id, ta_i.name as name, COUNT(*) as c')
+            ->groupBy('ta_i.id', 'ta_i.name')->orderByDesc('c')->limit(5)->get();
+
+        $prevMap = collect();
+        if ($prevR && $topSpots->isNotEmpty()) {
+            $prevMap = $this->insightBase($barangay, $prevR)
+                ->whereIn('vh.tourist_spot_id', $topSpots->pluck('id')->all())
+                ->selectRaw('vh.tourist_spot_id as id, COUNT(*) as c')
+                ->groupBy('vh.tourist_spot_id')->pluck('c', 'id');
+        }
+        $spotsOut = $topSpots->map(function ($s) use ($prevR, $prevMap) {
+            $delta = null;
+            if ($prevR) {
+                $p = (int) ($prevMap[$s->id] ?? 0);
+                $delta = $p > 0 ? round((($s->c - $p) / $p) * 100) : 'new';
+            }
+            return ['name' => $s->name, 'count' => (int) $s->c, 'delta' => $delta];
+        })->values();
+
+        $topBarangays = collect();
+        if (!$barangay) {
+            $topBarangays = $this->insightBase(null, $range)
+                ->join('tourist_attractions as ta_i', 'vh.tourist_spot_id', '=', 'ta_i.id')
+                ->join('barangays as b_i', 'ta_i.barangay_id', '=', 'b_i.id')
+                ->selectRaw('b_i.name as name, COUNT(*) as c')
+                ->groupBy('b_i.id', 'b_i.name')->orderByDesc('c')->limit(5)->get();
+        }
+
+        $originTotal = (int) $this->insightBase($barangay, $range)->whereNotNull('vh.origin')->count();
+        $origins = $this->insightBase($barangay, $range)->whereNotNull('vh.origin')
+            ->selectRaw('vh.origin as name, COUNT(*) as c')
+            ->groupBy('vh.origin')->orderByDesc('c')->limit(5)->get()
+            ->map(fn($o) => ['name' => $this->originLabel($o->name), 'count' => (int) $o->c]);
+
+        $topCountries = collect();
+        if (Schema::hasColumn('visit_history', 'country')) {
+            $topCountries = $this->insightBase($barangay, $range)
+                ->where('vh.origin', 'foreign')->whereNotNull('vh.country')->where('vh.country', '!=', '')
+                ->selectRaw('vh.country as name, COUNT(*) as c')
+                ->groupBy('vh.country')->orderByDesc('c')->limit(3)->get()
+                ->map(fn($c) => ['name' => $c->name, 'count' => (int) $c->c]);
+        }
+
+        $sex = $this->insightBase($barangay, $range)->whereNotNull('vh.sex')
+            ->selectRaw('LOWER(TRIM(vh.sex)) as s, COUNT(*) as c')->groupByRaw('LOWER(TRIM(vh.sex))')->pluck('c', 's');
+
+        // Solo vs group check-ins (main rows only)
+        $types = $this->insightBase($barangay, $range)->whereNull('vh.companion_name')
+            ->selectRaw('vh.visit_type as t, COUNT(*) as c')->groupBy('vh.visit_type')->pluck('c', 't');
+
+        return [
+            'label'          => $this->buildLabel($request),
+            'period'         => $period,
+            'findings'       => $this->buildStandouts($barangay, $period, $range, $prevR),
+            'isPartial'      => $range ? now()->between($range[0], $range[1]) : false,
+            'total'          => $total,
+            'prevTotal'      => $prev,
+            'changePct'      => $change,
+            'activeDays'     => $activeDays,
+            'avgPerDay'      => $activeDays ? round($total / $activeDays, 1) : 0,
+            'uniqueVisitors' => $uniqueVisitors,
+            'series'         => $this->insightSeries($barangay, $range, $period),
+            'byWeekday'      => $byWeekday,
+            'byHour'         => $byHour,
+            'peakHour'       => $peakHour,
+            'peakDate'       => $peakDate ? ['date' => Carbon::parse($peakDate->d)->format('M d, Y'), 'count' => (int) $peakDate->c] : null,
+            'topSpots'       => $spotsOut,
+            'topBarangays'   => $topBarangays->map(fn($b) => ['name' => $b->name, 'count' => (int) $b->c])->values(),
+            'origins'        => $origins->values(),
+            'originTotal'    => $originTotal,
+            'topCountries'   => $topCountries->values(),
+            'male'           => (int) ($sex['male'] ?? 0) + (int) ($sex['m'] ?? 0),
+            'female'         => (int) ($sex['female'] ?? 0) + (int) ($sex['f'] ?? 0),
+            'solo'           => (int) ($types['solo'] ?? 0),
+            'group'          => (int) ($types['me_and_companions'] ?? 0),
+        ];
     }
 
     // ─────────────────────────────────────────────────────────────

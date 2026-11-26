@@ -59,6 +59,9 @@ class LandingController extends Controller
             ];
         });
 
+        // Most Visited + Top Rated section. Cached 5 minutes.
+        $tops = $this->bundle('tops', 300, fn () => $this->loadTopGroups());
+
         // Per-barangay counts for the landing barangay map. Cached 5 min;
         // a failed load is never cached (see safely()/bundle()).
         $brgyData = $this->bundle('brgy', 300, fn () => $this->loadBarangayCounts());
@@ -85,6 +88,8 @@ class LandingController extends Controller
 
         return view('landingpage.index', [
             'featuredSpots' => $live['featuredSpots'],
+            'mostVisited'   => $tops['visited'],
+            'topRated'      => $tops['rated'],
             'highlights'    => $content['highlights'],
             'news'          => $content['news'] ?? [],
             'hero'          => $content['hero'],
@@ -147,6 +152,66 @@ class LandingController extends Controller
 
             return $spots;
         }, collect());
+    }
+
+    // Most Visited and Top Rated (top 3 each, all barangays).
+    // Only active, non-archived attractions are listed.
+    // Top Rated also needs 10+ visits and at least 1 visible review.
+    private function loadTopGroups(): array
+    {
+        return $this->safely(function () {
+            $base = function () {
+                $visits = DB::table('visit_history')
+                    ->selectRaw('tourist_spot_id, COUNT(*) as visit_count')
+                    ->groupBy('tourist_spot_id');
+
+                return DB::table('tourist_attractions as ta')
+                    ->leftJoin('barangays as b', 'ta.barangay_id', '=', 'b.id')
+                    ->joinSub($visits, 'vc', 'ta.id', '=', 'vc.tourist_spot_id')
+                    ->where('ta.is_archived', false)
+                    ->where('ta.is_active', true)
+                    ->select(
+                        'ta.id', 'ta.name', 'ta.image_url', 'ta.images',
+                        'b.name as barangay_name', 'vc.visit_count',
+                        'rs.avg_rating', 'rs.rating_count'
+                    )
+                    ->limit(3);
+            };
+
+            $reviews = fn () => DB::table('reviews')
+                ->where('is_archived', false)
+                ->where('is_visible', true)
+                ->selectRaw('tourist_spot_id, ROUND(AVG(rating), 1) as avg_rating, COUNT(*) as rating_count')
+                ->groupBy('tourist_spot_id');
+
+            $format = fn ($rows) => $rows->map(function ($spot) {
+                $spot = $this->attachSpotImage($spot);
+                return [
+                    'id'           => $spot->id,
+                    'name'         => $spot->name,
+                    'barangay'     => $spot->barangay_name,
+                    'img'          => $spot->img,
+                    'visit_count'  => (int) $spot->visit_count,
+                    'avg_rating'   => (float) ($spot->avg_rating ?? 0),
+                    'rating_count' => (int) ($spot->rating_count ?? 0),
+                ];
+            })->values()->all();
+
+            return [
+                'visited' => $format(
+                    $base()->leftJoinSub($reviews(), 'rs', 'ta.id', '=', 'rs.tourist_spot_id')
+                        ->orderByDesc('vc.visit_count')
+                        ->get()
+                ),
+                'rated' => $format(
+                    $base()->joinSub($reviews(), 'rs', 'ta.id', '=', 'rs.tourist_spot_id')
+                        ->where('vc.visit_count', '>=', 10)
+                        ->orderByDesc('rs.avg_rating')
+                        ->orderByDesc('vc.visit_count')
+                        ->get()
+                ),
+            ];
+        }, ['visited' => [], 'rated' => []]);
     }
 
     private function loadHighlights()

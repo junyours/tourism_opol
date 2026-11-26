@@ -953,6 +953,175 @@ class DashboardController extends Controller
     }
 
     // ─────────────────────────────────────────────────────────────
+    //  INSIGHTS modal  →  GET /barangay/dashboard/insights
+    //  Params: period (overall|yearly|monthly|weekly), year, month, week
+    //
+    //  SCOPE: the barangay comes ONLY from the logged-in account's profile.
+    //  The request is never allowed to name a barangay, so a staff member
+    //  cannot ask for another barangay's numbers.
+    //  Cached per barangay (the barangay id is part of the cache key).
+    // ─────────────────────────────────────────────────────────────
+
+    public function insights(Request $request)
+    {
+        $profile  = DB::table('profiles')->where('id', Auth::id())->first();
+        $barangay = $profile ? Barangay::find($profile->barangay_id) : null;
+
+        if (!$barangay) {
+            return response()->json(['error' => 'No barangay assigned'], 403);
+        }
+
+        // A finished period rarely changes: keep it 1 hour. Overall and periods
+        // still in progress get new check-ins: keep them 60 seconds.
+        $range    = $this->insightRange($request);
+        $finished = $range && $range[1]->lt(now());
+
+        $key = 'barangay.dash.insights.v1.' . $barangay->id . '.'
+             . md5(json_encode($request->only(['period', 'month', 'year', 'week'])))
+             . ($finished ? '.done' : '.live');
+
+        return response()
+            ->json(Cache::remember($key, $finished ? 3600 : 60, fn () => $this->buildInsights($request, $barangay->id)))
+            ->header('Cache-Control', 'no-store, no-cache, must-revalidate');
+    }
+
+    private function insightRange(Request $r): ?array
+    {
+        switch ($r->input('period', 'overall')) {
+            case 'yearly':
+                $f = Carbon::create((int) $r->input('year', now()->year), 1, 1)->startOfYear();
+                return [$f, $f->copy()->endOfYear()];
+            case 'monthly':
+                $f = Carbon::create((int) $r->input('year', now()->year), (int) $r->input('month', now()->month), 1)->startOfMonth();
+                return [$f, $f->copy()->endOfMonth()];
+            case 'weekly':
+                return $this->parseWeekRange($r);
+        }
+        return null;
+    }
+
+    // For a period still in progress, compare up to the same point of the previous one.
+    private function insightPrevRange(string $period, ?array $range): ?array
+    {
+        if (!$range) return null;
+        [$from, $to] = $range;
+
+        $shift = fn (Carbon $d) => match ($period) {
+            'yearly'  => $d->copy()->subYearNoOverflow(),
+            'monthly' => $d->copy()->subMonthNoOverflow(),
+            default   => $d->copy()->subWeek(),
+        };
+
+        $prevFrom = $shift($from);
+
+        if (now()->between($from, $to)) {
+            $prevTo = $shift(now());
+        } else {
+            $prevTo = match ($period) {
+                'yearly'  => $prevFrom->copy()->endOfYear(),
+                'monthly' => $prevFrom->copy()->endOfMonth(),
+                default   => $prevFrom->copy()->addDays(6)->endOfDay(),
+            };
+        }
+
+        return [$prevFrom, $prevTo];
+    }
+
+    // Visits of THIS barangay's attractions only (same base as every other query here).
+    private function insightBase(int $barangayId, ?array $range)
+    {
+        $q = $this->visitBase($barangayId);
+        if ($range) {
+            $q->whereBetween('vh.visited_at', [$range[0], $range[1]]);
+        }
+        return $q;
+    }
+
+    private function buildInsights(Request $request, int $barangayId): array
+    {
+        $period = $request->input('period', 'overall');
+        if (!in_array($period, ['overall', 'yearly', 'monthly', 'weekly'], true)) $period = 'overall';
+
+        $range = $this->insightRange($request);
+        $prevR = $this->insightPrevRange($period, $range);
+
+        $total  = $this->insightBase($barangayId, $range)->count();
+        $prev   = $prevR ? $this->insightBase($barangayId, $prevR)->count() : null;
+        $change = ($prev !== null && $prev > 0) ? round((($total - $prev) / $prev) * 100, 1) : null;
+
+        $activeDays = (int) $this->insightBase($barangayId, $range)
+            ->selectRaw('COUNT(DISTINCT DATE(vh.visited_at)) as d')->value('d');
+
+        // Day of week (Sun..Sat)
+        $wd = $this->insightBase($barangayId, $range)
+            ->selectRaw('DAYOFWEEK(vh.visited_at) as d, COUNT(*) as c')
+            ->groupByRaw('DAYOFWEEK(vh.visited_at)')->pluck('c', 'd');
+        $byWeekday = [];
+        for ($i = 1; $i <= 7; $i++) $byWeekday[] = (int) ($wd[$i] ?? 0);
+
+        // Hour of day (0..23)
+        $hr = $this->insightBase($barangayId, $range)
+            ->selectRaw('HOUR(vh.visited_at) as h, COUNT(*) as c')
+            ->groupByRaw('HOUR(vh.visited_at)')->pluck('c', 'h');
+        $byHour = [];
+        for ($h = 0; $h < 24; $h++) $byHour[] = (int) ($hr[$h] ?? 0);
+        $peakHour = max($byHour) > 0
+            ? ['hour' => array_search(max($byHour), $byHour), 'count' => max($byHour)]
+            : null;
+
+        $peakDate = $this->insightBase($barangayId, $range)
+            ->selectRaw('DATE(vh.visited_at) as d, COUNT(*) as c')
+            ->groupByRaw('DATE(vh.visited_at)')->orderByDesc('c')->limit(1)->first();
+
+        // Top attractions (this barangay only; archived ones are not listed)
+        $topSpots = $this->insightBase($barangayId, $range)
+            ->join('tourist_attractions as ta_i', 'vh.tourist_spot_id', '=', 'ta_i.id')
+            ->where('ta_i.is_archived', false)
+            ->selectRaw('ta_i.id as id, ta_i.name as name, COUNT(*) as c')
+            ->groupBy('ta_i.id', 'ta_i.name')->orderByDesc('c')->limit(5)->get();
+
+        $originTotal = (int) $this->insightBase($barangayId, $range)->whereNotNull('vh.origin')->count();
+        $origins = $this->insightBase($barangayId, $range)->whereNotNull('vh.origin')
+            ->selectRaw('vh.origin as name, COUNT(*) as c')
+            ->groupBy('vh.origin')->orderByDesc('c')->limit(5)->get()
+            ->map(fn ($o) => ['name' => $this->originLabel($o->name), 'count' => (int) $o->c]);
+
+        $topCountries = collect();
+        if (Schema::hasColumn('visit_history', 'country')) {
+            $topCountries = $this->insightBase($barangayId, $range)
+                ->where('vh.origin', 'foreign')->whereNotNull('vh.country')->where('vh.country', '!=', '')
+                ->selectRaw('vh.country as name, COUNT(*) as c')
+                ->groupBy('vh.country')->orderByDesc('c')->limit(3)->get()
+                ->map(fn ($c) => ['name' => $c->name, 'count' => (int) $c->c]);
+        }
+
+        $sex = $this->insightBase($barangayId, $range)->whereNotNull('vh.sex')
+            ->selectRaw('LOWER(TRIM(vh.sex)) as s, COUNT(*) as c')
+            ->groupByRaw('LOWER(TRIM(vh.sex))')->pluck('c', 's');
+
+        return [
+            'label'        => $this->buildLabel($request),
+            'period'       => $period,
+            'isPartial'    => $range ? now()->between($range[0], $range[1]) : false,
+            'total'        => $total,
+            'prevTotal'    => $prev,
+            'changePct'    => $change,
+            'activeDays'   => $activeDays,
+            'avgPerDay'    => $activeDays ? round($total / $activeDays, 1) : 0,
+            'byWeekday'    => $byWeekday,
+            'peakHour'     => $peakHour,
+            'peakDate'     => $peakDate ? ['date' => Carbon::parse($peakDate->d)->format('M d, Y'), 'count' => (int) $peakDate->c] : null,
+            'topSpots'     => $topSpots->map(fn ($s) => ['name' => $s->name, 'count' => (int) $s->c])->values()->all(),
+            'topBarangays' => [],   // never ranks other barangays
+            'origins'      => $origins->values()->all(),
+            'originTotal'  => $originTotal,
+            'topCountries' => $topCountries->values()->all(),
+            'male'         => (int) ($sex['male'] ?? 0) + (int) ($sex['m'] ?? 0),
+            'female'       => (int) ($sex['female'] ?? 0) + (int) ($sex['f'] ?? 0),
+        ];
+    }
+
+    // ─────────────────────────────────────────────────────────────
     //  Utilities
     // ─────────────────────────────────────────────────────────────
 

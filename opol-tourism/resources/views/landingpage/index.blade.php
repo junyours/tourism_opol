@@ -509,14 +509,8 @@
 </div>
 </div>
 
-<section class="sep-band" aria-label="Get the app">
-    <div class="sep-in">
-        <div class="sep-eyebrow">Wonderful Opol</div>
-        <h3>Found your spot? Take Opol with you.</h3>
-        <p>Book local guides, check in at every spot and keep your own travel history, all in one app.</p>
-        <a class="sep-btn" href="#get-app"><i class="bi bi-phone"></i> Get the app</a>
-    </div>
-</section>
+{{-- Most Visited + Top Rated --}}
+@include('landingpage.partials.top-spots')
 
 <div class="stack-wrap" style="height:100vh;">
 
