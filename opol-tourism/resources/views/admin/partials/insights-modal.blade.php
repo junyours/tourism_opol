@@ -268,29 +268,6 @@
             act: 'develop and promote attractions in the other barangays to spread the benefit'
         });
 
-        if (dayMax > 0 && wkndShare >= 45) F.push({
-            w: 28 + (wkndShare - 29) * 0.6,
-            head: `Weekends bring ${b(wkndShare + '%')} of check-ins, with ${b(DAYS[topDay])} the busiest day`,
-            why: 'people appear to visit for leisure on their days off',
-            act: 'offer weekday promos to spread visitors across the week, and prepare extra staff on weekends'
-        });
-        else if (dayMax > 0 && wkndShare <= 18 && d.total >= 20) F.push({
-            w: 28 + (29 - wkndShare) * 0.6,
-            head: `Most visits happen on weekdays, led by ${b(DAYS[topDay])} (${b(num(dayMax))} check-ins)`,
-            why: 'this pattern often points to school trips, organized group tours, or work-related visits',
-            act: 'build group and school packages, and promote weekend activities for families'
-        });
-
-        if (part) F.push({
-            w: 22,
-            head: `Check-ins peak around ${b(hr(hour))} (${b(num(d.peakHour.count))} check-ins), so visits cluster in the ${part}`,
-            why: part === 'morning' ? 'visitors probably prefer cooler hours or start tours early'
-               : part === 'afternoon' ? 'visitors likely come after other plans or travel time earlier in the day'
-               : part === 'midday' ? 'visits likely follow lunch and travel plans around midday'
-               : 'visitors likely come after work or school hours',
-            act: 'schedule staff and services for that hour, and promote quieter hours with offers'
-        });
-
         if (known >= 10 && sexGap >= 20) F.push({
             w: 22 + sexGap / 2,
             head: `${b(moreSex.charAt(0).toUpperCase() + moreSex.slice(1))} visitors lead with ${b((d.female > d.male ? fPct : mPct) + '%')} of male and female check-ins`,
@@ -298,7 +275,34 @@
             act: `design activities and promos that also attract ${lessSex} visitors`
         });
 
-        if (!F.length) return `${b(num(d.total))} check-ins were recorded in this period, but there is not enough variety in the data yet to point out a clear pattern.`;
+        // TIMING — why this day / hour is the busiest, and what to prepare (always explained, not only when it is the top finding)
+        let timing = '';
+        if (dayMax > 0) {
+            const dayShare = pct(dayMax, d.total);
+            const dWhy = topDay === 6 ? 'most people are free from work and school, so it is the easiest day for family outings, barkada trips, and group visits'
+                : topDay === 0 ? 'it is a day off for most people, often used for family time or the last leisure trip before the work week'
+                : topDay === 5 ? 'weekend trips usually start on Friday, with visitors arriving early or after work and school'
+                : 'visits on this day likely come from school trips, organized group tours, or work-related visits, since leisure visitors are fewer on weekdays';
+            const dAct = (topDay === 6 || topDay === 0 || topDay === 5)
+                ? 'add extra staff, guides, parking, and cleanliness before the weekend, and offer weekday promos to spread visitors across the week'
+                : 'build group and school packages for this day, and promote weekend activities for families';
+            timing += ` ${b(DAYS[topDay])} is the busiest day with ${b(num(dayMax))} check-ins (${dayShare}% of the total) because ${dWhy}.`;
+            if (hour !== null) {
+                const hWhy = hour >= 17 ? 'visitors likely arrive after work or school, when the heat is lower and the late-afternoon light and evening atmosphere draw people'
+                    : hour >= 14 ? 'visitors likely come after lunch and other plans earlier in the day'
+                    : hour >= 11 ? 'visits likely follow lunch and travel time around midday'
+                    : 'visitors probably prefer cooler hours or start their tours early';
+                const hAct = hour >= 17 ? 'make sure lighting, security, and staff are ready until closing, and promote sunset and evening activities'
+                    : hour >= 14 ? 'keep staff and services ready in the afternoon, and promote the quieter morning hours with offers'
+                    : hour >= 11 ? 'prepare food, rest areas, and shade for the midday crowd'
+                    : 'open and staff early, and promote the quieter afternoon hours with offers';
+                timing += ` Check-ins peak around ${b(hr(hour))} (${b(num(d.peakHour.count))}) because ${hWhy}. To prepare: ${dAct}; and ${hAct}.`;
+            } else {
+                timing += ` To prepare: ${dAct}.`;
+            }
+        }
+
+        if (!F.length) return `${b(num(d.total))} check-ins were recorded in this period, but there is not enough variety in the data yet to point out a clear pattern.${timing}`;
         F.sort((x, y) => y.w - x.w);
 
         const top = F[0], second = F[1];
@@ -306,7 +310,7 @@
         const acts = [top.act].concat(second ? [second.act] : []);
         const small = d.total < 30
             ? ` Note that this is based on only ${b(num(d.total))} check-ins, so treat it as an early signal.` : '';
-        return `${top.head}. ${reasons.join('. ')}. Next step: ${acts.join(', and ')}.${small}`;
+        return `${top.head}. ${reasons.join('. ')}. Next step: ${acts.join(', and ')}.${timing}${small}`;
     }
     const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 
