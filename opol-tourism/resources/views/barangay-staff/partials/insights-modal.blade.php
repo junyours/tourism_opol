@@ -76,6 +76,10 @@
 .in-sex-row b { font-size:1.05rem; }
 .in-sex-row span { color:var(--ink-2); }
 .in-sex-bar { display:flex; height:8px; border-radius:99px; overflow:hidden; background:var(--border); }
+/* Overall Insight: one paragraph — headline, reason, next step */
+.in-overall { border:1px solid #fde68a; background:linear-gradient(135deg,#fffbeb,#fff); border-radius:12px; padding:12px 15px 12px; margin-bottom:14px; }
+.in-overall .t { display:flex; align-items:center; gap:6px; font-size:.68rem; font-weight:800; text-transform:uppercase; letter-spacing:.5px; color:#b45309; }
+.in-overall p { margin:6px 0 0; font-size:.86rem; line-height:1.65; color:var(--ink); }
 @media(max-width:760px){ .in-grid{grid-template-columns:repeat(2,1fr)} .in-two{grid-template-columns:1fr} .in-hl{grid-template-columns:minmax(0,1fr)} .in-bd{padding:0} .in-modal{max-height:100dvh;height:100dvh;border-radius:0} }
 </style>
 @endpush
@@ -127,6 +131,7 @@
 
     const hr = h => { h = ((h % 24) + 24) % 24; return (h % 12 || 12) + (h < 12 ? ' AM' : ' PM'); };
     const num = n => Number(n || 0).toLocaleString();
+    const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 
     function syncControls() {
         document.querySelectorAll('#inSeg button').forEach(b => b.classList.toggle('on', b.dataset.p === period));
@@ -163,6 +168,127 @@
             if (e.name === 'AbortError') return;
             $('inBody').innerHTML = '<div class="in-empty"><i class="bi bi-exclamation-circle"></i><br>Could not load insights.<br>Please try again.</div>';
         }
+    }
+
+    /* Overall Insight — ONE paragraph, free and rule-based but data-driven.
+       Every possible finding is scored by how strong it is in the current data; the strongest becomes the
+       headline, and the two strongest supply the reason and the next step. So the paragraph changes
+       with the data instead of always saying the same thing. */
+    function buildInsight(d, topDay, dayMax, versus) {
+        const b = t => `<b>${t}</b>`;
+        const pct = (n, t) => t ? Math.round(n / t * 100) : 0;
+        const o = d.origins[0], oTotal = d.originTotal || d.total;
+        const oPct = o ? pct(o.count, oTotal) : 0;
+        const isLocal = !!o && /opol/i.test(o.name);
+        const spot = d.topSpots[0], spotPct = spot ? pct(spot.count, d.total) : 0;
+        const country = d.topCountries[0], countryPct = country ? pct(country.count, d.total) : 0;
+        const known = d.male + d.female;
+        const fPct = known ? Math.round(d.female / known * 100) : 0, mPct = known ? 100 - fPct : 0;
+        const sexGap = Math.abs(fPct - mPct), moreSex = d.female > d.male ? 'female' : 'male', lessSex = d.female > d.male ? 'male' : 'female';
+        const wkndShare = pct((d.byWeekday[0] || 0) + (d.byWeekday[6] || 0), d.total);   // 2 of 7 days ≈ 29% if evenly spread
+        const hasTrend = d.period !== 'overall' && d.prevTotal != null && d.changePct != null;
+        const ch = hasTrend ? Math.abs(d.changePct) : 0, up = hasTrend && d.changePct > 0;
+        const hour = d.peakHour ? d.peakHour.hour : null;
+        const part = hour === null ? null : hour < 11 ? 'morning' : hour < 14 ? 'midday' : hour < 18 ? 'afternoon' : 'evening';
+
+        // each finding: w = strength (higher = more important), head = headline sentence, why = likely reason, act = next step
+        const F = [];
+
+        if (hasTrend && ch >= 10) F.push({
+            w: 40 + Math.min(ch, 60),
+            head: `Visitor check-ins in your barangay are ${b((up ? 'up ' : 'down ') + ch + '%')} compared with ${versus}, reaching ${b(num(d.total))} in total`,
+            why: up ? 'this growth likely comes from stronger awareness of the attractions, events, or seasonal travel'
+                    : 'this drop may be due to seasonal slowdown, weather, fewer events, or less promotion in the period',
+            act: up ? 'keep the momentum by promoting what is working and preparing guides and services for the higher volume'
+                    : 'run a promotion or event to bring visitors back'
+        });
+        else if (hasTrend && ch <= 3) F.push({
+            w: 28,
+            head: `Visits are ${b('steady')} at ${b(num(d.total))} check-ins, almost the same as ${versus}`,
+            why: 'a stable count usually means a loyal or repeat audience but no new source of visitors',
+            act: 'try a new campaign or a new attraction highlight to grow beyond the current level'
+        });
+
+        if (o) {
+            if (isLocal && oPct >= 50) F.push({
+                w: 30 + oPct * 0.7,
+                head: `Most visitors are from ${b(esc(o.name))}, making up ${b(oPct + '%')} of recorded origins across ${b(num(d.total))} check-ins`,
+                why: 'this is likely because residents can reach the attractions easily and make short, low-cost visits, while awareness outside the municipality is still limited',
+                act: 'work with the municipal tourism office to promote the barangay\'s attractions to nearby cities and other provinces through social media and tour packages'
+            });
+            else if (!isLocal && oPct >= 50) F.push({
+                w: 30 + oPct * 0.7,
+                head: `The largest group of visitors comes from ${b(esc(o.name))}, making up ${b(oPct + '%')} of recorded origins across ${b(num(d.total))} check-ins`,
+                why: 'this suggests the barangay is already being discovered outside Opol, probably through word of mouth, social media, and good road access, while local residents may be visiting less',
+                act: 'make sure guides, transport, and services can handle outside visitors, and encourage Opol residents to visit with local promos'
+            });
+            else F.push({
+                w: 26 + oPct * 0.4,
+                head: `Visitors come from a wide mix of places, led by ${b(esc(o.name))} (${b(oPct + '%')}) among ${b(num(d.total))} check-ins`,
+                why: 'a spread-out audience shows the attractions are reaching several areas instead of depending on one group',
+                act: 'keep promotion across several channels and look at the next-largest origins for places to grow'
+            });
+        }
+
+        if (country && countryPct >= 5) F.push({
+            w: 30 + Math.min(countryPct, 40),
+            head: `Foreign visitors are led by ${b(esc(country.name))} (${b(num(country.count))} check-ins, ${countryPct}% of all visits)`,
+            why: 'international interest likely comes from travel websites, social media, or relatives living in the area',
+            act: 'add English information, signage, and tour options for foreign guests'
+        });
+
+        if (spot && spotPct >= 35) F.push({
+            w: 35 + spotPct / 2,
+            head: `${b(esc(spot.name))} dominates with ${b(spotPct + '%')} of all ${b(num(d.total))} check-ins`,
+            why: 'one attraction taking this large a share means the others are getting much less attention',
+            act: `feature the less-visited attractions in itineraries and bundles alongside ${esc(spot.name)}`
+        });
+        else if (spot && d.topSpots.length >= 3 && spotPct <= 20) F.push({
+            w: 24,
+            head: `Visits are spread evenly across attractions, with ${b(esc(spot.name))} slightly ahead (${spotPct}% of ${b(num(d.total))} check-ins)`,
+            why: 'no single attraction carries the tourism, which is a healthy sign',
+            act: 'keep all attractions maintained and promoted equally'
+        });
+
+        if (dayMax > 0 && wkndShare >= 45) F.push({
+            w: 28 + (wkndShare - 29) * 0.6,
+            head: `Weekends bring ${b(wkndShare + '%')} of check-ins, with ${b(DAYS[topDay])} the busiest day`,
+            why: 'people appear to visit for leisure on their days off',
+            act: 'offer weekday promos to spread visitors across the week, and prepare extra staff on weekends'
+        });
+        else if (dayMax > 0 && wkndShare <= 18 && d.total >= 20) F.push({
+            w: 28 + (29 - wkndShare) * 0.6,
+            head: `Most visits happen on weekdays, led by ${b(DAYS[topDay])} (${b(num(dayMax))} check-ins)`,
+            why: 'this pattern often points to school trips, organized group tours, or work-related visits',
+            act: 'build group and school packages, and promote weekend activities for families'
+        });
+
+        if (part) F.push({
+            w: 22,
+            head: `Check-ins peak around ${b(hr(hour))} (${b(num(d.peakHour.count))} check-ins), so visits cluster in the ${part}`,
+            why: part === 'morning' ? 'visitors probably prefer cooler hours or start tours early'
+               : part === 'afternoon' ? 'visitors likely come after other plans or travel time earlier in the day'
+               : part === 'midday' ? 'visits likely follow lunch and travel plans around midday'
+               : 'visitors likely come after work or school hours',
+            act: 'schedule staff and services for that hour, and promote quieter hours with offers'
+        });
+
+        if (known >= 10 && sexGap >= 20) F.push({
+            w: 22 + sexGap / 2,
+            head: `${b(cap(moreSex))} visitors lead with ${b((d.female > d.male ? fPct : mPct) + '%')} of male and female check-ins`,
+            why: `the attractions or activities may appeal more to ${moreSex} visitors, or ${moreSex} groups may travel more often`,
+            act: `design activities and promos that also attract ${lessSex} visitors`
+        });
+
+        if (!F.length) return `${b(num(d.total))} check-ins were recorded in this period, but there is not enough variety in the data yet to point out a clear pattern.`;
+        F.sort((x, y) => y.w - x.w);
+
+        const top = F[0], second = F[1];
+        const reasons = [cap(top.why)].concat(second ? ['Also, ' + second.why] : []);
+        const acts = [top.act].concat(second ? [second.act] : []);
+        const small = d.total < 30
+            ? ` Note that this is based on only ${b(num(d.total))} check-ins, so treat it as an early signal.` : '';
+        return `${top.head}. ${reasons.join('. ')}. Next step: ${acts.join(', and ')}.${small}`;
     }
 
     function render(d) {
@@ -219,6 +345,10 @@
                           : '<div class="in-empty" style="padding:18px">No data</div>') + '</div>';
 
         $('inBody').innerHTML = `
+            <div class="in-overall">
+                <div class="t"><i class="bi bi-stars"></i>Overall Insight</div>
+                <p>${buildInsight(d, topDay, dayMax, versus)}</p>
+            </div>
             <div class="in-grid">
                 <div class="in-card"><div class="k">Total visits</div><div class="v">${num(d.total)}</div><div class="s">${esc(d.label)}</div></div>
                 ${d.period === 'overall'

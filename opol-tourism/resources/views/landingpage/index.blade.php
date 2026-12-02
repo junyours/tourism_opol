@@ -637,6 +637,7 @@ window.EVENTS_DATA = @json($events);
             <a href="#about">About</a>
             <a href="#highlights">Highlights</a>
             <a href="#get-app">Get the App</a>
+            <button type="button" class="cu-open" data-open-contact><i class="bi bi-telephone-fill"></i> Contact us</button>
         </div>
         @if(!empty($supportEmail) || !empty($supportPhone))
         <div class="footer-links footer-support">
@@ -2215,5 +2216,6 @@ if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
 })();
 </script>
 @include('landingpage.partials.mobile-fixes')
+@include('landingpage.partials.contact-modal')
 </body>
 </html>

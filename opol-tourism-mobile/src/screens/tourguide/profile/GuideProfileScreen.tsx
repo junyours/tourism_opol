@@ -16,6 +16,7 @@ import { guideApi } from '../../../services/guideApi';
 import { authApi, BASE_URL } from '../../../services/api';
 import { COLORS, FONTS, SPACING, RADIUS, SHADOW } from '../../../constants/theme';
 import GuideOwnReviewsModal from './GuideOwnReviewsModal';
+import ContactModal from '../../../components/ContactModal'; // ← NEW
 import PasswordStrength, { isPasswordValid } from '../../../components/PasswordStrength';
 
 const { width: SW, height: SH } = Dimensions.get('window');
@@ -664,6 +665,7 @@ export default function GuideProfileScreen() {
   const [refreshing,   setRefreshing]   = useState(false);
   const [editModal,    setEditModal]    = useState(false);
   const [cpModal,      setCpModal]      = useState(false);
+  const [contactModal, setContactModal] = useState(false); // ← NEW
   const [viewerVisible, setViewerVisible] = useState(false);
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [reviewsModalVisible, setReviewsModalVisible] = useState(false);
@@ -889,6 +891,7 @@ export default function GuideProfileScreen() {
               { icon: 'person-outline', label: 'Edit Profile',    action: () => setEditModal(true) },
               { icon: 'key-outline',    label: 'Change Password', action: () => setCpModal(true) },
               { icon: 'wallet-outline', label: 'Salary & Earnings', action: () => router.push('/(guide)/earnings' as any) },
+              { icon: 'call-outline',   label: 'Contact Us',        action: () => setContactModal(true) }, // ← NEW
             ].map((item, i, arr) => (
               <TouchableOpacity
                 key={item.label}
@@ -920,6 +923,7 @@ export default function GuideProfileScreen() {
       <EditProfileModal visible={editModal} user={user} onClose={() => setEditModal(false)} onSaved={handleProfileSaved} />
       <ChangePasswordModal visible={cpModal} user={user} onClose={() => setCpModal(false)} />
       <GuideOwnReviewsModal visible={reviewsModalVisible} onClose={() => setReviewsModalVisible(false)} />
+      <ContactModal visible={contactModal} onClose={() => setContactModal(false)} />
     </>
   );
 }

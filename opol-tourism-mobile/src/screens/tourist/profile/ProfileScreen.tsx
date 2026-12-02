@@ -14,6 +14,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { useAuthStore } from '../../../stores/authStore';
 import { profileApi, authApi, BASE_URL } from '../../../services/api';
 import FootprintDetailModal from '../../../components/FootprintDetailModal';
+import ContactModal from '../../../components/ContactModal'; // ← NEW
 import PasswordStrength, { isPasswordValid } from '../../../components/PasswordStrength';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
@@ -590,6 +591,7 @@ export default function ProfileScreen() {
   const [refreshing, setRefreshing]         = useState(false);
   const [editModal, setEditModal]           = useState(false);
   const [cpModal, setCpModal]               = useState(false);
+  const [contactModal, setContactModal]     = useState(false); // ← NEW
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [viewerVisible, setViewerVisible]   = useState(false);
   const [footprintSpotId, setFootprintSpotId] = useState<string | null>(null);
@@ -800,9 +802,10 @@ export default function ProfileScreen() {
           <View style={p.card}>
             <Text style={[p.sectionTitle, { marginBottom: 4 }]}>⚙️ Account Settings</Text>
             {[
-              { icon: 'person-outline', label: 'Edit Profile',    action: () => setEditModal(true) },
-              { icon: 'key-outline',    label: 'Change Password', action: () => setCpModal(true) },
+              { icon: 'person-outline',  label: 'Edit Profile',    action: () => setEditModal(true) },
+              { icon: 'key-outline',     label: 'Change Password', action: () => setCpModal(true) },
               { icon: 'receipt-outline', label: 'Payment History', action: () => router.push('/(tourist)/payment-history' as any) },
+              { icon: 'call-outline',    label: 'Contact Us',      action: () => setContactModal(true) }, // ← NEW
             ].map((item, i, arr) => (
               <TouchableOpacity
                 key={item.label}
@@ -833,6 +836,7 @@ export default function ProfileScreen() {
       <ImageViewerModal uri={avatarUrl} visible={viewerVisible} onClose={() => setViewerVisible(false)} />
       <EditProfileModal visible={editModal} user={user} onClose={() => setEditModal(false)} onSaved={handleProfileSaved} />
       <ChangePasswordModal visible={cpModal} user={user} onClose={() => setCpModal(false)} />
+      <ContactModal visible={contactModal} onClose={() => setContactModal(false)} />
 
       <FootprintDetailModal
         spotId={footprintSpotId}

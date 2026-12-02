@@ -12,6 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import PasswordStrength, { isPasswordValid } from '../../src/components/PasswordStrength';
+import ContactModal from '../../src/components/ContactModal'; // ← NEW
 import { useAuthStore } from '../../src/stores/authStore';
 import { providerApi } from '../../src/services/providerApi';
 import { authApi, BASE_URL } from '../../src/services/api';
@@ -608,6 +609,7 @@ export default function ProviderProfileScreen() {
   const [refreshing,      setRefreshing]      = useState(false);
   const [editModal,       setEditModal]       = useState(false);
   const [cpModal,         setCpModal]         = useState(false);
+  const [contactModal,    setContactModal]    = useState(false); // ← NEW
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [viewerVisible,   setViewerVisible]   = useState(false);
 
@@ -841,6 +843,7 @@ export default function ProviderProfileScreen() {
               { icon: 'key-outline',      label: 'Change Password', action: () => setCpModal(true) },
               { icon: 'calendar-outline', label: 'Availability',    action: () => router.push('/(provider)/availability' as any) },
               { icon: 'wallet-outline',   label: 'Earnings',        action: () => router.push('/(provider)/earnings' as any) },
+              { icon: 'call-outline',     label: 'Contact Us',      action: () => setContactModal(true) }, // ← NEW
             ].map((item, i, arr) => (
               <TouchableOpacity
                 key={item.label}
@@ -871,6 +874,7 @@ export default function ProviderProfileScreen() {
       <ImageViewerModal uri={avatarUrl} visible={viewerVisible} onClose={() => setViewerVisible(false)} />
       <EditProfileModal visible={editModal} user={user} onClose={() => setEditModal(false)} onSaved={handleProfileSaved} />
       <ChangePasswordModal visible={cpModal} user={user} onClose={() => setCpModal(false)} />
+      <ContactModal visible={contactModal} onClose={() => setContactModal(false)} />
     </>
   );
 }
